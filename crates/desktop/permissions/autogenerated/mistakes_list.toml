@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mistakes-list"
+description = "Enables the mistakes_list command without any pre-configured scope."
+commands.allow = ["mistakes_list"]
+
+[[permission]]
+identifier = "deny-mistakes-list"
+description = "Denies the mistakes_list command without any pre-configured scope."
+commands.deny = ["mistakes_list"]

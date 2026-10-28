@@ -1,0 +1,52 @@
+data/
+.venv/
+frontend/node_modules/
+__pycache__/
+*.pyc
+.build/
+.relocation/
+dev-runtime/
+
+# Build products and local deliveries
+/target/
+/dist/
+/output/
+/成果/
+/题库数据包/
+/frontend/dist/
+/crates/desktop/gen/
+*.tsbuildinfo
+
+# User workspaces, content exchanges and machine-local secrets
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+/content/inbox/
+/content/outbox/
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pfx
+*.p12
+*.key
+*.pem
+
+# Keep QA source tools, not copied user banks, documents, browser profiles or outputs
+/qa/**
+!/qa/**/
+!/qa/**/*.py
+!/qa/**/*.ps1
+!/qa/**/*.cjs
+!/qa/**/*.mjs
+!/qa/**/*.js
+!/qa/**/*.ts
+!/qa/**/*.tsx
+!/qa/**/*.rs
+!/qa/**/*.sh
+!/qa/**/*.md
+
+# Microsoft offline installer is hash-pinned and fetched by migration/fetch-webview2.ps1
+/migration/vendor/webview2/MicrosoftEdgeWebView2RuntimeInstallerX64.exe

@@ -1,0 +1,237 @@
+{
+  "source": "qa/rust-migration/baseline/run-20261023/protocol-fixtures.json",
+  "source_sha256": "4a5e3caeac9cb436755c6b4c3556e742edfbbf41bff34cdf32f1e1e073f7678d",
+  "document": {
+    "assets": [
+      {
+        "approved_revision": 1,
+        "file": "assets/0d0e91f618f5795838bb76f626355c1ef5924ccb911aa4a93af19a195ea22b4e.svg",
+        "id": "a1"
+      }
+    ],
+    "chapters": [
+      {
+        "id": "chapter",
+        "lessons": [
+          {
+            "id": "lesson",
+            "sections": [
+              {
+                "id": "section",
+                "question_ids": [
+                  "q1"
+                ],
+                "title": "解答题"
+              }
+            ],
+            "title": "第1课时"
+          }
+        ],
+        "title": "几何"
+      }
+    ],
+    "course": {
+      "id": "baseline-course",
+      "revision": 1,
+      "title": "虚构中文 α 课程"
+    },
+    "format": "math-bank-course",
+    "originals": [],
+    "questions": [
+      {
+        "answer_html": "<p>√2.</p>",
+        "answer_reviewed": false,
+        "difficulty": 3,
+        "id": "q1",
+        "knowledge": [
+          "根式"
+        ],
+        "methods": [],
+        "number": "11",
+        "pages": [
+          {
+            "figures": [
+              {
+                "alt": "虚构三角形",
+                "asset_id": "a1",
+                "id": "f1",
+                "label": "图1",
+                "placement": {
+                  "width": 125.75,
+                  "x": 10.5,
+                  "y": 91.25
+                },
+                "src": "/assets/0d0e91f618f5795838bb76f626355c1ef5924ccb911aa4a93af19a195ea22b4e.svg"
+              }
+            ],
+            "html": "<p>若 <math><msup><mi>x</mi><mn>2</mn></msup></math> = 2，求正数 x.</p>",
+            "id": "p1",
+            "layout": "bottom"
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "complexity": "simple",
+              "id": "f1",
+              "role": "diagram",
+              "width_mm": 34.5
+            }
+          ]
+        },
+        "question_type": "解答题",
+        "title": "虚构根式题"
+      }
+    ],
+    "version": 2
+  },
+  "document_sha256": "70addf60a3ecf660e1559d0a3c89094ebbda665d49ea941ab3a1149673cdb930",
+  "existing_dataset": {
+    "revision": 1,
+    "title": "虚构中文 α 课程",
+    "chapters": [
+      {
+        "id": "chapter",
+        "lessons": [
+          {
+            "id": "lesson",
+            "sections": [
+              {
+                "id": "section",
+                "question_ids": [
+                  "q1"
+                ],
+                "title": "解答题"
+              }
+            ],
+            "title": "第1课时"
+          }
+        ],
+        "title": "几何"
+      }
+    ],
+    "originals": [],
+    "digest": "70addf60a3ecf660e1559d0a3c89094ebbda665d49ea941ab3a1149673cdb930"
+  },
+  "existing_dataset_sha256": "783507d2bdbb6579ea4c073f10fe421139a24ff269c682e610f558378867407a",
+  "existing_question": {
+    "source_key": "course:baseline-course:q1",
+    "source_question_id": "q1",
+    "course_id": "baseline-course",
+    "catalog_path": [
+      {
+        "id": "baseline-course",
+        "title": "虚构中文 α 课程",
+        "kind": "course"
+      },
+      {
+        "id": "chapter",
+        "title": "几何",
+        "kind": "chapter"
+      },
+      {
+        "id": "lesson",
+        "title": "第1课时",
+        "kind": "lesson"
+      },
+      {
+        "id": "section",
+        "title": "解答题",
+        "kind": "section"
+      }
+    ],
+    "title": "虚构根式题",
+    "number": "11",
+    "question_type": "解答题",
+    "group": "虚构中文 α 课程",
+    "chapter": "几何",
+    "lesson": "第1课时",
+    "section": "解答题",
+    "source_chapter": "chapter",
+    "source_lesson": "lesson",
+    "source_section": "section",
+    "course_layout": [
+      {
+        "figures": [
+          {
+            "alt": "虚构三角形",
+            "asset_id": "a1",
+            "id": "f1",
+            "label": "图1",
+            "placement": {
+              "width": 125.75,
+              "x": 10.5,
+              "y": 91.25
+            },
+            "src": "/assets/0d0e91f618f5795838bb76f626355c1ef5924ccb911aa4a93af19a195ea22b4e.svg"
+          }
+        ],
+        "html": "<p>若 <math><msup><mi>x</mi><mn>2</mn></msup></math> = 2，求正数 x.</p>",
+        "id": "p1",
+        "layout": "bottom"
+      }
+    ],
+    "print_layout": {
+      "figures": [
+        {
+          "complexity": "simple",
+          "id": "f1",
+          "role": "diagram",
+          "width_mm": 34.5
+        }
+      ]
+    },
+    "pages": [
+      {
+        "id": "p1",
+        "html": "<div class=\"qtext\"><p>若 <math><msup><mi>x</mi><mn>2</mn></msup></math> = 2，求正数 x.</p></div><div class=\"figure-group\"><img src=\"/assets/0d0e91f618f5795838bb76f626355c1ef5924ccb911aa4a93af19a195ea22b4e.svg\" alt=\"虚构三角形\"><div class=\"figure-caption\">图1</div></div>"
+      }
+    ],
+    "source_pages": [
+      {
+        "id": "p1",
+        "html": "<div class=\"qtext\"><p>若 <math><msup><mi>x</mi><mn>2</mn></msup></math> = 2，求正数 x.</p></div><div class=\"figure-group\"><img src=\"/assets/0d0e91f618f5795838bb76f626355c1ef5924ccb911aa4a93af19a195ea22b4e.svg\" alt=\"虚构三角形\"><div class=\"figure-caption\">图1</div></div>"
+      }
+    ],
+    "stem_html": "<div class=\"source-page\"><div class=\"qtext\"><p>若 <math><msup><mi>x</mi><mn>2</mn></msup></math> = 2，求正数 x.</p></div><div class=\"figure-group\"><img src=\"/assets/0d0e91f618f5795838bb76f626355c1ef5924ccb911aa4a93af19a195ea22b4e.svg\" alt=\"虚构三角形\"><div class=\"figure-caption\">图1</div></div></div>",
+    "plain_text": "若 x2 = 2，求正数 x.图1",
+    "revision": 1,
+    "created_at": "2026-01-01T00:00:00+00:00",
+    "answer_html": "<p>√2.</p>",
+    "answer_reviewed": false,
+    "knowledge": [
+      "根式"
+    ],
+    "methods": [],
+    "difficulty": 3,
+    "notes": "",
+    "reviewed": false,
+    "body_edited": false,
+    "transcription_status": "original_text",
+    "source_sha256": "d0bec7cb9f2e5515b6dde9c09fa8cbdf0034e4a83ddc744d004ed99cc6d34103",
+    "source_file": "虚构中文 α 课程",
+    "catalog_source": {
+      "id": "baseline-course",
+      "title": "虚构中文 α 课程"
+    },
+    "classroom_layout": null,
+    "package_incoming_hash": "d0bec7cb9f2e5515b6dde9c09fa8cbdf0034e4a83ddc744d004ed99cc6d34103",
+    "package_baseline": {
+      "title": "5c1f20ce3dee5f1f66a059cde2829ae3a522367f9fbba15d040b1008897ba620",
+      "number": "f326bd84707ed76597becb832280595d1a5aaceb0905dc40e3553ebb861bde80",
+      "question_type": "db5b06aaa6745a61bb4fc686fb317e9240978425130d27d1db2d922b081d22ed",
+      "stem_html": "3ecddf468606f631fdd1d5ff64472578c8fe03aa11e9247ca6b88ae63e6cef43",
+      "pages": "5504b44a7fd6e4ff1b038abba441eeafc32bbcb1bcde705a968ad2fb2c7cc604",
+      "course_layout": "c88cc9bb400e18985ec95460aee452f649be91650ce3cbf264ce746c663afbe2",
+      "print_layout": "4c084de9a4bf9d5b98639879d71720ca4f62949095118fef9e380f59b900c990",
+      "answer_html": "8c0f946519ba74e407e1cc302f47a8afa112591fe89f0e41286649b0523fabda",
+      "answer_reviewed": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+      "knowledge": "f42fad1f113cd0950a3f03d44633d998bdcb180ae9ccd73258a0d03c2255f5be",
+      "methods": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "difficulty": "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+      "classroom_layout": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+    },
+    "id": 1
+  },
+  "existing_question_sha256": "49f8266bc43a7bebf23b2502225bae1a16d91322cbad6255eb71228417e87e13"
+}

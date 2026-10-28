@@ -1,0 +1,133 @@
+//! Offline classroom export preserving the reviewed course template/runtime.
+use serde::{Serialize,Deserialize};
+use serde_json::Value;
+use crate::{ExportFonts,Result,RenderError};
+
+#[derive(Clone,Debug,Serialize,Deserialize)]
+pub struct NavigationNode{pub id:String,pub title:String,pub kind:String}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+pub struct ClassroomSource{pub id:String,pub title:String}
+#[derive(Clone,Copy,Debug,Default,PartialEq,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum PageMode{Semantic,OriginalHtml,Authored,#[default] EditedLegacy}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+pub struct FigurePlacement{pub x:f64,pub y:f64,pub width:f64}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+pub struct FigureSpec{
+    pub id:String,pub src:String,#[serde(default)]pub asset_id:String,#[serde(default)]pub alt:String,
+    #[serde(default)]pub label:String,#[serde(default)]pub placement:Option<FigurePlacement>,
+    #[serde(default)]pub layout_revision:String,#[serde(default)]pub role:Option<String>,
+}
+fn default_layout()->String{"text".into()}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+pub struct ClassroomPage{
+    #[serde(default)]pub mode:PageMode,pub id:String,pub html:String,
+    #[serde(default="default_layout")]pub layout:String,#[serde(default)]pub classes:Vec<String>,
+    #[serde(default)]pub compact:bool,#[serde(default)]pub figures:Vec<FigureSpec>,
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+pub struct ClassroomQuestion{
+    pub id:String,pub label:String,pub path:Vec<NavigationNode>,pub source:ClassroomSource,
+    #[serde(default)]pub source_group:String,#[serde(default)]pub lesson_title:String,
+    pub pages:Vec<ClassroomPage>,#[serde(default)]pub answer_html:String,
+    #[serde(default)]pub answer_reviewed:bool,#[serde(default)]pub classroom_layout:Option<Value>,
+    #[serde(default)]pub content_version:u64,
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+pub struct ClassroomDocument{
+    pub title:String,pub filename:String,pub generator_revision:String,pub course_id:String,
+    pub teacher:bool,pub questions:Vec<ClassroomQuestion>,
+}
+#[derive(Clone,Debug)]
+pub struct ClassroomAsset{pub bytes:Vec<u8>,pub mime:String,pub width:f64,pub height:f64}
+
+#[path="classroom/engine.rs"]mod engine;
+#[path="classroom/input.rs"]mod input;
+pub fn canonical_classroom_pages(document:&ClassroomDocument,assets:&mut dyn FnMut(&str)->Result<ClassroomAsset>)->Result<Vec<Value>>{engine::canonical_pages(document,assets)}
+pub fn classroom_html(document:&ClassroomDocument,fonts:&ExportFonts,assets:&mut dyn FnMut(&str)->Result<ClassroomAsset>)->Result<String>{engine::export(document,fonts,assets)}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use base64::{Engine,engine::general_purpose::STANDARD};
+    use kuchikiki::traits::TendrilSink;
+    #[test]
+    fn materialization_keeps_option_and_independent_instances_of_the_same_asset_distinct(){
+        let mut document:ClassroomDocument=serde_json::from_value(serde_json::json!({"title":"用途保存","filename":"test.html","generator_revision":"test","course_id":"qa","teacher":false,"questions":[{"id":"renamed","label":"1","path":[],"source":{"id":"qa","title":"合成"},"pages":[{"id":"intro","html":"<p>两图引言.</p><div class=\"figure-group option-figure\"><img src=\"/assets/shared.png\"><div class=\"figure-caption\">图1</div></div>"},{"id":"next","html":"<p>后续独立图.</p><div class=\"figure-group\"><img src=\"/assets/shared.png\"></div>"}]}]})).unwrap();
+        let before=serde_json::to_value(&document).unwrap();
+        let mut assets=|_:&str|Ok(ClassroomAsset{bytes:vec![1],mime:"image/png".into(),width:200.,height:100.});
+        let canonical=canonical_classroom_pages(&document,&mut assets).unwrap();
+        assert!(canonical[0]["pages"][0]["html"].as_str().unwrap().contains("figure-group option-figure"));
+        assert!(!canonical[0]["pages"][1]["html"].as_str().unwrap().contains("option-figure"));
+        assert_eq!(serde_json::to_value(&document).unwrap(),before);
+        document.questions[0].pages=canonical[0]["pages"].as_array().unwrap().iter().map(|p|{let mut p:ClassroomPage=serde_json::from_value(p.clone()).unwrap();p.mode=PageMode::Authored;p}).collect();document.questions[0].content_version=3;
+        assert_eq!(canonical_classroom_pages(&document,&mut assets).unwrap(),canonical);
+    }
+    #[test]
+    fn canonical_authored_pages_are_stable_across_reexport(){
+        let fixture:Value=serde_json::from_str(include_str!("../resources/classroom/python-classroom.json")).unwrap();
+        for case in fixture["cases"].as_array().unwrap(){
+            let document:ClassroomDocument=serde_json::from_value(case["document"].clone()).unwrap();
+            let mut assets=|source:&str|{let value=fixture["assets"].as_array().unwrap().iter().find(|v|v["src"]==source).unwrap();Ok(ClassroomAsset{bytes:STANDARD.decode(value["bytes"].as_str().unwrap()).unwrap(),mime:value["mime"].as_str().unwrap().into(),width:value["width"].as_f64().unwrap(),height:value["height"].as_f64().unwrap()})};
+            let canonical=canonical_classroom_pages(&document,&mut assets).unwrap();
+            let mut modern=document.clone();
+            for (q,content) in modern.questions.iter_mut().zip(&canonical){
+                q.pages=content["pages"].as_array().unwrap().iter().map(|page|{let mut p:ClassroomPage=serde_json::from_value(page.clone()).unwrap();p.mode=PageMode::Authored;p}).collect();
+                q.label=content["number"].as_str().unwrap().into();q.content_version=3;
+            }
+            let repeated=canonical_classroom_pages(&modern,&mut assets).unwrap();assert_eq!(canonical,repeated);
+        }
+    }
+    fn normalized(markup:&str)->String{let document=kuchikiki::parse_html().one(markup).document_node;for node in document.descendants(){if let Some(element)=node.as_element(){element.attributes.borrow_mut().map.sort_keys();}}document.to_string()}
+    fn normalized_layout(markup:&str,preserve:bool,manual:&std::collections::HashSet<String>)->String {
+        let doc=kuchikiki::parse_html().one(markup).document_node;
+        for node in doc.descendants(){if let Some(element)=node.as_element(){let mut attrs=element.attributes.borrow_mut();attrs.remove("data-question-id");attrs.remove("data-source-page-id");}}
+        if !preserve {for group in doc.select(".figure-group:not(.option-figure)").unwrap(){let mut attrs=group.attributes.borrow_mut();if !manual.contains(attrs.get("data-figure-id").unwrap_or("")){attrs.map.retain(|key,_|{let key=key.local.as_ref();key!="style"&&key!="data-layout-revision"&&!key.starts_with("data-auto-")});}}}
+        normalized(&doc.to_string())
+    }
+    #[test]
+    fn retained_question_geometry_and_assets_match_legacy_while_scoped_navigation_is_checked(){
+        let fixture:Value=serde_json::from_str(include_str!("../resources/classroom/python-classroom.json")).unwrap();
+        for case in fixture["cases"].as_array().unwrap(){
+            let document:ClassroomDocument=serde_json::from_value(case["document"].clone()).unwrap();
+            let before=serde_json::to_value(&document).unwrap();
+            let manual:std::collections::HashSet<String>=document.questions.iter().flat_map(|q|&q.pages).flat_map(|p|&p.figures).filter(|f|f.placement.is_some()).map(|f|f.id.clone()).collect();
+            let mut assets=|source:&str|{let value=fixture["assets"].as_array().unwrap().iter().find(|value|value["src"]==source).ok_or_else(||RenderError::Invalid(format!("missing synthetic asset {source}")))?;Ok(ClassroomAsset{bytes:STANDARD.decode(value["bytes"].as_str().unwrap()).unwrap(),mime:value["mime"].as_str().unwrap().into(),width:value["width"].as_f64().unwrap(),height:value["height"].as_f64().unwrap()})};
+            let html=classroom_html(&document,&ExportFonts::default(),&mut assets).unwrap();
+            assert_eq!(serde_json::to_value(&document).unwrap(),before);
+            let parsed=kuchikiki::parse_html().one(html.clone()).document_node;
+            let actual:Value=serde_json::from_str(&parsed.select_first("#course-data").unwrap().text_contents()).unwrap();
+            let scoped=actual["root"]!=case["course"]["root"];
+            let mut expected=case["course"].clone();
+            if scoped {
+                expected["root"]=actual["root"].clone();
+                expected["pages"]=actual["pages"].clone();
+                let old=case["course"]["pages"].as_object().unwrap();
+                for (id,page) in actual["pages"].as_object().unwrap() {
+                    if let Some(parent)=page["parent"].as_str(){assert!(actual["pages"].get(parent).is_some());}
+                    if page["kind"]=="question" {
+                        let mut prior=old[id].clone();prior["parent"]=page["parent"].clone();assert_eq!(&prior,page);
+                    }
+                }
+                assert_eq!(actual["pages"][actual["root"].as_str().unwrap()]["kind"],"lesson");
+            }
+            assert_eq!(actual,expected,"{} course-data",case["name"]);
+            let pack:Value=serde_json::from_str(&parsed.select_first("#pack-data").unwrap().text_contents()).unwrap();assert_eq!(pack,case["pack"]);
+            for page in parsed.select("#packed-pages > script").unwrap(){let id=page.attributes.borrow().get("id").unwrap().strip_prefix("packed-page-").unwrap().to_owned();let content:String=serde_json::from_str(&page.text_contents()).unwrap();
+                if scoped&&actual["pages"][&id]["kind"]!="question"{continue;}
+                let mut prior=case["pages"][&id].as_str().unwrap().replace('。',".");
+                if scoped {prior=prior.replace(&format!("data-jump=\"{}\"",case["course"]["pages"][&id]["parent"].as_str().unwrap()),&format!("data-jump=\"{}\"",actual["pages"][&id]["parent"].as_str().unwrap()));}
+                assert_eq!(normalized_layout(&content,case["name"]=="original_geometry",&manual),normalized_layout(&prior,case["name"]=="original_geometry",&manual),"{} / {id}",case["name"]);}
+            assert_eq!(parsed.select("#packed-pages > script").unwrap().count(),actual["pages"].as_object().unwrap().len());
+            for asset in parsed.select("#packed-assets > script").unwrap(){let id=asset.attributes.borrow().get("id").unwrap().strip_prefix("packed-asset-").unwrap().to_owned();assert_eq!(asset.text_contents(),case["encoded"][id]);}
+            assert!(html.contains(include_str!("../resources/classroom/runtime.js")));
+            assert!(html.contains(include_str!("../resources/classroom/style.html")));
+        }
+    }
+}
+
+/// Fingerprint only the classroom layout engine, fonts/styles and runtime contract.
+pub fn layout_rules_revision()->String {
+ use sha2::{Digest,Sha256};
+ hex::encode(Sha256::digest(concat!(include_str!("classroom/engine.rs"),include_str!("../resources/classroom/layout.js"),include_str!("../resources/classroom/runtime.js"),include_str!("../resources/classroom/style.html")).as_bytes()))
+}

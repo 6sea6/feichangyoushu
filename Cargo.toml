@@ -1,0 +1,49 @@
+[workspace]
+members = ["crates/core", "crates/render", "crates/desktop"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "LicenseRef-Project"
+
+[workspace.dependencies]
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = { version = "=1.0.149", features = ["preserve_order", "float_roundtrip", "arbitrary_precision", "raw_value"] }
+ryu = "=1.0.23"
+sha2 = "=0.10.9"
+hex = "=0.4.3"
+rusqlite = { version = "=0.34.0", features = ["bundled", "backup"] }
+thiserror = "=2.0.18"
+uuid = { version = "=1.23.1", features = ["v4", "serde"] }
+tempfile = "=3.27.0"
+regex = "=1.12.3"
+unicode-casefold = "=0.2.0"
+quick-xml = "=0.39.0"
+zip = { version = "=4.6.1", default-features = false, features = ["deflate"] }
+resvg = { version = "=0.47.0", default-features = false, features = ["text", "raster-images"] }
+image = { version = "=0.25.10", default-features = false, features = ["png", "webp", "jpeg", "gif"] }
+lopdf = { version = "=0.39.0", default-features = false }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# Retain debug symbols and incremental builds; optimize the CPU-heavy image path.
+[profile.dev.package.math-bank-render]
+opt-level = 2
+[profile.dev.package.image]
+opt-level = 2
+[profile.dev.package.image-webp]
+opt-level = 2
+[profile.dev.package.png]
+opt-level = 2
+[profile.dev.package.flate2]
+opt-level = 2
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+[profile.dev.package.sha2]
+opt-level = 2

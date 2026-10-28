@@ -1,0 +1,674 @@
+use crate::{RenderError, Result, model::validate_text, xml::Xml};
+use quick_xml::{Reader, events::Event};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MathStyle {
+    Italic,
+    Upright,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MathTokenKind {
+    Identifier,
+    Number,
+    Operator,
+    Text,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Math {
+    Row {
+        children: Vec<Math>,
+    },
+    Token {
+        text: String,
+        style: MathStyle,
+        role: MathTokenKind,
+    },
+    Fraction {
+        numerator: Box<Math>,
+        denominator: Box<Math>,
+    },
+    Radical {
+        value: Box<Math>,
+        degree: Option<Box<Math>>,
+    },
+    Script {
+        base: Box<Math>,
+        subscript: Option<Box<Math>>,
+        superscript: Option<Box<Math>>,
+    },
+    Fenced {
+        open: String,
+        close: String,
+        separator: String,
+        children: Vec<Math>,
+    },
+    Matrix {
+        rows: Vec<Vec<Math>>,
+    },
+    Bar {
+        value: Box<Math>,
+        over: bool,
+    },
+    Space {
+        em: f64,
+    },
+}
+
+impl Math {
+    pub fn identifier(text: impl Into<String>) -> Self {
+        Self::Token {
+            text: text.into(),
+            style: MathStyle::Italic,
+            role: MathTokenKind::Identifier,
+        }
+    }
+    pub fn upright(text: impl Into<String>) -> Self {
+        Self::Token {
+            text: text.into(),
+            style: MathStyle::Upright,
+            role: MathTokenKind::Text,
+        }
+    }
+
+    pub(crate) fn validate(&self, depth: usize) -> Result<()> {
+        if depth > 64 {
+            return Err(RenderError::Invalid("公式嵌套超过64层".into()));
+        }
+        match self {
+            Self::Token { text, .. } => validate_text(text)?,
+            Self::Row { children } | Self::Fenced { children, .. } => {
+                if children.len() > 4096 {
+                    return Err(RenderError::Invalid("公式子项过多".into()));
+                }
+                for child in children {
+                    child.validate(depth + 1)?;
+                }
+                if let Self::Fenced {
+                    open,
+                    close,
+                    separator,
+                    ..
+                } = self
+                {
+                    for value in [open, close, separator] {
+                        validate_text(value)?;
+                    }
+                }
+            }
+            Self::Fraction {
+                numerator,
+                denominator,
+            } => {
+                numerator.validate(depth + 1)?;
+                denominator.validate(depth + 1)?;
+            }
+            Self::Radical { value, degree } => {
+                value.validate(depth + 1)?;
+                if let Some(degree) = degree {
+                    degree.validate(depth + 1)?;
+                }
+            }
+            Self::Script {
+                base,
+                subscript,
+                superscript,
+            } => {
+                if subscript.is_none() && superscript.is_none() {
+                    return Err(RenderError::Invalid("上下标不能为空".into()));
+                }
+                base.validate(depth + 1)?;
+                for child in [subscript, superscript].into_iter().flatten() {
+                    child.validate(depth + 1)?;
+                }
+            }
+            Self::Matrix { rows } => {
+                let width = rows.first().map_or(0, Vec::len);
+                if width == 0
+                    || rows.len() > 32
+                    || width > 32
+                    || rows.iter().any(|row| row.len() != width)
+                {
+                    return Err(RenderError::Invalid("矩阵须为不超过32×32的完整矩形".into()));
+                }
+                for cell in rows.iter().flatten() {
+                    cell.validate(depth + 1)?;
+                }
+            }
+            Self::Bar { value, .. } => value.validate(depth + 1)?,
+            Self::Space { em } if !em.is_finite() || *em < 0.0 || *em > 32.0 => {
+                return Err(RenderError::Invalid("公式空白宽度无效".into()));
+            }
+            Self::Space { .. } => {}
+        }
+        Ok(())
+    }
+
+    pub fn to_mathml(&self) -> Result<String> {
+        self.validate(0)?;
+        let mut xml = Xml::fragment();
+        xml.start("math", &[("xmlns", "http://www.w3.org/1998/Math/MathML")])?;
+        self.write_mathml(&mut xml)?;
+        xml.end("math")?;
+        Ok(String::from_utf8(xml.finish()).expect("XML writer produces UTF-8"))
+    }
+
+    fn write_mathml(&self, xml: &mut Xml) -> Result<()> {
+        match self {
+            Self::Token { text, style, role } => {
+                let name = match role {
+                    MathTokenKind::Identifier => "mi",
+                    MathTokenKind::Number => "mn",
+                    MathTokenKind::Operator => "mo",
+                    MathTokenKind::Text => "mtext",
+                };
+                let mut attributes=vec![(
+                        "mathvariant",
+                        if *style == MathStyle::Italic && text!="∥" {
+                            "italic"
+                        } else {
+                            "normal"
+                        },
+                    )];
+                if text=="∥"{attributes.push(("class","parallel-symbol"));}
+                xml.start(name,&attributes)?;
+                xml.text(text)?;
+                xml.end(name)?;
+            }
+            Self::Row { children } => {
+                xml.start("mrow", &[])?;
+                for child in children {
+                    child.write_mathml(xml)?;
+                }
+                xml.end("mrow")?;
+            }
+            Self::Fraction {
+                numerator,
+                denominator,
+            } => {
+                xml.start("mfrac", &[])?;
+                numerator.write_mathml(xml)?;
+                denominator.write_mathml(xml)?;
+                xml.end("mfrac")?;
+            }
+            Self::Radical { value, degree } => {
+                let name = if degree.is_some() { "mroot" } else { "msqrt" };
+                xml.start(name, &[])?;
+                value.write_mathml(xml)?;
+                if let Some(degree) = degree {
+                    degree.write_mathml(xml)?;
+                }
+                xml.end(name)?;
+            }
+            Self::Script {
+                base,
+                subscript,
+                superscript,
+            } => {
+                let name = match (subscript, superscript) {
+                    (Some(_), Some(_)) => "msubsup",
+                    (Some(_), None) => "msub",
+                    _ => "msup",
+                };
+                xml.start(name, &[])?;
+                base.write_mathml(xml)?;
+                for child in [subscript, superscript].into_iter().flatten() {
+                    child.write_mathml(xml)?;
+                }
+                xml.end(name)?;
+            }
+            Self::Fenced {
+                open,
+                close,
+                separator,
+                children,
+            } => {
+                xml.start("mrow", &[])?;
+                mathml_operator(xml, open)?;
+                for (index, child) in children.iter().enumerate() {
+                    if index > 0 {
+                        mathml_operator(xml, separator)?;
+                    }
+                    child.write_mathml(xml)?;
+                }
+                mathml_operator(xml, close)?;
+                xml.end("mrow")?;
+            }
+            Self::Matrix { rows } => {
+                xml.start("mtable", &[])?;
+                for row in rows {
+                    xml.start("mtr", &[])?;
+                    for cell in row {
+                        xml.start("mtd", &[])?;
+                        cell.write_mathml(xml)?;
+                        xml.end("mtd")?;
+                    }
+                    xml.end("mtr")?;
+                }
+                xml.end("mtable")?;
+            }
+            Self::Bar { value, over } => {
+                let name = if *over { "mover" } else { "munder" };
+                xml.start(name, &[("accent", "true")])?;
+                value.write_mathml(xml)?;
+                xml.start("mo", &[])?;
+                xml.text("¯")?;
+                xml.end("mo")?;
+                xml.end(name)?;
+            }
+            Self::Space { em } => xml.empty("mspace", &[("width", &format!("{em}em"))])?,
+        }
+        Ok(())
+    }
+
+    pub(crate) fn write_omml(&self, xml: &mut Xml) -> Result<()> {
+        match self {
+            Self::Row { children } => {
+                for child in children {
+                    child.write_omml(xml)?;
+                }
+            }
+            Self::Token { text, style, .. } => {
+                for(text,family)in xml.font_runs(text){
+                xml.start("m:r", &[])?;
+                xml.start("m:rPr", &[])?;
+                if text=="∥"{xml.empty("m:nor",&[])?;}
+                xml.empty(
+                    "m:sty",
+                    &[(
+                        "m:val",
+                        if *style == MathStyle::Italic && text!="∥" {
+                            "i"
+                        } else {
+                            "p"
+                        },
+                    )],
+                )?;
+                xml.end("m:rPr")?;
+                xml.start("w:rPr", &[])?;
+                xml.empty(
+                    "w:rFonts",
+                    &[
+                        ("w:ascii", family.unwrap_or(xml.math_font)),
+                        ("w:hAnsi", family.unwrap_or(xml.math_font)),
+                        ("w:eastAsia", family.unwrap_or(xml.chinese_font)),
+                    ],
+                )?;
+                xml.empty("w:sz", &[("w:val", "21")])?;
+                xml.end("w:rPr")?;
+                xml.start("m:t", &[("xml:space", "preserve")])?;
+                xml.text(&text)?;
+                xml.end("m:t")?;
+                xml.end("m:r")?;
+                }
+            }
+            Self::Fraction {
+                numerator,
+                denominator,
+            } => {
+                xml.start("m:f", &[])?;
+                omml_slot(xml, "m:num", numerator)?;
+                omml_slot(xml, "m:den", denominator)?;
+                xml.end("m:f")?;
+            }
+            Self::Radical { value, degree } => {
+                xml.start("m:rad", &[])?;
+                xml.start("m:radPr", &[])?;
+                xml.empty(
+                    "m:degHide",
+                    &[("m:val", if degree.is_some() { "0" } else { "1" })],
+                )?;
+                xml.end("m:radPr")?;
+                xml.start("m:deg", &[])?;
+                if let Some(degree) = degree {
+                    degree.write_omml(xml)?;
+                }
+                xml.end("m:deg")?;
+                omml_slot(xml, "m:e", value)?;
+                xml.end("m:rad")?;
+            }
+            Self::Script {
+                base,
+                subscript,
+                superscript,
+            } => {
+                let name = match (subscript, superscript) {
+                    (Some(_), Some(_)) => "m:sSubSup",
+                    (Some(_), None) => "m:sSub",
+                    _ => "m:sSup",
+                };
+                xml.start(name, &[])?;
+                omml_slot(xml, "m:e", base)?;
+                if let Some(value) = subscript {
+                    omml_slot(xml, "m:sub", value)?;
+                }
+                if let Some(value) = superscript {
+                    omml_slot(xml, "m:sup", value)?;
+                }
+                xml.end(name)?;
+            }
+            Self::Fenced {
+                open,
+                close,
+                separator,
+                children,
+            } => {
+                xml.start("m:d", &[])?;
+                xml.start("m:dPr", &[])?;
+                for (name, value) in [
+                    ("m:begChr", open),
+                    ("m:endChr", close),
+                    ("m:sepChr", separator),
+                ] {
+                    xml.empty(name, &[("m:val", value)])?;
+                }
+                xml.end("m:dPr")?;
+                for child in children {
+                    omml_slot(xml, "m:e", child)?;
+                }
+                xml.end("m:d")?;
+            }
+            Self::Matrix { rows } => {
+                xml.start("m:m", &[])?;
+                for row in rows {
+                    xml.start("m:mr", &[])?;
+                    for cell in row {
+                        omml_slot(xml, "m:e", cell)?;
+                    }
+                    xml.end("m:mr")?;
+                }
+                xml.end("m:m")?;
+            }
+            Self::Bar { value, over } => {
+                xml.start("m:bar", &[])?;
+                xml.start("m:barPr", &[])?;
+                xml.empty("m:pos", &[("m:val", if *over { "top" } else { "bot" })])?;
+                xml.end("m:barPr")?;
+                omml_slot(xml, "m:e", value)?;
+                xml.end("m:bar")?;
+            }
+            Self::Space { em } => {
+                xml.start("m:r", &[])?;
+                xml.start("m:rPr", &[])?;
+                xml.empty("m:nor", &[])?;
+                xml.end("m:rPr")?;
+                xml.start("w:rPr", &[])?;
+                xml.empty(
+                    "w:spacing",
+                    &[("w:val", &((em * 10.5 - 2.625) * 20.0).round().to_string())],
+                )?;
+                xml.end("w:rPr")?;
+                xml.start("m:t", &[("xml:space", "preserve")])?;
+                xml.text("\u{a0}")?;
+                xml.end("m:t")?;
+                xml.end("m:r")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn mathml_operator(xml: &mut Xml, text: &str) -> Result<()> {
+    xml.start("mo", &[("stretchy", "true")])?;
+    xml.text(text)?;
+    xml.end("mo")?;
+    Ok(())
+}
+
+fn omml_slot(xml: &mut Xml, name: &str, value: &Math) -> Result<()> {
+    xml.start(name, &[])?;
+    value.write_omml(xml)?;
+    xml.end(name)?;
+    Ok(())
+}
+
+#[derive(Default)]
+struct ParsedNode {
+    tag: String,
+    attributes: BTreeMap<String, String>,
+    text: String,
+    children: Vec<ParsedNode>,
+}
+
+pub fn parse_mathml(source: &str) -> Result<Math> {
+    if source.len() > 1024 * 1024 {
+        return Err(RenderError::Invalid("公式源超过1MiB".into()));
+    }
+    let mut reader = Reader::from_str(source);
+    let mut stack = vec![ParsedNode::default()];
+    loop {
+        let event = reader.read_event()?;
+        let empty = matches!(event, Event::Empty(_));
+        match event {
+            Event::Start(element) | Event::Empty(element) => {
+                if stack.len() > 64 {
+                    return Err(RenderError::Invalid("公式嵌套超过64层".into()));
+                }
+                let tag = String::from_utf8_lossy(element.local_name().as_ref()).into_owned();
+                let mut attributes = BTreeMap::new();
+                for attribute in element.attributes() {
+                    let attribute =
+                        attribute.map_err(|error| RenderError::Invalid(error.to_string()))?;
+                    let key = String::from_utf8_lossy(attribute.key.as_ref()).into_owned();
+                    let value = attribute
+                        .decode_and_unescape_value(reader.decoder())?
+                        .into_owned();
+                    if key.starts_with("xmlns")
+                        || matches!(
+                            key.as_str(),
+                            "display" | "data-math-role" | "encoding" | "accent" | "stretchy"
+                        )
+                    {
+                        continue;
+                    }
+                    if !matches!(
+                        key.as_str(),
+                        "mathvariant" | "open" | "close" | "separators" | "width"
+                    ) {
+                        return Err(RenderError::Unsupported(format!("MathML属性 {key}")));
+                    }
+                    attributes.insert(key, value);
+                }
+                let node = ParsedNode {
+                    tag,
+                    attributes,
+                    ..Default::default()
+                };
+                if empty {
+                    stack.last_mut().unwrap().children.push(node);
+                } else {
+                    stack.push(node);
+                }
+            }
+            Event::End(_) => {
+                if stack.len() < 2 {
+                    return Err(RenderError::Invalid("公式结束标记无效".into()));
+                }
+                let node = stack.pop().unwrap();
+                stack.last_mut().unwrap().children.push(node);
+            }
+            Event::Text(value) => stack.last_mut().unwrap().text.push_str(
+                &value
+                    .xml_content()
+                    .map_err(|error| RenderError::Invalid(error.to_string()))?,
+            ),
+            Event::GeneralRef(value) => {
+                let reference = format!(
+                    "&{};",
+                    value
+                        .decode()
+                        .map_err(|error| RenderError::Invalid(error.to_string()))?
+                );
+                let unescaped = quick_xml::escape::unescape(&reference)
+                    .map_err(|error| RenderError::Invalid(error.to_string()))?;
+                stack.last_mut().unwrap().text.push_str(&unescaped);
+            }
+            Event::Eof => break,
+            Event::Decl(_) | Event::Comment(_) => {}
+            _ => return Err(RenderError::Unsupported("公式声明、CDATA或处理指令".into())),
+        }
+    }
+    if stack.len() != 1
+        || stack[0].children.len() != 1
+        || !stack[0].text.trim().is_empty()
+        || stack[0].children[0].tag != "math"
+    {
+        return Err(RenderError::Invalid(
+            "需要一个完整的MathML math根节点".into(),
+        ));
+    }
+    let result = convert(&stack[0].children[0], None)?;
+    result.validate(0)?;
+    Ok(result)
+}
+
+fn convert(node: &ParsedNode, inherited: Option<MathStyle>) -> Result<Math> {
+    let style = match node.attributes.get("mathvariant").map(String::as_str) {
+        Some("normal") => Some(MathStyle::Upright),
+        Some("italic") => Some(MathStyle::Italic),
+        None => inherited,
+        Some(value) => return Err(RenderError::Unsupported(format!("mathvariant={value}"))),
+    };
+    let children = || {
+        node.children
+            .iter()
+            .filter(|child| !matches!(child.tag.as_str(), "annotation" | "annotation-xml"))
+            .map(|child| convert(child, style))
+            .collect::<Result<Vec<_>>>()
+    };
+    let arity = |count| {
+        if node.children.len() == count {
+            Ok(())
+        } else {
+            Err(RenderError::Invalid(format!(
+                "{}需要{count}个子项",
+                node.tag
+            )))
+        }
+    };
+    let child = |index: usize| convert(&node.children[index], style).map(Box::new);
+    match node.tag.as_str() {
+        "mi" | "mn" | "mo" | "mtext" | "ms" => {
+            if !node.children.is_empty() {
+                return Err(RenderError::Invalid("公式符号含有子结构".into()));
+            }
+            let role = match node.tag.as_str() {
+                "mi" => MathTokenKind::Identifier,
+                "mn" => MathTokenKind::Number,
+                "mo" => MathTokenKind::Operator,
+                _ => MathTokenKind::Text,
+            };
+            Ok(Math::Token {
+                text: node.text.clone(),
+                style: style.unwrap_or(if node.tag == "mi" {
+                    MathStyle::Italic
+                } else {
+                    MathStyle::Upright
+                }),
+                role,
+            })
+        }
+        "math" | "mrow" | "mstyle" | "mtd" | "semantics" => {
+            if !node.text.trim().is_empty() {
+                return Err(RenderError::Unsupported("公式容器中的裸文本".into()));
+            }
+            Ok(Math::Row {
+                children: children()?,
+            })
+        }
+        "mfrac" => {
+            arity(2)?;
+            Ok(Math::Fraction {
+                numerator: child(0)?,
+                denominator: child(1)?,
+            })
+        }
+        "msqrt" => Ok(Math::Radical {
+            value: Box::new(Math::Row {
+                children: children()?,
+            }),
+            degree: None,
+        }),
+        "mroot" => {
+            arity(2)?;
+            Ok(Math::Radical {
+                value: child(0)?,
+                degree: Some(child(1)?),
+            })
+        }
+        "msup" | "msub" => {
+            arity(2)?;
+            Ok(Math::Script {
+                base: child(0)?,
+                subscript: if node.tag == "msub" {
+                    Some(child(1)?)
+                } else {
+                    None
+                },
+                superscript: if node.tag == "msup" {
+                    Some(child(1)?)
+                } else {
+                    None
+                },
+            })
+        }
+        "msubsup" => {
+            arity(3)?;
+            Ok(Math::Script {
+                base: child(0)?,
+                subscript: Some(child(1)?),
+                superscript: Some(child(2)?),
+            })
+        }
+        "mfenced" => Ok(Math::Fenced {
+            open: node.attributes.get("open").cloned().unwrap_or("(".into()),
+            close: node.attributes.get("close").cloned().unwrap_or(")".into()),
+            separator: node
+                .attributes
+                .get("separators")
+                .cloned()
+                .unwrap_or(",".into()),
+            children: children()?,
+        }),
+        "mtable" => {
+            let mut rows = Vec::new();
+            for row in &node.children {
+                if row.tag != "mtr" || row.children.iter().any(|cell| cell.tag != "mtd") {
+                    return Err(RenderError::Invalid("矩阵行列标记无效".into()));
+                }
+                rows.push(
+                    row.children
+                        .iter()
+                        .map(|cell| convert(cell, style))
+                        .collect::<Result<Vec<_>>>()?,
+                );
+            }
+            Ok(Math::Matrix { rows })
+        }
+        "mover" | "munder" => {
+            arity(2)?;
+            if !matches!(node.children[1].text.as_str(), "¯" | "‾" | "―") {
+                return Err(RenderError::Unsupported("除横线以外的公式上下装饰".into()));
+            }
+            Ok(Math::Bar {
+                value: child(0)?,
+                over: node.tag == "mover",
+            })
+        }
+        "mspace" => {
+            let width = node.attributes.get("width").map_or("2em", String::as_str);
+            let em = width
+                .strip_suffix("em")
+                .and_then(|value| value.parse().ok())
+                .ok_or_else(|| RenderError::Unsupported("原型公式空白仅支持em".into()))?;
+            Ok(Math::Space { em })
+        }
+        _ => Err(RenderError::Unsupported(format!("MathML元素 {}", node.tag))),
+    }
+}

@@ -1,0 +1,140 @@
+use crate::{CommandError, query, require_main};
+use math_bank_core::Workspace;
+use serde_json::{Map, Value, json};
+use std::sync::Arc;
+
+#[tauri::command]
+pub(crate) async fn question_create(window:tauri::WebviewWindow,workspace:tauri::State<'_,Arc<Workspace>>,changes:Map<String,Value>)->Result<Value,CommandError>{require_main(&window)?;query(workspace.inner().clone(),move|workspace|workspace.question_create_with_renderers(changes,&crate::course_files::NativeEditedAssetValidator,&crate::course_files::NativeFormulaRenderer)).await}
+
+#[tauri::command]
+pub(crate) async fn question_update(
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, Arc<Workspace>>,
+    id: i64,
+    expected_revision: i64,
+    changes: Map<String, Value>,
+) -> Result<Value, CommandError> {
+    require_main(&window)?;
+    query(workspace.inner().clone(), move |workspace| {
+        workspace.question_update_with_renderers(id, expected_revision, changes, &crate::course_files::NativeEditedAssetValidator,&crate::course_files::NativeFormulaRenderer)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn question_delete(
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, Arc<Workspace>>,
+    id: i64,
+) -> Result<Value, CommandError> {
+    require_main(&window)?;
+    query(workspace.inner().clone(), move |workspace| {
+        workspace.question_delete(id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn recommendations_list(
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, Arc<Workspace>>,
+    question_id: i64,
+    limit: i64,
+) -> Result<Value, CommandError> {
+    require_main(&window)?;
+    query(workspace.inner().clone(), move |workspace| {
+        workspace.recommendations_list(question_id, limit)
+    })
+    .await
+}
+
+macro_rules! read_command {
+    ($command:ident, $method:ident) => {
+        #[tauri::command]
+        pub(crate) async fn $command(
+            window: tauri::WebviewWindow,
+            workspace: tauri::State<'_, Arc<Workspace>>,
+        ) -> Result<Value, CommandError> {
+            require_main(&window)?;
+            query(workspace.inner().clone(), move |workspace| {
+                Ok(json!(workspace.$method()?))
+            })
+            .await
+        }
+    };
+}
+macro_rules! identity_command {
+    ($command:ident, $method:ident) => {
+        #[tauri::command]
+        pub(crate) async fn $command(
+            window: tauri::WebviewWindow,
+            workspace: tauri::State<'_, Arc<Workspace>>,
+            id: i64,
+        ) -> Result<Value, CommandError> {
+            require_main(&window)?;
+            query(workspace.inner().clone(), move |workspace| {
+                workspace.$method(id)
+            })
+            .await
+        }
+    };
+}
+macro_rules! create_command {
+    ($command:ident, $method:ident) => {
+        #[tauri::command]
+        pub(crate) async fn $command(
+            window: tauri::WebviewWindow,
+            workspace: tauri::State<'_, Arc<Workspace>>,
+            patch: Value,
+        ) -> Result<Value, CommandError> {
+            require_main(&window)?;
+            query(workspace.inner().clone(), move |workspace| {
+                workspace.$method(&patch)
+            })
+            .await
+        }
+    };
+}
+macro_rules! patch_command {
+    ($command:ident, $method:ident) => {
+        #[tauri::command]
+        pub(crate) async fn $command(
+            window: tauri::WebviewWindow,
+            workspace: tauri::State<'_, Arc<Workspace>>,
+            id: i64,
+            patch: Value,
+        ) -> Result<Value, CommandError> {
+            require_main(&window)?;
+            query(workspace.inner().clone(), move |workspace| {
+                workspace.$method(id, &patch)
+            })
+            .await
+        }
+    };
+}
+
+read_command!(baskets_list, baskets_list);
+identity_command!(baskets_get, basket_get);
+create_command!(baskets_create, basket_create);
+patch_command!(baskets_update, basket_update);
+identity_command!(baskets_delete, basket_delete);
+identity_command!(snapshot_create, basket_snapshot_create);
+identity_command!(snapshot_get, snapshot_get);
+identity_command!(mistakes_get, mistake_get);
+create_command!(mistakes_create, mistake_create);
+patch_command!(mistakes_update, mistake_update);
+patch_command!(mistake_review, mistake_review_append);
+identity_command!(mistakes_delete, mistake_delete);
+
+#[tauri::command]
+pub(crate) async fn mistakes_list(
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, Arc<Workspace>>,
+    status: String,
+) -> Result<Value, CommandError> {
+    require_main(&window)?;
+    query(workspace.inner().clone(), move |workspace| {
+        Ok(json!(workspace.mistakes_list(&status)?))
+    })
+    .await
+}

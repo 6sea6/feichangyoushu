@@ -1,0 +1,2374 @@
+{
+  "sources": {
+    "backend/course_html.py": "faea8d6b114061c2b67a48d8fbae391ad6e2ab91c98f8ac617c90932143da1a8",
+    "backend/exports.py": "8b604d443148c7c0e49eac953b285b2c4cc8296799aa662e16dcd47407be213e",
+    "backend/course_catalog.py": "68e469725c445f47561bb4378848e1a15ee2e9d127a82fd66c5400b312b74845",
+    "backend/catalog_structure.py": "a0c5cccf12ec14d89109dd496a0f2b4a2549c68b13298158f1f84390bcd442b4"
+  },
+  "assets": [
+    {
+      "src": "/assets/afdb6d62c276b6044fa88f6be9c404995667eaaf1644cd7e1786ed2d5170a935.svg",
+      "bytes": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MDAgMzUwIj48cGF0aCBkPSJNMTAgMzAwTDIwMCAyMCA0OTAgMzAwWiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIvPjwvc3ZnPg==",
+      "mime": "image/svg+xml",
+      "width": 500,
+      "height": 350
+    }
+  ],
+  "cases": [
+    {
+      "name": "semantic_sources_and_answer",
+      "document": {
+        "title": "虚构课堂 <离线>",
+        "filename": "classroom.html",
+        "generator_revision": "fixed-classroom-oracle",
+        "course_id": "math-bank-00000000000000000000000000000000",
+        "teacher": true,
+        "questions": [
+          {
+            "id": "1",
+            "label": "1",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "semantic",
+                "id": "semantic-page",
+                "html": "<p>分式 <math><mfrac><mn>1</mn><mn>2</mn></mfrac></math></p>",
+                "layout": "right",
+                "compact": false,
+                "figures": [
+                  {
+                    "id": "right-figure",
+                    "src": "/assets/afdb6d62c276b6044fa88f6be9c404995667eaaf1644cd7e1786ed2d5170a935.svg",
+                    "asset_id": "asset-shared",
+                    "alt": "三角形",
+                    "role": null
+                  }
+                ]
+              },
+              {
+                "mode": "semantic",
+                "id": "continued-page",
+                "html": "<p>续页条件</p>",
+                "layout": "text",
+                "compact": false,
+                "figures": [
+                  {
+                    "id": "one-figure",
+                    "src": "/assets/afdb6d62c276b6044fa88f6be9c404995667eaaf1644cd7e1786ed2d5170a935.svg",
+                    "asset_id": "asset-shared",
+                    "alt": "三角形",
+                    "role": null
+                  }
+                ]
+              }
+            ],
+            "answer_html": "<p>已核验答案</p>",
+            "answer_reviewed": true,
+            "classroom_layout": null
+          },
+          {
+            "id": "2",
+            "label": "2",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-B",
+              "title": "补充练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "semantic",
+                "id": "options-page",
+                "html": "<p>选择相应题图。</p>",
+                "layout": "options",
+                "compact": false,
+                "figures": [
+                  {
+                    "id": "option-A",
+                    "src": "/assets/afdb6d62c276b6044fa88f6be9c404995667eaaf1644cd7e1786ed2d5170a935.svg",
+                    "asset_id": "asset-shared",
+                    "alt": "三角形",
+                    "label": "A",
+                    "role": null
+                  },
+                  {
+                    "id": "option-B",
+                    "src": "/assets/afdb6d62c276b6044fa88f6be9c404995667eaaf1644cd7e1786ed2d5170a935.svg",
+                    "asset_id": "asset-shared",
+                    "alt": "三角形",
+                    "label": "B",
+                    "role": null
+                  },
+                  {
+                    "id": "option-C",
+                    "src": "/assets/afdb6d62c276b6044fa88f6be9c404995667eaaf1644cd7e1786ed2d5170a935.svg",
+                    "asset_id": "asset-shared",
+                    "alt": "三角形",
+                    "label": "C",
+                    "role": null
+                  },
+                  {
+                    "id": "option-D",
+                    "src": "/assets/afdb6d62c276b6044fa88f6be9c404995667eaaf1644cd7e1786ed2d5170a935.svg",
+                    "asset_id": "asset-shared",
+                    "alt": "三角形",
+                    "label": "D",
+                    "role": null
+                  }
+                ]
+              }
+            ],
+            "answer_html": "<p>不得输出未核验答案</p>",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          }
+        ]
+      },
+      "course": {
+        "version": 1,
+        "id": "math-bank-00000000000000000000000000000000",
+        "title": "虚构课堂 <离线>",
+        "root": "root-catalog-1",
+        "pages": {
+          "semantic-page": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "1 / 2 · 本题 1/2",
+            "prev": null,
+            "next": "continued-page"
+          },
+          "continued-page": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "1 / 2 · 本题 2/2",
+            "prev": "semantic-page",
+            "next": "1-answer"
+          },
+          "1-answer": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "1 / 2 · 参考答案",
+            "prev": "continued-page",
+            "next": "options-page"
+          },
+          "lesson-source-source-A": {
+            "kind": "lesson",
+            "parent": "chapter-catalog-1",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "options-page": {
+            "kind": "question",
+            "parent": "lesson-source-source-B",
+            "counter": "2 / 2",
+            "prev": "1-answer",
+            "next": null
+          },
+          "lesson-source-source-B": {
+            "kind": "lesson",
+            "parent": "chapter-catalog-1",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "chapter-catalog-1": {
+            "kind": "directory",
+            "parent": "root-catalog-1",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "root-catalog-1": {
+            "kind": "directory",
+            "parent": null,
+            "counter": "",
+            "prev": null,
+            "next": null
+          }
+        },
+        "filename": "classroom.html",
+        "generator_revision": "fixed-classroom-oracle",
+        "counts": {
+          "questions": 2,
+          "pages": 4,
+          "figures": 6
+        }
+      },
+      "pack": {
+        "version": 1,
+        "maxMountedPages": 3,
+        "instances": {
+          "right-figure": "aafdb6d62c276b6044fa88f6b",
+          "one-figure": "aafdb6d62c276b6044fa88f6b",
+          "option-A": "aafdb6d62c276b6044fa88f6b",
+          "option-B": "aafdb6d62c276b6044fa88f6b",
+          "option-C": "aafdb6d62c276b6044fa88f6b",
+          "option-D": "aafdb6d62c276b6044fa88f6b"
+        },
+        "assets": {
+          "aafdb6d62c276b6044fa88f6b": {
+            "mime": "image/svg+xml",
+            "canonical": "right-figure"
+          }
+        }
+      },
+      "pages": {
+        "semantic-page": "<section class=\"slide question right\" id=\"semantic-page\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 1 题 · 本题 1/2</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>分式 <math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mfrac><mn>1</mn><mn>2</mn></mfrac></math></p></div><div class=\"figure-group\" data-figure-id=\"right-figure\" data-asset-id=\"asset-shared\" data-original=\"1\" style=\"left:987.50px;top:300.00px;width:490.00px\"><img alt=\"三角形\" width=\"500\" height=\"350\" data-pack-asset=\"aafdb6d62c276b6044fa88f6b\"><div class=\"fig-tools\"><button data-act=\"copy\">复制</button><button data-act=\"reset\">复位</button><button data-act=\"delete\">删除</button></div></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "continued-page": "<section class=\"slide question text\" id=\"continued-page\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 1 题 · 本题 2/2</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>续页条件</p></div><div class=\"figure-group\" data-figure-id=\"one-figure\" data-asset-id=\"asset-shared\" data-original=\"1\" data-layout-revision=\"lower-right-dd2f167bb7e3\" data-auto-position=\"lower-right\" data-auto-top=\"350\" data-text-gap=\"18\" data-auto-width=\"534.29\" data-auto-left=\"772.86\" data-auto-center=\"1040\" data-auto-right=\"1514\" data-auto-min-scale=\"1\" style=\"left:772.86px;top:350.00px;width:534.29px\"><img alt=\"三角形\" width=\"500\" height=\"350\" data-pack-asset=\"aafdb6d62c276b6044fa88f6b\"><div class=\"fig-tools\"><button data-act=\"copy\">复制</button><button data-act=\"reset\">复位</button><button data-act=\"delete\">删除</button></div></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "1-answer": "<section class=\"slide question\" id=\"1-answer\"><div class=\"slide-head\"><div class=\"slide-title\">第 1 题 · 参考答案</div></div><div class=\"qtext\"><p>已核验答案</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "lesson-source-source-A": "<section class=\"slide directory\" id=\"lesson-source-source-A\"><div class=\"dir-head\"><div class=\"eyebrow\">第二章</div><h1>第一课时</h1><div class=\"subtitle\">点击题号进入题目</div></div><div class=\"source-tabs\" aria-label=\"资料来源\">资料来源：<button class=\"jump active-source\" data-jump=\"lesson-source-source-A\">教材练习</button><button class=\"jump\" data-jump=\"lesson-source-source-B\">补充练习</button></div><div class=\"column-grid\" style=\"--column-count:1;--catalog-column-height:400.10px\"><section class=\"column\"><h2>选择题</h2><div class=\"links\"><button class=\"jump\" data-jump=\"semantic-page\">1</button></div></section></div><button class=\"jump back-link\" data-jump=\"chapter-catalog-1\">返回上级</button></section>",
+        "options-page": "<section class=\"slide question options\" id=\"options-page\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 2 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>选择相应题图。</p></div><div class=\"figure-group option-figure\" data-figure-id=\"option-A\" data-asset-id=\"asset-shared\" data-original=\"1\" style=\"left:147.50px;top:285.00px;width:300.00px\"><img alt=\"三角形\" width=\"500\" height=\"350\" data-pack-asset=\"aafdb6d62c276b6044fa88f6b\"><div class=\"figure-caption\">A</div><div class=\"fig-tools\"><button data-act=\"copy\">复制</button><button data-act=\"reset\">复位</button><button data-act=\"delete\">删除</button></div></div><div class=\"figure-group option-figure\" data-figure-id=\"option-B\" data-asset-id=\"asset-shared\" data-original=\"1\" style=\"left:482.50px;top:285.00px;width:300.00px\"><img alt=\"三角形\" width=\"500\" height=\"350\" data-pack-asset=\"aafdb6d62c276b6044fa88f6b\"><div class=\"figure-caption\">B</div><div class=\"fig-tools\"><button data-act=\"copy\">复制</button><button data-act=\"reset\">复位</button><button data-act=\"delete\">删除</button></div></div><div class=\"figure-group option-figure\" data-figure-id=\"option-C\" data-asset-id=\"asset-shared\" data-original=\"1\" style=\"left:817.50px;top:285.00px;width:300.00px\"><img alt=\"三角形\" width=\"500\" height=\"350\" data-pack-asset=\"aafdb6d62c276b6044fa88f6b\"><div class=\"figure-caption\">C</div><div class=\"fig-tools\"><button data-act=\"copy\">复制</button><button data-act=\"reset\">复位</button><button data-act=\"delete\">删除</button></div></div><div class=\"figure-group option-figure\" data-figure-id=\"option-D\" data-asset-id=\"asset-shared\" data-original=\"1\" style=\"left:1152.50px;top:285.00px;width:300.00px\"><img alt=\"三角形\" width=\"500\" height=\"350\" data-pack-asset=\"aafdb6d62c276b6044fa88f6b\"><div class=\"figure-caption\">D</div><div class=\"fig-tools\"><button data-act=\"copy\">复制</button><button data-act=\"reset\">复位</button><button data-act=\"delete\">删除</button></div></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-B\">返回上级</button></section>",
+        "lesson-source-source-B": "<section class=\"slide directory\" id=\"lesson-source-source-B\"><div class=\"dir-head\"><div class=\"eyebrow\">第二章</div><h1>第一课时</h1><div class=\"subtitle\">点击题号进入题目</div></div><div class=\"source-tabs\" aria-label=\"资料来源\">资料来源：<button class=\"jump\" data-jump=\"lesson-source-source-A\">教材练习</button><button class=\"jump active-source\" data-jump=\"lesson-source-source-B\">补充练习</button></div><div class=\"column-grid\" style=\"--column-count:1;--catalog-column-height:400.10px\"><section class=\"column\"><h2>选择题</h2><div class=\"links\"><button class=\"jump\" data-jump=\"options-page\">2</button></div></section></div><button class=\"jump back-link\" data-jump=\"chapter-catalog-1\">返回上级</button></section>",
+        "chapter-catalog-1": "<section class=\"slide directory card-directory\" id=\"chapter-catalog-1\"><div class=\"dir-head\"><h1>第二章</h1></div><div class=\"card-grid\"><button class=\"card\" data-jump=\"lesson-source-source-A\"><div class=\"card-no\">01</div><div class=\"card-title\">第一课时</div></button></div><button class=\"jump back-link\" data-jump=\"root-catalog-1\">返回上级</button></section>",
+        "root-catalog-1": "<section class=\"slide directory card-directory\" id=\"root-catalog-1\"><div class=\"dir-head\"><h1>课程</h1></div><div class=\"card-grid\"><button class=\"card\" data-jump=\"chapter-catalog-1\"><div class=\"card-no\">01</div><div class=\"card-title\">第二章</div></button></div></section>"
+      },
+      "encoded": {
+        "aafdb6d62c276b6044fa88f6b": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MDAgMzUwIj48cGF0aCBkPSJNMTAgMzAwTDIwMCAyMCA0OTAgMzAwWiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIvPjwvc3ZnPg=="
+      }
+    },
+    {
+      "name": "edited_options_figures",
+      "document": {
+        "title": "虚构课堂 <离线>",
+        "filename": "classroom.html",
+        "generator_revision": "fixed-classroom-oracle",
+        "course_id": "math-bank-00000000000000000000000000000000",
+        "teacher": false,
+        "questions": [
+          {
+            "id": "3",
+            "label": "3",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "3-stem",
+                "html": "<div class=\"slide-head\">旧题头</div><div class=\"qtext\"><p>选择题</p><p class=\"option\"><span class=\"option-label\">A.</span><math><mi>x</mi></math></p><p class=\"option\"><span class=\"option-label\">B.</span><math><mi>x</mi></math></p><p class=\"option\"><span class=\"option-label\">C.</span><math><mi>x</mi></math></p><p class=\"option\"><span class=\"option-label\">D.</span><math><mi>x</mi></math></p></div><div class=\"figure-group\"><img src=\"/assets/afdb6d62c276b6044fa88f6be9c404995667eaaf1644cd7e1786ed2d5170a935.svg\"><div class=\"figure-caption\">图1</div></div><p class=\"blank\">＿＿</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          }
+        ]
+      },
+      "course": {
+        "version": 1,
+        "id": "math-bank-00000000000000000000000000000000",
+        "title": "虚构课堂 <离线>",
+        "root": "root-catalog-1",
+        "pages": {
+          "3-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "1 / 1",
+            "prev": null,
+            "next": null
+          },
+          "lesson-source-source-A": {
+            "kind": "lesson",
+            "parent": "chapter-catalog-1",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "chapter-catalog-1": {
+            "kind": "directory",
+            "parent": "root-catalog-1",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "root-catalog-1": {
+            "kind": "directory",
+            "parent": null,
+            "counter": "",
+            "prev": null,
+            "next": null
+          }
+        },
+        "filename": "classroom.html",
+        "generator_revision": "fixed-classroom-oracle",
+        "counts": {
+          "questions": 1,
+          "pages": 1,
+          "figures": 1
+        }
+      },
+      "pack": {
+        "version": 1,
+        "maxMountedPages": 3,
+        "instances": {
+          "3-3-stem-fig1": "aafdb6d62c276b6044fa88f6b"
+        },
+        "assets": {
+          "aafdb6d62c276b6044fa88f6b": {
+            "mime": "image/svg+xml",
+            "canonical": "3-3-stem-fig1"
+          }
+        }
+      },
+      "pages": {
+        "3-stem": "<section class=\"slide question text\" id=\"3-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 3 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>选择题</p><div class=\"options auto-options\"><p class=\"option\"><span class=\"option-label\">A.</span><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi></math></p><p class=\"option\"><span class=\"option-label\">B.</span><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi></math></p><p class=\"option\"><span class=\"option-label\">C.</span><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi></math></p><p class=\"option\"><span class=\"option-label\">D.</span><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi></math></p></div><p class=\"blank\" style=\"width:2em\"></p></div><div class=\"figure-group\" data-figure-id=\"3-3-stem-fig1\" data-asset-id=\"3-3-stem-fig1\" data-original=\"1\" data-layout-revision=\"lower-right-dd2f167bb7e3\" data-auto-position=\"lower-right\" data-auto-top=\"350\" data-text-gap=\"18\" data-auto-width=\"534.29\" data-auto-left=\"772.86\" data-auto-center=\"1040\" data-auto-right=\"1514\" data-auto-min-scale=\"1\" style=\"left:772.86px;top:350.00px;width:534.29px\"><img alt=\"题图\" width=\"500\" height=\"350\" data-pack-asset=\"aafdb6d62c276b6044fa88f6b\"><div class=\"figure-caption\">图1</div><div class=\"fig-tools\"><button data-act=\"copy\">复制</button><button data-act=\"reset\">复位</button><button data-act=\"delete\">删除</button></div></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "lesson-source-source-A": "<section class=\"slide directory\" id=\"lesson-source-source-A\"><div class=\"dir-head\"><div class=\"eyebrow\">第二章</div><h1>第一课时</h1><div class=\"subtitle\">点击题号进入题目</div></div><div class=\"column-grid\" style=\"--column-count:1;--catalog-column-height:464.00px\"><section class=\"column\"><h2>选择题</h2><div class=\"links\"><button class=\"jump\" data-jump=\"3-stem\">3</button></div></section></div><button class=\"jump back-link\" data-jump=\"chapter-catalog-1\">返回上级</button></section>",
+        "chapter-catalog-1": "<section class=\"slide directory card-directory\" id=\"chapter-catalog-1\"><div class=\"dir-head\"><h1>第二章</h1></div><div class=\"card-grid\"><button class=\"card\" data-jump=\"lesson-source-source-A\"><div class=\"card-no\">01</div><div class=\"card-title\">第一课时</div></button></div><button class=\"jump back-link\" data-jump=\"root-catalog-1\">返回上级</button></section>",
+        "root-catalog-1": "<section class=\"slide directory card-directory\" id=\"root-catalog-1\"><div class=\"dir-head\"><h1>课程</h1></div><div class=\"card-grid\"><button class=\"card\" data-jump=\"chapter-catalog-1\"><div class=\"card-no\">01</div><div class=\"card-title\">第二章</div></button></div></section>"
+      },
+      "encoded": {
+        "aafdb6d62c276b6044fa88f6b": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MDAgMzUwIj48cGF0aCBkPSJNMTAgMzAwTDIwMCAyMCA0OTAgMzAwWiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIvPjwvc3ZnPg=="
+      }
+    },
+    {
+      "name": "original_geometry",
+      "document": {
+        "title": "虚构课堂 <离线>",
+        "filename": "classroom.html",
+        "generator_revision": "fixed-classroom-oracle",
+        "course_id": "math-bank-00000000000000000000000000000000",
+        "teacher": false,
+        "questions": [
+          {
+            "id": "4",
+            "label": "4",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "original_html",
+                "id": "original-page",
+                "html": "<div class=\"slide-head\">旧题头</div><div class=\"qtext\" style=\"left:80px;top:120px;width:850px\"><p>原稿几何</p></div><div class=\"figure-group\" style=\"left:980px;top:300px;width:400px\"><img src=\"/assets/afdb6d62c276b6044fa88f6be9c404995667eaaf1644cd7e1786ed2d5170a935.svg\"></div>",
+                "classes": [
+                  "source-layout",
+                  "layout-right"
+                ]
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          }
+        ]
+      },
+      "course": {
+        "version": 1,
+        "id": "math-bank-00000000000000000000000000000000",
+        "title": "虚构课堂 <离线>",
+        "root": "root-catalog-1",
+        "pages": {
+          "original-page": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "1 / 1",
+            "prev": null,
+            "next": null
+          },
+          "lesson-source-source-A": {
+            "kind": "lesson",
+            "parent": "chapter-catalog-1",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "chapter-catalog-1": {
+            "kind": "directory",
+            "parent": "root-catalog-1",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "root-catalog-1": {
+            "kind": "directory",
+            "parent": null,
+            "counter": "",
+            "prev": null,
+            "next": null
+          }
+        },
+        "filename": "classroom.html",
+        "generator_revision": "fixed-classroom-oracle",
+        "counts": {
+          "questions": 1,
+          "pages": 1,
+          "figures": 1
+        }
+      },
+      "pack": {
+        "version": 1,
+        "maxMountedPages": 3,
+        "instances": {
+          "4-original-page-fig1": "aafdb6d62c276b6044fa88f6b"
+        },
+        "assets": {
+          "aafdb6d62c276b6044fa88f6b": {
+            "mime": "image/svg+xml",
+            "canonical": "aafdb6d62c276b6044fa88f6b"
+          }
+        }
+      },
+      "pages": {
+        "original-page": "<section class=\"slide question right\" id=\"original-page\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 4 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\" style=\"left:80px;top:120px;width:850px\"><p>原稿几何</p></div><div class=\"figure-group\" data-figure-id=\"4-original-page-fig1\" data-original=\"1\" style=\"left:980px;top:300px;width:400px\"><img class=\"question-image\" data-pack-asset=\"aafdb6d62c276b6044fa88f6b\" draggable=\"false\"/><div class=\"fig-tools\"><button data-act=\"copy\">复制</button><button data-act=\"reset\">复位</button><button data-act=\"delete\">删除</button></div></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "lesson-source-source-A": "<section class=\"slide directory\" id=\"lesson-source-source-A\"><div class=\"dir-head\"><div class=\"eyebrow\">第二章</div><h1>第一课时</h1><div class=\"subtitle\">点击题号进入题目</div></div><div class=\"column-grid\" style=\"--column-count:1;--catalog-column-height:464.00px\"><section class=\"column\"><h2>选择题</h2><div class=\"links\"><button class=\"jump\" data-jump=\"original-page\">4</button></div></section></div><button class=\"jump back-link\" data-jump=\"chapter-catalog-1\">返回上级</button></section>",
+        "chapter-catalog-1": "<section class=\"slide directory card-directory\" id=\"chapter-catalog-1\"><div class=\"dir-head\"><h1>第二章</h1></div><div class=\"card-grid\"><button class=\"card\" data-jump=\"lesson-source-source-A\"><div class=\"card-no\">01</div><div class=\"card-title\">第一课时</div></button></div><button class=\"jump back-link\" data-jump=\"root-catalog-1\">返回上级</button></section>",
+        "root-catalog-1": "<section class=\"slide directory card-directory\" id=\"root-catalog-1\"><div class=\"dir-head\"><h1>课程</h1></div><div class=\"card-grid\"><button class=\"card\" data-jump=\"chapter-catalog-1\"><div class=\"card-no\">01</div><div class=\"card-title\">第二章</div></button></div></section>"
+      },
+      "encoded": {
+        "aafdb6d62c276b6044fa88f6b": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MDAgMzUwIj48cGF0aCBkPSJNMTAgMzAwTDIwMCAyMCA0OTAgMzAwWiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIvPjwvc3ZnPg=="
+      }
+    },
+    {
+      "name": "cards_two_courses",
+      "document": {
+        "title": "虚构课堂 <离线>",
+        "filename": "classroom.html",
+        "generator_revision": "fixed-classroom-oracle",
+        "course_id": "math-bank-00000000000000000000000000000000",
+        "teacher": false,
+        "questions": [
+          {
+            "id": "5",
+            "label": "5",
+            "path": [
+              {
+                "id": "课程甲",
+                "title": "课程甲",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "5-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "6",
+            "label": "6",
+            "path": [
+              {
+                "id": "课程乙",
+                "title": "课程乙",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "6-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          }
+        ]
+      },
+      "course": {
+        "version": 1,
+        "id": "math-bank-00000000000000000000000000000000",
+        "title": "虚构课堂 <离线>",
+        "root": "root-catalog-1",
+        "pages": {
+          "5-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "1 / 2",
+            "prev": null,
+            "next": "6-stem"
+          },
+          "lesson-source-source-A": {
+            "kind": "lesson",
+            "parent": "chapter-catalog-1",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "chapter-catalog-1": {
+            "kind": "directory",
+            "parent": "----catalog-1",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "----catalog-1": {
+            "kind": "directory",
+            "parent": "root-catalog-1",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "6-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A-2",
+            "counter": "2 / 2",
+            "prev": "5-stem",
+            "next": null
+          },
+          "lesson-source-source-A-2": {
+            "kind": "lesson",
+            "parent": "chapter-catalog-1-2",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "chapter-catalog-1-2": {
+            "kind": "directory",
+            "parent": "----catalog-1-2",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "----catalog-1-2": {
+            "kind": "directory",
+            "parent": "root-catalog-1",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "root-catalog-1": {
+            "kind": "directory",
+            "parent": null,
+            "counter": "",
+            "prev": null,
+            "next": null
+          }
+        },
+        "filename": "classroom.html",
+        "generator_revision": "fixed-classroom-oracle",
+        "counts": {
+          "questions": 2,
+          "pages": 2,
+          "figures": 0
+        }
+      },
+      "pack": {
+        "version": 1,
+        "maxMountedPages": 3,
+        "instances": {},
+        "assets": {}
+      },
+      "pages": {
+        "5-stem": "<section class=\"slide question text\" id=\"5-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 5 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "lesson-source-source-A": "<section class=\"slide directory\" id=\"lesson-source-source-A\"><div class=\"dir-head\"><div class=\"eyebrow\">第二章</div><h1>第一课时</h1><div class=\"subtitle\">点击题号进入题目</div></div><div class=\"column-grid\" style=\"--column-count:1;--catalog-column-height:464.00px\"><section class=\"column\"><h2>选择题</h2><div class=\"links\"><button class=\"jump\" data-jump=\"5-stem\">5</button></div></section></div><button class=\"jump back-link\" data-jump=\"chapter-catalog-1\">返回上级</button></section>",
+        "chapter-catalog-1": "<section class=\"slide directory card-directory\" id=\"chapter-catalog-1\"><div class=\"dir-head\"><h1>第二章</h1></div><div class=\"card-grid\"><button class=\"card\" data-jump=\"lesson-source-source-A\"><div class=\"card-no\">01</div><div class=\"card-title\">第一课时</div></button></div><button class=\"jump back-link\" data-jump=\"----catalog-1\">返回上级</button></section>",
+        "----catalog-1": "<section class=\"slide directory card-directory\" id=\"----catalog-1\"><div class=\"dir-head\"><h1>课程甲</h1></div><div class=\"card-grid\"><button class=\"card\" data-jump=\"chapter-catalog-1\"><div class=\"card-no\">01</div><div class=\"card-title\">第二章</div></button></div><button class=\"jump back-link\" data-jump=\"root-catalog-1\">返回上级</button></section>",
+        "6-stem": "<section class=\"slide question text\" id=\"6-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 6 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A-2\">返回上级</button></section>",
+        "lesson-source-source-A-2": "<section class=\"slide directory\" id=\"lesson-source-source-A-2\"><div class=\"dir-head\"><div class=\"eyebrow\">第二章</div><h1>第一课时</h1><div class=\"subtitle\">点击题号进入题目</div></div><div class=\"column-grid\" style=\"--column-count:1;--catalog-column-height:464.00px\"><section class=\"column\"><h2>选择题</h2><div class=\"links\"><button class=\"jump\" data-jump=\"6-stem\">6</button></div></section></div><button class=\"jump back-link\" data-jump=\"chapter-catalog-1-2\">返回上级</button></section>",
+        "chapter-catalog-1-2": "<section class=\"slide directory card-directory\" id=\"chapter-catalog-1-2\"><div class=\"dir-head\"><h1>第二章</h1></div><div class=\"card-grid\"><button class=\"card\" data-jump=\"lesson-source-source-A-2\"><div class=\"card-no\">01</div><div class=\"card-title\">第一课时</div></button></div><button class=\"jump back-link\" data-jump=\"----catalog-1-2\">返回上级</button></section>",
+        "----catalog-1-2": "<section class=\"slide directory card-directory\" id=\"----catalog-1-2\"><div class=\"dir-head\"><h1>课程乙</h1></div><div class=\"card-grid\"><button class=\"card\" data-jump=\"chapter-catalog-1-2\"><div class=\"card-no\">01</div><div class=\"card-title\">第二章</div></button></div><button class=\"jump back-link\" data-jump=\"root-catalog-1\">返回上级</button></section>",
+        "root-catalog-1": "<section class=\"slide directory card-directory\" id=\"root-catalog-1\"><div class=\"dir-head\"><h1>虚构课堂 &lt;离线&gt;</h1></div><div class=\"card-grid\"><button class=\"card\" data-jump=\"----catalog-1\"><div class=\"card-no\">01</div><div class=\"card-title\">课程甲</div></button><button class=\"card\" data-jump=\"----catalog-1-2\"><div class=\"card-no\">02</div><div class=\"card-title\">课程乙</div></button></div></section>"
+      },
+      "encoded": {}
+    },
+    {
+      "name": "catalog_pagination",
+      "document": {
+        "title": "虚构课堂 <离线>",
+        "filename": "classroom.html",
+        "generator_revision": "fixed-classroom-oracle",
+        "course_id": "math-bank-00000000000000000000000000000000",
+        "teacher": false,
+        "questions": [
+          {
+            "id": "100",
+            "label": "1",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "100-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "101",
+            "label": "2",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "101-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "102",
+            "label": "3",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "102-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "103",
+            "label": "4",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "103-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "104",
+            "label": "5",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "104-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "105",
+            "label": "6",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "105-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "106",
+            "label": "7",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "106-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "107",
+            "label": "8",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "107-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "108",
+            "label": "9",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "108-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "109",
+            "label": "10",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "109-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "110",
+            "label": "11",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "110-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "111",
+            "label": "12",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "111-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "112",
+            "label": "13",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "112-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "113",
+            "label": "14",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "113-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "114",
+            "label": "15",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "114-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "115",
+            "label": "16",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "115-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "116",
+            "label": "17",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "116-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "117",
+            "label": "18",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "117-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "118",
+            "label": "19",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "118-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "119",
+            "label": "20",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "119-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "120",
+            "label": "21",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "120-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "121",
+            "label": "22",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "121-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "122",
+            "label": "23",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "122-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "123",
+            "label": "24",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "123-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "124",
+            "label": "25",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "124-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "125",
+            "label": "26",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "125-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "126",
+            "label": "27",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "126-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "127",
+            "label": "28",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "127-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "128",
+            "label": "29",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "128-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "129",
+            "label": "30",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "129-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "130",
+            "label": "31",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "130-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          },
+          {
+            "id": "131",
+            "label": "32",
+            "path": [
+              {
+                "id": "课程",
+                "title": "课程",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "第二章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "第一课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "选择题",
+                "title": "选择题",
+                "kind": "section"
+              }
+            ],
+            "source": {
+              "id": "source-A",
+              "title": "教材练习"
+            },
+            "source_group": "lesson-practice",
+            "lesson_title": "第一课时",
+            "pages": [
+              {
+                "mode": "edited_legacy",
+                "id": "131-stem",
+                "html": "<p>虚构题目条件与问题。</p>"
+              }
+            ],
+            "answer_html": "",
+            "answer_reviewed": false,
+            "classroom_layout": null
+          }
+        ]
+      },
+      "course": {
+        "version": 1,
+        "id": "math-bank-00000000000000000000000000000000",
+        "title": "虚构课堂 <离线>",
+        "root": "root-catalog-1",
+        "pages": {
+          "100-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "1 / 32",
+            "prev": null,
+            "next": "101-stem"
+          },
+          "101-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "2 / 32",
+            "prev": "100-stem",
+            "next": "102-stem"
+          },
+          "102-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "3 / 32",
+            "prev": "101-stem",
+            "next": "103-stem"
+          },
+          "103-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "4 / 32",
+            "prev": "102-stem",
+            "next": "104-stem"
+          },
+          "104-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "5 / 32",
+            "prev": "103-stem",
+            "next": "105-stem"
+          },
+          "105-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "6 / 32",
+            "prev": "104-stem",
+            "next": "106-stem"
+          },
+          "106-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "7 / 32",
+            "prev": "105-stem",
+            "next": "107-stem"
+          },
+          "107-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "8 / 32",
+            "prev": "106-stem",
+            "next": "108-stem"
+          },
+          "108-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "9 / 32",
+            "prev": "107-stem",
+            "next": "109-stem"
+          },
+          "109-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "10 / 32",
+            "prev": "108-stem",
+            "next": "110-stem"
+          },
+          "110-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "11 / 32",
+            "prev": "109-stem",
+            "next": "111-stem"
+          },
+          "111-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "12 / 32",
+            "prev": "110-stem",
+            "next": "112-stem"
+          },
+          "112-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "13 / 32",
+            "prev": "111-stem",
+            "next": "113-stem"
+          },
+          "113-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "14 / 32",
+            "prev": "112-stem",
+            "next": "114-stem"
+          },
+          "114-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "15 / 32",
+            "prev": "113-stem",
+            "next": "115-stem"
+          },
+          "115-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "16 / 32",
+            "prev": "114-stem",
+            "next": "116-stem"
+          },
+          "116-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "17 / 32",
+            "prev": "115-stem",
+            "next": "117-stem"
+          },
+          "117-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "18 / 32",
+            "prev": "116-stem",
+            "next": "118-stem"
+          },
+          "118-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "19 / 32",
+            "prev": "117-stem",
+            "next": "119-stem"
+          },
+          "119-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "20 / 32",
+            "prev": "118-stem",
+            "next": "120-stem"
+          },
+          "120-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "21 / 32",
+            "prev": "119-stem",
+            "next": "121-stem"
+          },
+          "121-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "22 / 32",
+            "prev": "120-stem",
+            "next": "122-stem"
+          },
+          "122-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "23 / 32",
+            "prev": "121-stem",
+            "next": "123-stem"
+          },
+          "123-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "24 / 32",
+            "prev": "122-stem",
+            "next": "124-stem"
+          },
+          "124-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "25 / 32",
+            "prev": "123-stem",
+            "next": "125-stem"
+          },
+          "125-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "26 / 32",
+            "prev": "124-stem",
+            "next": "126-stem"
+          },
+          "126-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "27 / 32",
+            "prev": "125-stem",
+            "next": "127-stem"
+          },
+          "127-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "28 / 32",
+            "prev": "126-stem",
+            "next": "128-stem"
+          },
+          "128-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "29 / 32",
+            "prev": "127-stem",
+            "next": "129-stem"
+          },
+          "129-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "30 / 32",
+            "prev": "128-stem",
+            "next": "130-stem"
+          },
+          "130-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "31 / 32",
+            "prev": "129-stem",
+            "next": "131-stem"
+          },
+          "131-stem": {
+            "kind": "question",
+            "parent": "lesson-source-source-A",
+            "counter": "32 / 32",
+            "prev": "130-stem",
+            "next": null
+          },
+          "lesson-source-source-A": {
+            "kind": "lesson",
+            "parent": "chapter-catalog-1",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "chapter-catalog-1": {
+            "kind": "directory",
+            "parent": "root-catalog-1",
+            "counter": "",
+            "prev": null,
+            "next": null
+          },
+          "root-catalog-1": {
+            "kind": "directory",
+            "parent": null,
+            "counter": "",
+            "prev": null,
+            "next": null
+          }
+        },
+        "filename": "classroom.html",
+        "generator_revision": "fixed-classroom-oracle",
+        "counts": {
+          "questions": 32,
+          "pages": 32,
+          "figures": 0
+        }
+      },
+      "pack": {
+        "version": 1,
+        "maxMountedPages": 3,
+        "instances": {},
+        "assets": {}
+      },
+      "pages": {
+        "100-stem": "<section class=\"slide question text\" id=\"100-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 1 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "101-stem": "<section class=\"slide question text\" id=\"101-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 2 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "102-stem": "<section class=\"slide question text\" id=\"102-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 3 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "103-stem": "<section class=\"slide question text\" id=\"103-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 4 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "104-stem": "<section class=\"slide question text\" id=\"104-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 5 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "105-stem": "<section class=\"slide question text\" id=\"105-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 6 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "106-stem": "<section class=\"slide question text\" id=\"106-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 7 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "107-stem": "<section class=\"slide question text\" id=\"107-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 8 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "108-stem": "<section class=\"slide question text\" id=\"108-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 9 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "109-stem": "<section class=\"slide question text\" id=\"109-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 10 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "110-stem": "<section class=\"slide question text\" id=\"110-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 11 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "111-stem": "<section class=\"slide question text\" id=\"111-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 12 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "112-stem": "<section class=\"slide question text\" id=\"112-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 13 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "113-stem": "<section class=\"slide question text\" id=\"113-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 14 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "114-stem": "<section class=\"slide question text\" id=\"114-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 15 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "115-stem": "<section class=\"slide question text\" id=\"115-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 16 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "116-stem": "<section class=\"slide question text\" id=\"116-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 17 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "117-stem": "<section class=\"slide question text\" id=\"117-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 18 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "118-stem": "<section class=\"slide question text\" id=\"118-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 19 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "119-stem": "<section class=\"slide question text\" id=\"119-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 20 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "120-stem": "<section class=\"slide question text\" id=\"120-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 21 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "121-stem": "<section class=\"slide question text\" id=\"121-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 22 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "122-stem": "<section class=\"slide question text\" id=\"122-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 23 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "123-stem": "<section class=\"slide question text\" id=\"123-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 24 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "124-stem": "<section class=\"slide question text\" id=\"124-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 25 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "125-stem": "<section class=\"slide question text\" id=\"125-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 26 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "126-stem": "<section class=\"slide question text\" id=\"126-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 27 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "127-stem": "<section class=\"slide question text\" id=\"127-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 28 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "128-stem": "<section class=\"slide question text\" id=\"128-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 29 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "129-stem": "<section class=\"slide question text\" id=\"129-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 30 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "130-stem": "<section class=\"slide question text\" id=\"130-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 31 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "131-stem": "<section class=\"slide question text\" id=\"131-stem\" data-group-id=\"lesson-practice\"><div class=\"slide-head\"><div class=\"slide-title\">第 32 题</div><div class=\"lesson-label\">第一课时</div></div><div class=\"qtext\"><p>虚构题目条件与问题。</p></div><button class=\"jump back-link\" data-jump=\"lesson-source-source-A\">返回上级</button></section>",
+        "lesson-source-source-A": "<section class=\"slide directory\" id=\"lesson-source-source-A\"><div class=\"dir-head\"><div class=\"eyebrow\">第二章</div><h1>第一课时</h1><div class=\"subtitle\">点击题号进入题目</div></div><div class=\"column-grid\" style=\"--column-count:4;--catalog-column-height:464.00px\"><section class=\"column\"><h2>选择题</h2><div class=\"links\"><button class=\"jump\" data-jump=\"100-stem\">1</button><button class=\"jump\" data-jump=\"101-stem\">2</button><button class=\"jump\" data-jump=\"102-stem\">3</button><button class=\"jump\" data-jump=\"103-stem\">4</button><button class=\"jump\" data-jump=\"104-stem\">5</button><button class=\"jump\" data-jump=\"105-stem\">6</button><button class=\"jump\" data-jump=\"106-stem\">7</button><button class=\"jump\" data-jump=\"107-stem\">8</button><button class=\"jump\" data-jump=\"108-stem\">9</button><button class=\"jump\" data-jump=\"109-stem\">10</button></div></section><section class=\"column\"><h2>选择题</h2><div class=\"links\"><button class=\"jump\" data-jump=\"110-stem\">11</button><button class=\"jump\" data-jump=\"111-stem\">12</button><button class=\"jump\" data-jump=\"112-stem\">13</button><button class=\"jump\" data-jump=\"113-stem\">14</button><button class=\"jump\" data-jump=\"114-stem\">15</button><button class=\"jump\" data-jump=\"115-stem\">16</button><button class=\"jump\" data-jump=\"116-stem\">17</button><button class=\"jump\" data-jump=\"117-stem\">18</button><button class=\"jump\" data-jump=\"118-stem\">19</button><button class=\"jump\" data-jump=\"119-stem\">20</button></div></section><section class=\"column\"><h2>选择题</h2><div class=\"links\"><button class=\"jump\" data-jump=\"120-stem\">21</button><button class=\"jump\" data-jump=\"121-stem\">22</button><button class=\"jump\" data-jump=\"122-stem\">23</button><button class=\"jump\" data-jump=\"123-stem\">24</button><button class=\"jump\" data-jump=\"124-stem\">25</button><button class=\"jump\" data-jump=\"125-stem\">26</button><button class=\"jump\" data-jump=\"126-stem\">27</button><button class=\"jump\" data-jump=\"127-stem\">28</button><button class=\"jump\" data-jump=\"128-stem\">29</button><button class=\"jump\" data-jump=\"129-stem\">30</button></div></section><section class=\"column\"><h2>选择题</h2><div class=\"links\"><button class=\"jump\" data-jump=\"130-stem\">31</button><button class=\"jump\" data-jump=\"131-stem\">32</button></div></section></div><button class=\"jump back-link\" data-jump=\"chapter-catalog-1\">返回上级</button></section>",
+        "chapter-catalog-1": "<section class=\"slide directory card-directory\" id=\"chapter-catalog-1\"><div class=\"dir-head\"><h1>第二章</h1></div><div class=\"card-grid\"><button class=\"card\" data-jump=\"lesson-source-source-A\"><div class=\"card-no\">01</div><div class=\"card-title\">第一课时</div></button></div><button class=\"jump back-link\" data-jump=\"root-catalog-1\">返回上级</button></section>",
+        "root-catalog-1": "<section class=\"slide directory card-directory\" id=\"root-catalog-1\"><div class=\"dir-head\"><h1>课程</h1></div><div class=\"card-grid\"><button class=\"card\" data-jump=\"chapter-catalog-1\"><div class=\"card-no\">01</div><div class=\"card-title\">第二章</div></button></div></section>"
+      },
+      "encoded": {}
+    }
+  ]
+}

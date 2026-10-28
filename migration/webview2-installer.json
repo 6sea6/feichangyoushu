@@ -1,0 +1,46 @@
+{
+  "format": "math-bank-webview2-offline-input",
+  "version": 1,
+  "architecture": "x64",
+  "acquired_on_utc": "2026-10-28",
+  "source_page": "https://developer.microsoft.com/en-us/microsoft-edge/webview2/",
+  "official_download_link": "https://go.microsoft.com/fwlink/?linkid=2124701",
+  "source_page_module": "https://edgecdn-embza6g8cacagcbn.z01.azurefd.net/shared/edgeweb/_nuxt/BFYFm6-s.js",
+  "resolved_download_url": "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/f699d81e-69ce-4b09-aa07-23ff2713045b/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+  "file_version": "1.3.303.7",
+  "embedded_runtime_version": null,
+  "tested_existing_runtime_version": "150.0.4078.65",
+  "minimum_runtime_version": null,
+  "executed": false,
+  "bundled_in_installer": false,
+  "status": "acquired and hash-pinned build input; installation and NSIS cache integration pending",
+  "signature_at_acquisition": {
+    "status": "Valid",
+    "subject": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "issuer": "CN=Microsoft Code Signing PCA 2024, O=Microsoft Corporation, C=US",
+    "thumbprint": "4028CAD637509D4744B17EC5B42AED8D7A31E6AF",
+    "signer_not_before_utc": "2026-04-16T19:00:11.0000000Z",
+    "signer_not_after_utc": "2027-04-15T19:00:11.0000000Z",
+    "timestamp_subject": "CN=Microsoft Time-Stamp Service, OU=nShield TSS ESN:8900-05E0-D947, OU=Microsoft America Operations, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "timestamp_thumbprint": "BBC9C5D5671DDBB03A4992BED5B9C82992CA33B8"
+  },
+  "license_api": "https://developer.microsoft.com/microsoft-edge/api/eula/webview2?locale=en-us",
+  "license_status": "original terms retained; application agreement, notices and redistribution compliance pending",
+  "files": [
+    {
+      "name": "MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+      "bytes": 214884560,
+      "sha256": "1c401b327fbc7bb9731b4e350a2194f083cbc3ede46508d52e1cae6610a39bea"
+    },
+    {
+      "name": "webview2-eula.json",
+      "bytes": 24431,
+      "sha256": "ee6457668a89bf304fc5e31532c915cd58d72a16b029a418a17ea73b6134e7b4"
+    },
+    {
+      "name": "Microsoft-WebView2-Runtime-LICENSE.html",
+      "bytes": 21641,
+      "sha256": "b89d58580f0e9db194344019533ce23cfc80fb8ed231ac081332650bb0a4f0f3"
+    }
+  ]
+}

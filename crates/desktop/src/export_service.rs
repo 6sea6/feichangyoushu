@@ -1,0 +1,833 @@
+//! One local export path for desktop requests and the course CLI.
+use crate::{
+    CommandError,
+    file_dialogs::{self, FileDialog},
+    print_fonts::PrintFonts,
+    require_main,
+};
+use math_bank_core::{
+    CoreError, Workspace, WorkspaceConfig,
+    export_input::{ExportFormat, ExportInput, ExportRequest},
+    export_tree::Node,
+    print_rules::{CachedMetrics, PrintMetrics},
+};
+use math_bank_render::{
+    CourseAssetKind, ExportDocument,
+    classroom::{ClassroomAsset, ClassroomDocument},
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    io::Cursor,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::{Arc, Mutex, mpsc},
+    time::Duration,
+};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+fn invalid(error: impl std::fmt::Display) -> CoreError {
+    CoreError::InvalidInput(error.to_string())
+}
+fn failed(error: impl std::fmt::Display) -> CommandError {
+    CommandError {
+        code: "export_failed".into(),
+        message: error.to_string(),
+        details: None,
+    }
+}
+
+struct Asset {
+    bytes: Vec<u8>,
+    mime: &'static str,
+    width: u32,
+    height: u32,
+    kind: CourseAssetKind,
+    png: RefCell<Option<Vec<u8>>>,
+}
+struct Assets {
+    root: PathBuf,
+    fonts: Vec<Vec<u8>>,
+    cache: RefCell<HashMap<String, Rc<Asset>>>,
+}
+impl Assets {
+    fn read(&self, source: &str) -> Result<Rc<Asset>, CoreError> {
+        if let Some(asset) = self.cache.borrow().get(source) {
+            return Ok(asset.clone());
+        }
+        let (bytes, name) = if let Some(data) = source.strip_prefix("data:") {
+            let (header, body) = data
+                .split_once(',')
+                .ok_or_else(|| invalid("内嵌题图格式无效"))?;
+            if body.len() > 90 * 1024 * 1024 {
+                return Err(invalid("内嵌题图超过读取预算"));
+            }
+            let mime = header.strip_suffix(";base64").unwrap_or(header);
+            let extension = match mime {
+                "image/png" => "png",
+                "image/webp" => "webp",
+                "image/svg+xml" => "svg",
+                "image/jpeg" => "jpg",
+                "image/gif" => "gif",
+                _ => return Err(invalid("内嵌题图格式不受支持")),
+            };
+            let bytes = if header.ends_with(";base64") {
+                use base64::Engine;
+                base64::engine::general_purpose::STANDARD
+                    .decode(body)
+                    .map_err(invalid)?
+            } else {
+                let mut bytes = vec![];
+                let raw = body.as_bytes();
+                let mut index = 0;
+                while index < raw.len() {
+                    if raw[index] == b'%' {
+                        if index + 2 >= raw.len() {
+                            return Err(invalid("内嵌题图编码无效"));
+                        }
+                        let hex =
+                            std::str::from_utf8(&raw[index + 1..index + 3]).map_err(invalid)?;
+                        bytes.push(u8::from_str_radix(hex, 16).map_err(invalid)?);
+                        index += 3;
+                    } else {
+                        bytes.push(raw[index]);
+                        index += 1;
+                    }
+                }
+                bytes
+            };
+            let name = format!("{}.{}", hex::encode(Sha256::digest(&bytes)), extension);
+            (bytes, name)
+        } else {
+            let name = source
+                .strip_prefix("/assets/")
+                .ok_or_else(|| invalid("导出只读取受管素材或历史内嵌图片"))?;
+            let crate::course_files::Resource::Workspace { name } =
+                crate::course_files::resource_path(&format!("/workspace/{name}"))?
+            else {
+                return Err(invalid("导出素材引用无效"));
+            };
+            let file = math_bank_core::archive::AbsoluteFile::open(self.root.join(&name))
+                .map_err(invalid)?
+                .reader()
+                .map_err(invalid)?;
+            (crate::course_files::asset_bytes(file)?, name)
+        };
+        let validation =
+            math_bank_render::validate_workspace_asset(&bytes, &format!("assets/{name}"))
+                .map_err(invalid)?;
+        let mime = match validation.kind {
+            CourseAssetKind::Png => "image/png",
+            CourseAssetKind::Webp => "image/webp",
+            CourseAssetKind::Svg => "image/svg+xml",
+            CourseAssetKind::Jpeg => "image/jpeg",
+            CourseAssetKind::Gif => "image/gif",
+        };
+        let total = self
+            .cache
+            .borrow()
+            .values()
+            .map(|asset| asset.bytes.len())
+            .sum::<usize>();
+        if total + bytes.len() > 512 * 1024 * 1024 {
+            return Err(invalid("本次导出素材超过缓存预算"));
+        }
+        let asset = Rc::new(Asset {
+            bytes,
+            mime,
+            width: validation.width,
+            height: validation.height,
+            kind: validation.kind,
+            png: RefCell::new(None),
+        });
+        self.cache.borrow_mut().insert(source.into(), asset.clone());
+        Ok(asset)
+    }
+    fn png(&self, source: &str) -> Result<Vec<u8>, CoreError> {
+        let asset = self.read(source)?;
+        if asset.kind == CourseAssetKind::Png {
+            return Ok(asset.bytes.clone());
+        }
+        if let Some(bytes) = asset.png.borrow().as_ref() {
+            return Ok(bytes.clone());
+        }
+        let bytes = if asset.kind == CourseAssetKind::Svg {
+            math_bank_render::svg_to_png(&asset.bytes, &self.fonts).map_err(invalid)?
+        } else {
+            use image::{ImageDecoder, ImageEncoder};
+            let mut decoder = image::ImageReader::new(Cursor::new(&asset.bytes))
+                .with_guessed_format()
+                .map_err(invalid)?
+                .into_decoder()
+                .map_err(invalid)?;
+            let profile = decoder.icc_profile().map_err(invalid)?;
+            let image = image::DynamicImage::from_decoder(decoder)
+                .map_err(invalid)?
+                .into_rgba8();
+            let mut bytes = vec![];
+            let mut encoder = image::codecs::png::PngEncoder::new(&mut bytes);
+            if let Some(profile) = profile {
+                encoder.set_icc_profile(profile).map_err(invalid)?;
+            }
+            encoder
+                .write_image(
+                    image.as_raw(),
+                    image.width(),
+                    image.height(),
+                    image::ExtendedColorType::Rgba8,
+                )
+                .map_err(invalid)?;
+            bytes
+        };
+        *asset.png.borrow_mut() = Some(bytes.clone());
+        Ok(bytes)
+    }
+    fn classroom(&self, source: &str) -> math_bank_render::Result<ClassroomAsset> {
+        let asset = self
+            .read(source)
+            .map_err(|error| math_bank_render::RenderError::Invalid(error.to_string()))?;
+        Ok(ClassroomAsset {
+            bytes: asset.bytes.clone(),
+            mime: asset.mime.into(),
+            width: f64::from(asset.width),
+            height: f64::from(asset.height),
+        })
+    }
+}
+struct Metrics<'a> {
+    assets: &'a Assets,
+    fonts: &'a PrintFonts,
+}
+impl PrintMetrics for Metrics<'_> {
+    fn text_width_pt(&self, text: &str, font: f64) -> Option<f64> {
+        self.fonts.text_width(text, font)
+    }
+    fn text_height_pt(&self,text:&str,font:f64)->Option<f64>{self.fonts.text_height(text,font)}
+    fn text_height_with_baseline_pt(&self,text:&str,font:f64)->Option<f64>{self.fonts.text_height_with_baseline(text,font)}
+    fn math_size_pt(&self, node: &Node, font: f64) -> Option<(f64, f64)> {
+        self.fonts.math_size(node, font)
+    }
+    fn image_size_px(&self, source: &str) -> Option<(f64, f64)> {
+        self.assets
+            .read(source)
+            .ok()
+            .map(|asset| (f64::from(asset.width), f64::from(asset.height)))
+    }
+}
+
+pub(crate) struct ExportService {
+    resources: PathBuf,
+    cache: PathBuf,
+    webview: PathBuf,
+    pages: Mutex<HashMap<String, Vec<u8>>>,
+    pdf_lock: Mutex<()>,
+    pdfium: math_bank_render::PdfiumWorker,
+    outputs: Mutex<Vec<OutputFile>>,
+    viewers: Mutex<HashMap<String, (String, Vec<u8>)>>,
+}
+
+#[cfg(test)]
+mod restore_print_tests {
+    use super::*;
+    #[test]
+    fn page_fit_native_fonts_reach_both_outputs(){
+        use math_bank_render::{Block,Inline,Table,TableCell,TableRole,TextStyle};
+        let fonts=PrintFonts::new(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts")).unwrap();
+        let temporary=tempfile::tempdir().unwrap();
+        let assets=Assets{root:temporary.path().to_path_buf(),fonts:vec![],cache:RefCell::new(HashMap::new())};
+        let metrics=math_bank_core::print_rules::CachedMetrics::new(Metrics{assets:&assets,fonts:&fonts},256,65536);
+        let mut outputs=std::collections::BTreeSet::new();
+        for step in 640..=900{
+            let mut doc=math_bank_render::prototype_document();doc.questions.truncate(1);doc.teacher=true;doc.title="Independent print test".into();
+            let mut image=doc.questions[0].blocks.iter().find_map(|block|if let Block::Figure{value}=block{Some(value.clone())}else{None}).unwrap();
+            image.width_mm=20.;image.height_mm=f64::from(step)/4.;
+            doc.questions[0].answer=None;doc.questions[0].answer_lines=0;
+            let mut last=doc.questions[0].clone();last.stable_id="other-independent-identity".into();
+            let paragraph=|text:&str|Block::Paragraph{content:vec![Inline::Text{text:text.into(),style:TextStyle::Normal}]};
+            let cell=|height:f64|{let mut picture=image.clone();picture.width_mm=30.;picture.height_mm=height;TableCell{content:vec![Block::Figure{value:picture},Block::Caption{content:vec![Inline::StyledText{text:"Diagram label".into(),formatting:math_bank_render::TextFormatting{size_pt:Some(9.),..Default::default()}}]}],column_span:1,row_span:1,header:false}};
+            let mut first=last.clone();first.stable_id="group-first".into();first.figure_group_start=true;first.blocks=vec![paragraph("An additional independent condition.")];
+            let mut middle=last.clone();middle.stable_id="group-middle".into();middle.blocks=vec![paragraph("Given the diagram, calculate the result.")];
+            let mut extra=last.clone();extra.stable_id="group-additional".into();extra.blocks=vec![paragraph("Use the stated lengths and angles.")];
+            last.figure_group_end=true;
+            last.blocks=vec![Block::Table{value:Table{role:TableRole::Figures,columns_mm:vec![87.5,87.5],rows:vec![vec![cell(34.),cell(13.)]]}}];
+            doc.questions[0].blocks=vec![Block::Figure{value:image}];doc.questions.extend([first,middle,extra,last]);
+            let report=math_bank_render::fit_print_pages(&mut doc,&metrics);
+            let Some(adjustment)=report["adjustments"].as_array().and_then(|items|items.first())else{continue;};
+            let name=if adjustment["scale_percent"]==100{"spacing"}else{"scaled"};
+            if !outputs.insert(name){continue;}
+            if let Some(root)=std::env::var_os("MATH_BANK_PAGE_FIT_NATIVE_OUTPUTS"){
+                let root=std::path::PathBuf::from(root);assert!(root.is_absolute());std::fs::create_dir_all(&root).unwrap();
+                std::fs::write(root.join(format!("{name}.docx")),math_bank_render::docx_bytes_with_fonts(&doc,&fonts.fonts).unwrap()).unwrap();
+                std::fs::write(root.join(format!("{name}.html")),math_bank_render::print_html_with_fonts(&doc,&fonts.fonts).unwrap()).unwrap();
+                std::fs::write(root.join(format!("{name}-report.json")),serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+            }
+            if outputs.len()==2{break;}
+        }
+        assert_eq!(outputs.len(),2);
+    }
+    #[test]
+    #[ignore="requires an explicit read-only QA input snapshot"]
+    fn inspect_selected_print_snapshot(){
+        let root=std::path::PathBuf::from(std::env::var_os("MATH_BANK_PRINT_QA_ROOT").expect("explicit QA root"));
+        assert!(root.is_absolute()&&root.ends_with("qa/restore-print-20261027"));
+        let questions:Vec<Value>=serde_json::from_slice(&std::fs::read(root.join("selected-input.json")).unwrap()).unwrap();
+        let asset_root=std::path::PathBuf::from(std::env::var_os("MATH_BANK_PRINT_QA_ASSETS").expect("read-only assets"));
+        let mut fonts=PrintFonts::new(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts")).unwrap();
+        for q in &questions{fonts.check_html(q["stem_html"].as_str().unwrap_or("")).unwrap();}
+        let assets=Assets{root:asset_root,fonts:fonts.svg_fonts(),cache:RefCell::new(HashMap::new())};
+        let metrics=Metrics{assets:&assets,fonts:&fonts};
+        let settings=json!({"space_mode":"auto","answer_space":3});
+        let mut prepared=math_bank_core::print_content::prepare_print_questions(&questions,&settings,&metrics,&mut|source|assets.read(source).map(|a|a.bytes.clone())).unwrap();
+        math_bank_core::print_rules::short_figure_rows::arrange_figure_rows(&mut prepared.questions,false).unwrap();
+        std::fs::write(root.join("prepared.json"),serde_json::to_vec_pretty(&prepared.questions).unwrap()).unwrap();
+        let input=ExportInput{request:ExportRequest{source:math_bank_core::export_input::ExportSource::Catalog{question_ids:vec![1]},format:ExportFormat::Docx,teacher:false,title:None,settings:None},title:"第2周周末作业".into(),filename:"第2周周末作业.docx".into(),settings,questions};
+        let document=ExportDocument::from_prepared(&input,&prepared.questions,"restore-print",&mut|source|assets.png(source).map_err(|e|math_bank_render::RenderError::Invalid(e.to_string()))).unwrap();
+        std::fs::write(root.join("native-raw.docx"),math_bank_render::docx_bytes_with_fonts(&document,&fonts.fonts).unwrap()).unwrap();
+        std::fs::write(root.join("native-raw-print.html"),math_bank_render::print_html_with_fonts(&document,&fonts.fonts).unwrap()).unwrap();
+    }
+}
+#[derive(Clone)]
+struct OutputFile {
+    id: String,
+    path: PathBuf,
+    format: ExportFormat,
+    sha256: String,
+}
+impl ExportService {
+    pub fn export_library(&self,workspace:&Workspace,target:&Path,validator:&dyn math_bank_core::course_package::CourseBinaryValidator,mut cancel:impl FnMut()->bool)->Result<Value,CoreError>{
+        let fonts=PrintFonts::new(&self.resources.join("fonts"))?;
+        let assets=Assets{root:workspace.config().assets_path(),fonts:fonts.svg_fonts(),cache:RefCell::new(HashMap::new())};
+        workspace.library_export_with_pages(target,validator,&mut cancel,&mut|question|{
+            if question["content_version"]==3 && question["body_edited"]!=true {
+                if let Some(pages)=question["course_layout"].as_array().filter(|p|!p.is_empty()) {
+                    if question["pages"]==math_bank_core::course_merge::compatibility_pages(pages)? {
+                        return Ok(json!({"number":question["number"],"pages":pages}));
+                    }
+                }
+            }
+            let input=ExportInput{request:ExportRequest{source:math_bank_core::export_input::ExportSource::Catalog{question_ids:vec![]},format:ExportFormat::Html,teacher:false,title:None,settings:None},title:"题库".into(),filename:"题库.html".into(),settings:json!({}),questions:vec![question.clone()]};
+            let document=ClassroomDocument::from_input(&input,env!("MATH_BANK_BUILD_REVISION"),"canonical-library").map_err(invalid)?;
+            let mut pages=math_bank_render::classroom::canonical_classroom_pages(&document,&mut|source|{let a=assets.read(source).map_err(|e|math_bank_render::RenderError::Invalid(e.to_string()))?;Ok(ClassroomAsset{bytes:a.bytes.clone(),mime:a.mime.into(),width:a.width as f64,height:a.height as f64})}).map_err(invalid)?;
+            pages.pop().ok_or_else(||invalid("题目没有可发布课堂页"))
+        })
+    }
+    pub fn new(resources: &Path, cache: &Path, webview: &Path) -> Result<Self, CoreError> {
+        let cache = cache.join("export-jobs");
+        std::fs::create_dir_all(&cache)?;
+        let pdfium = math_bank_render::PdfiumWorker::from_directory(&resources.join("pdfium"))
+            .map_err(invalid)?;
+        Ok(Self {
+            resources: resources.into(),
+            cache,
+            webview: webview.join("printing"),
+            pages: Mutex::new(HashMap::new()),
+            pdf_lock: Mutex::new(()),
+            pdfium,
+            outputs: Mutex::new(vec![]),
+            viewers: Mutex::new(HashMap::new()),
+        })
+    }
+    pub fn export(
+        &self,
+        app: &tauri::AppHandle,
+        config: &WorkspaceConfig,
+        input: &ExportInput,
+        target: &Path,
+        replace: bool,
+        task: Option<&crate::tasks::Task>,
+    ) -> Result<Value, CoreError> {
+        self.export_inner(app,config,input,target,replace,task,None)
+    }
+    pub fn export_for_layout_review(&self,app:&tauri::AppHandle,config:&WorkspaceConfig,input:&ExportInput,target:&Path,replace:bool,diagnostics:&Path)->Result<Value,CoreError>{
+        self.export_inner(app,config,input,target,replace,None,Some(diagnostics))
+    }
+    fn export_inner(&self,app:&tauri::AppHandle,config:&WorkspaceConfig,input:&ExportInput,target:&Path,replace:bool,task:Option<&crate::tasks::Task>,diagnostics:Option<&Path>)->Result<Value,CoreError>{
+        if let Some(task) = task {
+            task.checkpoint()?;
+            task.stage("整理题目、字体和素材", 10);
+        }
+        let mut fonts = PrintFonts::new(&self.resources.join("fonts"))?;
+        fonts.check_text(&input.title, false)?;
+        let assets = Assets {
+            root: config.assets_path(),
+            fonts: fonts.svg_fonts(),
+            cache: RefCell::new(HashMap::new()),
+        };
+        let mut report = json!({});
+        let bytes = if input.request.format == ExportFormat::Html {
+            let document = ClassroomDocument::from_input(
+                input,
+                env!("MATH_BANK_BUILD_REVISION"),
+                &format!("math-bank-{}", uuid::Uuid::new_v4().simple()),
+            )
+            .map_err(invalid)?;
+            for question in &document.questions {
+                fonts.check_text(&question.label, false)?;
+                for entry in &question.path {
+                    fonts.check_text(&entry.title, false)?;
+                }
+                fonts.check_text(&question.source.title, false)?;
+                for page in &question.pages {
+                    fonts.check_html(&page.html)?;
+                    for figure in &page.figures {
+                        fonts.check_text(&figure.label, false)?;
+                    }
+                }
+                if document.teacher && question.answer_reviewed {
+                    fonts.check_html(&question.answer_html)?;
+                }
+            }
+            math_bank_render::classroom::classroom_html(&document, &fonts.fonts, &mut |source| {
+                assets.classroom(source)
+            })
+            .map_err(invalid)?
+            .into_bytes()
+        } else {
+            for question in &input.questions {
+                for field in ["stem_html", "answer_html"] {
+                    if field != "answer_html"
+                        || input.request.teacher && question["answer_reviewed"] == true
+                    {
+                        if let Some(html) = question[field].as_str() {
+                            fonts.check_html(html)?;
+                        }
+                    }
+                }
+                for page in question
+                    .get("pages")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(html) = page["html"].as_str() {
+                        fonts.check_html(html)?;
+                    }
+                }
+            }
+            let metrics = CachedMetrics::new(
+                Metrics {
+                    assets: &assets,
+                    fonts: &fonts,
+                },
+                8192,
+                2 * 1024 * 1024,
+            );
+            let mut prepared = math_bank_core::print_content::prepare_print_questions_cancellable(
+                &input.questions,
+                &input.settings,
+                &metrics,
+                &mut |source| assets.read(source).map(|asset| asset.bytes.clone()),
+                || task.is_some_and(|task| task.cancelled()),
+            )?;
+            drop(metrics);
+            let old_fallbacks = fonts.fonts.glyph_fallbacks.len();
+            for question in &prepared.questions {
+                fonts.check_html(question["stem_html"].as_str().unwrap_or(""))?;
+            }
+            if fonts.fonts.glyph_fallbacks.len() != old_fallbacks {
+                let metrics = CachedMetrics::new(
+                    Metrics {
+                        assets: &assets,
+                        fonts: &fonts,
+                    },
+                    8192,
+                    2 * 1024 * 1024,
+                );
+                prepared = math_bank_core::print_content::prepare_print_questions(
+                    &input.questions,
+                    &input.settings,
+                    &metrics,
+                    &mut |source| assets.read(source).map(|asset| asset.bytes.clone()),
+                )?;
+            }
+            report = prepared.report;
+            math_bank_core::print_rules::short_figure_rows::arrange_figure_rows(
+                &mut prepared.questions,
+                input.request.teacher,
+            )?;
+            let mut document = ExportDocument::from_prepared(
+                input,
+                &prepared.questions,
+                env!("MATH_BANK_BUILD_REVISION"),
+                &mut |source| {
+                    assets
+                        .png(source)
+                        .map_err(|error| math_bank_render::RenderError::Invalid(error.to_string()))
+                },
+            )
+            .map_err(invalid)?;
+            let metrics=CachedMetrics::new(Metrics{assets:&assets,fonts:&fonts},8192,2*1024*1024);
+            report["page_fit"]=math_bank_render::fit_print_pages(&mut document,&metrics);
+            if input.request.format == ExportFormat::Docx {
+                math_bank_render::docx_bytes_with_fonts(&document, &fonts.fonts).map_err(invalid)?
+            } else {
+                let html = math_bank_render::print_html_with_fonts(&document, &fonts.fonts)
+                    .map_err(invalid)?;
+                self.pdf(app, html.into_bytes(), task)?
+            }
+        };
+        // Layout inspection is opt-in; ordinary exports follow the AI-reviewed layout.
+        if input.request.format==ExportFormat::Html && let Some(directory)=diagnostics {
+            let mut checked=self.check_classroom(app,bytes.clone(),directory,input.questions.len(),task)?;
+            for page in checked["pages"].as_array_mut().unwrap(){
+                if let Some(id)=page["question"].as_str(){
+                    if let Some(question)=input.questions.iter().find(|q|q["id"].as_str().map(str::to_owned).unwrap_or_else(||q["id"].to_string())==id){
+                        page["source_key"]=question["source_key"].clone();
+                        page["source_question_id"]=question["source_question_id"].clone();
+                    }
+                }
+            }
+            checked["html_sha256"]=hex::encode(Sha256::digest(&bytes)).into();
+            let report_path=directory.join("layout-report.json");
+            std::fs::write(&report_path,serde_json::to_vec_pretty(&checked)?)?;
+            report["layout"]=json!({"passed":checked["passed"],"rules_revision":checked["rules_revision"],"pages_checked":checked["pages"].as_array().unwrap().len()});
+            report["layout"]["report"]=report_path.to_string_lossy().as_ref().into();
+        }
+        if let Some(task) = task {
+            task.checkpoint()?;
+            task.saving();
+        }
+        let length = math_bank_core::output::write_atomic(config, target, &bytes, replace)?;
+        report["saved_path"] = target.to_string_lossy().as_ref().into();
+        report["filename"] = target
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .as_ref()
+            .into();
+        report["questions"] = input.questions.len().into();
+        report["bytes"] = length.into();
+        report["source_revision"] = env!("MATH_BANK_BUILD_REVISION").into();
+        let output = OutputFile {
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            path: target.into(),
+            format: input.request.format.clone(),
+            sha256: hex::encode(Sha256::digest(&bytes)),
+        };
+        report["output_id"] = output.id.clone().into();
+        let mut outputs = self
+            .outputs
+            .lock()
+            .map_err(|_| CoreError::LockUnavailable)?;
+        outputs.push(output);
+        if outputs.len() > 32 {
+            outputs.remove(0);
+        }
+        Ok(report)
+    }
+    fn check_classroom(&self,app:&tauri::AppHandle,html:Vec<u8>,output:&Path,questions:usize,task:Option<&crate::tasks::Task>)->Result<Value,CoreError>{
+        if let Some(task)=task{task.stage("检查课堂布局",65);}
+        let _serial=loop{
+            if let Some(task)=task{task.checkpoint()?;}
+            match self.pdf_lock.try_lock(){Ok(lock)=>break lock,Err(std::sync::TryLockError::WouldBlock)=>std::thread::sleep(Duration::from_millis(100)),Err(_)=>return Err(CoreError::LockUnavailable)}
+        };
+        let token=uuid::Uuid::new_v4().simple().to_string();
+        self.pages.lock().map_err(|_|CoreError::LockUnavailable)?.insert(token.clone(),html);
+        struct Guard<'a>{service:&'a ExportService,token:String,window:Option<tauri::WebviewWindow>}
+        impl Drop for Guard<'_>{fn drop(&mut self){if let Some(window)=&self.window{let _=window.close();}if let Ok(mut pages)=self.service.pages.lock(){pages.remove(&self.token);}}}
+        let mut guard=Guard{service:self,token:token.clone(),window:None};
+        let handle=app.clone();let profile=self.webview.join("layout");let (sender,receiver)=mpsc::channel();
+        app.run_on_main_thread(move||{
+            let url=tauri::Url::parse(&format!("math-print://localhost/{token}")).unwrap();
+            let result=WebviewWindowBuilder::new(&handle,format!("layout-check-{token}"),WebviewUrl::CustomProtocol(url))
+                .title("课堂布局检查").inner_size(1280.,720.).visible(false).data_directory(profile)
+                .on_navigation(move|url|url.path()==format!("/{token}")&&url.username().is_empty()&&url.password().is_none()&&url.port().is_none()
+                    &&((url.scheme()=="math-print"&&url.host_str()==Some("localhost"))||(matches!(url.scheme(),"http"|"https")&&url.host_str()==Some("math-print.localhost"))))
+                .build().map_err(|e|e.to_string());
+            if let Err(mpsc::SendError(Ok(window)))=sender.send(result){let _=window.close();}
+        }).map_err(invalid)?;
+        guard.window=Some(receiver.recv_timeout(Duration::from_secs(20)).map_err(invalid)?.map_err(invalid)?);
+        crate::layout_check::inspect(guard.window.as_ref().unwrap(),output,questions,||task.is_some_and(|t|t.cancelled()))
+    }
+    fn pdf(
+        &self,
+        app: &tauri::AppHandle,
+        html: Vec<u8>,
+        task: Option<&crate::tasks::Task>,
+    ) -> Result<Vec<u8>, CoreError> {
+        if let Some(task) = task {
+            task.stage("等待PDF渲染", 55);
+        }
+        let _serial = loop {
+            if let Some(task) = task {
+                task.checkpoint()?;
+            }
+            match self.pdf_lock.try_lock() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+                Err(_) => return Err(CoreError::LockUnavailable),
+            }
+        };
+        let temporary = tempfile::Builder::new()
+            .prefix("export-")
+            .tempdir_in(&self.cache)?;
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        self.pages
+            .lock()
+            .map_err(|_| CoreError::LockUnavailable)?
+            .insert(token.clone(), html);
+        struct PageGuard<'a> {
+            service: &'a ExportService,
+            token: String,
+        }
+        impl Drop for PageGuard<'_> {
+            fn drop(&mut self) {
+                if let Ok(mut pages) = self.service.pages.lock() {
+                    pages.remove(&self.token);
+                }
+            }
+        }
+        let _page = PageGuard {
+            service: self,
+            token: token.clone(),
+        };
+        let handle = app.clone();
+        let profile = self.webview.clone();
+        let (sender, receiver) = mpsc::channel();
+        app.run_on_main_thread(move || {
+            let label = format!("print-export-{token}");
+            let url = tauri::Url::parse(&format!("math-print://localhost/{token}"))
+                .expect("fixed print URI");
+            let result = WebviewWindowBuilder::new(&handle, label, WebviewUrl::CustomProtocol(url))
+                .title("打印导出")
+                .inner_size(794., 1123.)
+                .visible(false)
+                .data_directory(profile)
+                .on_navigation(move |url| {
+                    url.path() == format!("/{token}")
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                        && url.port().is_none()
+                        && ((url.scheme() == "math-print" && url.host_str() == Some("localhost"))
+                            || (matches!(url.scheme(), "http" | "https")
+                                && url.host_str() == Some("math-print.localhost")))
+                })
+                .build()
+                .map_err(|error| error.to_string());
+            if let Err(mpsc::SendError(Ok(window))) = sender.send(result) {
+                let _ = window.close();
+            }
+        })
+        .map_err(invalid)?;
+        let window = receiver
+            .recv_timeout(Duration::from_secs(20))
+            .map_err(invalid)?
+            .map_err(invalid)?;
+        if let Some(task) = task {
+            task.stage("渲染及校验PDF", 65);
+        }
+        let result = crate::pdf::print(&window, temporary.path().into(), &self.pdfium, || {
+            task.is_some_and(|task| task.cancelled())
+        })
+        .map_err(invalid);
+        let _ = window.close();
+        if let Some(task) = task {
+            task.checkpoint()?;
+        }
+        result?;
+        std::fs::read(temporary.path().join("prototype.pdf")).map_err(Into::into)
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn export_open(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, Arc<ExportService>>,
+    output_id: String,
+) -> Result<(), CommandError> {
+    require_main(&window)?;
+    let owner = window.hwnd().map_err(failed)?.0 as usize;
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), CoreError> {
+        let output = service
+            .outputs
+            .lock()
+            .map_err(|_| CoreError::LockUnavailable)?
+            .iter()
+            .find(|output| output.id == output_id)
+            .cloned()
+            .ok_or_else(|| invalid("成果标识已过期，请从保存位置打开文件"))?;
+        use std::io::Read;
+        let input = math_bank_core::archive::AbsoluteFile::open(&output.path).map_err(invalid)?;
+        let mut bytes = vec![];
+        input
+            .reader()
+            .map_err(invalid)?
+            .take(512 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)?;
+        drop(input);
+        if bytes.len() > 512 * 1024 * 1024 || hex::encode(Sha256::digest(&bytes)) != output.sha256 {
+            return Err(invalid("成果已被修改或覆盖，请从保存位置打开最新文件"));
+        }
+        if output.format == ExportFormat::Docx {
+            return crate::file_dialogs::open_word(owner, &output.path);
+        }
+        let label = format!("export-view-{}", output.id);
+        if let Some(window) = app.get_webview_window(&label) {
+            window.show().map_err(invalid)?;
+            window.set_focus().map_err(invalid)?;
+            return Ok(());
+        }
+        let mime = if output.format == ExportFormat::Html {
+            "text/html; charset=utf-8"
+        } else {
+            "application/pdf"
+        };
+        service
+            .viewers
+            .lock()
+            .map_err(|_| CoreError::LockUnavailable)?
+            .insert(output.id.clone(), (mime.into(), bytes));
+        let handle = app.clone();
+        let failed_service = service.clone();
+        let id = output.id;
+        let profile = service
+            .webview
+            .parent()
+            .unwrap_or(&service.webview)
+            .join("results");
+        let (sender, receiver) = mpsc::channel();
+        app.run_on_main_thread(move || {
+            let token = id.clone();
+            let title = output
+                .path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("导出成果");
+            let url = tauri::Url::parse(&format!("math-result://localhost/{id}"))
+                .expect("fixed result URI");
+            let result = WebviewWindowBuilder::new(&handle, label, WebviewUrl::CustomProtocol(url))
+                .title(title)
+                .inner_size(1200., 800.)
+                .data_directory(profile)
+                .on_navigation(move |url| {
+                    url.path() == format!("/{token}")
+                        && ((url.scheme() == "math-result" && url.host_str() == Some("localhost"))
+                            || (matches!(url.scheme(), "http" | "https")
+                                && url.host_str() == Some("math-result.localhost")))
+                })
+                .build()
+                .map_err(|error| error.to_string());
+            if result.is_err() {
+                if let Ok(mut viewers) = failed_service.viewers.lock() {
+                    viewers.remove(&id);
+                }
+            }
+            if let Err(mpsc::SendError(Ok(window))) = sender.send(result) {
+                let _ = window.close();
+            }
+        })
+        .map_err(invalid)?;
+        receiver
+            .recv_timeout(Duration::from_secs(20))
+            .map_err(invalid)?
+            .map_err(invalid)?;
+        Ok(())
+    })
+    .await
+    .map_err(failed)?
+    .map_err(Into::into)
+}
+pub(crate) fn result_response(
+    app: &tauri::AppHandle,
+    label: &str,
+    request: &tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    let token = request.uri().path().strip_prefix('/').unwrap_or("");
+    let result = if request.method() == tauri::http::Method::GET
+        && request.uri().query().is_none()
+        && label == format!("export-view-{token}")
+    {
+        app.try_state::<Arc<ExportService>>().and_then(|service| {
+            service
+                .viewers
+                .lock()
+                .ok()
+                .and_then(|viewers| viewers.get(token).cloned())
+        })
+    } else {
+        None
+    };
+    let (status, mime, bytes) = result.map(|(mime, bytes)| (200, mime, bytes)).unwrap_or((
+        404,
+        "text/plain".into(),
+        vec![],
+    ));
+    tauri::http::Response::builder().status(status).header("Content-Type",mime).header("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'").body(bytes).unwrap()
+}
+pub(crate) fn viewer_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if matches!(event, tauri::WindowEvent::Destroyed) {
+        if let Some(token) = window.label().strip_prefix("export-view-") {
+            if let Some(service) = window.app_handle().try_state::<Arc<ExportService>>() {
+                if let Ok(mut viewers) = service.viewers.lock() {
+                    viewers.remove(token);
+                }
+            }
+        }
+    }
+}
+pub(crate) fn print_response(
+    app: &tauri::AppHandle,
+    label: &str,
+    request: &tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    let token = request.uri().path().strip_prefix('/').unwrap_or("");
+    let bytes = if request.method() == tauri::http::Method::GET
+        && request.uri().query().is_none()
+        && (label == format!("print-export-{token}") || label==format!("layout-check-{token}"))
+    {
+        app.try_state::<Arc<ExportService>>().and_then(|service| {
+            service
+                .pages
+                .lock()
+                .ok()
+                .and_then(|pages| pages.get(token).cloned())
+        })
+    } else {
+        None
+    };
+    tauri::http::Response::builder().status(if bytes.is_some(){200}else{404}).header("Content-Type","text/html; charset=utf-8").header("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'").body(bytes.unwrap_or_default()).unwrap()
+}
+#[tauri::command]
+pub(crate) async fn export_start(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, Arc<Workspace>>,
+    service: tauri::State<'_, Arc<ExportService>>,
+    tasks: tauri::State<'_, Arc<crate::tasks::Tasks>>,
+    request: ExportRequest,
+) -> Result<Option<Value>, CommandError> {
+    require_main(&window)?;
+    let owner = window.hwnd().map_err(failed)?.0 as usize;
+    let workspace = workspace.inner().clone();
+    let service = service.inner().clone();
+    let tasks = tasks.inner().clone();
+    let request_record = serde_json::to_value(&request).map_err(failed)?;
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        let input = workspace.export_input(&request)?;
+        let Some(target) = file_dialogs::select(
+            owner,
+            FileDialog::ExportSave(input.filename.clone(), request.format.clone()),
+        )?
+        else {
+            return Ok::<_, CoreError>(None);
+        };
+        Ok(Some((workspace, input, target)))
+    })
+    .await
+    .map_err(failed)?
+    .map_err(CommandError::from)?;
+    let Some((workspace, input, target)) = selected else {
+        return Ok(None);
+    };
+    tasks
+        .run("export", request_record, move |task| {
+            service.export(&app, workspace.config(), &input, &target, true, Some(&task))
+        })
+        .await
+        .map(Some)
+}

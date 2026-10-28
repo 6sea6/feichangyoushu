@@ -1,0 +1,113 @@
+{
+  "format": "math-bank-installer-build-inputs",
+  "version": 1,
+  "acquired_on_utc": "2026-10-24",
+  "scope": "build-only pinned tools; not application runtime resources",
+  "system_tools_installed": false,
+  "installer_executed": false,
+  "application_built_by_preparation": false,
+  "components": [
+    {
+      "name": "cargo-tauri",
+      "version": "2.10.1",
+      "architecture": "x86_64-pc-windows-msvc",
+      "source_commit": "9b17a7aeae9a83222ffe829aa4e2d8a5ba6bed8c",
+      "source_tag": "tauri-cli-v2.10.1",
+      "asset_id": 366711386,
+      "url": "https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v2.10.1/cargo-tauri-x86_64-pc-windows-msvc.zip",
+      "file": "vendor/build-tools/cargo-tauri-x86_64-pc-windows-msvc.zip",
+      "bytes": 7443301,
+      "sha256": "50a3ed1c43f75ea3b6e7233a52d8a7c994cfffd98d8545ff397db8b464338d9c",
+      "sha256_authority": "GitHub release asset API digest and locally verified bytes",
+      "license": "MIT OR Apache-2.0",
+      "retained_license_files": ["licenses/cargo-tauri-LICENSE_MIT", "licenses/cargo-tauri-LICENSE_APACHE-2.0"],
+      "executable": "C:/codex_tmp/math-bank-installer-tools/cli-v2.10.1/cargo-tauri.exe"
+    },
+    {
+      "name": "NSIS",
+      "version": "3.11",
+      "provider": "tauri-apps/binary-releases",
+      "packaging_tag_commit": "826d39332614fbeefc9dbdbcb8c7ffa38a20af34",
+      "upstream_source_commit": null,
+      "asset_id": 317051073,
+      "url": "https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.11/nsis-3.11.zip",
+      "file": "vendor/build-tools/nsis-3.11.zip",
+      "bytes": 2361546,
+      "sha256": "c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1",
+      "bundler_expected_sha1": "ef7ff767e5cbd9edd22add3a32c9b8f4500bb10d",
+      "sha256_authority": "GitHub release asset API digest and locally verified bytes",
+      "license": "zlib/libpng and bundled components; bzip2 and CPL-1.0 with NSIS LZMA linking exception",
+      "retained_license_files": ["licenses/NSIS-COPYING"],
+      "full_archive_licenses_retained": true
+    },
+    {
+      "name": "nsis_tauri_utils",
+      "version": "0.5.3",
+      "architecture": "x86-unicode NSIS plugin; installer plugin architecture differs from application x64",
+      "source_commit": "13d9edd27b69310e108d6fbd49f90992f8a05390",
+      "asset_id": 345882097,
+      "url": "https://github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_tauri_utils-v0.5.3/nsis_tauri_utils.dll",
+      "file": "vendor/build-tools/nsis_tauri_utils.dll",
+      "bytes": 34304,
+      "sha256": "5ba143b5db4a87d32d6e7802e033330aae56cbceabe0d1e3ba41948385ad4709",
+      "bundler_expected_sha1": "75197fee3c6a814fe035788d1c34ead39349b860",
+      "sha256_authority": "GitHub release asset API digest and locally verified bytes",
+      "license": "MIT OR Apache-2.0",
+      "retained_license_files": ["licenses/nsis-tauri-utils-LICENSE_MIT", "licenses/nsis-tauri-utils-LICENSE_APACHE-2.0"]
+    }
+  ],
+  "extracted_files": [
+    {
+      "relative_file": "cli-v2.10.1/cargo-tauri.exe",
+      "bytes": 15053312,
+      "sha256": "81b408cd5e29a1770e6d35aa42dfa926e53c1c9d358c0d67e18875854dca1a87"
+    },
+    {
+      "relative_file": ".tauri/NSIS/makensis.exe",
+      "bytes": 2560,
+      "sha256": "f497e92deb9f179f7b8f7553fcb3bd04f511bb2949e5e4a2aee80a10f7b20431"
+    },
+    {
+      "relative_file": ".tauri/NSIS/Bin/makensis.exe",
+      "bytes": 468992,
+      "sha256": "42850802704ecb11163f7e0329d35ee54bd288953200d4966e226d572848cfc5"
+    },
+    {
+      "relative_file": ".tauri/NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll",
+      "bytes": 34304,
+      "sha256": "5ba143b5db4a87d32d6e7802e033330aae56cbceabe0d1e3ba41948385ad4709"
+    },
+    {
+      "relative_file": ".tauri/x64/f699d81e-69ce-4b09-aa07-23ff2713045b/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+      "bytes": 214884560,
+      "sha256": "1c401b327fbc7bb9731b4e350a2194f083cbc3ede46508d52e1cae6610a39bea"
+    }
+  ],
+  "cache": {
+    "prepared_root": "C:/codex_tmp/math-bank-installer-tools/.tauri",
+    "nsis_relative_directory": "NSIS",
+    "plugin_relative_file": "NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll",
+    "webview2_relative_file": "x64/f699d81e-69ce-4b09-aa07-23ff2713045b/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+    "webview2_manifest": "webview2-installer.json",
+    "supported_local_configuration": "bundle.useLocalToolsDir=true",
+    "local_directory_rule": "cargo metadata target_directory/.tauri",
+    "default_windows_directory": "%LOCALAPPDATA%/tauri",
+    "tauri_bundler_tools_environment_override": "not present in audited fixed CLI/bundler source; do not rely on it",
+    "offline_preparation_supported": true,
+    "offline_installer_build_supported_by_this_unmodified_cli": false,
+    "offline_build_blocker": "download_webview2_offline_installer always resolves the rolling fwlink via HEAD before checking its GUID cache. No fixed file/URL override exists in the audited function/config path.",
+    "test_bundle_policy": "Allow recorded HEAD only if final URL equals pinned manifest; prepopulate matching cache; check generated installer.nsi WEBVIEW2INSTALLERPATH and cached SHA256 before and after bundling; reject drift. Do not call this a completely offline build."
+  },
+  "verification": {
+    "downloaded_inputs_match_sha256": true,
+    "nsis_and_plugin_match_bundler_sha1": true,
+    "cli_version_executed": true,
+    "cli_reported_version": "tauri-cli 2.10.1",
+    "cli_bundle_help_executed": true,
+    "offline_tool_preparation_passed_windows_powershell_5_1": true,
+    "generated_installer_script_verified": false,
+    "installer_created": false,
+    "signature_and_supply_chain_attestation": "not verified; digests are release API metadata, not signed attestations",
+    "runtime_dependency_and_license_inventory": "pending final application installer audit; CLI transitive build-only license inventory not completed"
+  }
+}

@@ -1,0 +1,898 @@
+{
+  "format": "math-bank-legacy-hash-vectors",
+  "version": 1,
+  "serialization_cases": [
+    {
+      "name": "null",
+      "value": null,
+      "input_json": "null",
+      "compact": "null",
+      "spaced": "null",
+      "compact_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "spaced_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+    },
+    {
+      "name": "empty-array",
+      "value": [],
+      "input_json": "[]",
+      "compact": "[]",
+      "spaced": "[]",
+      "compact_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "spaced_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "name": "missing-object",
+      "value": {},
+      "input_json": "{}",
+      "compact": "{}",
+      "spaced": "{}",
+      "compact_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "spaced_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    {
+      "name": "null-vs-empty-vs-missing",
+      "value": {
+        "present": null,
+        "empty": [],
+        "object": {}
+      },
+      "input_json": "{\"present\":null,\"empty\":[],\"object\":{}}",
+      "compact": "{\"empty\":[],\"object\":{},\"present\":null}",
+      "spaced": "{\"empty\": [], \"object\": {}, \"present\": null}",
+      "compact_sha256": "a142ade52e57c9356801ca801b57bed25e08619a568ec19395c680a9770aae7c",
+      "spaced_sha256": "c20149038b29d71cf2eb6d75217bcd734296266c9f42a24a3f5dabd28b8a8055"
+    },
+    {
+      "name": "chinese-math",
+      "value": {
+        "题干": "若 α²＋β²=π，求 √2 ≤ x ∈ ℝ. 𝑥 😀",
+        "章": "几何"
+      },
+      "input_json": "{\"题干\":\"若 α²＋β²=π，求 √2 ≤ x ∈ ℝ. 𝑥 😀\",\"章\":\"几何\"}",
+      "compact": "{\"章\":\"几何\",\"题干\":\"若 α²＋β²=π，求 √2 ≤ x ∈ ℝ. 𝑥 😀\"}",
+      "spaced": "{\"章\": \"几何\", \"题干\": \"若 α²＋β²=π，求 √2 ≤ x ∈ ℝ. 𝑥 😀\"}",
+      "compact_sha256": "41d4ff113a23591e0021d939dea78f607a00068ec1658a53dc7d626ac98f9b1a",
+      "spaced_sha256": "7bc107489ee2c89b16a3a58d00f2cc0461ff01b9f44865b49cf679c0943aad34"
+    },
+    {
+      "name": "nested-key-order",
+      "value": {
+        "z": [
+          null,
+          [],
+          {
+            "乙": 2,
+            "a": true
+          }
+        ],
+        "A": {
+          "β": "值",
+          "b": false
+        },
+        "a": 0
+      },
+      "input_json": "{\"z\":[null,[],{\"乙\":2,\"a\":true}],\"A\":{\"β\":\"值\",\"b\":false},\"a\":0}",
+      "compact": "{\"A\":{\"b\":false,\"β\":\"值\"},\"a\":0,\"z\":[null,[],{\"a\":true,\"乙\":2}]}",
+      "spaced": "{\"A\": {\"b\": false, \"β\": \"值\"}, \"a\": 0, \"z\": [null, [], {\"a\": true, \"乙\": 2}]}",
+      "compact_sha256": "a4bb0396deb1fdf3817ade12e4d385fd32632bf642e818fcb6e5087e0901880a",
+      "spaced_sha256": "841396b34c4695e2c933ddf8b3bd79f6604a4b366321bff7e7f8f0562de55310"
+    },
+    {
+      "name": "float-boundaries",
+      "value": {
+        "negative_zero": -0.0,
+        "integer_zero": 0,
+        "integral_float": 1.0,
+        "small": 1e-07,
+        "small_threshold": 1e-06,
+        "decimal_threshold": 0.0001,
+        "exponent_threshold": 1e-05,
+        "plain": 1000000000000000.0,
+        "large": 1e+16,
+        "positive_exp": 1e+20,
+        "dimension": 34.5,
+        "subnormal": 5e-324,
+        "largest": 1.7976931348623157e+308
+      },
+      "input_json": "{\"negative_zero\":-0.0,\"integer_zero\":-0,\"integral_float\":1.0,\"small\":1e-7,\"small_threshold\":1e-6,\"decimal_threshold\":1e-4,\"exponent_threshold\":1e-5,\"plain\":1e15,\"large\":1e16,\"positive_exp\":1e20,\"dimension\":34.5,\"subnormal\":5e-324,\"largest\":1.7976931348623157e308}",
+      "compact": "{\"decimal_threshold\":0.0001,\"dimension\":34.5,\"exponent_threshold\":1e-05,\"integer_zero\":0,\"integral_float\":1.0,\"large\":1e+16,\"largest\":1.7976931348623157e+308,\"negative_zero\":-0.0,\"plain\":1000000000000000.0,\"positive_exp\":1e+20,\"small\":1e-07,\"small_threshold\":1e-06,\"subnormal\":5e-324}",
+      "spaced": "{\"decimal_threshold\": 0.0001, \"dimension\": 34.5, \"exponent_threshold\": 1e-05, \"integer_zero\": 0, \"integral_float\": 1.0, \"large\": 1e+16, \"largest\": 1.7976931348623157e+308, \"negative_zero\": -0.0, \"plain\": 1000000000000000.0, \"positive_exp\": 1e+20, \"small\": 1e-07, \"small_threshold\": 1e-06, \"subnormal\": 5e-324}",
+      "compact_sha256": "90775ec090e79198e98e75b7a4a546ffaec9b024ecc554d8f675e559cf5dbedf",
+      "spaced_sha256": "4e159bec6edc1f5633f14dfc7bb6fc7e90216b92e03d7a8bd628a76398f05279"
+    },
+    {
+      "name": "integer-boundaries",
+      "value": {
+        "exact": 9007199254740993,
+        "signed": 9223372036854775807,
+        "unsigned": 18446744073709551615,
+        "unbounded": 18446744073709551616
+      },
+      "input_json": "{\"exact\":9007199254740993,\"signed\":9223372036854775807,\"unsigned\":18446744073709551615,\"unbounded\":18446744073709551616}",
+      "compact": "{\"exact\":9007199254740993,\"signed\":9223372036854775807,\"unbounded\":18446744073709551616,\"unsigned\":18446744073709551615}",
+      "spaced": "{\"exact\": 9007199254740993, \"signed\": 9223372036854775807, \"unbounded\": 18446744073709551616, \"unsigned\": 18446744073709551615}",
+      "compact_sha256": "05c4fed1a23584e0345aa11e92ce17c581608a95521187cd69f05975a24c1034",
+      "spaced_sha256": "ab3285a783960b1510a542ad2691366f1a94cbf4ff54d765e193856c72f676f2"
+    },
+    {
+      "name": "escaping",
+      "value": {
+        "text": "引号\"、反斜杠\\、斜杠/、换行\n、回车\r、制表\t、控制\u0000、分隔  、</script>"
+      },
+      "input_json": "{\"text\":\"引号\\\"、反斜杠\\\\、斜杠/、换行\\n、回车\\r、制表\\t、控制\\u0000、分隔\\u2028\\u2029、</script>\"}",
+      "compact": "{\"text\":\"引号\\\"、反斜杠\\\\、斜杠/、换行\\n、回车\\r、制表\\t、控制\\u0000、分隔  、</script>\"}",
+      "spaced": "{\"text\": \"引号\\\"、反斜杠\\\\、斜杠/、换行\\n、回车\\r、制表\\t、控制\\u0000、分隔  、</script>\"}",
+      "compact_sha256": "27e829454846f4c26b7994534a2e740d70b66a750c09ff5d66e15660bf721053",
+      "spaced_sha256": "9df698c6363ab07ae8d1534c54cbca2e77a056e3b33356ceb8bbdb2b2e5d06a1"
+    },
+    {
+      "name": "unicode-order-and-normalization",
+      "value": {
+        "𐀀": 1,
+        "": 2,
+        "é": "é",
+        "é": "é"
+      },
+      "input_json": "{\"𐀀\":1,\"\\ue000\":2,\"é\":\"é\",\"é\":\"é\"}",
+      "compact": "{\"é\":\"é\",\"é\":\"é\",\"\":2,\"𐀀\":1}",
+      "spaced": "{\"é\": \"é\", \"é\": \"é\", \"\": 2, \"𐀀\": 1}",
+      "compact_sha256": "977c6904cf7af6070e6ae7ea179fb449c072372a51081904964530b5e957e8cf",
+      "spaced_sha256": "ad6dc642de0e2333a19e5f83cbe8da941afa648c38a20ff406266abcde1e4f61"
+    },
+    {
+      "name": "dimensions",
+      "value": {
+        "print_layout": {
+          "figures": [
+            {
+              "width_mm": 34.5,
+              "role": "composite",
+              "panel_grid": {
+                "rows": 1,
+                "columns": 2
+              }
+            }
+          ]
+        },
+        "placement": {
+          "width": 125.75,
+          "y": 91.25,
+          "x": 10.5
+        }
+      },
+      "input_json": "{\"print_layout\":{\"figures\":[{\"width_mm\":34.5,\"role\":\"composite\",\"panel_grid\":{\"rows\":1,\"columns\":2}}]},\"placement\":{\"width\":125.75,\"y\":91.25,\"x\":10.5}}",
+      "compact": "{\"placement\":{\"width\":125.75,\"x\":10.5,\"y\":91.25},\"print_layout\":{\"figures\":[{\"panel_grid\":{\"columns\":2,\"rows\":1},\"role\":\"composite\",\"width_mm\":34.5}]}}",
+      "spaced": "{\"placement\": {\"width\": 125.75, \"x\": 10.5, \"y\": 91.25}, \"print_layout\": {\"figures\": [{\"panel_grid\": {\"columns\": 2, \"rows\": 1}, \"role\": \"composite\", \"width_mm\": 34.5}]}}",
+      "compact_sha256": "92e542460bbaa90755bb5271864365a283b42a5b16ec4aca82c7899c3780ba9c",
+      "spaced_sha256": "333cbfd97be24d61da90c130e8deed4c92ec10017503beab9fb849e75e2be316"
+    }
+  ],
+  "vectors": [
+    {
+      "id": "null",
+      "algorithm": "course_canonical",
+      "input_json": "null",
+      "expected_utf8": "null",
+      "expected_hex": "6e756c6c",
+      "expected_base64": "bnVsbA==",
+      "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "byte_length": 4
+    },
+    {
+      "id": "null",
+      "algorithm": "content_digest",
+      "input_json": "null",
+      "expected_utf8": "null",
+      "expected_hex": "6e756c6c",
+      "expected_base64": "bnVsbA==",
+      "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "byte_length": 4
+    },
+    {
+      "id": "empty-array",
+      "algorithm": "course_canonical",
+      "input_json": "[]",
+      "expected_utf8": "[]",
+      "expected_hex": "5b5d",
+      "expected_base64": "W10=",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "byte_length": 2
+    },
+    {
+      "id": "empty-array",
+      "algorithm": "content_digest",
+      "input_json": "[]",
+      "expected_utf8": "[]",
+      "expected_hex": "5b5d",
+      "expected_base64": "W10=",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "byte_length": 2
+    },
+    {
+      "id": "missing-object",
+      "algorithm": "course_canonical",
+      "input_json": "{}",
+      "expected_utf8": "{}",
+      "expected_hex": "7b7d",
+      "expected_base64": "e30=",
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "byte_length": 2
+    },
+    {
+      "id": "missing-object",
+      "algorithm": "content_digest",
+      "input_json": "{}",
+      "expected_utf8": "{}",
+      "expected_hex": "7b7d",
+      "expected_base64": "e30=",
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "byte_length": 2
+    },
+    {
+      "id": "null-vs-empty-vs-missing",
+      "algorithm": "course_canonical",
+      "input_json": "{\"present\":null,\"empty\":[],\"object\":{}}",
+      "expected_utf8": "{\"empty\":[],\"object\":{},\"present\":null}",
+      "expected_hex": "7b22656d707479223a5b5d2c226f626a656374223a7b7d2c2270726573656e74223a6e756c6c7d",
+      "expected_base64": "eyJlbXB0eSI6W10sIm9iamVjdCI6e30sInByZXNlbnQiOm51bGx9",
+      "sha256": "a142ade52e57c9356801ca801b57bed25e08619a568ec19395c680a9770aae7c",
+      "byte_length": 39
+    },
+    {
+      "id": "null-vs-empty-vs-missing",
+      "algorithm": "content_digest",
+      "input_json": "{\"present\":null,\"empty\":[],\"object\":{}}",
+      "expected_utf8": "{\"empty\": [], \"object\": {}, \"present\": null}",
+      "expected_hex": "7b22656d707479223a205b5d2c20226f626a656374223a207b7d2c202270726573656e74223a206e756c6c7d",
+      "expected_base64": "eyJlbXB0eSI6IFtdLCAib2JqZWN0Ijoge30sICJwcmVzZW50IjogbnVsbH0=",
+      "sha256": "c20149038b29d71cf2eb6d75217bcd734296266c9f42a24a3f5dabd28b8a8055",
+      "byte_length": 44
+    },
+    {
+      "id": "chinese-math",
+      "algorithm": "course_canonical",
+      "input_json": "{\"题干\":\"若 α²＋β²=π，求 √2 ≤ x ∈ ℝ. 𝑥 😀\",\"章\":\"几何\"}",
+      "expected_utf8": "{\"章\":\"几何\",\"题干\":\"若 α²＋β²=π，求 √2 ≤ x ∈ ℝ. 𝑥 😀\"}",
+      "expected_hex": "7b22e7aba0223a22e587a0e4bd95222c22e9a298e5b9b2223a22e88ba520ceb1c2b2efbc8bceb2c2b23dcf80efbc8ce6b18220e2889a3220e289a4207820e2888820e2849d2e20f09d91a520f09f9880227d",
+      "expected_base64": "eyLnq6AiOiLlh6DkvZUiLCLpopjlubIiOiLoi6UgzrHCsu+8i86ywrI9z4DvvIzmsYIg4oiaMiDiiaQgeCDiiIgg4oSdLiDwnZGlIPCfmIAifQ==",
+      "sha256": "41d4ff113a23591e0021d939dea78f607a00068ec1658a53dc7d626ac98f9b1a",
+      "byte_length": 82
+    },
+    {
+      "id": "chinese-math",
+      "algorithm": "content_digest",
+      "input_json": "{\"题干\":\"若 α²＋β²=π，求 √2 ≤ x ∈ ℝ. 𝑥 😀\",\"章\":\"几何\"}",
+      "expected_utf8": "{\"章\": \"几何\", \"题干\": \"若 α²＋β²=π，求 √2 ≤ x ∈ ℝ. 𝑥 😀\"}",
+      "expected_hex": "7b22e7aba0223a2022e587a0e4bd95222c2022e9a298e5b9b2223a2022e88ba520ceb1c2b2efbc8bceb2c2b23dcf80efbc8ce6b18220e2889a3220e289a4207820e2888820e2849d2e20f09d91a520f09f9880227d",
+      "expected_base64": "eyLnq6AiOiAi5Yeg5L2VIiwgIumimOW5siI6ICLoi6UgzrHCsu+8i86ywrI9z4DvvIzmsYIg4oiaMiDiiaQgeCDiiIgg4oSdLiDwnZGlIPCfmIAifQ==",
+      "sha256": "7bc107489ee2c89b16a3a58d00f2cc0461ff01b9f44865b49cf679c0943aad34",
+      "byte_length": 85
+    },
+    {
+      "id": "nested-key-order",
+      "algorithm": "course_canonical",
+      "input_json": "{\"z\":[null,[],{\"乙\":2,\"a\":true}],\"A\":{\"β\":\"值\",\"b\":false},\"a\":0}",
+      "expected_utf8": "{\"A\":{\"b\":false,\"β\":\"值\"},\"a\":0,\"z\":[null,[],{\"a\":true,\"乙\":2}]}",
+      "expected_hex": "7b2241223a7b2262223a66616c73652c22ceb2223a22e580bc227d2c2261223a302c227a223a5b6e756c6c2c5b5d2c7b2261223a747275652c22e4b999223a327d5d7d",
+      "expected_base64": "eyJBIjp7ImIiOmZhbHNlLCLOsiI6IuWAvCJ9LCJhIjowLCJ6IjpbbnVsbCxbXSx7ImEiOnRydWUsIuS5mSI6Mn1dfQ==",
+      "sha256": "a4bb0396deb1fdf3817ade12e4d385fd32632bf642e818fcb6e5087e0901880a",
+      "byte_length": 67
+    },
+    {
+      "id": "nested-key-order",
+      "algorithm": "content_digest",
+      "input_json": "{\"z\":[null,[],{\"乙\":2,\"a\":true}],\"A\":{\"β\":\"值\",\"b\":false},\"a\":0}",
+      "expected_utf8": "{\"A\": {\"b\": false, \"β\": \"值\"}, \"a\": 0, \"z\": [null, [], {\"a\": true, \"乙\": 2}]}",
+      "expected_hex": "7b2241223a207b2262223a2066616c73652c2022ceb2223a2022e580bc227d2c202261223a20302c20227a223a205b6e756c6c2c205b5d2c207b2261223a20747275652c2022e4b999223a20327d5d7d",
+      "expected_base64": "eyJBIjogeyJiIjogZmFsc2UsICLOsiI6ICLlgLwifSwgImEiOiAwLCAieiI6IFtudWxsLCBbXSwgeyJhIjogdHJ1ZSwgIuS5mSI6IDJ9XX0=",
+      "sha256": "841396b34c4695e2c933ddf8b3bd79f6604a4b366321bff7e7f8f0562de55310",
+      "byte_length": 80
+    },
+    {
+      "id": "float-boundaries",
+      "algorithm": "course_canonical",
+      "input_json": "{\"negative_zero\":-0.0,\"integer_zero\":-0,\"integral_float\":1.0,\"small\":1e-7,\"small_threshold\":1e-6,\"decimal_threshold\":1e-4,\"exponent_threshold\":1e-5,\"plain\":1e15,\"large\":1e16,\"positive_exp\":1e20,\"dimension\":34.5,\"subnormal\":5e-324,\"largest\":1.7976931348623157e308}",
+      "expected_utf8": "{\"decimal_threshold\":0.0001,\"dimension\":34.5,\"exponent_threshold\":1e-05,\"integer_zero\":0,\"integral_float\":1.0,\"large\":1e+16,\"largest\":1.7976931348623157e+308,\"negative_zero\":-0.0,\"plain\":1000000000000000.0,\"positive_exp\":1e+20,\"small\":1e-07,\"small_threshold\":1e-06,\"subnormal\":5e-324}",
+      "expected_hex": "7b22646563696d616c5f7468726573686f6c64223a302e303030312c2264696d656e73696f6e223a33342e352c226578706f6e656e745f7468726573686f6c64223a31652d30352c22696e74656765725f7a65726f223a302c22696e74656772616c5f666c6f6174223a312e302c226c61726765223a31652b31362c226c617267657374223a312e37393736393331333438363233313537652b3330382c226e656761746976655f7a65726f223a2d302e302c22706c61696e223a313030303030303030303030303030302e302c22706f7369746976655f657870223a31652b32302c22736d616c6c223a31652d30372c22736d616c6c5f7468726573686f6c64223a31652d30362c227375626e6f726d616c223a35652d3332347d",
+      "expected_base64": "eyJkZWNpbWFsX3RocmVzaG9sZCI6MC4wMDAxLCJkaW1lbnNpb24iOjM0LjUsImV4cG9uZW50X3RocmVzaG9sZCI6MWUtMDUsImludGVnZXJfemVybyI6MCwiaW50ZWdyYWxfZmxvYXQiOjEuMCwibGFyZ2UiOjFlKzE2LCJsYXJnZXN0IjoxLjc5NzY5MzEzNDg2MjMxNTdlKzMwOCwibmVnYXRpdmVfemVybyI6LTAuMCwicGxhaW4iOjEwMDAwMDAwMDAwMDAwMDAuMCwicG9zaXRpdmVfZXhwIjoxZSsyMCwic21hbGwiOjFlLTA3LCJzbWFsbF90aHJlc2hvbGQiOjFlLTA2LCJzdWJub3JtYWwiOjVlLTMyNH0=",
+      "sha256": "90775ec090e79198e98e75b7a4a546ffaec9b024ecc554d8f675e559cf5dbedf",
+      "byte_length": 284
+    },
+    {
+      "id": "float-boundaries",
+      "algorithm": "content_digest",
+      "input_json": "{\"negative_zero\":-0.0,\"integer_zero\":-0,\"integral_float\":1.0,\"small\":1e-7,\"small_threshold\":1e-6,\"decimal_threshold\":1e-4,\"exponent_threshold\":1e-5,\"plain\":1e15,\"large\":1e16,\"positive_exp\":1e20,\"dimension\":34.5,\"subnormal\":5e-324,\"largest\":1.7976931348623157e308}",
+      "expected_utf8": "{\"decimal_threshold\": 0.0001, \"dimension\": 34.5, \"exponent_threshold\": 1e-05, \"integer_zero\": 0, \"integral_float\": 1.0, \"large\": 1e+16, \"largest\": 1.7976931348623157e+308, \"negative_zero\": -0.0, \"plain\": 1000000000000000.0, \"positive_exp\": 1e+20, \"small\": 1e-07, \"small_threshold\": 1e-06, \"subnormal\": 5e-324}",
+      "expected_hex": "7b22646563696d616c5f7468726573686f6c64223a20302e303030312c202264696d656e73696f6e223a2033342e352c20226578706f6e656e745f7468726573686f6c64223a2031652d30352c2022696e74656765725f7a65726f223a20302c2022696e74656772616c5f666c6f6174223a20312e302c20226c61726765223a2031652b31362c20226c617267657374223a20312e37393736393331333438363233313537652b3330382c20226e656761746976655f7a65726f223a202d302e302c2022706c61696e223a20313030303030303030303030303030302e302c2022706f7369746976655f657870223a2031652b32302c2022736d616c6c223a2031652d30372c2022736d616c6c5f7468726573686f6c64223a2031652d30362c20227375626e6f726d616c223a2035652d3332347d",
+      "expected_base64": "eyJkZWNpbWFsX3RocmVzaG9sZCI6IDAuMDAwMSwgImRpbWVuc2lvbiI6IDM0LjUsICJleHBvbmVudF90aHJlc2hvbGQiOiAxZS0wNSwgImludGVnZXJfemVybyI6IDAsICJpbnRlZ3JhbF9mbG9hdCI6IDEuMCwgImxhcmdlIjogMWUrMTYsICJsYXJnZXN0IjogMS43OTc2OTMxMzQ4NjIzMTU3ZSszMDgsICJuZWdhdGl2ZV96ZXJvIjogLTAuMCwgInBsYWluIjogMTAwMDAwMDAwMDAwMDAwMC4wLCAicG9zaXRpdmVfZXhwIjogMWUrMjAsICJzbWFsbCI6IDFlLTA3LCAic21hbGxfdGhyZXNob2xkIjogMWUtMDYsICJzdWJub3JtYWwiOiA1ZS0zMjR9",
+      "sha256": "4e159bec6edc1f5633f14dfc7bb6fc7e90216b92e03d7a8bd628a76398f05279",
+      "byte_length": 309
+    },
+    {
+      "id": "integer-boundaries",
+      "algorithm": "course_canonical",
+      "input_json": "{\"exact\":9007199254740993,\"signed\":9223372036854775807,\"unsigned\":18446744073709551615,\"unbounded\":18446744073709551616}",
+      "expected_utf8": "{\"exact\":9007199254740993,\"signed\":9223372036854775807,\"unbounded\":18446744073709551616,\"unsigned\":18446744073709551615}",
+      "expected_hex": "7b226578616374223a393030373139393235343734303939332c227369676e6564223a393232333337323033363835343737353830372c22756e626f756e646564223a31383434363734343037333730393535313631362c22756e7369676e6564223a31383434363734343037333730393535313631357d",
+      "expected_base64": "eyJleGFjdCI6OTAwNzE5OTI1NDc0MDk5Mywic2lnbmVkIjo5MjIzMzcyMDM2ODU0Nzc1ODA3LCJ1bmJvdW5kZWQiOjE4NDQ2NzQ0MDczNzA5NTUxNjE2LCJ1bnNpZ25lZCI6MTg0NDY3NDQwNzM3MDk1NTE2MTV9",
+      "sha256": "05c4fed1a23584e0345aa11e92ce17c581608a95521187cd69f05975a24c1034",
+      "byte_length": 120
+    },
+    {
+      "id": "integer-boundaries",
+      "algorithm": "content_digest",
+      "input_json": "{\"exact\":9007199254740993,\"signed\":9223372036854775807,\"unsigned\":18446744073709551615,\"unbounded\":18446744073709551616}",
+      "expected_utf8": "{\"exact\": 9007199254740993, \"signed\": 9223372036854775807, \"unbounded\": 18446744073709551616, \"unsigned\": 18446744073709551615}",
+      "expected_hex": "7b226578616374223a20393030373139393235343734303939332c20227369676e6564223a20393232333337323033363835343737353830372c2022756e626f756e646564223a2031383434363734343037333730393535313631362c2022756e7369676e6564223a2031383434363734343037333730393535313631357d",
+      "expected_base64": "eyJleGFjdCI6IDkwMDcxOTkyNTQ3NDA5OTMsICJzaWduZWQiOiA5MjIzMzcyMDM2ODU0Nzc1ODA3LCAidW5ib3VuZGVkIjogMTg0NDY3NDQwNzM3MDk1NTE2MTYsICJ1bnNpZ25lZCI6IDE4NDQ2NzQ0MDczNzA5NTUxNjE1fQ==",
+      "sha256": "ab3285a783960b1510a542ad2691366f1a94cbf4ff54d765e193856c72f676f2",
+      "byte_length": 127
+    },
+    {
+      "id": "escaping",
+      "algorithm": "course_canonical",
+      "input_json": "{\"text\":\"引号\\\"、反斜杠\\\\、斜杠/、换行\\n、回车\\r、制表\\t、控制\\u0000、分隔\\u2028\\u2029、</script>\"}",
+      "expected_utf8": "{\"text\":\"引号\\\"、反斜杠\\\\、斜杠/、换行\\n、回车\\r、制表\\t、控制\\u0000、分隔  、</script>\"}",
+      "expected_hex": "7b2274657874223a22e5bc95e58fb75c22e38081e58f8de6969ce69da05c5ce38081e6969ce69da02fe38081e68da2e8a18c5c6ee38081e59b9ee8bda65c72e38081e588b6e8a1a85c74e38081e68ea7e588b65c7530303030e38081e58886e99a94e280a8e280a9e380813c2f7363726970743e227d",
+      "expected_base64": "eyJ0ZXh0Ijoi5byV5Y+3XCLjgIHlj43mlpzmnaBcXOOAgeaWnOadoC/jgIHmjaLooYxcbuOAgeWbnui9plxy44CB5Yi26KGoXHTjgIHmjqfliLZcdTAwMDDjgIHliIbpmpTigKjigKnjgIE8L3NjcmlwdD4ifQ==",
+      "sha256": "27e829454846f4c26b7994534a2e740d70b66a750c09ff5d66e15660bf721053",
+      "byte_length": 118
+    },
+    {
+      "id": "escaping",
+      "algorithm": "content_digest",
+      "input_json": "{\"text\":\"引号\\\"、反斜杠\\\\、斜杠/、换行\\n、回车\\r、制表\\t、控制\\u0000、分隔\\u2028\\u2029、</script>\"}",
+      "expected_utf8": "{\"text\": \"引号\\\"、反斜杠\\\\、斜杠/、换行\\n、回车\\r、制表\\t、控制\\u0000、分隔  、</script>\"}",
+      "expected_hex": "7b2274657874223a2022e5bc95e58fb75c22e38081e58f8de6969ce69da05c5ce38081e6969ce69da02fe38081e68da2e8a18c5c6ee38081e59b9ee8bda65c72e38081e588b6e8a1a85c74e38081e68ea7e588b65c7530303030e38081e58886e99a94e280a8e280a9e380813c2f7363726970743e227d",
+      "expected_base64": "eyJ0ZXh0IjogIuW8leWPt1wi44CB5Y+N5pac5p2gXFzjgIHmlpzmnaAv44CB5o2i6KGMXG7jgIHlm57ovaZccuOAgeWItuihqFx044CB5o6n5Yi2XHUwMDAw44CB5YiG6ZqU4oCo4oCp44CBPC9zY3JpcHQ+In0=",
+      "sha256": "9df698c6363ab07ae8d1534c54cbca2e77a056e3b33356ceb8bbdb2b2e5d06a1",
+      "byte_length": 119
+    },
+    {
+      "id": "unicode-order-and-normalization",
+      "algorithm": "course_canonical",
+      "input_json": "{\"𐀀\":1,\"\\ue000\":2,\"é\":\"é\",\"é\":\"é\"}",
+      "expected_utf8": "{\"é\":\"é\",\"é\":\"é\",\"\":2,\"𐀀\":1}",
+      "expected_hex": "7b2265cc81223a2265cc81222c22c3a9223a22c3a9222c22ee8080223a322c22f0908080223a317d",
+      "expected_base64": "eyJlzIEiOiJlzIEiLCLDqSI6IsOpIiwi7oCAIjoyLCLwkICAIjoxfQ==",
+      "sha256": "977c6904cf7af6070e6ae7ea179fb449c072372a51081904964530b5e957e8cf",
+      "byte_length": 40
+    },
+    {
+      "id": "unicode-order-and-normalization",
+      "algorithm": "content_digest",
+      "input_json": "{\"𐀀\":1,\"\\ue000\":2,\"é\":\"é\",\"é\":\"é\"}",
+      "expected_utf8": "{\"é\": \"é\", \"é\": \"é\", \"\": 2, \"𐀀\": 1}",
+      "expected_hex": "7b2265cc81223a202265cc81222c2022c3a9223a2022c3a9222c2022ee8080223a20322c2022f0908080223a20317d",
+      "expected_base64": "eyJlzIEiOiAiZcyBIiwgIsOpIjogIsOpIiwgIu6AgCI6IDIsICLwkICAIjogMX0=",
+      "sha256": "ad6dc642de0e2333a19e5f83cbe8da941afa648c38a20ff406266abcde1e4f61",
+      "byte_length": 47
+    },
+    {
+      "id": "dimensions",
+      "algorithm": "course_canonical",
+      "input_json": "{\"print_layout\":{\"figures\":[{\"width_mm\":34.5,\"role\":\"composite\",\"panel_grid\":{\"rows\":1,\"columns\":2}}]},\"placement\":{\"width\":125.75,\"y\":91.25,\"x\":10.5}}",
+      "expected_utf8": "{\"placement\":{\"width\":125.75,\"x\":10.5,\"y\":91.25},\"print_layout\":{\"figures\":[{\"panel_grid\":{\"columns\":2,\"rows\":1},\"role\":\"composite\",\"width_mm\":34.5}]}}",
+      "expected_hex": "7b22706c6163656d656e74223a7b227769647468223a3132352e37352c2278223a31302e352c2279223a39312e32357d2c227072696e745f6c61796f7574223a7b2266696775726573223a5b7b2270616e656c5f67726964223a7b22636f6c756d6e73223a322c22726f7773223a317d2c22726f6c65223a22636f6d706f73697465222c2277696474685f6d6d223a33342e357d5d7d7d",
+      "expected_base64": "eyJwbGFjZW1lbnQiOnsid2lkdGgiOjEyNS43NSwieCI6MTAuNSwieSI6OTEuMjV9LCJwcmludF9sYXlvdXQiOnsiZmlndXJlcyI6W3sicGFuZWxfZ3JpZCI6eyJjb2x1bW5zIjoyLCJyb3dzIjoxfSwicm9sZSI6ImNvbXBvc2l0ZSIsIndpZHRoX21tIjozNC41fV19fQ==",
+      "sha256": "92e542460bbaa90755bb5271864365a283b42a5b16ec4aca82c7899c3780ba9c",
+      "byte_length": 151
+    },
+    {
+      "id": "dimensions",
+      "algorithm": "content_digest",
+      "input_json": "{\"print_layout\":{\"figures\":[{\"width_mm\":34.5,\"role\":\"composite\",\"panel_grid\":{\"rows\":1,\"columns\":2}}]},\"placement\":{\"width\":125.75,\"y\":91.25,\"x\":10.5}}",
+      "expected_utf8": "{\"placement\": {\"width\": 125.75, \"x\": 10.5, \"y\": 91.25}, \"print_layout\": {\"figures\": [{\"panel_grid\": {\"columns\": 2, \"rows\": 1}, \"role\": \"composite\", \"width_mm\": 34.5}]}}",
+      "expected_hex": "7b22706c6163656d656e74223a207b227769647468223a203132352e37352c202278223a2031302e352c202279223a2039312e32357d2c20227072696e745f6c61796f7574223a207b2266696775726573223a205b7b2270616e656c5f67726964223a207b22636f6c756d6e73223a20322c2022726f7773223a20317d2c2022726f6c65223a2022636f6d706f73697465222c202277696474685f6d6d223a2033342e357d5d7d7d",
+      "expected_base64": "eyJwbGFjZW1lbnQiOiB7IndpZHRoIjogMTI1Ljc1LCAieCI6IDEwLjUsICJ5IjogOTEuMjV9LCAicHJpbnRfbGF5b3V0IjogeyJmaWd1cmVzIjogW3sicGFuZWxfZ3JpZCI6IHsiY29sdW1ucyI6IDIsICJyb3dzIjogMX0sICJyb2xlIjogImNvbXBvc2l0ZSIsICJ3aWR0aF9tbSI6IDM0LjV9XX19",
+      "sha256": "333cbfd97be24d61da90c130e8deed4c92ec10017503beab9fb849e75e2be316",
+      "byte_length": 168
+    }
+  ],
+  "field_vectors": [
+    {
+      "id": "missing",
+      "question_json": "{}",
+      "fields": [
+        {
+          "field": "title",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "number",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "question_type",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "stem_html",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "pages",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "course_layout",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "print_layout",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "answer_html",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "answer_reviewed",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "knowledge",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "methods",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "difficulty",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "classroom_layout",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        }
+      ]
+    },
+    {
+      "id": "explicit-null",
+      "question_json": "{\"title\": null, \"number\": null, \"question_type\": null, \"stem_html\": null, \"pages\": null, \"course_layout\": null, \"print_layout\": null, \"answer_html\": null, \"answer_reviewed\": null, \"knowledge\": null, \"methods\": null, \"difficulty\": null, \"classroom_layout\": null}",
+      "fields": [
+        {
+          "field": "title",
+          "field_present": true,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "number",
+          "field_present": true,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "question_type",
+          "field_present": true,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "stem_html",
+          "field_present": true,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "pages",
+          "field_present": true,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "course_layout",
+          "field_present": true,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "print_layout",
+          "field_present": true,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "answer_html",
+          "field_present": true,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "answer_reviewed",
+          "field_present": true,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "knowledge",
+          "field_present": true,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "methods",
+          "field_present": true,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "difficulty",
+          "field_present": true,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "classroom_layout",
+          "field_present": true,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        }
+      ]
+    },
+    {
+      "id": "empty-values",
+      "question_json": "{\"title\": \"\", \"number\": \"\", \"stem_html\": \"\", \"pages\": [], \"course_layout\": [], \"print_layout\": {}, \"knowledge\": [], \"methods\": [], \"answer_html\": \"\", \"answer_reviewed\": false}",
+      "fields": [
+        {
+          "field": "title",
+          "field_present": true,
+          "expected_utf8": "\"\"",
+          "expected_hex": "2222",
+          "expected_base64": "IiI=",
+          "sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+          "byte_length": 2
+        },
+        {
+          "field": "number",
+          "field_present": true,
+          "expected_utf8": "\"\"",
+          "expected_hex": "2222",
+          "expected_base64": "IiI=",
+          "sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+          "byte_length": 2
+        },
+        {
+          "field": "question_type",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "stem_html",
+          "field_present": true,
+          "expected_utf8": "\"\"",
+          "expected_hex": "2222",
+          "expected_base64": "IiI=",
+          "sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+          "byte_length": 2
+        },
+        {
+          "field": "pages",
+          "field_present": true,
+          "expected_utf8": "[]",
+          "expected_hex": "5b5d",
+          "expected_base64": "W10=",
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "byte_length": 2
+        },
+        {
+          "field": "course_layout",
+          "field_present": true,
+          "expected_utf8": "[]",
+          "expected_hex": "5b5d",
+          "expected_base64": "W10=",
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "byte_length": 2
+        },
+        {
+          "field": "print_layout",
+          "field_present": true,
+          "expected_utf8": "{}",
+          "expected_hex": "7b7d",
+          "expected_base64": "e30=",
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+          "byte_length": 2
+        },
+        {
+          "field": "answer_html",
+          "field_present": true,
+          "expected_utf8": "\"\"",
+          "expected_hex": "2222",
+          "expected_base64": "IiI=",
+          "sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+          "byte_length": 2
+        },
+        {
+          "field": "answer_reviewed",
+          "field_present": true,
+          "expected_utf8": "false",
+          "expected_hex": "66616c7365",
+          "expected_base64": "ZmFsc2U=",
+          "sha256": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+          "byte_length": 5
+        },
+        {
+          "field": "knowledge",
+          "field_present": true,
+          "expected_utf8": "[]",
+          "expected_hex": "5b5d",
+          "expected_base64": "W10=",
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "byte_length": 2
+        },
+        {
+          "field": "methods",
+          "field_present": true,
+          "expected_utf8": "[]",
+          "expected_hex": "5b5d",
+          "expected_base64": "W10=",
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "byte_length": 2
+        },
+        {
+          "field": "difficulty",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "classroom_layout",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        }
+      ]
+    },
+    {
+      "id": "math-dimensions",
+      "question_json": "{\"title\": \"中文 α² √2\", \"number\": \"11\", \"question_type\": \"解答题\", \"stem_html\": \"<p><math><mi>x</mi></math></p>\", \"pages\": [{\"id\": \"p\", \"html\": \"<p>条件.</p>\"}], \"print_layout\": {\"figures\": [{\"id\": \"f\", \"width_mm\": 34.5}]}, \"classroom_layout\": {\"figure_height\": 360.0}, \"answer_html\": \"<p>π</p>\", \"answer_reviewed\": true, \"knowledge\": [\"根式\", \"几何\"], \"methods\": [\"配方法\"], \"difficulty\": 3}",
+      "fields": [
+        {
+          "field": "title",
+          "field_present": true,
+          "expected_utf8": "\"中文 α² √2\"",
+          "expected_hex": "22e4b8ade6968720ceb1c2b220e2889a3222",
+          "expected_base64": "IuS4reaWhyDOscKyIOKImjIi",
+          "sha256": "6ad8478da2f3ae5c50380f76d4d55234015381351e4673972f564412317aaa7b",
+          "byte_length": 18
+        },
+        {
+          "field": "number",
+          "field_present": true,
+          "expected_utf8": "\"11\"",
+          "expected_hex": "22313122",
+          "expected_base64": "IjExIg==",
+          "sha256": "f326bd84707ed76597becb832280595d1a5aaceb0905dc40e3553ebb861bde80",
+          "byte_length": 4
+        },
+        {
+          "field": "question_type",
+          "field_present": true,
+          "expected_utf8": "\"解答题\"",
+          "expected_hex": "22e8a7a3e7ad94e9a29822",
+          "expected_base64": "Iuino+etlOmimCI=",
+          "sha256": "db5b06aaa6745a61bb4fc686fb317e9240978425130d27d1db2d922b081d22ed",
+          "byte_length": 11
+        },
+        {
+          "field": "stem_html",
+          "field_present": true,
+          "expected_utf8": "\"<p><math><mi>x</mi></math></p>\"",
+          "expected_hex": "223c703e3c6d6174683e3c6d693e783c2f6d693e3c2f6d6174683e3c2f703e22",
+          "expected_base64": "IjxwPjxtYXRoPjxtaT54PC9taT48L21hdGg+PC9wPiI=",
+          "sha256": "69571739f4c8567ed95e59635b18eae0f49cc39be1ec6ed8ef205b1aa593bd52",
+          "byte_length": 32
+        },
+        {
+          "field": "pages",
+          "field_present": true,
+          "expected_utf8": "[{\"html\":\"<p>条件.</p>\",\"id\":\"p\"}]",
+          "expected_hex": "5b7b2268746d6c223a223c703ee69da1e4bbb62e3c2f703e222c226964223a2270227d5d",
+          "expected_base64": "W3siaHRtbCI6IjxwPuadoeS7ti48L3A+IiwiaWQiOiJwIn1d",
+          "sha256": "7e20779a403718d29134b46da42bdafda3fdab977837aae9331b1e726f9a6736",
+          "byte_length": 36
+        },
+        {
+          "field": "course_layout",
+          "field_present": false,
+          "expected_utf8": "null",
+          "expected_hex": "6e756c6c",
+          "expected_base64": "bnVsbA==",
+          "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+          "byte_length": 4
+        },
+        {
+          "field": "print_layout",
+          "field_present": true,
+          "expected_utf8": "{\"figures\":[{\"id\":\"f\",\"width_mm\":34.5}]}",
+          "expected_hex": "7b2266696775726573223a5b7b226964223a2266222c2277696474685f6d6d223a33342e357d5d7d",
+          "expected_base64": "eyJmaWd1cmVzIjpbeyJpZCI6ImYiLCJ3aWR0aF9tbSI6MzQuNX1dfQ==",
+          "sha256": "131063163979fd787e0a5369f840bd41b986567ac0911a6c9294cc0a425d4d65",
+          "byte_length": 40
+        },
+        {
+          "field": "answer_html",
+          "field_present": true,
+          "expected_utf8": "\"<p>π</p>\"",
+          "expected_hex": "223c703ecf803c2f703e22",
+          "expected_base64": "IjxwPs+APC9wPiI=",
+          "sha256": "8dd1c7deae23bb2de692b6095c31156bed74e143fecc8cf36b6a02945be8443e",
+          "byte_length": 11
+        },
+        {
+          "field": "answer_reviewed",
+          "field_present": true,
+          "expected_utf8": "true",
+          "expected_hex": "74727565",
+          "expected_base64": "dHJ1ZQ==",
+          "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+          "byte_length": 4
+        },
+        {
+          "field": "knowledge",
+          "field_present": true,
+          "expected_utf8": "[\"根式\",\"几何\"]",
+          "expected_hex": "5b22e6a0b9e5bc8f222c22e587a0e4bd95225d",
+          "expected_base64": "WyLmoLnlvI8iLCLlh6DkvZUiXQ==",
+          "sha256": "6778bea2acb71b67205809b85d381a1710f02ef2eb4bb0a3d981b3be157f88f2",
+          "byte_length": 19
+        },
+        {
+          "field": "methods",
+          "field_present": true,
+          "expected_utf8": "[\"配方法\"]",
+          "expected_hex": "5b22e9858de696b9e6b395225d",
+          "expected_base64": "WyLphY3mlrnms5UiXQ==",
+          "sha256": "79d193ffff85c3ac064278c74d162d5da68352f34547a1ee553280b9892788a5",
+          "byte_length": 13
+        },
+        {
+          "field": "difficulty",
+          "field_present": true,
+          "expected_utf8": "3",
+          "expected_hex": "33",
+          "expected_base64": "Mw==",
+          "sha256": "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+          "byte_length": 1
+        },
+        {
+          "field": "classroom_layout",
+          "field_present": true,
+          "expected_utf8": "{\"figure_height\":360.0}",
+          "expected_hex": "7b226669677572655f686569676874223a3336302e307d",
+          "expected_base64": "eyJmaWd1cmVfaGVpZ2h0IjozNjAuMH0=",
+          "sha256": "e4c25c9f7f9ddb7d225ffd4c754ae89b1d1568fcdcb61aed57c5e67ccc9e630a",
+          "byte_length": 23
+        }
+      ]
+    }
+  ],
+  "rejected_vectors": [
+    {
+      "algorithm": "course_canonical",
+      "input_json": "{\"text\":\"\\ud800\"}",
+      "expected_exception": "UnicodeEncodeError"
+    },
+    {
+      "algorithm": "content_digest",
+      "input_json": "{\"text\":\"\\ud800\"}",
+      "expected_exception": "UnicodeEncodeError"
+    }
+  ]
+}

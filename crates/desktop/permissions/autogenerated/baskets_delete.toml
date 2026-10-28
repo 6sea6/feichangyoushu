@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-baskets-delete"
+description = "Enables the baskets_delete command without any pre-configured scope."
+commands.allow = ["baskets_delete"]
+
+[[permission]]
+identifier = "deny-baskets-delete"
+description = "Denies the baskets_delete command without any pre-configured scope."
+commands.deny = ["baskets_delete"]

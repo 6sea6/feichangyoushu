@@ -1,0 +1,118 @@
+﻿param(
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$TargetDirectory,
+    [string]$MinGWBin = 'C:\mingw64\bin',
+    [switch]$Candidate
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'installer-payload.ps1')
+$project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+if (-not $TargetDirectory) { $TargetDirectory = Join-Path $project '.build\cargo-gnu' }
+if (-not [IO.Path]::IsPathRooted($OutputDirectory) -or (Test-Path -LiteralPath $OutputDirectory)) {
+    throw '指定一个尚不存在的绝对输出目录。'
+}
+if (-not [IO.Path]::IsPathRooted($TargetDirectory)) { throw 'Cargo target 必须是绝对目录。' }
+$gates = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'release-gates.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$pending = @($gates.gates | Where-Object { $_.required -and $_.status -ne 'passed' })
+if (-not $Candidate -and (-not $gates.release_enabled -or $pending.Count)) {
+    throw ('发行验收未完成；可用 -Candidate 生成明确标记的待验收安装包。剩余：' + ($pending.id -join ', '))
+}
+$output = [IO.Path]::GetFullPath($OutputDirectory)
+$target = [IO.Path]::GetFullPath($TargetDirectory)
+$toolRoot = Join-Path $project '.build\installer-tools'
+$cli = Join-Path $toolRoot 'cli-v2.10.1\cargo-tauri.exe'
+$runtimeHash = '1c401b327fbc7bb9731b4e350a2194f083cbc3ede46508d52e1cae6610a39bea'
+$loader = Join-Path $project 'crates\desktop\resources\webview2-loader\WebView2Loader.dll'
+$loaderHash = '8427b1fc58ec707813e5c0a51eb5d69397bb333250a7b891be4d3b123f1e0f1c'
+$saved = @{}
+foreach ($name in @('PATH','CARGO_TARGET_DIR','RUSTUP_TOOLCHAIN','TAURI_CONFIG')) {
+    $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+[IO.Directory]::CreateDirectory($output) | Out-Null
+$started = [DateTime]::UtcNow
+Push-Location $project
+try {
+    $env:PATH = $MinGWBin + ';' + $env:PATH
+    $env:CARGO_TARGET_DIR = $target
+    $env:RUSTUP_TOOLCHAIN = '1.94.0-x86_64-pc-windows-gnu'
+    $configPath = Join-Path $project 'crates\desktop\tauri.personal.conf.json'
+    $env:TAURI_CONFIG = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8
+    $config = $env:TAURI_CONFIG | ConvertFrom-Json
+    if ($config.identifier -ne 'cn.feichang.mathbank' -or $config.mainBinaryName -ne 'feichang-math' -or
+        $config.bundle.windows.webviewInstallMode.type -ne 'offlineInstaller') { throw '个人版身份或离线 Runtime 配置无效。' }
+    & (Join-Path $PSScriptRoot 'preflight.ps1') -Toolchain gnu
+    & (Join-Path $PSScriptRoot 'build-frontend.ps1') -Offline 2>&1 | Tee-Object -FilePath (Join-Path $output 'frontend-build.log')
+    & (Join-Path $PSScriptRoot 'fetch-webview2.ps1')
+    & (Join-Path $PSScriptRoot 'vendor\build-tools\prepare-tools.ps1') |
+        Set-Content -LiteralPath (Join-Path $output 'tool-inputs.json') -Encoding utf8
+    if ((Get-FileHash -LiteralPath $cli).Hash.ToLowerInvariant() -ne '81b408cd5e29a1770e6d35aa42dfa926e53c1c9d358c0d67e18875854dca1a87' -or
+        (Get-FileHash -LiteralPath $loader).Hash.ToLowerInvariant() -ne $loaderHash) { throw '锁定的 CLI 或 GNU WebView2Loader 已改变。' }
+    $sourceCache = Join-Path $toolRoot '.tauri'
+    $cache = Join-Path $target '.tauri'
+    foreach ($file in Get-ChildItem -LiteralPath $sourceCache -File -Recurse) {
+        $relative = $file.FullName.Substring($sourceCache.Length).TrimStart('\')
+        $destination = Join-Path $cache $relative
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
+        if (Test-Path -LiteralPath $destination) {
+            if ((Get-FileHash -LiteralPath $destination).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) { throw "构建缓存不匹配：$relative" }
+        } else { [IO.File]::Copy($file.FullName, $destination, $false) }
+    }
+    & rustup.exe run $env:RUSTUP_TOOLCHAIN cargo build -p math-bank-desktop --bin feichang-math --features custom-protocol --release --locked --offline 2>&1 |
+        Tee-Object -FilePath (Join-Path $output 'cargo-build.log')
+    if ($LASTEXITCODE -ne 0) { throw '个人版 Release 构建失败。' }
+    Push-Location (Join-Path $project 'crates\desktop')
+    try {
+        & $cli tauri bundle --config $configPath --features custom-protocol --bundles nsis --ci --no-sign 2>&1 |
+            Tee-Object -FilePath (Join-Path $output 'bundle.log')
+        if ($LASTEXITCODE -ne 0) { throw '个人版 NSIS 打包失败。' }
+    } finally { Pop-Location }
+    $scripts = @(Get-ChildItem -LiteralPath (Join-Path $target 'release\nsis') -Filter installer.nsi -Recurse |
+        Where-Object { $_.LastWriteTimeUtc -ge $started })
+    if ($scripts.Count -ne 1) { throw '必须生成一份新 NSIS 脚本。' }
+    $script = Get-Content -LiteralPath $scripts[0].FullName -Raw -Encoding UTF8
+    $runtime = [regex]::Match($script, '(?m)^!define WEBVIEW2INSTALLERPATH "([^"]+)"')
+    $runtimePath = Join-Path $cache 'x64\f699d81e-69ce-4b09-aa07-23ff2713045b\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+    $exe = Join-Path $target 'release\feichang-math.exe'
+    $main = [regex]::Match($script, '(?m)^!define MAINBINARYSRCPATH "([^"]+)"')
+    if (-not $runtime.Success -or $runtime.Groups[1].Value -ne $runtimePath -or
+        (Get-FileHash -LiteralPath $runtimePath).Hash.ToLowerInvariant() -ne $runtimeHash -or
+        -not $main.Success -or $main.Groups[1].Value -ne $exe -or
+        -not $script.Contains('File /a "/oname=WebView2Loader.dll" "' + $loader + '"') -or
+        -not $script.Contains('RequestExecutionLevel user') -or
+        -not $script.Contains('StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${PRODUCTNAME}"')) {
+        throw '安装包选用了错误的程序、Runtime、Loader、权限或默认目录。'
+    }
+    $installers = @(Get-ChildItem -LiteralPath (Join-Path $target 'release\bundle\nsis') -Filter '*.exe' |
+        Where-Object { $_.LastWriteTimeUtc -ge $started -and $_.Name -notlike '*测试版*' })
+    if ($installers.Count -ne 1) { throw '必须生成一份个人版安装包。' }
+    $name = if ($Candidate) { 'feichang-math-personal-x64-candidate-setup.exe' } else { 'feichang-math-personal-x64-setup.exe' }
+    $published = Join-Path $output $name
+    [IO.File]::Copy($installers[0].FullName, $published, $false)
+    Copy-Item -LiteralPath $scripts[0].FullName -Destination (Join-Path $output 'generated-installer.nsi')
+    $resources = @()
+    foreach ($entry in $config.bundle.resources.PSObject.Properties) {
+        $source = Join-Path (Join-Path $project 'crates\desktop') $entry.Name
+        $files = if (Test-Path -LiteralPath $source -PathType Container) { @(Get-ChildItem -LiteralPath $source -File -Recurse) } else { @(Get-Item -LiteralPath $source) }
+        foreach ($file in $files) {
+            $relative = if ($files.Count -eq 1 -and -not (Test-Path -LiteralPath $source -PathType Container)) { $entry.Value } else {
+                Join-Path $entry.Value ($file.FullName.Substring([IO.Path]::GetFullPath($source).TrimEnd('\').Length).TrimStart('\'))
+            }
+            $resources += [ordered]@{path=$relative;bytes=$file.Length;sha256=(Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()}
+        }
+    }
+    [ordered]@{
+        status=$(if ($Candidate) {'built-personal-candidate-awaiting-acceptance'} else {'built-personal-release'})
+        toolchain=$env:RUSTUP_TOOLCHAIN;features=@('custom-protocol');app_identifier=$config.identifier
+        default_program_directory='%LOCALAPPDATA%\Programs\斐常有数';user_directory='%LOCALAPPDATA%\斐常有数'
+        empty_initial_workspace=$true;uninstall_keeps_workspace=$true
+        installer=$published;installer_bytes=(Get-Item -LiteralPath $published).Length
+        installer_sha256=(Get-FileHash -LiteralPath $published).Hash.ToLowerInvariant()
+        payload_identity=(Get-NsisPayloadIdentity $exe);resource_payload=$resources
+        offline_runtime_sha256=$runtimeHash;webview2_loader_sha256=$loaderHash
+        completely_offline_build=$false;signing='unsigned personal build'
+        pending_gates=@($pending.id)
+    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output 'build-result.json') -Encoding utf8
+} finally {
+    Pop-Location
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+}

@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const frontendRequire = createRequire(new URL('../../frontend/package.json', import.meta.url));
+const { build } = frontendRequire('esbuild');
+const { chromium } = createRequire('C:/Users/MSI-NB/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/package.json')('playwright');
+const bundle = await build({
+  stdin: { contents: "import React from 'react';import{createRoot}from'react-dom/client';import App from './src/App';createRoot(document.getElementById('root')).render(React.createElement(App));", resolveDir: fileURLToPath(new URL('../../frontend/', import.meta.url)) },
+  bundle: true, write: false, format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
+});
+const css = await readFile(new URL('../../frontend/src/styles.css', import.meta.url), 'utf8');
+const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const first = 'a'.repeat(32), second = 'b'.repeat(32), late = 'c'.repeat(32);
+const fields = { title: '合成题', knowledge: [], methods: [], difficulty: 3, answer_html: '', latex: '', notes: '' };
+const content = token => ({ preview_id: token, expires_in: 1800, count: 2, questions: [1, 2].map(id => ({ id, title: '合成题' + id, expected_revision: 1, stem_html: '<p>待填写原题</p>', changed_fields: ['notes', 'answer_html'], before: fields, after: { ...fields, notes: '已填写笔记', answer_html: id === 1 ? '<p>已填写答案</p>' : '' }, answer_changed: true })) });
+const restore = token => ({ preview_id: token, filename: '合成备份.zip', counts: { questions: 12, baskets: 2, snapshots: 3, mistakes: 4, assets: 5, originals: 6 }, warnings: [{ code: 'snapshot_freezes_deleted_questions', message: '快照保留已删除题目的历史内容', count: 2 }] });
+async function open(desktop) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('about:blank');
+  await page.evaluate(desktop => {
+    globalThis.isTauri = desktop;
+    globalThis.calls = [];
+    globalThis.contentResult = null;
+    globalThis.restoreResult = null;
+    globalThis.saveResult = null;
+    globalThis.contentError = false;
+    globalThis.downloads = [];
+    const question = { id: 1, revision: 1, title: '合成题1', stem_html: '<p>待填写原题</p>', group: '', chapter: '', lesson: '', knowledge: [], methods: [], difficulty: 3 };
+    const metadata = {};
+    window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+      calls.push({ command, args });
+      if (command === 'metadata_get') return metadata;
+      if (command === 'questions_list') return { items: [question], total: 1, page: 1, page_size: 16 };
+      if (command === 'question_get') return question;
+      if (command === 'recommendations_list') return [];
+      if (command === 'content_template_export' || command === 'backup_create') return saveResult;
+      if (command === 'content_preview') {
+        if (contentError) throw { code: 'content_validation', message: '填写文件未通过校验', details: { errors: [{ id: 1, field: 'notes', message: '备注必须是文本' }] } };
+        if (contentResult === 'pending') return new Promise(resolve => { globalThis.finishContent = resolve; });
+        return contentResult;
+      }
+      if (command === 'content_apply') return { updated: 2 };
+      if (command === 'backup_restore_preview') {
+        if (restoreResult === 'pending') return new Promise(resolve => { globalThis.finishRestore = resolve; });
+        return restoreResult;
+      }
+      if (command === 'backup_restore_apply') return { restored: true };
+      return null;
+    } };
+    globalThis.fetch = async (path, init) => {
+      if (desktop) throw new Error('Native workflows must not fall back to HTTP: ' + path);
+      calls.push({ path, method: init?.method || 'GET', hasFile: init?.body instanceof FormData && init.body.has('file') });
+      const result = path === '/api/meta' ? {} : path.startsWith('/api/questions') ? { items: [question], total: 1, page: 1, page_size: 16 } : path.startsWith('/api/content/template') ? { format: 'math-bank-content', questions: [] } : path === '/api/content/preview' ? contentResult : path === '/api/content/apply' ? { updated: 2 } : path === '/api/backup' ? { download_url: '/api/downloads/backup.zip' } : {};
+      return { ok: true, status: 200, json: async () => result };
+    };
+    HTMLAnchorElement.prototype.click = function () { downloads.push({ href: this.href, filename: this.download }); };
+    Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => '[1,2]', setItem: () => {} }, configurable: true });
+  }, desktop);
+  await page.setContent(`<style>${css}</style><div id="root"></div>`);
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.getByRole('button', { name: '我的题库', exact: true }).waitFor();
+  return { page, errors };
+}
+try {
+  const { page, errors } = await open(true);
+  assert.equal(await page.getByRole('button', { name: '内容填写', exact: true }).count(), 1, 'The existing content review workspace must be reachable');
+  await page.getByRole('button', { name: '内容填写', exact: true }).click();
+  assert.equal(await page.locator('.content-file-layout input[type=file]').count(), 0);
+  await page.getByRole('button', { name: '导出全部题 JSON', exact: true }).click();
+  await page.waitForFunction(() => calls.some(call => call.command === 'content_template_export'));
+  assert.deepEqual(await page.evaluate(() => calls.find(call => call.command === 'content_template_export').args), { questionIds: [] });
+  assert.equal(await page.getByText('填写模板已导出，请按项目 AI 填写说明处理', { exact: true }).count(), 0, 'Cancelling save must not report an export');
+  await page.evaluate(() => { saveResult = { filename: 'template.json', bytes: 100 }; });
+  await page.getByRole('button', { name: '导出入选题 JSON', exact: true }).click();
+  await page.waitForFunction(() => calls.some(call => call.command === 'content_template_export' && call.args.questionIds.length === 2));
+  assert.equal(await page.evaluate(() => downloads.length), 0, 'Desktop exports must use the native save dialog');
+  const choose = page.getByRole('button', { name: '选择填写结果并预览', exact: true });
+  await choose.click();
+  assert.equal(await page.locator('.content-review').count(), 0);
+  assert.equal(await page.locator('.content-error').count(), 0);
+  await page.evaluate(() => { contentError = true; });
+  await choose.click();
+  await page.locator('.content-error').getByText(/题 1 · notes：备注必须是文本/).waitFor();
+  await page.evaluate(value => { contentError = false; contentResult = value; }, content(first));
+  await choose.click();
+  await page.locator('.content-review').first().waitFor();
+  const apply = page.getByRole('button', { name: '确认并保存填写内容', exact: true });
+  assert.ok(await apply.isDisabled());
+  const reviewed = page.getByLabel(/已逐题核对题/);
+  await reviewed.nth(0).check();
+  assert.ok(await apply.isDisabled());
+  await reviewed.nth(1).check();
+  await page.getByLabel(/答案已另行人工核验/).nth(0).check();
+  assert.ok(await page.getByLabel(/答案已另行人工核验/).nth(1).isDisabled());
+  await page.screenshot({ path: fileURLToPath(new URL('content-frontend-native.png', import.meta.url)), fullPage: true });
+  await apply.click();
+  await page.waitForFunction(() => calls.some(call => call.command === 'content_apply'));
+  assert.deepEqual(await page.evaluate(() => calls.find(call => call.command === 'content_apply').args), { patch: { preview_id: first, reviewed_ids: [1, 2], answer_reviewed_ids: [1] } });
+  await page.evaluate(value => { contentResult = value; }, content(second));
+  await choose.click();
+  await page.locator('.content-review').first().waitFor();
+  await page.getByRole('button', { name: '设置与备份', exact: true }).click();
+  await page.waitForFunction(token => calls.some(call => call.command === 'content_cancel' && call.args.previewId === token), second);
+  assert.equal(await page.locator('.settings-layout input[type=file]').count(), 0);
+  await page.evaluate(() => { saveResult = null; });
+  await page.getByRole('button', { name: '创建并保存备份', exact: true }).click();
+  await page.waitForFunction(() => calls.some(call => call.command === 'backup_create'));
+  assert.equal(await page.getByText('备份已保存', { exact: true }).count(), 0);
+  await page.evaluate(() => { saveResult = { filename: 'backup.zip', bytes: 200 }; });
+  await page.getByRole('button', { name: '创建并保存备份', exact: true }).click();
+  await page.getByText('备份已保存', { exact: true }).waitFor();
+  const chooseRestore = page.getByRole('button', { name: '选择备份并预览', exact: true });
+  await chooseRestore.click();
+  assert.equal(await page.getByRole('dialog', { name: '恢复工作空间备份' }).count(), 0);
+  await page.evaluate(value => { restoreResult = value; }, restore(first));
+  await chooseRestore.click();
+  const dialog = page.getByRole('dialog', { name: '恢复工作空间备份' });
+  await dialog.waitFor();
+  assert.ok((await dialog.innerText()).includes('题目 12'));
+  assert.ok((await dialog.innerText()).includes('题图 5'));
+  assert.ok((await dialog.innerText()).includes('快照保留已删除题目的历史内容'));
+  assert.equal(await page.evaluate(() => calls.filter(call => call.command === 'backup_restore_apply').length), 0, 'Preview must precede a separate explicit restore confirmation');
+  await page.screenshot({ path: fileURLToPath(new URL('backup-frontend-native.png', import.meta.url)), fullPage: true });
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await page.waitForFunction(token => calls.some(call => call.command === 'backup_restore_cancel' && call.args.previewId === token), first);
+  await chooseRestore.click();
+  await dialog.getByRole('button', { name: '确认恢复', exact: true }).click();
+  await page.waitForFunction(() => calls.some(call => call.command === 'backup_restore_apply'));
+  assert.deepEqual(await page.evaluate(() => calls.find(call => call.command === 'backup_restore_apply').args), { previewId: first });
+  await dialog.waitFor({ state: 'hidden' });
+  await page.getByText('备份恢复完成', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '内容填写', exact: true }).click();
+  await page.evaluate(() => { contentResult = 'pending'; });
+  await choose.click();
+  await page.waitForFunction(() => typeof finishContent === 'function');
+  await page.getByRole('button', { name: '我的题库', exact: true }).click();
+  await page.evaluate(value => finishContent(value), content(late));
+  await page.waitForFunction(token => calls.some(call => call.command === 'content_cancel' && call.args.previewId === token), late);
+  await page.getByRole('button', { name: '设置与备份', exact: true }).click();
+  await page.evaluate(() => { restoreResult = 'pending'; });
+  await chooseRestore.click();
+  await page.waitForFunction(() => typeof finishRestore === 'function');
+  await page.getByRole('button', { name: '我的题库', exact: true }).click();
+  await page.evaluate(value => finishRestore(value), restore(second));
+  await page.waitForFunction(token => calls.some(call => call.command === 'backup_restore_cancel' && call.args.previewId === token), second);
+  assert.equal(await page.getByRole('dialog', { name: '恢复工作空间备份' }).count(), 0, 'Late restore previews must not reopen the modal after navigation');
+  assert.deepEqual(errors, []);
+  const { page: legacy, errors: legacyErrors } = await open(false);
+  await legacy.getByRole('button', { name: '内容填写', exact: true }).click();
+  await legacy.getByRole('button', { name: '导出全部题 JSON', exact: true }).click();
+  await legacy.waitForFunction(() => downloads.some(file => file.filename === 'math-bank-content-template.json'));
+  await legacy.locator('.content-file-layout input[type=file]').setInputFiles({ name: 'filled.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+  await legacy.evaluate(value => { contentResult = value; }, content(first));
+  await legacy.getByRole('button', { name: '上传并预览', exact: true }).click();
+  await legacy.locator('.content-review').first().waitFor();
+  assert.ok(await legacy.evaluate(() => calls.some(call => call.path === '/api/content/preview' && call.hasFile)));
+  await legacy.getByRole('button', { name: '设置与备份', exact: true }).click();
+  await legacy.getByRole('button', { name: '创建并下载备份', exact: true }).click();
+  await legacy.waitForFunction(() => downloads.some(file => file.href.endsWith('/api/downloads/backup.zip')));
+  await legacy.locator('.settings-layout input[type=file]').setInputFiles({ name: 'backup.zip', mimeType: 'application/zip', buffer: Buffer.from('zip') });
+  await legacy.getByRole('button', { name: '恢复备份', exact: true }).click();
+  await legacy.getByRole('dialog', { name: '恢复工作空间备份' }).getByRole('button', { name: '确认恢复', exact: true }).click();
+  await legacy.waitForFunction(() => calls.some(call => call.path === '/api/restore' && call.hasFile));
+  assert.deepEqual(legacyErrors, []);
+  console.log('PASS native templates, reviewed content application, detailed errors, preview cleanup, backup/restore confirmation and legacy HTTP file workflows');
+} finally {
+  await browser.close();
+}

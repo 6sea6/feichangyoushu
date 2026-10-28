@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-question-get"
+description = "Enables the question_get command without any pre-configured scope."
+commands.allow = ["question_get"]
+
+[[permission]]
+identifier = "deny-question-get"
+description = "Denies the question_get command without any pre-configured scope."
+commands.deny = ["question_get"]

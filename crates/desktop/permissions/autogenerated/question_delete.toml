@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-question-delete"
+description = "Enables the question_delete command without any pre-configured scope."
+commands.allow = ["question_delete"]
+
+[[permission]]
+identifier = "deny-question-delete"
+description = "Denies the question_delete command without any pre-configured scope."
+commands.deny = ["question_delete"]

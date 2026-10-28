@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-snapshot-get"
+description = "Enables the snapshot_get command without any pre-configured scope."
+commands.allow = ["snapshot_get"]
+
+[[permission]]
+identifier = "deny-snapshot-get"
+description = "Denies the snapshot_get command without any pre-configured scope."
+commands.deny = ["snapshot_get"]

@@ -1,0 +1,28 @@
+{
+  "format": "math-bank-content",
+  "version": 1,
+  "questions": [
+    {
+      "id": 900001,
+      "expected_revision": 1,
+      "source_key": "fictional-example:right-triangle",
+      "stem_html": "<p>【虚构格式演示】直角三角形的两条直角边为3和4，求斜边。</p>",
+      "pages": [
+        {
+          "id": "fictional-p1",
+          "html": "<p>【虚构格式演示】直角三角形的两条直角边为3和4，求斜边。</p>"
+        }
+      ],
+      "knowledge": [
+        "勾股定理"
+      ],
+      "methods": [
+        "代入计算"
+      ],
+      "difficulty": 2,
+      "answer_html": "<p>根据勾股定理，斜边 $\\sqrt{3^2+4^2}=5$。</p>",
+      "latex": "\\sqrt{3^2+4^2}=5",
+      "notes": "纯虚构格式示例，ID不存在于正式题库，不可直接上传。"
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+﻿param(
+    [ValidateSet('Test','Prototype','Candidate','Release')][string]$Mode = 'Test',
+    [ValidateSet('msvc','gnu')][string]$Toolchain = 'gnu',
+    [string]$OutputDirectory,
+    [switch]$Offline
+)
+$ErrorActionPreference = 'Stop'
+$projectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+if ($Mode -in @('Candidate','Release')) {
+    if ($Toolchain -ne 'gnu') { throw '个人版安装包使用已锁定 GNU 路线。' }
+    if (-not $OutputDirectory) { throw '安装包必须显式指定绝对输出目录。' }
+    & (Join-Path $PSScriptRoot 'build-personal-installer.ps1') -OutputDirectory $OutputDirectory -Candidate:($Mode -eq 'Candidate')
+    return
+}
+& (Join-Path $PSScriptRoot 'preflight.ps1') -Toolchain $Toolchain
+$rustName = "1.94.0-x86_64-pc-windows-$Toolchain"
+if ($Toolchain -eq 'gnu' -and -not $env:CARGO_TARGET_DIR) {
+    $env:CARGO_TARGET_DIR = Join-Path $projectRoot '.build\cargo-gnu'
+}
+$cargoArguments = @('--locked')
+if ($Offline) { $cargoArguments += '--offline' }
+Push-Location $projectRoot
+try {
+    $env:MATH_BANK_PDFIUM_DIRECTORY = Join-Path $projectRoot 'crates\desktop\resources\pdfium'
+    $env:MATH_BANK_FONT_DIRECTORY = Join-Path $projectRoot 'crates\desktop\resources\fonts'
+    & rustup.exe run $rustName cargo test -p math-bank-core -p math-bank-render @cargoArguments -- --include-ignored
+    if ($LASTEXITCODE -ne 0) { throw 'Rust 隔离测试失败。' }
+    & rustup.exe run $rustName cargo test -p math-bank-desktop --lib @cargoArguments
+    if ($LASTEXITCODE -ne 0) { throw '桌面来源隔离测试失败。' }
+    & (Join-Path $PSScriptRoot 'build-frontend.ps1') -Offline:$Offline
+    & node.exe --test (Join-Path $projectRoot 'qa\rust-migration\service-cancellation.test.mjs')
+    if ($LASTEXITCODE -ne 0) { throw 'TypeScript service cancellation checks failed.' }
+    if ($Mode -eq 'Prototype') {
+        if (-not $OutputDirectory -or $OutputDirectory -notmatch '^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)') {
+            throw '原型必须显式指定新的绝对输出目录。'
+        }
+        if (Test-Path -LiteralPath $OutputDirectory) { throw '原型输出目录必须不存在。' }
+        & rustup.exe run $rustName cargo build -p math-bank-desktop @cargoArguments
+        if ($LASTEXITCODE -ne 0) { throw '桌面原型构建失败。' }
+        $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $projectRoot 'target' }
+        $executable = Join-Path $targetRoot 'debug\feichang-math.exe'
+        $process = Start-Process -FilePath $executable -ArgumentList @('--prototype-exports', ('"' + $OutputDirectory + '"')) -WindowStyle Hidden -PassThru
+        if (-not $process.WaitForExit(30000)) { Stop-Process -Id $process.Id; throw '导出原型超时。' }
+        if ($process.ExitCode -ne 0) { throw '导出原型生成失败。' }
+        foreach ($probe in @(
+            @('--prototype-fonts', 'directwrite-fonts.json'),
+            @('--prototype-bundled-fonts', 'directwrite-bundled-fonts.json')
+        )) {
+            $process = Start-Process -FilePath $executable -ArgumentList @($probe[0], ('"' + (Join-Path $OutputDirectory $probe[1]) + '"')) -WindowStyle Hidden -PassThru
+            if (-not $process.WaitForExit(30000)) { Stop-Process -Id $process.Id; throw '字体原型探针超时。' }
+            if ($process.ExitCode -ne 0) { throw 'DirectWrite 原型探针失败。' }
+        }
+        $process = Start-Process -FilePath $executable -ArgumentList @('--prototype-pdf', ('"' + $OutputDirectory + '"')) -WindowStyle Hidden -PassThru
+        if (-not $process.WaitForExit(120000)) {
+            Stop-Process -Id $process.Id
+            throw 'PDF 原型整体超时。'
+        }
+        if ($process.ExitCode -ne 0) { throw 'PDF 原型失败，请检查 prototype-result.json。' }
+        Write-Output "原型输出：$OutputDirectory；文件生成不是实际渲染验收。"
+    }
+} finally {
+    Pop-Location
+}

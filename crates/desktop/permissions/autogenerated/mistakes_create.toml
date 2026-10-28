@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mistakes-create"
+description = "Enables the mistakes_create command without any pre-configured scope."
+commands.allow = ["mistakes_create"]
+
+[[permission]]
+identifier = "deny-mistakes-create"
+description = "Denies the mistakes_create command without any pre-configured scope."
+commands.deny = ["mistakes_create"]

@@ -1,0 +1,4241 @@
+{
+  "format": "math-bank-python-course-catalog-vectors",
+  "version": 1,
+  "generation": {
+    "mode": "AST-selected original pure functions; no backend imports, database access or data writes",
+    "unicode_version": "15.0.0",
+    "source_sha256": {
+      "backend/catalog_structure.py": "a0c5cccf12ec14d89109dd496a0f2b4a2549c68b13298158f1f84390bcd442b4",
+      "backend/import_structure.py": "df1cb331a341682984e46aaa9438e862a7cba69cc652d44bfb0de6046d1a0187",
+      "backend/package_import.py": "a87a0ddb8d8368efc41dcaeccdae029f6b7d0640844bb0e81213cf1d2f85d809",
+      "backend/legacy_catalog.json": "4e62822f92804da11d6b83e79bffdec9107b81ea600276eec6b8fc07bc457f24"
+    }
+  },
+  "navigation": [
+    {
+      "name": "legacy-ascii-number",
+      "question": {
+        "source_key": "math-weekend-and-lesson-practice-20261012:weekend-homework:q1",
+        "title": "原栏目 · 11"
+      },
+      "path": [
+        {
+          "id": "math-weekend-and-lesson-practice-20261012:weekend-homework",
+          "title": "周末作业",
+          "kind": "course"
+        },
+        {
+          "id": "week1",
+          "title": "周末作业",
+          "kind": "chapter"
+        },
+        {
+          "id": "week1-work",
+          "title": "第1周周末作业",
+          "kind": "lesson"
+        },
+        {
+          "id": "week1-work-section-12bdb989a60e",
+          "title": "原栏目",
+          "kind": "section"
+        }
+      ],
+      "source": {
+        "id": "math-weekend-and-lesson-practice-20261012:weekend-homework",
+        "title": "原有练习"
+      }
+    },
+    {
+      "name": "legacy-arabic-number",
+      "question": {
+        "source_key": "math-weekend-and-lesson-practice-20261012:weekend-homework:q1",
+        "title": "栏目 · ١"
+      },
+      "path": [
+        {
+          "id": "math-weekend-and-lesson-practice-20261012:weekend-homework",
+          "title": "周末作业",
+          "kind": "course"
+        },
+        {
+          "id": "week1",
+          "title": "周末作业",
+          "kind": "chapter"
+        },
+        {
+          "id": "week1-work",
+          "title": "第1周周末作业",
+          "kind": "lesson"
+        },
+        {
+          "id": "week1-work-section-c8d0cf3f4788",
+          "title": "栏目",
+          "kind": "section"
+        }
+      ],
+      "source": {
+        "id": "math-weekend-and-lesson-practice-20261012:weekend-homework",
+        "title": "原有练习"
+      }
+    },
+    {
+      "name": "legacy-last-separator",
+      "question": {
+        "source_key": "math-weekend-and-lesson-practice-20261012:weekend-homework:q1",
+        "title": "栏目 · 中间 · 2"
+      },
+      "path": [
+        {
+          "id": "math-weekend-and-lesson-practice-20261012:weekend-homework",
+          "title": "周末作业",
+          "kind": "course"
+        },
+        {
+          "id": "week1",
+          "title": "周末作业",
+          "kind": "chapter"
+        },
+        {
+          "id": "week1-work",
+          "title": "第1周周末作业",
+          "kind": "lesson"
+        },
+        {
+          "id": "week1-work-section-13782cfc5d56",
+          "title": "栏目 · 中间",
+          "kind": "section"
+        }
+      ],
+      "source": {
+        "id": "math-weekend-and-lesson-practice-20261012:weekend-homework",
+        "title": "原有练习"
+      }
+    },
+    {
+      "name": "legacy-no-number",
+      "question": {
+        "source_key": "math-weekend-and-lesson-practice-20261012:weekend-homework:q1",
+        "title": "栏目 · 二"
+      },
+      "path": [
+        {
+          "id": "math-weekend-and-lesson-practice-20261012:weekend-homework",
+          "title": "周末作业",
+          "kind": "course"
+        },
+        {
+          "id": "week1",
+          "title": "周末作业",
+          "kind": "chapter"
+        },
+        {
+          "id": "week1-work",
+          "title": "第1周周末作业",
+          "kind": "lesson"
+        }
+      ],
+      "source": {
+        "id": "math-weekend-and-lesson-practice-20261012:weekend-homework",
+        "title": "原有练习"
+      }
+    },
+    {
+      "name": "legacy-post-unicode15-number",
+      "question": {
+        "source_key": "math-weekend-and-lesson-practice-20261012:weekend-homework:q1",
+        "title": "栏目 · 𜳰"
+      },
+      "path": [
+        {
+          "id": "math-weekend-and-lesson-practice-20261012:weekend-homework",
+          "title": "周末作业",
+          "kind": "course"
+        },
+        {
+          "id": "week1",
+          "title": "周末作业",
+          "kind": "chapter"
+        },
+        {
+          "id": "week1-work",
+          "title": "第1周周末作业",
+          "kind": "lesson"
+        }
+      ],
+      "source": {
+        "id": "math-weekend-and-lesson-practice-20261012:weekend-homework",
+        "title": "原有练习"
+      }
+    },
+    {
+      "name": "explicit-path-priority",
+      "question": {
+        "id": 7,
+        "title": "题目",
+        "catalog_path": [
+          {
+            "id": "group",
+            "title": "课时练习",
+            "kind": "course"
+          },
+          {
+            "id": "chapter",
+            "title": "章",
+            "kind": "chapter"
+          },
+          {
+            "id": "lesson",
+            "title": "课时",
+            "kind": "lesson"
+          },
+          {
+            "id": "section",
+            "title": "栏目",
+            "kind": "section"
+          }
+        ],
+        "catalog_source": {
+          "id": "original",
+          "title": "原有练习"
+        }
+      },
+      "path": [
+        {
+          "id": "group",
+          "title": "课时练习",
+          "kind": "course"
+        },
+        {
+          "id": "chapter",
+          "title": "章",
+          "kind": "chapter"
+        },
+        {
+          "id": "lesson",
+          "title": "课时",
+          "kind": "lesson"
+        },
+        {
+          "id": "section",
+          "title": "栏目",
+          "kind": "section"
+        }
+      ],
+      "source": {
+        "id": "original",
+        "title": "原有练习"
+      }
+    },
+    {
+      "name": "fallback-directory-source-identities",
+      "question": {
+        "id": 8,
+        "title": "题",
+        "group": "类别",
+        "chapter": "章",
+        "lesson": "课时",
+        "source_chapter": "original-chapter"
+      },
+      "path": [
+        {
+          "id": "group-类别",
+          "title": "类别",
+          "kind": "course"
+        },
+        {
+          "id": "original-chapter",
+          "title": "章",
+          "kind": "chapter"
+        },
+        {
+          "id": "lesson-课时",
+          "title": "课时",
+          "kind": "lesson"
+        }
+      ],
+      "source": {
+        "id": "group-类别",
+        "title": "类别"
+      }
+    },
+    {
+      "name": "empty-fallback",
+      "question": {
+        "id": 9,
+        "title": "无归属"
+      },
+      "path": [],
+      "source": {
+        "id": "original",
+        "title": "原资料"
+      }
+    }
+  ],
+  "trees": [
+    {
+      "name": "source-count-1",
+      "questions": [
+        {
+          "id": 1,
+          "title": "1",
+          "catalog_path": [
+            {
+              "kind": "course",
+              "id": "course",
+              "title": "课程"
+            },
+            {
+              "kind": "chapter",
+              "id": "chapter",
+              "title": "章"
+            },
+            {
+              "kind": "lesson",
+              "id": "lesson",
+              "title": "课时"
+            },
+            {
+              "kind": "topic",
+              "id": "topic",
+              "title": "专题"
+            },
+            {
+              "kind": "section",
+              "id": "section",
+              "title": "同名栏目"
+            }
+          ],
+          "catalog_source": {
+            "id": "a",
+            "title": "资料甲"
+          }
+        },
+        {
+          "id": 2,
+          "title": "2",
+          "catalog_path": [
+            {
+              "kind": "course",
+              "id": "course",
+              "title": "课程"
+            },
+            {
+              "kind": "chapter",
+              "id": "chapter",
+              "title": "章"
+            },
+            {
+              "kind": "lesson",
+              "id": "lesson",
+              "title": "课时"
+            },
+            {
+              "kind": "topic",
+              "id": "topic",
+              "title": "专题"
+            },
+            {
+              "kind": "section",
+              "id": "section",
+              "title": "同名栏目"
+            }
+          ],
+          "catalog_source": {
+            "id": "a",
+            "title": "资料甲"
+          }
+        }
+      ],
+      "originals": {
+        "1": [
+          {
+            "id": "pdfa"
+          }
+        ],
+        "2": [
+          {
+            "id": "pdfa"
+          }
+        ],
+        "3": [
+          {
+            "id": "pdfb"
+          }
+        ]
+      },
+      "expected": {
+        "sources": [
+          {
+            "id": "course:course",
+            "title": "课程",
+            "kind": "course",
+            "question_ids": [
+              1,
+              2
+            ],
+            "children": [
+              {
+                "id": "course:course:chapter:chapter",
+                "title": "章",
+                "kind": "chapter",
+                "question_ids": [
+                  1,
+                  2
+                ],
+                "children": [
+                  {
+                    "id": "course:course:chapter:chapter:lesson:lesson",
+                    "title": "课时",
+                    "kind": "lesson",
+                    "question_ids": [
+                      1,
+                      2
+                    ],
+                    "children": [
+                      {
+                        "id": "course:course:chapter:chapter:lesson:lesson:source:a",
+                        "title": "资料甲",
+                        "kind": "source",
+                        "question_ids": [
+                          1,
+                          2
+                        ],
+                        "children": [
+                          {
+                            "id": "course:course:chapter:chapter:lesson:lesson:source:a:topic:topic",
+                            "title": "专题",
+                            "kind": "topic",
+                            "question_ids": [
+                              1,
+                              2
+                            ],
+                            "children": [
+                              {
+                                "id": "course:course:chapter:chapter:lesson:lesson:source:a:topic:topic:section:section",
+                                "title": "同名栏目",
+                                "kind": "section",
+                                "question_ids": [
+                                  1,
+                                  2
+                                ],
+                                "children": [
+                                  {
+                                    "id": "question:1",
+                                    "title": "1",
+                                    "kind": "question",
+                                    "question_id": 1,
+                                    "question_ids": [
+                                      1
+                                    ],
+                                    "children": [],
+                                    "sources": [],
+                                    "originals": []
+                                  },
+                                  {
+                                    "id": "question:2",
+                                    "title": "2",
+                                    "kind": "question",
+                                    "question_id": 2,
+                                    "question_ids": [
+                                      2
+                                    ],
+                                    "children": [],
+                                    "sources": [],
+                                    "originals": []
+                                  }
+                                ],
+                                "sources": [
+                                  {
+                                    "id": "a",
+                                    "title": "资料甲",
+                                    "question_ids": [
+                                      1,
+                                      2
+                                    ],
+                                    "originals": [
+                                      {
+                                        "id": "pdfa"
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "originals": [
+                                  {
+                                    "id": "pdfa"
+                                  }
+                                ]
+                              }
+                            ],
+                            "sources": [
+                              {
+                                "id": "a",
+                                "title": "资料甲",
+                                "question_ids": [
+                                  1,
+                                  2
+                                ],
+                                "originals": [
+                                  {
+                                    "id": "pdfa"
+                                  }
+                                ]
+                              }
+                            ],
+                            "originals": [
+                              {
+                                "id": "pdfa"
+                              }
+                            ]
+                          }
+                        ],
+                        "sources": [
+                          {
+                            "id": "a",
+                            "title": "资料甲",
+                            "question_ids": [
+                              1,
+                              2
+                            ],
+                            "originals": [
+                              {
+                                "id": "pdfa"
+                              }
+                            ]
+                          }
+                        ],
+                        "originals": [
+                          {
+                            "id": "pdfa"
+                          }
+                        ]
+                      }
+                    ],
+                    "sources": [
+                      {
+                        "id": "a",
+                        "title": "资料甲",
+                        "question_ids": [
+                          1,
+                          2
+                        ],
+                        "originals": [
+                          {
+                            "id": "pdfa"
+                          }
+                        ]
+                      }
+                    ],
+                    "originals": [
+                      {
+                        "id": "pdfa"
+                      }
+                    ]
+                  }
+                ],
+                "sources": [
+                  {
+                    "id": "a",
+                    "title": "资料甲",
+                    "question_ids": [
+                      1,
+                      2
+                    ],
+                    "originals": [
+                      {
+                        "id": "pdfa"
+                      }
+                    ]
+                  }
+                ],
+                "originals": [
+                  {
+                    "id": "pdfa"
+                  }
+                ]
+              }
+            ],
+            "sources": [
+              {
+                "id": "a",
+                "title": "资料甲",
+                "question_ids": [
+                  1,
+                  2
+                ],
+                "originals": [
+                  {
+                    "id": "pdfa"
+                  }
+                ]
+              }
+            ],
+            "originals": [
+              {
+                "id": "pdfa"
+              }
+            ]
+          }
+        ],
+        "uncatalogued_count": 0
+      }
+    },
+    {
+      "name": "source-count-2",
+      "questions": [
+        {
+          "id": 1,
+          "title": "1",
+          "catalog_path": [
+            {
+              "kind": "course",
+              "id": "course",
+              "title": "课程"
+            },
+            {
+              "kind": "chapter",
+              "id": "chapter",
+              "title": "章"
+            },
+            {
+              "kind": "lesson",
+              "id": "lesson",
+              "title": "课时"
+            },
+            {
+              "kind": "topic",
+              "id": "topic",
+              "title": "专题"
+            },
+            {
+              "kind": "section",
+              "id": "section",
+              "title": "同名栏目"
+            }
+          ],
+          "catalog_source": {
+            "id": "a",
+            "title": "资料甲"
+          }
+        },
+        {
+          "id": 2,
+          "title": "2",
+          "catalog_path": [
+            {
+              "kind": "course",
+              "id": "course",
+              "title": "课程"
+            },
+            {
+              "kind": "chapter",
+              "id": "chapter",
+              "title": "章"
+            },
+            {
+              "kind": "lesson",
+              "id": "lesson",
+              "title": "课时"
+            },
+            {
+              "kind": "topic",
+              "id": "topic",
+              "title": "专题"
+            },
+            {
+              "kind": "section",
+              "id": "section",
+              "title": "同名栏目"
+            }
+          ],
+          "catalog_source": {
+            "id": "a",
+            "title": "资料甲"
+          }
+        },
+        {
+          "id": 3,
+          "title": "3",
+          "catalog_path": [
+            {
+              "kind": "course",
+              "id": "course",
+              "title": "课程"
+            },
+            {
+              "kind": "chapter",
+              "id": "chapter",
+              "title": "章"
+            },
+            {
+              "kind": "lesson",
+              "id": "lesson",
+              "title": "课时"
+            },
+            {
+              "kind": "topic",
+              "id": "topic",
+              "title": "专题"
+            },
+            {
+              "kind": "section",
+              "id": "section",
+              "title": "同名栏目"
+            }
+          ],
+          "catalog_source": {
+            "id": "b",
+            "title": "资料乙"
+          }
+        }
+      ],
+      "originals": {
+        "1": [
+          {
+            "id": "pdfa"
+          }
+        ],
+        "2": [
+          {
+            "id": "pdfa"
+          }
+        ],
+        "3": [
+          {
+            "id": "pdfb"
+          }
+        ]
+      },
+      "expected": {
+        "sources": [
+          {
+            "id": "course:course",
+            "title": "课程",
+            "kind": "course",
+            "question_ids": [
+              1,
+              2,
+              3
+            ],
+            "children": [
+              {
+                "id": "course:course:chapter:chapter",
+                "title": "章",
+                "kind": "chapter",
+                "question_ids": [
+                  1,
+                  2,
+                  3
+                ],
+                "children": [
+                  {
+                    "id": "course:course:chapter:chapter:lesson:lesson",
+                    "title": "课时",
+                    "kind": "lesson",
+                    "question_ids": [
+                      1,
+                      2,
+                      3
+                    ],
+                    "children": [
+                      {
+                        "id": "course:course:chapter:chapter:lesson:lesson:source:a",
+                        "title": "资料甲",
+                        "kind": "source",
+                        "question_ids": [
+                          1,
+                          2
+                        ],
+                        "children": [
+                          {
+                            "id": "course:course:chapter:chapter:lesson:lesson:source:a:topic:topic",
+                            "title": "专题",
+                            "kind": "topic",
+                            "question_ids": [
+                              1,
+                              2
+                            ],
+                            "children": [
+                              {
+                                "id": "course:course:chapter:chapter:lesson:lesson:source:a:topic:topic:section:section",
+                                "title": "同名栏目",
+                                "kind": "section",
+                                "question_ids": [
+                                  1,
+                                  2
+                                ],
+                                "children": [
+                                  {
+                                    "id": "question:1",
+                                    "title": "1",
+                                    "kind": "question",
+                                    "question_id": 1,
+                                    "question_ids": [
+                                      1
+                                    ],
+                                    "children": [],
+                                    "sources": [],
+                                    "originals": []
+                                  },
+                                  {
+                                    "id": "question:2",
+                                    "title": "2",
+                                    "kind": "question",
+                                    "question_id": 2,
+                                    "question_ids": [
+                                      2
+                                    ],
+                                    "children": [],
+                                    "sources": [],
+                                    "originals": []
+                                  }
+                                ],
+                                "sources": [
+                                  {
+                                    "id": "a",
+                                    "title": "资料甲",
+                                    "question_ids": [
+                                      1,
+                                      2
+                                    ],
+                                    "originals": [
+                                      {
+                                        "id": "pdfa"
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "originals": [
+                                  {
+                                    "id": "pdfa"
+                                  }
+                                ]
+                              }
+                            ],
+                            "sources": [
+                              {
+                                "id": "a",
+                                "title": "资料甲",
+                                "question_ids": [
+                                  1,
+                                  2
+                                ],
+                                "originals": [
+                                  {
+                                    "id": "pdfa"
+                                  }
+                                ]
+                              }
+                            ],
+                            "originals": [
+                              {
+                                "id": "pdfa"
+                              }
+                            ]
+                          }
+                        ],
+                        "sources": [
+                          {
+                            "id": "a",
+                            "title": "资料甲",
+                            "question_ids": [
+                              1,
+                              2
+                            ],
+                            "originals": [
+                              {
+                                "id": "pdfa"
+                              }
+                            ]
+                          }
+                        ],
+                        "originals": [
+                          {
+                            "id": "pdfa"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "course:course:chapter:chapter:lesson:lesson:source:b",
+                        "title": "资料乙",
+                        "kind": "source",
+                        "question_ids": [
+                          3
+                        ],
+                        "children": [
+                          {
+                            "id": "course:course:chapter:chapter:lesson:lesson:source:b:topic:topic",
+                            "title": "专题",
+                            "kind": "topic",
+                            "question_ids": [
+                              3
+                            ],
+                            "children": [
+                              {
+                                "id": "course:course:chapter:chapter:lesson:lesson:source:b:topic:topic:section:section",
+                                "title": "同名栏目",
+                                "kind": "section",
+                                "question_ids": [
+                                  3
+                                ],
+                                "children": [
+                                  {
+                                    "id": "question:3",
+                                    "title": "3",
+                                    "kind": "question",
+                                    "question_id": 3,
+                                    "question_ids": [
+                                      3
+                                    ],
+                                    "children": [],
+                                    "sources": [],
+                                    "originals": []
+                                  }
+                                ],
+                                "sources": [
+                                  {
+                                    "id": "b",
+                                    "title": "资料乙",
+                                    "question_ids": [
+                                      3
+                                    ],
+                                    "originals": [
+                                      {
+                                        "id": "pdfb"
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "originals": [
+                                  {
+                                    "id": "pdfb"
+                                  }
+                                ]
+                              }
+                            ],
+                            "sources": [
+                              {
+                                "id": "b",
+                                "title": "资料乙",
+                                "question_ids": [
+                                  3
+                                ],
+                                "originals": [
+                                  {
+                                    "id": "pdfb"
+                                  }
+                                ]
+                              }
+                            ],
+                            "originals": [
+                              {
+                                "id": "pdfb"
+                              }
+                            ]
+                          }
+                        ],
+                        "sources": [
+                          {
+                            "id": "b",
+                            "title": "资料乙",
+                            "question_ids": [
+                              3
+                            ],
+                            "originals": [
+                              {
+                                "id": "pdfb"
+                              }
+                            ]
+                          }
+                        ],
+                        "originals": [
+                          {
+                            "id": "pdfb"
+                          }
+                        ]
+                      }
+                    ],
+                    "sources": [
+                      {
+                        "id": "a",
+                        "title": "资料甲",
+                        "question_ids": [
+                          1,
+                          2
+                        ],
+                        "originals": [
+                          {
+                            "id": "pdfa"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "b",
+                        "title": "资料乙",
+                        "question_ids": [
+                          3
+                        ],
+                        "originals": [
+                          {
+                            "id": "pdfb"
+                          }
+                        ]
+                      }
+                    ],
+                    "originals": [
+                      {
+                        "id": "pdfa"
+                      },
+                      {
+                        "id": "pdfb"
+                      }
+                    ]
+                  }
+                ],
+                "sources": [
+                  {
+                    "id": "a",
+                    "title": "资料甲",
+                    "question_ids": [
+                      1,
+                      2
+                    ],
+                    "originals": [
+                      {
+                        "id": "pdfa"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "b",
+                    "title": "资料乙",
+                    "question_ids": [
+                      3
+                    ],
+                    "originals": [
+                      {
+                        "id": "pdfb"
+                      }
+                    ]
+                  }
+                ],
+                "originals": [
+                  {
+                    "id": "pdfa"
+                  },
+                  {
+                    "id": "pdfb"
+                  }
+                ]
+              }
+            ],
+            "sources": [
+              {
+                "id": "a",
+                "title": "资料甲",
+                "question_ids": [
+                  1,
+                  2
+                ],
+                "originals": [
+                  {
+                    "id": "pdfa"
+                  }
+                ]
+              },
+              {
+                "id": "b",
+                "title": "资料乙",
+                "question_ids": [
+                  3
+                ],
+                "originals": [
+                  {
+                    "id": "pdfb"
+                  }
+                ]
+              }
+            ],
+            "originals": [
+              {
+                "id": "pdfa"
+              },
+              {
+                "id": "pdfb"
+              }
+            ]
+          }
+        ],
+        "uncatalogued_count": 0
+      }
+    },
+    {
+      "name": "renamed-source-count-1",
+      "questions": [
+        {
+          "id": 1,
+          "title": "1",
+          "catalog_path": [
+            {
+              "kind": "course",
+              "id": "renamed-course",
+              "title": "课程"
+            },
+            {
+              "kind": "chapter",
+              "id": "renamed-chapter",
+              "title": "章"
+            },
+            {
+              "kind": "lesson",
+              "id": "renamed-lesson",
+              "title": "课时"
+            },
+            {
+              "kind": "topic",
+              "id": "renamed-topic",
+              "title": "专题"
+            },
+            {
+              "kind": "section",
+              "id": "renamed-section",
+              "title": "同名栏目"
+            }
+          ],
+          "catalog_source": {
+            "id": "renamed-a",
+            "title": "资料甲"
+          }
+        },
+        {
+          "id": 2,
+          "title": "2",
+          "catalog_path": [
+            {
+              "kind": "course",
+              "id": "renamed-course",
+              "title": "课程"
+            },
+            {
+              "kind": "chapter",
+              "id": "renamed-chapter",
+              "title": "章"
+            },
+            {
+              "kind": "lesson",
+              "id": "renamed-lesson",
+              "title": "课时"
+            },
+            {
+              "kind": "topic",
+              "id": "renamed-topic",
+              "title": "专题"
+            },
+            {
+              "kind": "section",
+              "id": "renamed-section",
+              "title": "同名栏目"
+            }
+          ],
+          "catalog_source": {
+            "id": "renamed-a",
+            "title": "资料甲"
+          }
+        }
+      ],
+      "originals": {
+        "1": [
+          {
+            "id": "pdfrenamed-a"
+          }
+        ],
+        "2": [
+          {
+            "id": "pdfrenamed-a"
+          }
+        ],
+        "3": [
+          {
+            "id": "pdfrenamed-b"
+          }
+        ]
+      },
+      "expected": {
+        "sources": [
+          {
+            "id": "course:renamed-course",
+            "title": "课程",
+            "kind": "course",
+            "question_ids": [
+              1,
+              2
+            ],
+            "children": [
+              {
+                "id": "course:renamed-course:chapter:renamed-chapter",
+                "title": "章",
+                "kind": "chapter",
+                "question_ids": [
+                  1,
+                  2
+                ],
+                "children": [
+                  {
+                    "id": "course:renamed-course:chapter:renamed-chapter:lesson:renamed-lesson",
+                    "title": "课时",
+                    "kind": "lesson",
+                    "question_ids": [
+                      1,
+                      2
+                    ],
+                    "children": [
+                      {
+                        "id": "course:renamed-course:chapter:renamed-chapter:lesson:renamed-lesson:source:renamed-a",
+                        "title": "资料甲",
+                        "kind": "source",
+                        "question_ids": [
+                          1,
+                          2
+                        ],
+                        "children": [
+                          {
+                            "id": "course:renamed-course:chapter:renamed-chapter:lesson:renamed-lesson:source:renamed-a:topic:renamed-topic",
+                            "title": "专题",
+                            "kind": "topic",
+                            "question_ids": [
+                              1,
+                              2
+                            ],
+                            "children": [
+                              {
+                                "id": "course:renamed-course:chapter:renamed-chapter:lesson:renamed-lesson:source:renamed-a:topic:renamed-topic:section:renamed-section",
+                                "title": "同名栏目",
+                                "kind": "section",
+                                "question_ids": [
+                                  1,
+                                  2
+                                ],
+                                "children": [
+                                  {
+                                    "id": "question:1",
+                                    "title": "1",
+                                    "kind": "question",
+                                    "question_id": 1,
+                                    "question_ids": [
+                                      1
+                                    ],
+                                    "children": [],
+                                    "sources": [],
+                                    "originals": []
+                                  },
+                                  {
+                                    "id": "question:2",
+                                    "title": "2",
+                                    "kind": "question",
+                                    "question_id": 2,
+                                    "question_ids": [
+                                      2
+                                    ],
+                                    "children": [],
+                                    "sources": [],
+                                    "originals": []
+                                  }
+                                ],
+                                "sources": [
+                                  {
+                                    "id": "renamed-a",
+                                    "title": "资料甲",
+                                    "question_ids": [
+                                      1,
+                                      2
+                                    ],
+                                    "originals": [
+                                      {
+                                        "id": "pdfrenamed-a"
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "originals": [
+                                  {
+                                    "id": "pdfrenamed-a"
+                                  }
+                                ]
+                              }
+                            ],
+                            "sources": [
+                              {
+                                "id": "renamed-a",
+                                "title": "资料甲",
+                                "question_ids": [
+                                  1,
+                                  2
+                                ],
+                                "originals": [
+                                  {
+                                    "id": "pdfrenamed-a"
+                                  }
+                                ]
+                              }
+                            ],
+                            "originals": [
+                              {
+                                "id": "pdfrenamed-a"
+                              }
+                            ]
+                          }
+                        ],
+                        "sources": [
+                          {
+                            "id": "renamed-a",
+                            "title": "资料甲",
+                            "question_ids": [
+                              1,
+                              2
+                            ],
+                            "originals": [
+                              {
+                                "id": "pdfrenamed-a"
+                              }
+                            ]
+                          }
+                        ],
+                        "originals": [
+                          {
+                            "id": "pdfrenamed-a"
+                          }
+                        ]
+                      }
+                    ],
+                    "sources": [
+                      {
+                        "id": "renamed-a",
+                        "title": "资料甲",
+                        "question_ids": [
+                          1,
+                          2
+                        ],
+                        "originals": [
+                          {
+                            "id": "pdfrenamed-a"
+                          }
+                        ]
+                      }
+                    ],
+                    "originals": [
+                      {
+                        "id": "pdfrenamed-a"
+                      }
+                    ]
+                  }
+                ],
+                "sources": [
+                  {
+                    "id": "renamed-a",
+                    "title": "资料甲",
+                    "question_ids": [
+                      1,
+                      2
+                    ],
+                    "originals": [
+                      {
+                        "id": "pdfrenamed-a"
+                      }
+                    ]
+                  }
+                ],
+                "originals": [
+                  {
+                    "id": "pdfrenamed-a"
+                  }
+                ]
+              }
+            ],
+            "sources": [
+              {
+                "id": "renamed-a",
+                "title": "资料甲",
+                "question_ids": [
+                  1,
+                  2
+                ],
+                "originals": [
+                  {
+                    "id": "pdfrenamed-a"
+                  }
+                ]
+              }
+            ],
+            "originals": [
+              {
+                "id": "pdfrenamed-a"
+              }
+            ]
+          }
+        ],
+        "uncatalogued_count": 0
+      }
+    },
+    {
+      "name": "renamed-source-count-2",
+      "questions": [
+        {
+          "id": 1,
+          "title": "1",
+          "catalog_path": [
+            {
+              "kind": "course",
+              "id": "renamed-course",
+              "title": "课程"
+            },
+            {
+              "kind": "chapter",
+              "id": "renamed-chapter",
+              "title": "章"
+            },
+            {
+              "kind": "lesson",
+              "id": "renamed-lesson",
+              "title": "课时"
+            },
+            {
+              "kind": "topic",
+              "id": "renamed-topic",
+              "title": "专题"
+            },
+            {
+              "kind": "section",
+              "id": "renamed-section",
+              "title": "同名栏目"
+            }
+          ],
+          "catalog_source": {
+            "id": "renamed-a",
+            "title": "资料甲"
+          }
+        },
+        {
+          "id": 2,
+          "title": "2",
+          "catalog_path": [
+            {
+              "kind": "course",
+              "id": "renamed-course",
+              "title": "课程"
+            },
+            {
+              "kind": "chapter",
+              "id": "renamed-chapter",
+              "title": "章"
+            },
+            {
+              "kind": "lesson",
+              "id": "renamed-lesson",
+              "title": "课时"
+            },
+            {
+              "kind": "topic",
+              "id": "renamed-topic",
+              "title": "专题"
+            },
+            {
+              "kind": "section",
+              "id": "renamed-section",
+              "title": "同名栏目"
+            }
+          ],
+          "catalog_source": {
+            "id": "renamed-a",
+            "title": "资料甲"
+          }
+        },
+        {
+          "id": 3,
+          "title": "3",
+          "catalog_path": [
+            {
+              "kind": "course",
+              "id": "renamed-course",
+              "title": "课程"
+            },
+            {
+              "kind": "chapter",
+              "id": "renamed-chapter",
+              "title": "章"
+            },
+            {
+              "kind": "lesson",
+              "id": "renamed-lesson",
+              "title": "课时"
+            },
+            {
+              "kind": "topic",
+              "id": "renamed-topic",
+              "title": "专题"
+            },
+            {
+              "kind": "section",
+              "id": "renamed-section",
+              "title": "同名栏目"
+            }
+          ],
+          "catalog_source": {
+            "id": "renamed-b",
+            "title": "资料乙"
+          }
+        }
+      ],
+      "originals": {
+        "1": [
+          {
+            "id": "pdfrenamed-a"
+          }
+        ],
+        "2": [
+          {
+            "id": "pdfrenamed-a"
+          }
+        ],
+        "3": [
+          {
+            "id": "pdfrenamed-b"
+          }
+        ]
+      },
+      "expected": {
+        "sources": [
+          {
+            "id": "course:renamed-course",
+            "title": "课程",
+            "kind": "course",
+            "question_ids": [
+              1,
+              2,
+              3
+            ],
+            "children": [
+              {
+                "id": "course:renamed-course:chapter:renamed-chapter",
+                "title": "章",
+                "kind": "chapter",
+                "question_ids": [
+                  1,
+                  2,
+                  3
+                ],
+                "children": [
+                  {
+                    "id": "course:renamed-course:chapter:renamed-chapter:lesson:renamed-lesson",
+                    "title": "课时",
+                    "kind": "lesson",
+                    "question_ids": [
+                      1,
+                      2,
+                      3
+                    ],
+                    "children": [
+                      {
+                        "id": "course:renamed-course:chapter:renamed-chapter:lesson:renamed-lesson:source:renamed-a",
+                        "title": "资料甲",
+                        "kind": "source",
+                        "question_ids": [
+                          1,
+                          2
+                        ],
+                        "children": [
+                          {
+                            "id": "course:renamed-course:chapter:renamed-chapter:lesson:renamed-lesson:source:renamed-a:topic:renamed-topic",
+                            "title": "专题",
+                            "kind": "topic",
+                            "question_ids": [
+                              1,
+                              2
+                            ],
+                            "children": [
+                              {
+                                "id": "course:renamed-course:chapter:renamed-chapter:lesson:renamed-lesson:source:renamed-a:topic:renamed-topic:section:renamed-section",
+                                "title": "同名栏目",
+                                "kind": "section",
+                                "question_ids": [
+                                  1,
+                                  2
+                                ],
+                                "children": [
+                                  {
+                                    "id": "question:1",
+                                    "title": "1",
+                                    "kind": "question",
+                                    "question_id": 1,
+                                    "question_ids": [
+                                      1
+                                    ],
+                                    "children": [],
+                                    "sources": [],
+                                    "originals": []
+                                  },
+                                  {
+                                    "id": "question:2",
+                                    "title": "2",
+                                    "kind": "question",
+                                    "question_id": 2,
+                                    "question_ids": [
+                                      2
+                                    ],
+                                    "children": [],
+                                    "sources": [],
+                                    "originals": []
+                                  }
+                                ],
+                                "sources": [
+                                  {
+                                    "id": "renamed-a",
+                                    "title": "资料甲",
+                                    "question_ids": [
+                                      1,
+                                      2
+                                    ],
+                                    "originals": [
+                                      {
+                                        "id": "pdfrenamed-a"
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "originals": [
+                                  {
+                                    "id": "pdfrenamed-a"
+                                  }
+                                ]
+                              }
+                            ],
+                            "sources": [
+                              {
+                                "id": "renamed-a",
+                                "title": "资料甲",
+                                "question_ids": [
+                                  1,
+                                  2
+                                ],
+                                "originals": [
+                                  {
+                                    "id": "pdfrenamed-a"
+                                  }
+                                ]
+                              }
+                            ],
+                            "originals": [
+                              {
+                                "id": "pdfrenamed-a"
+                              }
+                            ]
+                          }
+                        ],
+                        "sources": [
+                          {
+                            "id": "renamed-a",
+                            "title": "资料甲",
+                            "question_ids": [
+                              1,
+                              2
+                            ],
+                            "originals": [
+                              {
+                                "id": "pdfrenamed-a"
+                              }
+                            ]
+                          }
+                        ],
+                        "originals": [
+                          {
+                            "id": "pdfrenamed-a"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "course:renamed-course:chapter:renamed-chapter:lesson:renamed-lesson:source:renamed-b",
+                        "title": "资料乙",
+                        "kind": "source",
+                        "question_ids": [
+                          3
+                        ],
+                        "children": [
+                          {
+                            "id": "course:renamed-course:chapter:renamed-chapter:lesson:renamed-lesson:source:renamed-b:topic:renamed-topic",
+                            "title": "专题",
+                            "kind": "topic",
+                            "question_ids": [
+                              3
+                            ],
+                            "children": [
+                              {
+                                "id": "course:renamed-course:chapter:renamed-chapter:lesson:renamed-lesson:source:renamed-b:topic:renamed-topic:section:renamed-section",
+                                "title": "同名栏目",
+                                "kind": "section",
+                                "question_ids": [
+                                  3
+                                ],
+                                "children": [
+                                  {
+                                    "id": "question:3",
+                                    "title": "3",
+                                    "kind": "question",
+                                    "question_id": 3,
+                                    "question_ids": [
+                                      3
+                                    ],
+                                    "children": [],
+                                    "sources": [],
+                                    "originals": []
+                                  }
+                                ],
+                                "sources": [
+                                  {
+                                    "id": "renamed-b",
+                                    "title": "资料乙",
+                                    "question_ids": [
+                                      3
+                                    ],
+                                    "originals": [
+                                      {
+                                        "id": "pdfrenamed-b"
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "originals": [
+                                  {
+                                    "id": "pdfrenamed-b"
+                                  }
+                                ]
+                              }
+                            ],
+                            "sources": [
+                              {
+                                "id": "renamed-b",
+                                "title": "资料乙",
+                                "question_ids": [
+                                  3
+                                ],
+                                "originals": [
+                                  {
+                                    "id": "pdfrenamed-b"
+                                  }
+                                ]
+                              }
+                            ],
+                            "originals": [
+                              {
+                                "id": "pdfrenamed-b"
+                              }
+                            ]
+                          }
+                        ],
+                        "sources": [
+                          {
+                            "id": "renamed-b",
+                            "title": "资料乙",
+                            "question_ids": [
+                              3
+                            ],
+                            "originals": [
+                              {
+                                "id": "pdfrenamed-b"
+                              }
+                            ]
+                          }
+                        ],
+                        "originals": [
+                          {
+                            "id": "pdfrenamed-b"
+                          }
+                        ]
+                      }
+                    ],
+                    "sources": [
+                      {
+                        "id": "renamed-a",
+                        "title": "资料甲",
+                        "question_ids": [
+                          1,
+                          2
+                        ],
+                        "originals": [
+                          {
+                            "id": "pdfrenamed-a"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "renamed-b",
+                        "title": "资料乙",
+                        "question_ids": [
+                          3
+                        ],
+                        "originals": [
+                          {
+                            "id": "pdfrenamed-b"
+                          }
+                        ]
+                      }
+                    ],
+                    "originals": [
+                      {
+                        "id": "pdfrenamed-a"
+                      },
+                      {
+                        "id": "pdfrenamed-b"
+                      }
+                    ]
+                  }
+                ],
+                "sources": [
+                  {
+                    "id": "renamed-a",
+                    "title": "资料甲",
+                    "question_ids": [
+                      1,
+                      2
+                    ],
+                    "originals": [
+                      {
+                        "id": "pdfrenamed-a"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "renamed-b",
+                    "title": "资料乙",
+                    "question_ids": [
+                      3
+                    ],
+                    "originals": [
+                      {
+                        "id": "pdfrenamed-b"
+                      }
+                    ]
+                  }
+                ],
+                "originals": [
+                  {
+                    "id": "pdfrenamed-a"
+                  },
+                  {
+                    "id": "pdfrenamed-b"
+                  }
+                ]
+              }
+            ],
+            "sources": [
+              {
+                "id": "renamed-a",
+                "title": "资料甲",
+                "question_ids": [
+                  1,
+                  2
+                ],
+                "originals": [
+                  {
+                    "id": "pdfrenamed-a"
+                  }
+                ]
+              },
+              {
+                "id": "renamed-b",
+                "title": "资料乙",
+                "question_ids": [
+                  3
+                ],
+                "originals": [
+                  {
+                    "id": "pdfrenamed-b"
+                  }
+                ]
+              }
+            ],
+            "originals": [
+              {
+                "id": "pdfrenamed-a"
+              },
+              {
+                "id": "pdfrenamed-b"
+              }
+            ]
+          }
+        ],
+        "uncatalogued_count": 0
+      }
+    },
+    {
+      "name": "duplicate-and-uncatalogued-count",
+      "questions": [
+        {
+          "id": 1,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          }
+        },
+        {
+          "id": 1,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          }
+        },
+        {
+          "id": 5,
+          "title": "无归属"
+        }
+      ],
+      "originals": {},
+      "expected": {
+        "sources": [
+          {
+            "id": "course:group",
+            "title": "课时练习",
+            "kind": "course",
+            "question_ids": [
+              1
+            ],
+            "children": [
+              {
+                "id": "course:group:chapter:chapter",
+                "title": "章",
+                "kind": "chapter",
+                "question_ids": [
+                  1
+                ],
+                "children": [
+                  {
+                    "id": "course:group:chapter:chapter:lesson:lesson",
+                    "title": "课时",
+                    "kind": "lesson",
+                    "question_ids": [
+                      1
+                    ],
+                    "children": [
+                      {
+                        "id": "course:group:chapter:chapter:lesson:lesson:source:original",
+                        "title": "原有练习",
+                        "kind": "source",
+                        "question_ids": [
+                          1
+                        ],
+                        "children": [
+                          {
+                            "id": "course:group:chapter:chapter:lesson:lesson:source:original:section:section",
+                            "title": "栏目",
+                            "kind": "section",
+                            "question_ids": [
+                              1
+                            ],
+                            "children": [
+                              {
+                                "id": "question:1",
+                                "title": "题目",
+                                "kind": "question",
+                                "question_id": 1,
+                                "question_ids": [
+                                  1
+                                ],
+                                "children": [],
+                                "sources": [],
+                                "originals": []
+                              }
+                            ],
+                            "sources": [
+                              {
+                                "id": "original",
+                                "title": "原有练习",
+                                "question_ids": [
+                                  1
+                                ],
+                                "originals": []
+                              }
+                            ],
+                            "originals": []
+                          }
+                        ],
+                        "sources": [
+                          {
+                            "id": "original",
+                            "title": "原有练习",
+                            "question_ids": [
+                              1
+                            ],
+                            "originals": []
+                          }
+                        ],
+                        "originals": []
+                      }
+                    ],
+                    "sources": [
+                      {
+                        "id": "original",
+                        "title": "原有练习",
+                        "question_ids": [
+                          1
+                        ],
+                        "originals": []
+                      }
+                    ],
+                    "originals": []
+                  }
+                ],
+                "sources": [
+                  {
+                    "id": "original",
+                    "title": "原有练习",
+                    "question_ids": [
+                      1
+                    ],
+                    "originals": []
+                  }
+                ],
+                "originals": []
+              }
+            ],
+            "sources": [
+              {
+                "id": "original",
+                "title": "原有练习",
+                "question_ids": [
+                  1
+                ],
+                "originals": []
+              }
+            ],
+            "originals": []
+          }
+        ],
+        "uncatalogued_count": 2
+      }
+    }
+  ],
+  "previews": [
+    {
+      "name": "new-reuses-ancestors-shows-unchanged-source",
+      "existing": [
+        {
+          "id": 1,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          }
+        },
+        {
+          "id": 2,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "key": "new",
+          "kind": "new",
+          "incoming": {
+            "id": null,
+            "title": "题目",
+            "catalog_path": [
+              {
+                "id": "group",
+                "title": "课时练习",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "section",
+                "title": "栏目",
+                "kind": "section"
+              }
+            ],
+            "catalog_source": {
+              "id": "supplement",
+              "title": "补充练习"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "roots": [
+          {
+            "id": "course:group",
+            "title": "课时练习",
+            "kind": "course",
+            "status": "updated",
+            "before_title": "课时练习",
+            "before": 2,
+            "after": 3,
+            "sources": [
+              {
+                "title": "原有练习",
+                "before": 2,
+                "after": 2
+              },
+              {
+                "title": "补充练习",
+                "before": 0,
+                "after": 1
+              }
+            ],
+            "children": [
+              {
+                "id": "course:group:chapter:chapter",
+                "title": "章",
+                "kind": "chapter",
+                "status": "updated",
+                "before_title": "章",
+                "before": 2,
+                "after": 3,
+                "sources": [
+                  {
+                    "title": "原有练习",
+                    "before": 2,
+                    "after": 2
+                  },
+                  {
+                    "title": "补充练习",
+                    "before": 0,
+                    "after": 1
+                  }
+                ],
+                "children": [
+                  {
+                    "id": "course:group:chapter:chapter:lesson:lesson",
+                    "title": "课时",
+                    "kind": "lesson",
+                    "status": "updated",
+                    "before_title": "课时",
+                    "before": 2,
+                    "after": 3,
+                    "sources": [
+                      {
+                        "title": "原有练习",
+                        "before": 2,
+                        "after": 2
+                      },
+                      {
+                        "title": "补充练习",
+                        "before": 0,
+                        "after": 1
+                      }
+                    ],
+                    "children": [
+                      {
+                        "id": "course:group:chapter:chapter:lesson:lesson:source:original",
+                        "title": "原有练习",
+                        "kind": "source",
+                        "status": "unchanged",
+                        "before_title": "原有练习",
+                        "before": 2,
+                        "after": 2,
+                        "sources": [
+                          {
+                            "title": "原有练习",
+                            "before": 2,
+                            "after": 2
+                          }
+                        ],
+                        "children": []
+                      },
+                      {
+                        "id": "course:group:chapter:chapter:lesson:lesson:source:supplement",
+                        "title": "补充练习",
+                        "kind": "source",
+                        "status": "new",
+                        "before_title": null,
+                        "before": 0,
+                        "after": 1,
+                        "sources": [
+                          {
+                            "title": "补充练习",
+                            "before": 0,
+                            "after": 1
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "course:group:chapter:chapter:lesson:lesson:source:supplement:section:section",
+                            "title": "栏目",
+                            "kind": "section",
+                            "status": "new",
+                            "before_title": null,
+                            "before": 0,
+                            "after": 1,
+                            "sources": [
+                              {
+                                "title": "补充练习",
+                                "before": 0,
+                                "after": 1
+                              }
+                            ],
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "counts": {
+          "new": 2,
+          "reused": 4,
+          "renamed": 0,
+          "empty": 0
+        },
+        "before_questions": 2,
+        "after_questions": 3,
+        "moves": []
+      }
+    },
+    {
+      "name": "conflict-still-moves-metadata",
+      "existing": [
+        {
+          "id": 1,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": 1,
+          "key": "q",
+          "kind": "conflict",
+          "incoming": {
+            "id": null,
+            "title": "题目",
+            "catalog_path": [
+              {
+                "id": "group",
+                "title": "课时练习",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "章",
+                "kind": "chapter"
+              },
+              {
+                "id": "moved",
+                "title": "新课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "section",
+                "title": "栏目",
+                "kind": "section"
+              }
+            ],
+            "catalog_source": {
+              "id": "original",
+              "title": "原有练习"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "roots": [
+          {
+            "id": "course:group",
+            "title": "课时练习",
+            "kind": "course",
+            "status": "unchanged",
+            "before_title": "课时练习",
+            "before": 1,
+            "after": 1,
+            "sources": [
+              {
+                "title": "原有练习",
+                "before": 1,
+                "after": 1
+              }
+            ],
+            "children": [
+              {
+                "id": "course:group:chapter:chapter",
+                "title": "章",
+                "kind": "chapter",
+                "status": "unchanged",
+                "before_title": "章",
+                "before": 1,
+                "after": 1,
+                "sources": [
+                  {
+                    "title": "原有练习",
+                    "before": 1,
+                    "after": 1
+                  }
+                ],
+                "children": [
+                  {
+                    "id": "course:group:chapter:chapter:lesson:moved",
+                    "title": "新课时",
+                    "kind": "lesson",
+                    "status": "new",
+                    "before_title": null,
+                    "before": 0,
+                    "after": 1,
+                    "sources": [
+                      {
+                        "title": "原有练习",
+                        "before": 0,
+                        "after": 1
+                      }
+                    ],
+                    "children": [
+                      {
+                        "id": "course:group:chapter:chapter:lesson:moved:source:original",
+                        "title": "原有练习",
+                        "kind": "source",
+                        "status": "new",
+                        "before_title": null,
+                        "before": 0,
+                        "after": 1,
+                        "sources": [
+                          {
+                            "title": "原有练习",
+                            "before": 0,
+                            "after": 1
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "course:group:chapter:chapter:lesson:moved:source:original:section:section",
+                            "title": "栏目",
+                            "kind": "section",
+                            "status": "new",
+                            "before_title": null,
+                            "before": 0,
+                            "after": 1,
+                            "sources": [
+                              {
+                                "title": "原有练习",
+                                "before": 0,
+                                "after": 1
+                              }
+                            ],
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "course:group:chapter:chapter:lesson:lesson",
+                    "title": "课时",
+                    "kind": "lesson",
+                    "status": "empty",
+                    "before_title": "课时",
+                    "before": 1,
+                    "after": 0,
+                    "sources": [
+                      {
+                        "title": "原有练习",
+                        "before": 1,
+                        "after": 0
+                      }
+                    ],
+                    "children": [
+                      {
+                        "id": "course:group:chapter:chapter:lesson:lesson:source:original",
+                        "title": "原有练习",
+                        "kind": "source",
+                        "status": "empty",
+                        "before_title": "原有练习",
+                        "before": 1,
+                        "after": 0,
+                        "sources": [
+                          {
+                            "title": "原有练习",
+                            "before": 1,
+                            "after": 0
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "course:group:chapter:chapter:lesson:lesson:source:original:section:section",
+                            "title": "栏目",
+                            "kind": "section",
+                            "status": "empty",
+                            "before_title": "栏目",
+                            "before": 1,
+                            "after": 0,
+                            "sources": [
+                              {
+                                "title": "原有练习",
+                                "before": 1,
+                                "after": 0
+                              }
+                            ],
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "counts": {
+          "new": 3,
+          "reused": 2,
+          "renamed": 0,
+          "empty": 3
+        },
+        "before_questions": 1,
+        "after_questions": 1,
+        "moves": [
+          {
+            "before": [
+              "课时练习",
+              "章",
+              "课时",
+              "栏目"
+            ],
+            "after": [
+              "课时练习",
+              "章",
+              "新课时",
+              "栏目"
+            ],
+            "questions": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "repeat",
+      "existing": [
+        {
+          "id": 1,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": 1,
+          "key": "q",
+          "kind": "unchanged",
+          "incoming": {
+            "id": null,
+            "title": "题目",
+            "catalog_path": [
+              {
+                "id": "group",
+                "title": "课时练习",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "section",
+                "title": "栏目",
+                "kind": "section"
+              }
+            ],
+            "catalog_source": {
+              "id": "original",
+              "title": "原有练习"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "roots": [
+          {
+            "id": "course:group",
+            "title": "课时练习",
+            "kind": "course",
+            "status": "unchanged",
+            "before_title": "课时练习",
+            "before": 1,
+            "after": 1,
+            "sources": [
+              {
+                "title": "原有练习",
+                "before": 1,
+                "after": 1
+              }
+            ],
+            "children": [
+              {
+                "id": "course:group:chapter:chapter",
+                "title": "章",
+                "kind": "chapter",
+                "status": "unchanged",
+                "before_title": "章",
+                "before": 1,
+                "after": 1,
+                "sources": [
+                  {
+                    "title": "原有练习",
+                    "before": 1,
+                    "after": 1
+                  }
+                ],
+                "children": [
+                  {
+                    "id": "course:group:chapter:chapter:lesson:lesson",
+                    "title": "课时",
+                    "kind": "lesson",
+                    "status": "unchanged",
+                    "before_title": "课时",
+                    "before": 1,
+                    "after": 1,
+                    "sources": [
+                      {
+                        "title": "原有练习",
+                        "before": 1,
+                        "after": 1
+                      }
+                    ],
+                    "children": [
+                      {
+                        "id": "course:group:chapter:chapter:lesson:lesson:source:original",
+                        "title": "原有练习",
+                        "kind": "source",
+                        "status": "unchanged",
+                        "before_title": "原有练习",
+                        "before": 1,
+                        "after": 1,
+                        "sources": [
+                          {
+                            "title": "原有练习",
+                            "before": 1,
+                            "after": 1
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "course:group:chapter:chapter:lesson:lesson:source:original:section:section",
+                            "title": "栏目",
+                            "kind": "section",
+                            "status": "unchanged",
+                            "before_title": "栏目",
+                            "before": 1,
+                            "after": 1,
+                            "sources": [
+                              {
+                                "title": "原有练习",
+                                "before": 1,
+                                "after": 1
+                              }
+                            ],
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "counts": {
+          "new": 0,
+          "reused": 5,
+          "renamed": 0,
+          "empty": 0
+        },
+        "before_questions": 1,
+        "after_questions": 1,
+        "moves": []
+      }
+    },
+    {
+      "name": "rename-identity-stays",
+      "existing": [
+        {
+          "id": 1,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": 1,
+          "key": "q",
+          "kind": "updated",
+          "incoming": {
+            "id": null,
+            "title": "题目",
+            "catalog_path": [
+              {
+                "id": "group",
+                "title": "课时练习",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "课时新名称",
+                "kind": "lesson"
+              },
+              {
+                "id": "section",
+                "title": "栏目",
+                "kind": "section"
+              }
+            ],
+            "catalog_source": {
+              "id": "original",
+              "title": "原有练习"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "roots": [
+          {
+            "id": "course:group",
+            "title": "课时练习",
+            "kind": "course",
+            "status": "unchanged",
+            "before_title": "课时练习",
+            "before": 1,
+            "after": 1,
+            "sources": [
+              {
+                "title": "原有练习",
+                "before": 1,
+                "after": 1
+              }
+            ],
+            "children": [
+              {
+                "id": "course:group:chapter:chapter",
+                "title": "章",
+                "kind": "chapter",
+                "status": "unchanged",
+                "before_title": "章",
+                "before": 1,
+                "after": 1,
+                "sources": [
+                  {
+                    "title": "原有练习",
+                    "before": 1,
+                    "after": 1
+                  }
+                ],
+                "children": [
+                  {
+                    "id": "course:group:chapter:chapter:lesson:lesson",
+                    "title": "课时新名称",
+                    "kind": "lesson",
+                    "status": "renamed",
+                    "before_title": "课时",
+                    "before": 1,
+                    "after": 1,
+                    "sources": [
+                      {
+                        "title": "原有练习",
+                        "before": 1,
+                        "after": 1
+                      }
+                    ],
+                    "children": [
+                      {
+                        "id": "course:group:chapter:chapter:lesson:lesson:source:original",
+                        "title": "原有练习",
+                        "kind": "source",
+                        "status": "unchanged",
+                        "before_title": "原有练习",
+                        "before": 1,
+                        "after": 1,
+                        "sources": [
+                          {
+                            "title": "原有练习",
+                            "before": 1,
+                            "after": 1
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "course:group:chapter:chapter:lesson:lesson:source:original:section:section",
+                            "title": "栏目",
+                            "kind": "section",
+                            "status": "unchanged",
+                            "before_title": "栏目",
+                            "before": 1,
+                            "after": 1,
+                            "sources": [
+                              {
+                                "title": "原有练习",
+                                "before": 1,
+                                "after": 1
+                              }
+                            ],
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "counts": {
+          "new": 0,
+          "reused": 4,
+          "renamed": 1,
+          "empty": 0
+        },
+        "before_questions": 1,
+        "after_questions": 1,
+        "moves": [
+          {
+            "before": [
+              "课时练习",
+              "章",
+              "课时",
+              "栏目"
+            ],
+            "after": [
+              "课时练习",
+              "章",
+              "课时新名称",
+              "栏目"
+            ],
+            "questions": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "same-title-different-identity",
+      "existing": [
+        {
+          "id": 1,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "key": "new",
+          "kind": "new",
+          "incoming": {
+            "id": null,
+            "title": "题目",
+            "catalog_path": [
+              {
+                "id": "group",
+                "title": "课时练习",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "章",
+                "kind": "chapter"
+              },
+              {
+                "id": "another",
+                "title": "课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "section",
+                "title": "栏目",
+                "kind": "section"
+              }
+            ],
+            "catalog_source": {
+              "id": "original",
+              "title": "原有练习"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "roots": [
+          {
+            "id": "course:group",
+            "title": "课时练习",
+            "kind": "course",
+            "status": "updated",
+            "before_title": "课时练习",
+            "before": 1,
+            "after": 2,
+            "sources": [
+              {
+                "title": "原有练习",
+                "before": 1,
+                "after": 2
+              }
+            ],
+            "children": [
+              {
+                "id": "course:group:chapter:chapter",
+                "title": "章",
+                "kind": "chapter",
+                "status": "updated",
+                "before_title": "章",
+                "before": 1,
+                "after": 2,
+                "sources": [
+                  {
+                    "title": "原有练习",
+                    "before": 1,
+                    "after": 2
+                  }
+                ],
+                "children": [
+                  {
+                    "id": "course:group:chapter:chapter:lesson:another",
+                    "title": "课时",
+                    "kind": "lesson",
+                    "status": "new",
+                    "before_title": null,
+                    "before": 0,
+                    "after": 1,
+                    "sources": [
+                      {
+                        "title": "原有练习",
+                        "before": 0,
+                        "after": 1
+                      }
+                    ],
+                    "children": [
+                      {
+                        "id": "course:group:chapter:chapter:lesson:another:source:original",
+                        "title": "原有练习",
+                        "kind": "source",
+                        "status": "new",
+                        "before_title": null,
+                        "before": 0,
+                        "after": 1,
+                        "sources": [
+                          {
+                            "title": "原有练习",
+                            "before": 0,
+                            "after": 1
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "course:group:chapter:chapter:lesson:another:source:original:section:section",
+                            "title": "栏目",
+                            "kind": "section",
+                            "status": "new",
+                            "before_title": null,
+                            "before": 0,
+                            "after": 1,
+                            "sources": [
+                              {
+                                "title": "原有练习",
+                                "before": 0,
+                                "after": 1
+                              }
+                            ],
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "counts": {
+          "new": 3,
+          "reused": 2,
+          "renamed": 0,
+          "empty": 0
+        },
+        "before_questions": 1,
+        "after_questions": 2,
+        "moves": []
+      }
+    },
+    {
+      "name": "unmentioned-stays-in-old-branch",
+      "existing": [
+        {
+          "id": 1,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          }
+        },
+        {
+          "id": 2,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": 1,
+          "key": "q",
+          "kind": "updated",
+          "incoming": {
+            "id": null,
+            "title": "题目",
+            "catalog_path": [
+              {
+                "id": "group",
+                "title": "课时练习",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "章",
+                "kind": "chapter"
+              },
+              {
+                "id": "moved",
+                "title": "新课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "section",
+                "title": "栏目",
+                "kind": "section"
+              }
+            ],
+            "catalog_source": {
+              "id": "original",
+              "title": "原有练习"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "roots": [
+          {
+            "id": "course:group",
+            "title": "课时练习",
+            "kind": "course",
+            "status": "unchanged",
+            "before_title": "课时练习",
+            "before": 2,
+            "after": 2,
+            "sources": [
+              {
+                "title": "原有练习",
+                "before": 2,
+                "after": 2
+              }
+            ],
+            "children": [
+              {
+                "id": "course:group:chapter:chapter",
+                "title": "章",
+                "kind": "chapter",
+                "status": "unchanged",
+                "before_title": "章",
+                "before": 2,
+                "after": 2,
+                "sources": [
+                  {
+                    "title": "原有练习",
+                    "before": 2,
+                    "after": 2
+                  }
+                ],
+                "children": [
+                  {
+                    "id": "course:group:chapter:chapter:lesson:moved",
+                    "title": "新课时",
+                    "kind": "lesson",
+                    "status": "new",
+                    "before_title": null,
+                    "before": 0,
+                    "after": 1,
+                    "sources": [
+                      {
+                        "title": "原有练习",
+                        "before": 0,
+                        "after": 1
+                      }
+                    ],
+                    "children": [
+                      {
+                        "id": "course:group:chapter:chapter:lesson:moved:source:original",
+                        "title": "原有练习",
+                        "kind": "source",
+                        "status": "new",
+                        "before_title": null,
+                        "before": 0,
+                        "after": 1,
+                        "sources": [
+                          {
+                            "title": "原有练习",
+                            "before": 0,
+                            "after": 1
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "course:group:chapter:chapter:lesson:moved:source:original:section:section",
+                            "title": "栏目",
+                            "kind": "section",
+                            "status": "new",
+                            "before_title": null,
+                            "before": 0,
+                            "after": 1,
+                            "sources": [
+                              {
+                                "title": "原有练习",
+                                "before": 0,
+                                "after": 1
+                              }
+                            ],
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "course:group:chapter:chapter:lesson:lesson",
+                    "title": "课时",
+                    "kind": "lesson",
+                    "status": "updated",
+                    "before_title": "课时",
+                    "before": 2,
+                    "after": 1,
+                    "sources": [
+                      {
+                        "title": "原有练习",
+                        "before": 2,
+                        "after": 1
+                      }
+                    ],
+                    "children": [
+                      {
+                        "id": "course:group:chapter:chapter:lesson:lesson:source:original",
+                        "title": "原有练习",
+                        "kind": "source",
+                        "status": "updated",
+                        "before_title": "原有练习",
+                        "before": 2,
+                        "after": 1,
+                        "sources": [
+                          {
+                            "title": "原有练习",
+                            "before": 2,
+                            "after": 1
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "course:group:chapter:chapter:lesson:lesson:source:original:section:section",
+                            "title": "栏目",
+                            "kind": "section",
+                            "status": "updated",
+                            "before_title": "栏目",
+                            "before": 2,
+                            "after": 1,
+                            "sources": [
+                              {
+                                "title": "原有练习",
+                                "before": 2,
+                                "after": 1
+                              }
+                            ],
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "counts": {
+          "new": 3,
+          "reused": 5,
+          "renamed": 0,
+          "empty": 0
+        },
+        "before_questions": 2,
+        "after_questions": 2,
+        "moves": [
+          {
+            "before": [
+              "课时练习",
+              "章",
+              "课时",
+              "栏目"
+            ],
+            "after": [
+              "课时练习",
+              "章",
+              "新课时",
+              "栏目"
+            ],
+            "questions": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "source-transfer-with-unchanged-path",
+      "existing": [
+        {
+          "id": 1,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          }
+        },
+        {
+          "id": 2,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": 1,
+          "key": "q",
+          "kind": "updated",
+          "incoming": {
+            "id": null,
+            "title": "题目",
+            "catalog_path": [
+              {
+                "id": "group",
+                "title": "课时练习",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "章",
+                "kind": "chapter"
+              },
+              {
+                "id": "lesson",
+                "title": "课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "section",
+                "title": "栏目",
+                "kind": "section"
+              }
+            ],
+            "catalog_source": {
+              "id": "supplement",
+              "title": "补充练习"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "roots": [
+          {
+            "id": "course:group",
+            "title": "课时练习",
+            "kind": "course",
+            "status": "updated",
+            "before_title": "课时练习",
+            "before": 2,
+            "after": 2,
+            "sources": [
+              {
+                "title": "原有练习",
+                "before": 2,
+                "after": 1
+              },
+              {
+                "title": "补充练习",
+                "before": 0,
+                "after": 1
+              }
+            ],
+            "children": [
+              {
+                "id": "course:group:chapter:chapter",
+                "title": "章",
+                "kind": "chapter",
+                "status": "updated",
+                "before_title": "章",
+                "before": 2,
+                "after": 2,
+                "sources": [
+                  {
+                    "title": "原有练习",
+                    "before": 2,
+                    "after": 1
+                  },
+                  {
+                    "title": "补充练习",
+                    "before": 0,
+                    "after": 1
+                  }
+                ],
+                "children": [
+                  {
+                    "id": "course:group:chapter:chapter:lesson:lesson",
+                    "title": "课时",
+                    "kind": "lesson",
+                    "status": "updated",
+                    "before_title": "课时",
+                    "before": 2,
+                    "after": 2,
+                    "sources": [
+                      {
+                        "title": "原有练习",
+                        "before": 2,
+                        "after": 1
+                      },
+                      {
+                        "title": "补充练习",
+                        "before": 0,
+                        "after": 1
+                      }
+                    ],
+                    "children": [
+                      {
+                        "id": "course:group:chapter:chapter:lesson:lesson:source:supplement",
+                        "title": "补充练习",
+                        "kind": "source",
+                        "status": "new",
+                        "before_title": null,
+                        "before": 0,
+                        "after": 1,
+                        "sources": [
+                          {
+                            "title": "补充练习",
+                            "before": 0,
+                            "after": 1
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "course:group:chapter:chapter:lesson:lesson:source:supplement:section:section",
+                            "title": "栏目",
+                            "kind": "section",
+                            "status": "new",
+                            "before_title": null,
+                            "before": 0,
+                            "after": 1,
+                            "sources": [
+                              {
+                                "title": "补充练习",
+                                "before": 0,
+                                "after": 1
+                              }
+                            ],
+                            "children": []
+                          }
+                        ]
+                      },
+                      {
+                        "id": "course:group:chapter:chapter:lesson:lesson:source:original",
+                        "title": "原有练习",
+                        "kind": "source",
+                        "status": "updated",
+                        "before_title": "原有练习",
+                        "before": 2,
+                        "after": 1,
+                        "sources": [
+                          {
+                            "title": "原有练习",
+                            "before": 2,
+                            "after": 1
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "course:group:chapter:chapter:lesson:lesson:source:original:section:section",
+                            "title": "栏目",
+                            "kind": "section",
+                            "status": "updated",
+                            "before_title": "栏目",
+                            "before": 2,
+                            "after": 1,
+                            "sources": [
+                              {
+                                "title": "原有练习",
+                                "before": 2,
+                                "after": 1
+                              }
+                            ],
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "counts": {
+          "new": 2,
+          "reused": 5,
+          "renamed": 0,
+          "empty": 0
+        },
+        "before_questions": 2,
+        "after_questions": 2,
+        "moves": []
+      }
+    },
+    {
+      "name": "two-moves-aggregate",
+      "existing": [
+        {
+          "id": 1,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          }
+        },
+        {
+          "id": 2,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": 1,
+          "key": "1",
+          "kind": "updated",
+          "incoming": {
+            "id": null,
+            "title": "题目",
+            "catalog_path": [
+              {
+                "id": "group",
+                "title": "课时练习",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "章",
+                "kind": "chapter"
+              },
+              {
+                "id": "moved",
+                "title": "新课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "section",
+                "title": "栏目",
+                "kind": "section"
+              }
+            ],
+            "catalog_source": {
+              "id": "original",
+              "title": "原有练习"
+            }
+          }
+        },
+        {
+          "id": 2,
+          "key": "2",
+          "kind": "updated",
+          "incoming": {
+            "id": null,
+            "title": "题目",
+            "catalog_path": [
+              {
+                "id": "group",
+                "title": "课时练习",
+                "kind": "course"
+              },
+              {
+                "id": "chapter",
+                "title": "章",
+                "kind": "chapter"
+              },
+              {
+                "id": "moved",
+                "title": "新课时",
+                "kind": "lesson"
+              },
+              {
+                "id": "section",
+                "title": "栏目",
+                "kind": "section"
+              }
+            ],
+            "catalog_source": {
+              "id": "original",
+              "title": "原有练习"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "roots": [
+          {
+            "id": "course:group",
+            "title": "课时练习",
+            "kind": "course",
+            "status": "unchanged",
+            "before_title": "课时练习",
+            "before": 2,
+            "after": 2,
+            "sources": [
+              {
+                "title": "原有练习",
+                "before": 2,
+                "after": 2
+              }
+            ],
+            "children": [
+              {
+                "id": "course:group:chapter:chapter",
+                "title": "章",
+                "kind": "chapter",
+                "status": "unchanged",
+                "before_title": "章",
+                "before": 2,
+                "after": 2,
+                "sources": [
+                  {
+                    "title": "原有练习",
+                    "before": 2,
+                    "after": 2
+                  }
+                ],
+                "children": [
+                  {
+                    "id": "course:group:chapter:chapter:lesson:moved",
+                    "title": "新课时",
+                    "kind": "lesson",
+                    "status": "new",
+                    "before_title": null,
+                    "before": 0,
+                    "after": 2,
+                    "sources": [
+                      {
+                        "title": "原有练习",
+                        "before": 0,
+                        "after": 2
+                      }
+                    ],
+                    "children": [
+                      {
+                        "id": "course:group:chapter:chapter:lesson:moved:source:original",
+                        "title": "原有练习",
+                        "kind": "source",
+                        "status": "new",
+                        "before_title": null,
+                        "before": 0,
+                        "after": 2,
+                        "sources": [
+                          {
+                            "title": "原有练习",
+                            "before": 0,
+                            "after": 2
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "course:group:chapter:chapter:lesson:moved:source:original:section:section",
+                            "title": "栏目",
+                            "kind": "section",
+                            "status": "new",
+                            "before_title": null,
+                            "before": 0,
+                            "after": 2,
+                            "sources": [
+                              {
+                                "title": "原有练习",
+                                "before": 0,
+                                "after": 2
+                              }
+                            ],
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "course:group:chapter:chapter:lesson:lesson",
+                    "title": "课时",
+                    "kind": "lesson",
+                    "status": "empty",
+                    "before_title": "课时",
+                    "before": 2,
+                    "after": 0,
+                    "sources": [
+                      {
+                        "title": "原有练习",
+                        "before": 2,
+                        "after": 0
+                      }
+                    ],
+                    "children": [
+                      {
+                        "id": "course:group:chapter:chapter:lesson:lesson:source:original",
+                        "title": "原有练习",
+                        "kind": "source",
+                        "status": "empty",
+                        "before_title": "原有练习",
+                        "before": 2,
+                        "after": 0,
+                        "sources": [
+                          {
+                            "title": "原有练习",
+                            "before": 2,
+                            "after": 0
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "course:group:chapter:chapter:lesson:lesson:source:original:section:section",
+                            "title": "栏目",
+                            "kind": "section",
+                            "status": "empty",
+                            "before_title": "栏目",
+                            "before": 2,
+                            "after": 0,
+                            "sources": [
+                              {
+                                "title": "原有练习",
+                                "before": 2,
+                                "after": 0
+                              }
+                            ],
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "counts": {
+          "new": 3,
+          "reused": 2,
+          "renamed": 0,
+          "empty": 3
+        },
+        "before_questions": 2,
+        "after_questions": 2,
+        "moves": [
+          {
+            "before": [
+              "课时练习",
+              "章",
+              "课时",
+              "栏目"
+            ],
+            "after": [
+              "课时练习",
+              "章",
+              "新课时",
+              "栏目"
+            ],
+            "questions": 2
+          }
+        ]
+      }
+    }
+  ],
+  "ordering": [
+    {
+      "questions": [
+        {
+          "id": 1,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          },
+          "source_key": "course:older:q1"
+        },
+        {
+          "id": 2,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          },
+          "source_key": "math-weekend-and-lesson-practice-20261012:weekend-homework:q1",
+          "package_source_key": "course:latest:moved"
+        },
+        {
+          "id": 3,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          },
+          "source_key": "course:latest:q3"
+        },
+        {
+          "id": 4,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          },
+          "source_key": "uncatalogued"
+        },
+        {
+          "id": 5,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          },
+          "source_key": "course:older:q5"
+        }
+      ],
+      "datasets": [
+        {
+          "id": "older",
+          "chapters": [
+            {
+              "lessons": [
+                {
+                  "sections": [
+                    {
+                      "question_ids": [
+                        "q5",
+                        "q1"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "latest",
+          "chapters": [
+            {
+              "lessons": [
+                {
+                  "sections": [
+                    {
+                      "question_ids": [
+                        "q3",
+                        "moved"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "id": 2,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          },
+          "source_key": "math-weekend-and-lesson-practice-20261012:weekend-homework:q1",
+          "package_source_key": "course:latest:moved"
+        },
+        {
+          "id": 3,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          },
+          "source_key": "course:latest:q3"
+        },
+        {
+          "id": 5,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          },
+          "source_key": "course:older:q5"
+        },
+        {
+          "id": 1,
+          "title": "题目",
+          "catalog_path": [
+            {
+              "id": "group",
+              "title": "课时练习",
+              "kind": "course"
+            },
+            {
+              "id": "chapter",
+              "title": "章",
+              "kind": "chapter"
+            },
+            {
+              "id": "lesson",
+              "title": "课时",
+              "kind": "lesson"
+            },
+            {
+              "id": "section",
+              "title": "栏目",
+              "kind": "section"
+            }
+          ],
+          "catalog_source": {
+            "id": "original",
+            "title": "原有练习"
+          },
+          "source_key": "course:older:q1"
+        }
+      ]
+    }
+  ]
+}

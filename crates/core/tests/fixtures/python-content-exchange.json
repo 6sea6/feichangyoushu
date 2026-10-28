@@ -1,0 +1,1025 @@
+{
+  "generator": "AST-isolated legacy Python; no backend/storage import",
+  "source_sha256": {
+    "backend/content_exchange.py": "016d74d6cd1f96e40a1168a5de81907c14448437c49de2f4393dbc0402977458",
+    "backend/main.py": "3e2d867d5fcd6d76f65e34639d21fbf45fab5860336a838cdbd75ebfbd5dbe67",
+    "backend/importer.py": "3d78c4ed46a26abeb21279e55693dd1bbb5596248fa4059ea7a906ffc6015d2f",
+    "backend/formulas.py": "67dca21a09537c5d9f7211a57b3c65574e8982836a27cc7d3ddebe9c876cc2a2",
+    "backend/exports.py": "8b604d443148c7c0e49eac953b285b2c4cc8296799aa662e16dcd47407be213e",
+    "backend/question_content.py": "fc79a99285f3e2bfa95d954bf68a76d964b1dfa0785747c8ec0526645af92b91"
+  },
+  "record": {
+    "id": 7,
+    "source_key": "legacy:教学",
+    "revision": 9,
+    "title": "原题",
+    "stem_html": "<p>原题 α + 1。</p>",
+    "pages": [
+      {
+        "id": "续页",
+        "html": "<p>原题 α + 1。</p>",
+        "width": 1.0,
+        "future": {
+          "flag": true
+        }
+      }
+    ],
+    "knowledge": [
+      "旧知识"
+    ],
+    "methods": [
+      "旧方法"
+    ],
+    "difficulty": 3,
+    "answer_html": "<p>旧答案</p>",
+    "latex": "",
+    "notes": "",
+    "reviewed": false,
+    "answer_reviewed": true,
+    "future": {
+      "huge": 100000000000000000000000000000000000000000000000000000000000000000000000000000037,
+      "floats": [
+        -0.0,
+        1e-07,
+        1e+16
+      ],
+      "$serde_json::private::Number": "keep"
+    }
+  },
+  "digests": [
+    {
+      "value": {
+        "id": 7,
+        "source_key": "legacy:教学",
+        "revision": 9,
+        "title": "原题",
+        "stem_html": "<p>原题 α + 1。</p>",
+        "pages": [
+          {
+            "id": "续页",
+            "html": "<p>原题 α + 1。</p>",
+            "width": 1.0,
+            "future": {
+              "flag": true
+            }
+          }
+        ],
+        "knowledge": [
+          "旧知识"
+        ],
+        "methods": [
+          "旧方法"
+        ],
+        "difficulty": 3,
+        "answer_html": "<p>旧答案</p>",
+        "latex": "",
+        "notes": "",
+        "reviewed": false,
+        "answer_reviewed": true,
+        "future": {
+          "huge": 100000000000000000000000000000000000000000000000000000000000000000000000000000037,
+          "floats": [
+            -0.0,
+            1e-07,
+            1e+16
+          ],
+          "$serde_json::private::Number": "keep"
+        }
+      },
+      "digest": "f651f675138b9d647ea189f055c492f33797c55bb99bf808d5eca6347a538223"
+    },
+    {
+      "value": {
+        "题": [
+          "√π",
+          null,
+          [],
+          -0.0
+        ],
+        "a": 1
+      },
+      "digest": "ef577946cab3e8281c14f18ea01d17713fb03799255932d4517c9653f3d5a9a8"
+    },
+    {
+      "value": {
+        "revision": 10000000000000000000000000000000000000000000000000000000000000000000000,
+        "raw": [
+          1.0,
+          1e-05,
+          1000000000000000.0,
+          1e+16
+        ],
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001
+      },
+      "digest": "3044fdd359c4a92ca1b8d0010b0470bf2977ef7d52cc9e9155074146041b614a"
+    }
+  ],
+  "template": {
+    "format": "math-bank-content",
+    "version": 1,
+    "questions": [
+      {
+        "id": 7,
+        "expected_revision": 9,
+        "source_key": "legacy:教学",
+        "stem_html": "<p>原题 α + 1。</p>",
+        "pages": [
+          {
+            "id": "续页",
+            "html": "<p>原题 α + 1。</p>",
+            "width": 1.0,
+            "future": {
+              "flag": true
+            }
+          }
+        ],
+        "title": "原题",
+        "knowledge": [
+          "旧知识"
+        ],
+        "methods": [
+          "旧方法"
+        ],
+        "difficulty": 3,
+        "answer_html": "<p>旧答案</p>",
+        "latex": "",
+        "notes": ""
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "metadata_and_trim",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "title": "新标题",
+            "knowledge": [
+              " 代数 ",
+              "代数",
+              "通分"
+            ],
+            "methods": [],
+            "difficulty": 5,
+            "notes": "教师笔记"
+          }
+        ]
+      },
+      "preview": {
+        "expires_in": 1800,
+        "count": 1,
+        "questions": [
+          {
+            "id": 7,
+            "title": "原题",
+            "expected_revision": 9,
+            "stem_html": "<p>原题 α + 1。</p>",
+            "changed_fields": [
+              "title",
+              "knowledge",
+              "methods",
+              "difficulty",
+              "notes"
+            ],
+            "before": {
+              "title": "原题",
+              "knowledge": [
+                "旧知识"
+              ],
+              "methods": [
+                "旧方法"
+              ],
+              "difficulty": 3,
+              "answer_html": "<p>旧答案</p>",
+              "latex": "",
+              "notes": ""
+            },
+            "after": {
+              "title": "新标题",
+              "knowledge": [
+                "代数",
+                "通分"
+              ],
+              "methods": [],
+              "difficulty": 5,
+              "answer_html": "<p>旧答案</p>",
+              "latex": "",
+              "notes": "教师笔记"
+            },
+            "answer_changed": false
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "updated": 1,
+        "question_ids": [
+          7
+        ]
+      },
+      "after": {
+        "source_key": "legacy:教学",
+        "revision": 10,
+        "title": "新标题",
+        "stem_html": "<p>原题 α + 1。</p>",
+        "pages": [
+          {
+            "id": "续页",
+            "html": "<p>原题 α + 1。</p>",
+            "width": 1.0,
+            "future": {
+              "flag": true
+            }
+          }
+        ],
+        "knowledge": [
+          "代数",
+          "通分"
+        ],
+        "methods": [],
+        "difficulty": 5,
+        "answer_html": "<p>旧答案</p>",
+        "latex": "",
+        "notes": "教师笔记",
+        "reviewed": true,
+        "answer_reviewed": true,
+        "future": {
+          "huge": 100000000000000000000000000000000000000000000000000000000000000000000000000000037,
+          "floats": [
+            -0.0,
+            1e-07,
+            1e+16
+          ],
+          "$serde_json::private::Number": "keep"
+        },
+        "plain_text": "原题 α + 1。",
+        "updated_at": "2026-10-25T00:00:00+00:00",
+        "id": 7
+      }
+    },
+    {
+      "name": "control_space_tags",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "knowledge": [
+              "\u001c代数\u001f"
+            ]
+          }
+        ]
+      },
+      "preview": {
+        "expires_in": 1800,
+        "count": 1,
+        "questions": [
+          {
+            "id": 7,
+            "title": "原题",
+            "expected_revision": 9,
+            "stem_html": "<p>原题 α + 1。</p>",
+            "changed_fields": [
+              "knowledge"
+            ],
+            "before": {
+              "title": "原题",
+              "knowledge": [
+                "旧知识"
+              ],
+              "methods": [
+                "旧方法"
+              ],
+              "difficulty": 3,
+              "answer_html": "<p>旧答案</p>",
+              "latex": "",
+              "notes": ""
+            },
+            "after": {
+              "title": "原题",
+              "knowledge": [
+                "代数"
+              ],
+              "methods": [
+                "旧方法"
+              ],
+              "difficulty": 3,
+              "answer_html": "<p>旧答案</p>",
+              "latex": "",
+              "notes": ""
+            },
+            "answer_changed": false
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "updated": 1,
+        "question_ids": [
+          7
+        ]
+      },
+      "after": {
+        "source_key": "legacy:教学",
+        "revision": 10,
+        "title": "原题",
+        "stem_html": "<p>原题 α + 1。</p>",
+        "pages": [
+          {
+            "id": "续页",
+            "html": "<p>原题 α + 1。</p>",
+            "width": 1.0,
+            "future": {
+              "flag": true
+            }
+          }
+        ],
+        "knowledge": [
+          "代数"
+        ],
+        "methods": [
+          "旧方法"
+        ],
+        "difficulty": 3,
+        "answer_html": "<p>旧答案</p>",
+        "latex": "",
+        "notes": "",
+        "reviewed": true,
+        "answer_reviewed": true,
+        "future": {
+          "huge": 100000000000000000000000000000000000000000000000000000000000000000000000000000037,
+          "floats": [
+            -0.0,
+            1e-07,
+            1e+16
+          ],
+          "$serde_json::private::Number": "keep"
+        },
+        "plain_text": "原题 α + 1。",
+        "updated_at": "2026-10-25T00:00:00+00:00",
+        "id": 7
+      }
+    },
+    {
+      "name": "changed_answer_unconfirmed",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "answer_html": "<p>新答案</p>"
+          }
+        ]
+      },
+      "preview": {
+        "expires_in": 1800,
+        "count": 1,
+        "questions": [
+          {
+            "id": 7,
+            "title": "原题",
+            "expected_revision": 9,
+            "stem_html": "<p>原题 α + 1。</p>",
+            "changed_fields": [
+              "answer_html"
+            ],
+            "before": {
+              "title": "原题",
+              "knowledge": [
+                "旧知识"
+              ],
+              "methods": [
+                "旧方法"
+              ],
+              "difficulty": 3,
+              "answer_html": "<p>旧答案</p>",
+              "latex": "",
+              "notes": ""
+            },
+            "after": {
+              "title": "原题",
+              "knowledge": [
+                "旧知识"
+              ],
+              "methods": [
+                "旧方法"
+              ],
+              "difficulty": 3,
+              "answer_html": "<p>新答案</p>",
+              "latex": "",
+              "notes": ""
+            },
+            "answer_changed": true
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "updated": 1,
+        "question_ids": [
+          7
+        ]
+      },
+      "after": {
+        "source_key": "legacy:教学",
+        "revision": 10,
+        "title": "原题",
+        "stem_html": "<p>原题 α + 1。</p>",
+        "pages": [
+          {
+            "id": "续页",
+            "html": "<p>原题 α + 1。</p>",
+            "width": 1.0,
+            "future": {
+              "flag": true
+            }
+          }
+        ],
+        "knowledge": [
+          "旧知识"
+        ],
+        "methods": [
+          "旧方法"
+        ],
+        "difficulty": 3,
+        "answer_html": "<p>新答案</p>",
+        "latex": "",
+        "notes": "",
+        "reviewed": true,
+        "answer_reviewed": false,
+        "future": {
+          "huge": 100000000000000000000000000000000000000000000000000000000000000000000000000000037,
+          "floats": [
+            -0.0,
+            1e-07,
+            1e+16
+          ],
+          "$serde_json::private::Number": "keep"
+        },
+        "plain_text": "原题 α + 1。",
+        "updated_at": "2026-10-25T00:00:00+00:00",
+        "id": 7
+      }
+    },
+    {
+      "name": "changed_answer_confirmed",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "answer_html": "<p>新答案</p>"
+          }
+        ]
+      },
+      "preview": {
+        "expires_in": 1800,
+        "count": 1,
+        "questions": [
+          {
+            "id": 7,
+            "title": "原题",
+            "expected_revision": 9,
+            "stem_html": "<p>原题 α + 1。</p>",
+            "changed_fields": [
+              "answer_html"
+            ],
+            "before": {
+              "title": "原题",
+              "knowledge": [
+                "旧知识"
+              ],
+              "methods": [
+                "旧方法"
+              ],
+              "difficulty": 3,
+              "answer_html": "<p>旧答案</p>",
+              "latex": "",
+              "notes": ""
+            },
+            "after": {
+              "title": "原题",
+              "knowledge": [
+                "旧知识"
+              ],
+              "methods": [
+                "旧方法"
+              ],
+              "difficulty": 3,
+              "answer_html": "<p>新答案</p>",
+              "latex": "",
+              "notes": ""
+            },
+            "answer_changed": true
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "updated": 1,
+        "question_ids": [
+          7
+        ]
+      },
+      "after": {
+        "source_key": "legacy:教学",
+        "revision": 10,
+        "title": "原题",
+        "stem_html": "<p>原题 α + 1。</p>",
+        "pages": [
+          {
+            "id": "续页",
+            "html": "<p>原题 α + 1。</p>",
+            "width": 1.0,
+            "future": {
+              "flag": true
+            }
+          }
+        ],
+        "knowledge": [
+          "旧知识"
+        ],
+        "methods": [
+          "旧方法"
+        ],
+        "difficulty": 3,
+        "answer_html": "<p>新答案</p>",
+        "latex": "",
+        "notes": "",
+        "reviewed": true,
+        "answer_reviewed": true,
+        "future": {
+          "huge": 100000000000000000000000000000000000000000000000000000000000000000000000000000037,
+          "floats": [
+            -0.0,
+            1e-07,
+            1e+16
+          ],
+          "$serde_json::private::Number": "keep"
+        },
+        "plain_text": "原题 α + 1。",
+        "updated_at": "2026-10-25T00:00:00+00:00",
+        "id": 7
+      }
+    },
+    {
+      "name": "unchanged_answer_keeps_review",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "notes": "备注"
+          }
+        ]
+      },
+      "preview": {
+        "expires_in": 1800,
+        "count": 1,
+        "questions": [
+          {
+            "id": 7,
+            "title": "原题",
+            "expected_revision": 9,
+            "stem_html": "<p>原题 α + 1。</p>",
+            "changed_fields": [
+              "notes"
+            ],
+            "before": {
+              "title": "原题",
+              "knowledge": [
+                "旧知识"
+              ],
+              "methods": [
+                "旧方法"
+              ],
+              "difficulty": 3,
+              "answer_html": "<p>旧答案</p>",
+              "latex": "",
+              "notes": ""
+            },
+            "after": {
+              "title": "原题",
+              "knowledge": [
+                "旧知识"
+              ],
+              "methods": [
+                "旧方法"
+              ],
+              "difficulty": 3,
+              "answer_html": "<p>旧答案</p>",
+              "latex": "",
+              "notes": "备注"
+            },
+            "answer_changed": false
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "updated": 1,
+        "question_ids": [
+          7
+        ]
+      },
+      "after": {
+        "source_key": "legacy:教学",
+        "revision": 10,
+        "title": "原题",
+        "stem_html": "<p>原题 α + 1。</p>",
+        "pages": [
+          {
+            "id": "续页",
+            "html": "<p>原题 α + 1。</p>",
+            "width": 1.0,
+            "future": {
+              "flag": true
+            }
+          }
+        ],
+        "knowledge": [
+          "旧知识"
+        ],
+        "methods": [
+          "旧方法"
+        ],
+        "difficulty": 3,
+        "answer_html": "<p>旧答案</p>",
+        "latex": "",
+        "notes": "备注",
+        "reviewed": true,
+        "answer_reviewed": true,
+        "future": {
+          "huge": 100000000000000000000000000000000000000000000000000000000000000000000000000000037,
+          "floats": [
+            -0.0,
+            1e-07,
+            1e+16
+          ],
+          "$serde_json::private::Number": "keep"
+        },
+        "plain_text": "原题 α + 1。",
+        "updated_at": "2026-10-25T00:00:00+00:00",
+        "id": 7
+      }
+    },
+    {
+      "name": "explicit_clear_answer",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "answer_html": "",
+            "latex": "",
+            "knowledge": []
+          }
+        ]
+      },
+      "preview": {
+        "expires_in": 1800,
+        "count": 1,
+        "questions": [
+          {
+            "id": 7,
+            "title": "原题",
+            "expected_revision": 9,
+            "stem_html": "<p>原题 α + 1。</p>",
+            "changed_fields": [
+              "knowledge",
+              "answer_html"
+            ],
+            "before": {
+              "title": "原题",
+              "knowledge": [
+                "旧知识"
+              ],
+              "methods": [
+                "旧方法"
+              ],
+              "difficulty": 3,
+              "answer_html": "<p>旧答案</p>",
+              "latex": "",
+              "notes": ""
+            },
+            "after": {
+              "title": "原题",
+              "knowledge": [],
+              "methods": [
+                "旧方法"
+              ],
+              "difficulty": 3,
+              "answer_html": "",
+              "latex": "",
+              "notes": ""
+            },
+            "answer_changed": true
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "updated": 1,
+        "question_ids": [
+          7
+        ]
+      },
+      "after": {
+        "source_key": "legacy:教学",
+        "revision": 10,
+        "title": "原题",
+        "stem_html": "<p>原题 α + 1。</p>",
+        "pages": [
+          {
+            "id": "续页",
+            "html": "<p>原题 α + 1。</p>",
+            "width": 1.0,
+            "future": {
+              "flag": true
+            }
+          }
+        ],
+        "knowledge": [],
+        "methods": [
+          "旧方法"
+        ],
+        "difficulty": 3,
+        "answer_html": "",
+        "latex": "",
+        "notes": "",
+        "reviewed": true,
+        "answer_reviewed": false,
+        "future": {
+          "huge": 100000000000000000000000000000000000000000000000000000000000000000000000000000037,
+          "floats": [
+            -0.0,
+            1e-07,
+            1e+16
+          ],
+          "$serde_json::private::Number": "keep"
+        },
+        "plain_text": "原题 α + 1。",
+        "updated_at": "2026-10-25T00:00:00+00:00",
+        "id": 7
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "readonly_stem",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "stem_html": "<p>被改写</p>",
+            "notes": "备注"
+          }
+        ]
+      },
+      "errors": [
+        {
+          "index": 0,
+          "id": 7,
+          "field": "stem_html",
+          "message": "原题题干、图片和页序为只读，禁止改写"
+        }
+      ]
+    },
+    {
+      "name": "readonly_pages",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "pages": [],
+            "notes": "备注"
+          }
+        ]
+      },
+      "errors": [
+        {
+          "index": 0,
+          "id": 7,
+          "field": "pages",
+          "message": "原题题干、图片和页序为只读，禁止改写"
+        }
+      ]
+    },
+    {
+      "name": "unknown_review",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "reviewed": true,
+            "notes": "备注"
+          }
+        ]
+      },
+      "errors": [
+        {
+          "index": 0,
+          "id": 7,
+          "field": "reviewed",
+          "message": "非法字段；文件不能设置审核状态或执行命令"
+        }
+      ]
+    },
+    {
+      "name": "duplicate_tags",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "knowledge": [
+              "重复",
+              "重复"
+            ]
+          }
+        ]
+      },
+      "errors": [
+        {
+          "index": 0,
+          "id": 7,
+          "field": "knowledge",
+          "message": "标签不能重复"
+        }
+      ]
+    },
+    {
+      "name": "boolean_difficulty",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "difficulty": true
+          }
+        ]
+      },
+      "errors": [
+        {
+          "index": 0,
+          "id": 7,
+          "field": "difficulty",
+          "message": "难度必须是1至5的整数"
+        }
+      ]
+    },
+    {
+      "name": "empty_title",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "title": "\u001c\u001f"
+          }
+        ]
+      },
+      "errors": [
+        {
+          "index": 0,
+          "id": 7,
+          "field": "title",
+          "message": "必须是文本，最多200字符且不能为空"
+        }
+      ]
+    },
+    {
+      "name": "script_answer",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "answer_html": "<script>not_executed()</script>"
+          }
+        ]
+      },
+      "errors": [
+        {
+          "index": 0,
+          "id": 7,
+          "field": "answer_html",
+          "message": "答案包含不允许的HTML标签：script"
+        }
+      ]
+    },
+    {
+      "name": "event_answer",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "answer_html": "<p onclick=\"not_executed()\">答案</p>"
+          }
+        ]
+      },
+      "errors": [
+        {
+          "index": 0,
+          "id": 7,
+          "field": "answer_html",
+          "message": "答案包含不允许的HTML属性：onclick"
+        }
+      ]
+    },
+    {
+      "name": "external_answer",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "answer_html": "<img src=\"https://example.invalid/image.png\">"
+          }
+        ]
+      },
+      "errors": [
+        {
+          "index": 0,
+          "id": 7,
+          "field": "answer_html",
+          "message": "答案图片只能引用已导入的本地/assets素材"
+        }
+      ]
+    },
+    {
+      "name": "missing_asset",
+      "document": {
+        "format": "math-bank-content",
+        "version": 1,
+        "questions": [
+          {
+            "id": 7,
+            "expected_revision": 9,
+            "source_key": "legacy:教学",
+            "answer_html": "<img src=\"/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png\">"
+          }
+        ]
+      },
+      "errors": [
+        {
+          "index": 0,
+          "id": 7,
+          "field": "answer_html",
+          "message": "答案引用的本地图片不存在"
+        }
+      ]
+    }
+  ]
+}

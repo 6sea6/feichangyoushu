@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-content-template-export"
+description = "Enables the content_template_export command without any pre-configured scope."
+commands.allow = ["content_template_export"]
+
+[[permission]]
+identifier = "deny-content-template-export"
+description = "Denies the content_template_export command without any pre-configured scope."
+commands.deny = ["content_template_export"]

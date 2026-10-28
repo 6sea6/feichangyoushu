@@ -1,0 +1,78 @@
+use math_bank_core::export_input::{ExportFormat,ExportInput,ExportRequest,ExportSource};
+use math_bank_render::{Block,ExportDocument,TableRole};
+use serde_json::json;
+use std::io::{Cursor,Read};
+
+fn input(html:String,kind:&str)->ExportInput{
+    ExportInput{request:ExportRequest{source:ExportSource::Catalog{question_ids:vec![51]},format:ExportFormat::Docx,teacher:false,title:None,settings:None},title:"Independent alignment test".into(),filename:"alignment.docx".into(),settings:json!({"space_mode":"manual","answer_space":2}),questions:vec![json!({"id":51,"source_key":"alignment:original","number":"51","question_type":kind,"pages":[{"html":html}],"answer_space":2})]}
+}
+fn png(width:u32,height:u32)->Vec<u8>{
+    let mut bytes=Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(width,height,image::Rgba([25,25,25,255]))).write_to(&mut bytes,image::ImageFormat::Png).unwrap();bytes.into_inner()
+}
+fn xml(document:&ExportDocument)->String{
+    let mut zip=zip::ZipArchive::new(Cursor::new(math_bank_render::docx_bytes(document).unwrap())).unwrap();
+    let mut text=String::new();zip.by_name("word/document.xml").unwrap().read_to_string(&mut text).unwrap();text
+}
+#[test]
+fn graphic_options_share_centered_picture_areas_without_changing_sizes_or_labels(){
+    let pictures=[png(200,100),png(200,150),png(150,200),png(200,200)];
+    let widths=[34.,34.,25.5,34.];let heights=[17.,25.5,34.,34.];
+    for columns in [4,2]{for identity in ["original","renamed"]{
+        let cells=(0..4).map(|i|format!("<div class=\"figure-group option-figure\" data-print-width-mm=\"{}\"><img src=\"/assets/{identity}-{i}\" data-print-width-mm=\"{}\" data-print-role=\"option\"><p class=\"figure-caption\">{}</p></div>",widths[i],widths[i],char::from(b'A'+i as u8))).collect::<String>();
+        let mut input=input(format!("<p>Choose the diagram.</p><div class=\"options graphic-options\" data-print-columns=\"{columns}\">{cells}</div>"),"选择题");
+        input.questions[0]["source_key"]=format!("alignment:{identity}").into();
+        let before=input.questions.clone();
+        let document=ExportDocument::from_prepared(&input,&input.questions,"alignment-test",&mut |source|Ok(pictures[source.chars().last().unwrap().to_digit(10).unwrap()as usize].clone())).unwrap();
+        let table=document.questions[0].blocks.iter().find_map(|b|if let Block::Table{value}=b{Some(value)}else{None}).unwrap();
+        assert_eq!(table.role,TableRole::Figures,"Pure graphic options need a shared picture area, rather than four independent nested tables");
+        assert_eq!(table.columns_mm,vec![175./columns as f64;columns]);
+        let figures=table.rows.iter().flatten().flat_map(|cell|&cell.content).filter_map(|b|if let Block::Figure{value}=b{Some(value)}else{None}).collect::<Vec<_>>();
+        assert_eq!(figures.len(),4);
+        for (i,figure) in figures.iter().enumerate(){assert_eq!(figure.width_mm,widths[i]);assert_eq!(figure.height_mm,heights[i]);assert_eq!(figure.png,pictures[i]);}
+        let html=math_bank_render::print_html(&document).unwrap();
+        assert_eq!(html.matches("class=\"row-figure\"").count(),4);
+        if columns==2{assert_eq!(html.matches("style=\"height:25.5mm\"").count(),2);}
+        let xml=xml(&document);assert_eq!(xml.matches("<w:tbl>").count(),1);assert_eq!(xml.matches("<w:tr>").count(),8/columns);
+        let rows=xml.split("<w:tr>").skip(1).map(|row|row.split("</w:tr>").next().unwrap()).collect::<Vec<_>>();
+        for pair in rows.chunks(2){assert!(pair[0].contains("<w:drawing>")&&pair[0].contains("<w:vAlign w:val=\"center\""));assert!(!pair[1].contains("<w:drawing>"));assert!(!pair[1].contains("<w:keepNext/>"));}
+        assert_eq!(input.questions,before);
+    }}
+    // Descriptive or mixed text/image choices retain their own option structure.
+    let input=input("<div class=\"options graphic-options\" data-print-columns=\"2\"><div>A. Description <img src=\"/assets/a\" data-print-width-mm=\"25\"></div><div>B. Text only</div></div>".into(),"选择题");
+    let document=ExportDocument::from_prepared(&input,&input.questions,"mixed-test",&mut |_|Ok(pictures[0].clone())).unwrap();
+    assert!(matches!(&document.questions[0].blocks[0],Block::Table{value} if value.role==TableRole::Options));
+}
+#[test]
+fn bottom_solution_rows_pack_right_while_short_question_rows_keep_equal_slots(){
+    use math_bank_core::{export_tree::Node,print_rules::PrintMetrics,print_content::prepare_print_questions};
+    struct Metrics;
+    impl PrintMetrics for Metrics{
+        fn text_width_pt(&self,text:&str,font:f64)->Option<f64>{Some(text.chars().count()as f64*font)}
+        fn math_size_pt(&self,_:&Node,font:f64)->Option<(f64,f64)>{Some((font,font))}
+        fn image_size_px(&self,_:&str)->Option<(f64,f64)>{Some((200.,100.))}
+    }
+    let picture=png(200,100);let widths=[30.,34.,36.,38.,44.];
+    for (kind,count) in [("解答题",1),("解答题",3),("综合题",5),("选择题",3)]{for identity in ["original","renamed"]{
+        let cells=(0..count).map(|i|format!("<div class=\"figure-group\"><img src=\"/assets/{identity}-{i}\" data-print-width-mm=\"{}\"><p class=\"figure-caption\">图{}</p></div>",widths[i],i+1)).collect::<String>();
+        let mut input=input(format!("<p>Use the given conditions.</p>{cells}"),kind);
+        input.questions[0]["source_key"]=format!("alignment:{identity}").into();
+        input.questions[0]["print_layout"]=json!({"layout":"bottom","figure_flow":"row"});
+        let before=input.questions.clone();
+        let prepared=prepare_print_questions(&input.questions,&input.settings,&Metrics,&mut |_|panic!("No historical panels")).unwrap();
+        let document=ExportDocument::from_prepared(&input,&prepared.questions,"alignment-test",&mut |_|Ok(picture.clone())).unwrap();
+        let tables=document.questions[0].blocks.iter().filter_map(|b|if let Block::Table{value}=b{Some(value)}else{None}).collect::<Vec<_>>();
+        assert_eq!(tables.len(),if count==5{2}else{1});
+        let mut total_figures=0;
+        for table in tables{
+            assert_eq!(table.role,TableRole::Figures);
+            let figures=table.rows.iter().flatten().flat_map(|cell|&cell.content).filter_map(|b|if let Block::Figure{value}=b{Some(value)}else{None}).collect::<Vec<_>>();
+            total_figures+=figures.len();for figure in &figures{assert_eq!(figure.png,picture);}
+            let natural=figures.iter().map(|f|f.width_mm).sum::<f64>()+4.*figures.len().saturating_sub(1)as f64;
+            let expected=if kind=="选择题"{175.}else{natural};
+            assert!((table.columns_mm.iter().sum::<f64>()-expected).abs()<1e-5,"Bottom solution diagrams use their actual group width; short-question diagrams retain distributed columns");
+        }
+        assert_eq!(total_figures,count);let html=math_bank_render::print_html(&document).unwrap();assert!(html.contains("margin-left:auto; margin-right:0"));
+        assert!(xml(&document).contains("<w:jc w:val=\"right\""));assert_eq!(input.questions,before);
+    }}
+}

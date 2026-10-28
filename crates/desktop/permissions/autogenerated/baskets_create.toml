@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-baskets-create"
+description = "Enables the baskets_create command without any pre-configured scope."
+commands.allow = ["baskets_create"]
+
+[[permission]]
+identifier = "deny-baskets-create"
+description = "Denies the baskets_create command without any pre-configured scope."
+commands.deny = ["baskets_create"]

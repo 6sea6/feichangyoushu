@@ -1,0 +1,9 @@
+Noto Serif SC Regular
+Copyright notice copied from the unmodified font name table, name ID 0:
+© 2017-2024 Adobe (http://www.adobe.com/).
+
+Original font: NotoSerifSC-Regular.otf
+Upstream tag: Serif2.003
+Upstream commit: 9b0f1436e455d902de067a2501422e5dc71ad16b
+Source: https://github.com/notofonts/noto-cjk
+License: SIL Open Font License 1.1; see the adjacent original LICENSE file.

@@ -1,0 +1,20 @@
+{
+  "source_name": "初二数学触控课件.html",
+  "source_sha256": "f47ffeb0caa89f2386eed54607762e5255a73e7420ad7925bf21f9ccc88447f9",
+  "extraction": "Static style elements, UI shell IDs board/toolbar/modeHint/pageCounter/notice/prevBtn/nextBtn, and reviewed course-runtime only. No source question payload, asset record, filesystem path, or portable/local state copied.",
+  "review": "Runtime inspected before reuse: no fetch/XMLHttpRequest/WebSocket/eval/Function/document.write/window.open or command execution. DOM markup insertion is limited to locally generated packed records and saved figures. Local storage, fullscreen, Blob URLs and download support offline classroom interaction. Export sanitizes question HTML and embeds only managed image bytes.",
+  "design_stage": [
+    1600,
+    900
+  ],
+  "fit": "max(0.1,min((innerWidth-138)/1600,(innerHeight-24)/900))",
+  "files": {
+    "arrows.html": "6f5545f1c87e706183cb61ff4e41725c01b7a96219605300e0711bb8db56cade",
+    "runtime.js": "71ee4ea7af0459e5cf9fb75545c295fe4462310dc703beb4135943b124faebdf",
+    "shell.html": "46f9148130b1c667b717c840553248d9667f624bb03e3ef690637d2599f8ac28",
+    "style.html": "6bd4d9ad5153796e198fc19f3b92335e5523ed1773caeefadd8e0bfd62f5cde8"
+  },
+  "runtime_adaptations": "Original runtime retained; deep-link startup checks declared packed page IDs so a fresh offline reopen can mount the saved question instead of falling back to the root. Editable fallback A-D paragraphs use measured 4/2/1 columns; original page layouts are unchanged.",
+  "catalog_adaptations": "Keep semantic paths; flatten sections/topics to inline column subheadings and direct question links. Preserve reference header DOM and styles; reserve touch and footer space through shared catalog planning. Single-source exports omit the unnecessary source selector.",
+  "automatic_figure_adaptations": "Measure text/math/table rectangles and visible toolbar/back/page-counter obstacles. Explicit composite figures may fit at 85-100% of their original target; unresolved overflow is invalid. Keep manual edits, resized reset baselines and portable saved state."
+}

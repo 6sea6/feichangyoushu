@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "prepared_at_local_date": "2026-10-24",
+  "status": "prepared_unintegrated",
+  "resource_root": "crates/desktop/resources/fonts",
+  "font_binary_bytes": 12858028,
+  "all_resource_bytes": 12872116,
+  "runtime_network_required": false,
+  "system_installation_performed": false,
+  "binaries_modified": false,
+  "font_release_gate": "not_passed",
+  "fallback_rendering_acceptance": "pending",
+  "private_collection_integration": "pending",
+  "webview2_integration": "pending",
+  "export_embedding_implementation": "pending",
+  "license_evidence_status": "upstream_OFL_1_1_and_embedded_license_agree",
+  "license_scope": "Bundling and embedding unmodified font files are permitted subject to the saved OFL conditions; installer notice delivery and export implementation remain pending.",
+  "verification": {
+    "source_refs_resolved_before_download": true,
+    "font_family_style_version_and_copyright_read_from_name_tables": true,
+    "sfnt_table_ranges_within_file": true,
+    "static_fonts_without_fvar": true,
+    "all_os2_fsType_values_zero": true,
+    "stix_math_table_present": true,
+    "resource_lengths_and_sha256_checked": true,
+    "full_build_or_render_test_performed": false
+  },
+  "assets": [
+    {
+      "family": "Noto Serif SC",
+      "style": "Regular",
+      "path": "crates/desktop/resources/fonts/noto-serif-sc/NotoSerifSC-Regular.otf",
+      "bytes": 11625800,
+      "sha256": "e8f396decc1f0963a016a989c3d8852e863d1350996f573860a80767c83a1cd3",
+      "format": "OpenType CFF, static",
+      "release_version": "2.003",
+      "name_id_5": "Version 2.003;hotconv 1.1.1;makeotfexe 2.6.0",
+      "head_font_revision": 2.00299072265625,
+      "os2_fsType": 0,
+      "has_math_table": false,
+      "copyright_name_id_0": "© 2017-2024 Adobe (http://www.adobe.com/).",
+      "source": {
+        "repository": "https://github.com/notofonts/noto-cjk",
+        "tag": "Serif2.003",
+        "commit": "9b0f1436e455d902de067a2501422e5dc71ad16b",
+        "upstream_path": "Serif/SubsetOTF/SC/NotoSerifSC-Regular.otf",
+        "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/9b0f1436e455d902de067a2501422e5dc71ad16b/Serif/SubsetOTF/SC/NotoSerifSC-Regular.otf",
+        "github_blob_sha1": "be55fbdf3fe53bfc99779389f3f0b875707bf496",
+        "github_blob_sha1_verified": true,
+        "deployment_form": "Complete upstream SC region-specific static OTF; no additional subsetting or conversion."
+      },
+      "license": {
+        "spdx": "OFL-1.1",
+        "path": "crates/desktop/resources/fonts/noto-serif-sc/LICENSE",
+        "bytes": 4301,
+        "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+        "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/9b0f1436e455d902de067a2501422e5dc71ad16b/Serif/LICENSE",
+        "original_license_bytes_preserved": true,
+        "reserved_names_in_saved_license_header": [],
+        "copyright_notice_path": "crates/desktop/resources/fonts/noto-serif-sc/NOTICE.txt"
+      }
+    },
+    {
+      "family": "Liberation Serif",
+      "style": "Regular",
+      "path": "crates/desktop/resources/fonts/liberation-serif/LiberationSerif-Regular.ttf",
+      "bytes": 393576,
+      "sha256": "058ea80864aef09a23f45cbec2bb5400bc3dfbdea01c3f10538a21fcb497fb74",
+      "format": "TrueType, static",
+      "release_version": "2.1.5",
+      "name_id_5": "Version 2.1.5",
+      "head_font_revision": 2.0999908447265625,
+      "os2_fsType": 0,
+      "has_math_table": false,
+      "copyright_name_id_0": "Digitized data copyright (c) 2010 Google Corporation.\nCopyright (c) 2012 Red Hat, Inc.",
+      "source": {
+        "repository": "https://github.com/liberationfonts/liberation-fonts",
+        "tag": "2.1.5",
+        "commit": "4b0192046158094654e865245832c66d2104219e",
+        "release_url": "https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5",
+        "url": "https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz",
+        "archive_bytes": 2385008,
+        "archive_sha256": "7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0",
+        "archive_member": "liberation-fonts-ttf-2.1.5/LiberationSerif-Regular.ttf",
+        "archive_retained": false,
+        "binary_origin": "Original upstream release attachment; no local rebuild. Source tag recorded from the release, not a claim of bit-for-bit reproducibility."
+      },
+      "license": {
+        "spdx": "OFL-1.1",
+        "path": "crates/desktop/resources/fonts/liberation-serif/LICENSE",
+        "bytes": 4414,
+        "sha256": "93fed46019c38bbe566b479d22148e2e8a1e85ada614accb0211c37b2c61c19b",
+        "url": "https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz",
+        "archive_member": "liberation-fonts-ttf-2.1.5/LICENSE",
+        "original_license_bytes_preserved": true,
+        "reserved_names_in_saved_license_header": ["Arimo", "Tinos", "Cousine", "Liberation"]
+      }
+    },
+    {
+      "family": "STIX Two Math",
+      "style": "Regular",
+      "path": "crates/desktop/resources/fonts/stix-two-math/STIXTwoMath-Regular.otf",
+      "bytes": 838652,
+      "sha256": "3a5f3f26f40d5698b3c62dd085d48d6663696a3f80825aab8b553d5097518e8c",
+      "format": "OpenType CFF, static",
+      "release_version": "2.13 b171",
+      "name_id_5": "Version 2.13 b171",
+      "head_font_revision": 2.1300048828125,
+      "os2_fsType": 0,
+      "has_math_table": true,
+      "copyright_name_id_0": "Copyright 2001-2021 The STIX Fonts Project Authors (https://github.com/stipub/stixfonts)",
+      "source": {
+        "repository": "https://github.com/stipub/stixfonts",
+        "tag": "v2.13b171",
+        "commit": "744a22a4dd626cd14d75728aef34fc8ad7c85db0",
+        "upstream_path": "fonts/static_otf/STIXTwoMath-Regular.otf",
+        "url": "https://raw.githubusercontent.com/stipub/stixfonts/744a22a4dd626cd14d75728aef34fc8ad7c85db0/fonts/static_otf/STIXTwoMath-Regular.otf"
+      },
+      "license": {
+        "spdx": "OFL-1.1",
+        "path": "crates/desktop/resources/fonts/stix-two-math/OFL.txt",
+        "bytes": 4519,
+        "sha256": "0c8825913b60d858aacdb33c4ca6660a7d64b0d6464702efbb19313f5765861a",
+        "url": "https://raw.githubusercontent.com/stipub/stixfonts/744a22a4dd626cd14d75728aef34fc8ad7c85db0/OFL.txt",
+        "original_license_bytes_preserved": true,
+        "reserved_names_in_saved_license_header": ["TM Math"],
+        "trademark_notice_path": "crates/desktop/resources/fonts/stix-two-math/TRADEMARKS.txt"
+      }
+    }
+  ],
+  "supporting_files": [
+    {
+      "path": "crates/desktop/resources/fonts/noto-serif-sc/NOTICE.txt",
+      "bytes": 383,
+      "sha256": "82d06941f022afff41f59540b4b3c1ef29b88d0e680a3ab664f1b32fd8c30b43",
+      "origin": "Project-authored readable copy of original font name ID 0 copyright and fixed source metadata."
+    },
+    {
+      "path": "crates/desktop/resources/fonts/liberation-serif/AUTHORS",
+      "bytes": 379,
+      "sha256": "b627404917ef824675cb24c32e2facd0b57650627955f3fc3d8a8863c5d0adfc",
+      "url": "https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz",
+      "archive_member": "liberation-fonts-ttf-2.1.5/AUTHORS",
+      "original_bytes_preserved": true
+    },
+    {
+      "path": "crates/desktop/resources/fonts/stix-two-math/TRADEMARKS.txt",
+      "bytes": 92,
+      "sha256": "ca9b6efa4ba532c4bbd16a012220c511df75cedaf4f2b28bfc270ba5b0dba0a4",
+      "url": "https://raw.githubusercontent.com/stipub/stixfonts/744a22a4dd626cd14d75728aef34fc8ad7c85db0/TRADEMARKS.txt",
+      "original_bytes_preserved": true
+    }
+  ]
+}

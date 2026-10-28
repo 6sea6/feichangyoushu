@@ -1,0 +1,7 @@
+{
+  "unicode_version": "15.0.0",
+  "mapping_count": 1530,
+  "golden_sha256": "72e0eb45385b11971dd45526f65d39469bf9e471f45bbc96f941cf1b0786ab21",
+  "rust_sha256": "bc3e21ac3a9fe7539f51c9ce5236c42f9939defba45905ed409411ad88749693",
+  "source": "Python 3.12 str.casefold, Unicode 15.0.0"
+}

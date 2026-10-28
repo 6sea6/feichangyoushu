@@ -1,0 +1,369 @@
+use crate::{Math, RenderError, Result};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExportDocument {
+    pub title: String,
+    pub generator_revision: String,
+    pub teacher: bool,
+    pub questions: Vec<ExportQuestion>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExportQuestion {
+    pub stable_id: String,
+    pub original_number: String,
+    #[serde(default)]
+    pub number_embedded: bool,
+    pub kind: QuestionKind,
+    pub score: Option<f64>,
+    pub blocks: Vec<Block>,
+    pub answer_lines: u8,
+    pub answer: Option<ReviewedAnswer>,
+    #[serde(default)]
+    pub figure_group_start: bool,
+    #[serde(default)]
+    pub figure_group_end: bool,
+    /// Export-only decision; never serialized into course or saved content.
+    #[serde(skip)]
+    pub compact_spacing: bool,
+}
+
+impl ExportQuestion {
+    pub(crate) fn starts_new_page(&self) -> bool {
+        matches!(self.blocks.first(), Some(Block::PageBreak))
+    }
+
+    pub(crate) fn body_blocks(&self) -> &[Block] {
+        &self.blocks[usize::from(self.starts_new_page())..]
+    }
+    /// A print number is part of the first prompt, including a side text cell.
+    /// Work on copies so classroom pages and saved question content stay intact.
+    pub(crate) fn numbered_body_blocks(&self,number:usize)->Vec<Block>{
+        if self.number_embedded{return self.body_blocks().to_vec();}
+        let prefix=Inline::StyledText{text:format!("{number}. {}",self.score.map_or(String::new(),|score|format!("（{score}分）"))),formatting:TextFormatting{bold:true,..Default::default()}};
+        fn prepend(blocks:&mut Vec<Block>,prefix:&Inline)->bool{
+            match blocks.first_mut(){
+                Some(Block::Paragraph{content})=>{content.insert(0,prefix.clone());true},
+                Some(Block::Formula{value})=>{let value=value.clone();blocks[0]=Block::Paragraph{content:vec![prefix.clone(),Inline::Formula{value}]};true},
+                Some(Block::Table{value}) if value.role==TableRole::Layout=>value.rows.first_mut().and_then(|row|row.first_mut()).is_some_and(|cell|prepend(&mut cell.content,prefix)),
+                _=>false,
+            }
+        }
+        let mut body=self.body_blocks().to_vec();if !prepend(&mut body,&prefix){body.insert(0,Block::Paragraph{content:vec![prefix]});}body
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestionKind {
+    Choice,
+    Fill,
+    Solution,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReviewedAnswer {
+    pub reviewed: bool,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Block {
+    Paragraph { content: Vec<Inline> },
+    Caption { content: Vec<Inline> },
+    Formula { value: Math },
+    Figure { value: Figure },
+    Table { value: Table },
+    AnswerSpace { lines: u8 },
+    PageBreak,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TableRole {
+    Data,
+    Options,
+    Calculations,
+    Figures,
+    Layout,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Table {
+    pub role: TableRole,
+    pub columns_mm: Vec<f64>,
+    pub rows: Vec<Vec<TableCell>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TableCell {
+    pub content: Vec<Block>,
+    pub column_span: u16,
+    pub row_span: u16,
+    pub header: bool,
+}
+
+pub(crate) enum GridCell<'table> {
+    Start(&'table TableCell),
+    Continuation { column_span: usize },
+}
+impl Table {
+    pub(crate) fn figure_row_height_mm<'a>(&self,cells:impl Iterator<Item=&'a [Block]>)->Option<f64>{
+        if self.role!=TableRole::Figures{return None;}
+        cells.flat_map(|content|content.iter()).filter_map(|block|if let Block::Figure{value}=block{Some(value.height_mm)}else{None}).reduce(f64::max).filter(|height|*height>0.)
+    }
+    pub(crate) fn grid(&self) -> Result<Vec<Vec<GridCell<'_>>>> {
+        let columns = self.columns_mm.len();
+        if columns == 0
+            || columns > 32
+            || self.rows.is_empty()
+            || self.rows.len() > 10_000
+            || self
+                .columns_mm
+                .iter()
+                .any(|width| !width.is_finite() || *width <= 0.0)
+            || self.columns_mm.iter().sum::<f64>() > 175.000001
+        {
+            return Err(RenderError::Invalid("表格列宽或行列数量无效".into()));
+        }
+        let mut active = vec![None::<(usize, usize)>; columns];
+        let mut result = vec![];
+        for row in &self.rows {
+            let mut expanded = vec![];
+            let mut column = 0;
+            for cell in row {
+                while column < columns {
+                    let Some((remaining, span)) = active[column] else {
+                        break;
+                    };
+                    expanded.push(GridCell::Continuation { column_span: span });
+                    active[column] = if remaining > 1 {
+                        Some((remaining - 1, span))
+                    } else {
+                        None
+                    };
+                    column += span;
+                }
+                let span = cell.column_span as usize;
+                if span == 0
+                    || cell.row_span == 0
+                    || column + span > columns
+                    || active[column..column + span].iter().any(Option::is_some)
+                {
+                    return Err(RenderError::Invalid("表格合并单元格重叠或越界".into()));
+                }
+                expanded.push(GridCell::Start(cell));
+                if cell.row_span > 1 {
+                    active[column] = Some((cell.row_span as usize - 1, span));
+                }
+                column += span;
+            }
+            while column < columns {
+                let Some((remaining, span)) = active[column] else {
+                    return Err(RenderError::Invalid("表格每行须覆盖全部列".into()));
+                };
+                expanded.push(GridCell::Continuation { column_span: span });
+                active[column] = if remaining > 1 {
+                    Some((remaining - 1, span))
+                } else {
+                    None
+                };
+                column += span;
+            }
+            result.push(expanded);
+        }
+        if active.iter().any(Option::is_some) {
+            return Err(RenderError::Invalid("表格纵向合并超出末行".into()));
+        }
+        Ok(result)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Inline {
+    Text {
+        text: String,
+        style: TextStyle,
+    },
+    StyledText {
+        text: String,
+        formatting: TextFormatting,
+    },
+    Break,
+    Blank {
+        width_mm: f64,
+    },
+    Formula {
+        value: Math,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TextFormatting {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub script: TextScript,
+    pub size_pt: Option<f64>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextScript {
+    #[default]
+    Normal,
+    Subscript,
+    Superscript,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextStyle {
+    #[default]
+    Normal,
+    Variable,
+    Unit,
+    Subscript,
+    Superscript,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Figure {
+    pub png: Vec<u8>,
+    pub width_mm: f64,
+    pub height_mm: f64,
+    pub alt: String,
+}
+
+impl ExportDocument {
+    pub fn validate(&self) -> Result<()> {
+        if self.questions.is_empty() || self.questions.len() > 10_000 {
+            return Err(RenderError::Invalid("题目数量须为1至10000".into()));
+        }
+        validate_text(&self.title)?;
+        validate_text(&self.generator_revision)?;
+        let mut grouped = false;
+        for question in &self.questions {
+            if question.figure_group_start {
+                if grouped {
+                    return Err(RenderError::Invalid("题图共排组不能嵌套".into()));
+                }
+                grouped = true;
+            }
+            if question.figure_group_end {
+                if !grouped {
+                    return Err(RenderError::Invalid("题图共排组缺少起点".into()));
+                }
+                grouped = false;
+            }
+            if question.answer_lines > 30
+                || question
+                    .score
+                    .is_some_and(|score| !score.is_finite() || score < 0.0)
+            {
+                return Err(RenderError::Invalid("分值或留白行数无效".into()));
+            }
+            validate_blocks(&question.blocks)?;
+            if let Some(answer) = &question.answer {
+                validate_blocks(&answer.blocks)?;
+            }
+        }
+        if grouped {
+            return Err(RenderError::Invalid("题图共排组未结束".into()));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn validate_text(value: &str) -> Result<()> {
+    if value.len() > 4 * 1024 * 1024
+        || value.chars().any(|character| {
+            !matches!(character, '\t' | '\n' | '\r')
+                && ((character as u32) < 0x20 || matches!(character, '\u{fffe}' | '\u{ffff}'))
+        })
+    {
+        return Err(RenderError::Invalid("文字过长或包含XML非法控制字符".into()));
+    }
+    Ok(())
+}
+
+fn validate_blocks(blocks: &[Block]) -> Result<()> {
+    validate_blocks_at(blocks, 0)
+}
+
+fn validate_blocks_at(blocks: &[Block], depth: usize) -> Result<()> {
+    if depth > 64 {
+        return Err(RenderError::Invalid("导出嵌套超过64层".into()));
+    }
+    if blocks.len() > 100_000 {
+        return Err(RenderError::Invalid("导出块数量过多".into()));
+    }
+    for block in blocks {
+        match block {
+            Block::Paragraph { content } | Block::Caption { content } => {
+                for inline in content {
+                    match inline {
+                        Inline::Text { text, .. } => validate_text(text)?,
+                        Inline::StyledText { text, formatting } => {
+                            validate_text(text)?;
+                            if formatting.size_pt.is_some_and(|size| {
+                                !size.is_finite() || !(4.0..=72.0).contains(&size)
+                            }) {
+                                return Err(RenderError::Invalid("正文文字尺寸无效".into()));
+                            }
+                        }
+                        Inline::Break => {}
+                        Inline::Blank { width_mm } => {
+                            if !width_mm.is_finite() || *width_mm <= 0. || *width_mm > 175. {
+                                return Err(RenderError::Invalid("填空宽度无效".into()));
+                            }
+                        }
+                        Inline::Formula { value } => value.validate(0)?,
+                    }
+                }
+            }
+            Block::Formula { value } => value.validate(0)?,
+            Block::Figure { value } => {
+                if !value.width_mm.is_finite()
+                    || !value.height_mm.is_finite()
+                    || value.width_mm <= 0.0
+                    || value.width_mm > 175.0
+                    || value.height_mm <= 0.0
+                    || value.height_mm > 235.0
+                {
+                    return Err(RenderError::Invalid("原型题图尺寸超出纸面范围".into()));
+                }
+                validate_text(&value.alt)?;
+                if value.png.len() > 32 * 1024 * 1024 {
+                    return Err(RenderError::Invalid("原型题图超过32MiB".into()));
+                }
+                let reader = image::ImageReader::with_format(
+                    std::io::Cursor::new(&value.png),
+                    image::ImageFormat::Png,
+                );
+                let (width, height) = reader.into_dimensions()?;
+                if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 16_777_216 {
+                    return Err(RenderError::Invalid("原型题图像素数超限".into()));
+                }
+                image::load_from_memory_with_format(&value.png, image::ImageFormat::Png)?;
+            }
+            Block::Table { value } => {
+                value.grid()?;
+                for row in &value.rows {
+                    for cell in row {
+                        validate_blocks_at(&cell.content, depth + 1)?;
+                    }
+                }
+            }
+            Block::AnswerSpace { lines } => {
+                if *lines > 30 {
+                    return Err(RenderError::Invalid("答题空行数超出范围".into()));
+                }
+            }
+            Block::PageBreak => {}
+        }
+    }
+    Ok(())
+}

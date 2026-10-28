@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "斐常有数",
+  "mainBinaryName": "feichang-math",
+  "identifier": "cn.feichang.mathbank",
+  "bundle": {
+    "active": true,
+    "useLocalToolsDir": true,
+    "targets": ["nsis"],
+    "publisher": "Feichang",
+    "shortDescription": "离线数学题库与组卷工具",
+    "icon": ["icons/icon.ico"],
+    "resources": {
+      "resources/fonts/": "resources/fonts/",
+      "resources/pdfium/pdfium.dll": "resources/pdfium/pdfium.dll",
+      "resources/pdfium/LICENSE": "resources/pdfium/LICENSE",
+      "resources/pdfium/VERSION": "resources/pdfium/VERSION",
+      "resources/pdfium/args.gn": "resources/pdfium/args.gn",
+      "resources/pdfium/licenses/": "resources/pdfium/licenses/",
+      "resources/webview2-loader/WebView2Loader.dll": "WebView2Loader.dll",
+      "resources/webview2-loader/LICENSE.txt": "resources/webview2-loader/LICENSE.txt",
+      "resources/webview2-loader/NOTICE.txt": "resources/webview2-loader/NOTICE.txt"
+    },
+    "windows": {
+      "webviewInstallMode": {"type": "offlineInstaller", "silent": true},
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese"],
+        "template": "installer/personal-template.nsi",
+        "installerHooks": "installer/hooks.nsh"
+      }
+    }
+  }
+}

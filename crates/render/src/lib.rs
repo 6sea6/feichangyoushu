@@ -1,0 +1,53 @@
+mod docx;
+mod adapter;
+mod course_assets;
+pub mod classroom;
+mod fonts;
+mod html;
+pub mod latex;
+mod math;
+mod model;
+mod page_fit;
+mod original_pdf;
+mod pdf;
+mod sample;
+mod svg;
+mod xml;
+
+pub use docx::{docx_bytes, docx_bytes_with_fonts, write_docx, write_docx_with_fonts};
+pub use course_assets::{CourseAssetExpectation, CourseAssetKind, ValidatedCourseAsset, validate_course_asset, validate_workspace_asset,prepare_course_asset,inspect_course_asset};
+pub use fonts::{ExportFonts, FontFace};
+pub use html::{print_html, print_html_with_fonts};
+pub use page_fit::fit_print_pages;
+pub use math::{Math, MathStyle, MathTokenKind, parse_mathml};
+pub use model::{
+    Block, ExportDocument, ExportQuestion, Figure, Inline, QuestionKind, ReviewedAnswer, TextStyle, Table, TableCell, TableRole,TextFormatting,TextScript,
+};
+pub use original_pdf::{PDFIUM_DLL_SHA256, PdfiumWorker, ValidatedOriginalPdf};
+pub use pdf::{
+    KNOWN_SKIA_SRGB_SHA256, PdfPostprocessReport, add_page_numbers, add_page_numbers_with_report,
+};
+pub use sample::{prototype_document, prototype_print_html};
+pub use svg::svg_to_png;
+
+#[derive(Debug, thiserror::Error)]
+pub enum RenderError {
+    #[error("导出输入无效：{0}")]
+    Invalid(String),
+    #[error("原型暂不支持：{0}")]
+    Unsupported(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Zip(#[from] zip::result::ZipError),
+    #[error(transparent)]
+    Xml(#[from] quick_xml::Error),
+    #[error(transparent)]
+    Image(#[from] image::ImageError),
+    #[error(transparent)]
+    Pdf(#[from] lopdf::Error),
+    #[error("原PDF校验失败：{0}")]
+    Pdfium(String),
+}
+
+pub type Result<T> = std::result::Result<T, RenderError>;

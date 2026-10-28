@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-baskets-list"
+description = "Enables the baskets_list command without any pre-configured scope."
+commands.allow = ["baskets_list"]
+
+[[permission]]
+identifier = "deny-baskets-list"
+description = "Denies the baskets_list command without any pre-configured scope."
+commands.deny = ["baskets_list"]

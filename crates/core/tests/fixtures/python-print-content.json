@@ -1,0 +1,82 @@
+{
+  "normalization": [
+    {
+      "source": "<div class=\"slide-head\">课堂题头</div><div class=\"qtext\"><p>填入 ___，<span class=\"blank\">＿＿＿</span>。</p><math><mfrac><mi>x</mi><mtext>　 </mtext></mfrac></math></div>",
+      "score": null,
+      "expected": "<p>填入 <span class=\"blank\" data-blank-width-mm=\"16\"></span>，<span class=\"blank\" data-blank-width-mm=\"16\"></span>。</p><math><mfrac><mi>x</mi><mspace width=\"1.25em\"></mspace></mfrac></math>"
+    },
+    {
+      "source": "<p><span>（本小题满分</span><b>8</b><span>分）</span>正文（本小题2分）</p>",
+      "score": 8,
+      "expected": "<p><span></span><b></b><span></span>正文（本小题2分）</p>"
+    },
+    {
+      "source": "<p>A. <math><mfrac><mi>x</mi><mn>2</mn></mfrac></math> B．第二项 C、第三项 D.第四项</p>",
+      "score": null,
+      "expected": "<div class=\"options auto-options\"><div class=\"option\"><span class=\"option-label\" data-math-role=\"abbreviation\">A.</span><math><mfrac><mi>x</mi><mn>2</mn></mfrac></math></div><div class=\"option\"><span class=\"option-label\" data-math-role=\"abbreviation\">B．</span>第二项 </div><div class=\"option\"><span class=\"option-label\" data-math-role=\"abbreviation\">C、</span>第三项 </div><div class=\"option\"><span class=\"option-label\" data-math-role=\"abbreviation\">D.</span>第四项</div></div>"
+    },
+    {
+      "source": "<p><math><mo>（</mo><mi>A</mi><mo>）</mo><mi>a</mi><mo>(</mo><mi>B</mi><mo>)</mo><mi>b</mi><mo>（</mo><mi>C</mi><mo>）</mo><mi>c</mi><mo>(</mo><mi>D</mi><mo>)</mo><mi>d</mi></math></p>",
+      "score": null,
+      "expected": "<div class=\"options auto-options\"><div class=\"option\"><span class=\"option-label\" data-math-role=\"abbreviation\">（A）</span><math><mi>a</mi></math></div><div class=\"option\"><span class=\"option-label\" data-math-role=\"abbreviation\">(B)</span><math><mi>b</mi></math></div><div class=\"option\"><span class=\"option-label\" data-math-role=\"abbreviation\">（C）</span><math><mi>c</mi></math></div><div class=\"option\"><span class=\"option-label\" data-math-role=\"abbreviation\">(D)</span><math><mi>d</mi></math></div></div>"
+    },
+    {
+      "source": "<p>参见教材 <math><mi>P</mi><mn>117</mn></math>；点<math><msub><mi>P</mi><mn>117</mn></msub></math>，p. 20–21。</p>",
+      "score": null,
+      "expected": "<p>参见教材 <math><mtext data-math-role=\"abbreviation\" mathvariant=\"normal\">P</mtext><mn>117</mn></math>；点<math><msub><mi>P</mi><mn>117</mn></msub></math>，<span data-math-role=\"abbreviation\" mathvariant=\"normal\">p. 20–21</span>。</p>"
+    },
+    {
+      "source": "<p>计算：<math><mo>（</mo><mn>1</mn><mo>）</mo><mfrac><mi>x</mi><mn>2</mn></mfrac><mo>；</mo><mo>（</mo><mn>2</mn><mo>）</mo><msqrt><mn>2</mn></msqrt></math></p>",
+      "score": null,
+      "expected": "<p>计算：</p><div class=\"subitems cols2 calculation-items\"><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(1)</span><span class=\"item-body\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mrow><mfrac><mi>x</mi><mn>2</mn></mfrac><mo>；</mo></mrow></math></span></p></div><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(2)</span><span class=\"item-body\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mrow><msqrt><mn>2</mn></msqrt></mrow></math></span></p></div></div>"
+    },
+    {
+      "source": "<math><mi data-math-role=\"variable\">x</mi><mo>＋</mo><mi>y</mi><mo>－</mo><mn>2</mn><mo>＝</mo><mn>0</mn><span class=\"blank\" width=\"3em\">___</span></math>",
+      "score": null,
+      "expected": "<math><mi data-math-role=\"variable\" mathvariant=\"italic\">x</mi><mo>+</mo><mi>y</mi><mo>−</mo><mn>2</mn><mo>=</mo><mn>0</mn><mspace width=\"3em\"></mspace></math>"
+    },
+    {
+      "source": "<div class=\"graphic-label-row\"><div><span class=\"item-label\">A.</span>甲</div><div><span class=\"item-label\">B.</span>乙</div></div><div class=\"figure-group option-figure\"><img src=\"/assets/a.png\"><div class=\"figure-caption\">A.</div></div><div class=\"figure-group option-figure\"><img src=\"/assets/b.png\"></div>",
+      "score": null,
+      "expected": "<div class=\"options graphic-options\"><div class=\"figure-group option-figure\" data-print-role=\"option\"><img src=\"/assets/a.png\"><div class=\"figure-caption option-description\"><span class=\"item-label\">A.</span>甲</div></div><div class=\"figure-group option-figure\" data-print-role=\"option\"><img src=\"/assets/b.png\"><div class=\"figure-caption option-description\"><span class=\"item-label\">B.</span>乙</div></div></div>"
+    }
+  ],
+  "joined": [
+    {
+      "pages": [
+        {
+          "id": "first",
+          "html": "<p>公共条件</p><p>（1）求值。</p><img src=\"/assets/a.png\">"
+        },
+        {
+          "id": "second",
+          "html": "<p>公共条件</p><p>（2）说明。</p><img src=\"/assets/a.png\">"
+        }
+      ],
+      "expected": [
+        {
+          "id": "first",
+          "html": "<p>公共条件</p><p>（1）求值。</p><img src=\"/assets/a.png\"><p>（2）说明。</p>"
+        }
+      ]
+    },
+    {
+      "pages": [
+        {
+          "id": "first",
+          "html": "<p>条件</p><div class=\"figure-group\"><img src=\"/assets/a.png\"><div class=\"figure-caption\">图一</div></div>"
+        },
+        {
+          "id": "second",
+          "html": "<p>在上一页的条件下，继续。</p><div class=\"figure-group\"><img src=\"/assets/a.png\"><div class=\"figure-caption\">图一</div></div>"
+        }
+      ],
+      "expected": [
+        {
+          "id": "first",
+          "html": "<p>条件</p><p>继续。</p><div class=\"print-figures\"><div class=\"figure-group\"><img src=\"/assets/a.png\"><div class=\"figure-caption\">图一</div></div></div>"
+        }
+      ]
+    }
+  ]
+}

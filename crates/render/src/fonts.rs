@@ -1,0 +1,183 @@
+use crate::{RenderError, Result};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::collections::BTreeMap;
+
+struct FontAsset {
+    family: &'static str,
+    file: &'static str,
+    sha256: &'static str,
+    license: &'static str,
+    license_sha256: &'static str,
+    combined_license_sha256: &'static str,
+    notice: Option<(&'static str, &'static str)>,
+}
+
+const CHINESE: FontAsset = FontAsset {
+    family: "Noto Serif SC",
+    file: "noto-serif-sc/NotoSerifSC-Regular.otf",
+    sha256: "e8f396decc1f0963a016a989c3d8852e863d1350996f573860a80767c83a1cd3",
+    license: "noto-serif-sc/LICENSE",
+    license_sha256: "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+    combined_license_sha256: "f81f64bf7d864c67fd780d3f9407d6a682fa385f2fb475e219dcd195841a4f34",
+    notice: Some((
+        "noto-serif-sc/NOTICE.txt",
+        "82d06941f022afff41f59540b4b3c1ef29b88d0e680a3ab664f1b32fd8c30b43",
+    )),
+};
+const LATIN: FontAsset = FontAsset {
+    family: "Liberation Serif",
+    file: "liberation-serif/LiberationSerif-Regular.ttf",
+    sha256: "058ea80864aef09a23f45cbec2bb5400bc3dfbdea01c3f10538a21fcb497fb74",
+    license: "liberation-serif/LICENSE",
+    license_sha256: "93fed46019c38bbe566b479d22148e2e8a1e85ada614accb0211c37b2c61c19b",
+    combined_license_sha256: "0dc0eb3f4c66d6bf179846d852edeb7ec9edbf1e85ccf0be39cc02fa95f5dcfe",
+    notice: Some((
+        "liberation-serif/AUTHORS",
+        "b627404917ef824675cb24c32e2facd0b57650627955f3fc3d8a8863c5d0adfc",
+    )),
+};
+const MATH: FontAsset = FontAsset {
+    family: "STIX Two Math",
+    file: "stix-two-math/STIXTwoMath-Regular.otf",
+    sha256: "3a5f3f26f40d5698b3c62dd085d48d6663696a3f80825aab8b553d5097518e8c",
+    license: "stix-two-math/OFL.txt",
+    license_sha256: "0c8825913b60d858aacdb33c4ca6660a7d64b0d6464702efbb19313f5765861a",
+    combined_license_sha256: "19c3b722490d25ad571dffde6e84b7a58334c6f78cc25017109188e33bca0a88",
+    notice: Some((
+        "stix-two-math/TRADEMARKS.txt",
+        "ca9b6efa4ba532c4bbd16a012220c511df75cedaf4f2b28bfc270ba5b0dba0a4",
+    )),
+};
+
+#[derive(Clone, Debug)]
+pub struct FontFace {
+    pub family: &'static str,
+    pub data: Option<Vec<u8>>,
+    pub license: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExportFonts {
+    pub chinese: FontFace,
+    pub latin: FontFace,
+    pub math: FontFace,
+    pub glyph_fallbacks:BTreeMap<char,std::sync::Arc<FontFace>>,
+}
+
+impl Default for ExportFonts {
+    fn default() -> Self {
+        Self {
+            chinese: FontFace::system("宋体"),
+            latin: FontFace::system("Times New Roman"),
+            math: FontFace::system("Cambria Math"),
+            glyph_fallbacks:BTreeMap::new(),
+        }
+    }
+}
+
+impl FontFace {
+    fn system(family: &'static str) -> Self {
+        Self {
+            family,
+            data: None,
+            license: None,
+        }
+    }
+
+    fn load(directory: &Path, asset: &FontAsset) -> Result<Self> {
+        let bytes = std::fs::read(directory.join(asset.file))?;
+        let license = std::fs::read(directory.join(asset.license))?;
+        if hex::encode(Sha256::digest(&bytes)) != asset.sha256
+            || hex::encode(Sha256::digest(&license)) != asset.license_sha256
+        {
+            return Err(RenderError::Invalid(format!(
+                "{}字体或许可SHA256不符",
+                asset.family
+            )));
+        }
+        let mut license =
+            String::from_utf8(license).map_err(|error| RenderError::Invalid(error.to_string()))?;
+        if let Some((notice, expected)) = asset.notice {
+            let notice = std::fs::read(directory.join(notice))?;
+            if hex::encode(Sha256::digest(&notice)) != expected {
+                return Err(RenderError::Invalid("字体版权声明SHA256不符".into()));
+            }
+            license.push_str("\n\n");
+            license.push_str(
+                &String::from_utf8(notice)
+                    .map_err(|error| RenderError::Invalid(error.to_string()))?,
+            );
+        }
+        Ok(Self {
+            family: asset.family,
+            data: Some(bytes),
+            license: Some(license),
+        })
+    }
+}
+
+impl ExportFonts {
+    pub fn bundled(directory: &Path) -> Result<Self> {
+        Self::with_fallbacks(directory, true, true, true)
+    }
+
+    pub fn with_fallbacks(
+        directory: &Path,
+        chinese: bool,
+        latin: bool,
+        math: bool,
+    ) -> Result<Self> {
+        if !directory.is_absolute() {
+            return Err(RenderError::Invalid("字体资源目录必须为绝对路径".into()));
+        }
+        let mut fonts = Self::default();
+        for (needed, target, asset) in [
+            (chinese, &mut fonts.chinese, &CHINESE),
+            (latin, &mut fonts.latin, &LATIN),
+            (math, &mut fonts.math, &MATH),
+        ] {
+            if needed {
+                *target = FontFace::load(directory, asset)?;
+            }
+        }
+        Ok(fonts)
+    }
+
+    pub fn faces(&self) -> Vec<&FontFace> {
+        let mut faces=vec![&self.chinese,&self.latin,&self.math];
+        for face in self.glyph_fallbacks.values(){if !faces.iter().any(|known|known.family==face.family){faces.push(face);}}
+        faces
+    }
+
+    pub(crate) fn glyph_css(&self)->String{
+        use base64::{Engine,engine::general_purpose::STANDARD};
+        let mut groups:BTreeMap<&str,(&FontFace,Vec<char>)>=BTreeMap::new();
+        for(character,face)in &self.glyph_fallbacks{groups.entry(face.family).or_insert_with(||(face,vec![])).1.push(*character);}
+        let mut css=String::new();for(_, (face,characters))in groups{if let Some(bytes)=&face.data{let mime=if bytes.starts_with(b"OTTO"){"font/otf"}else{"font/ttf"};css.push_str(&format!("@font-face{{font-family:'MathBankGlyphFallback';src:url(data:{mime};base64,{});unicode-range:{};font-display:block;}}",STANDARD.encode(bytes),characters.iter().map(|character|format!("U+{:X}",*character as u32)).collect::<Vec<_>>().join(",")));}}
+        if !self.glyph_fallbacks.is_empty(){css.push_str(&format!("body{{font-family:'MathBankGlyphFallback','{}','{}',serif;}}math{{font-family:'MathBankGlyphFallback','{}',math;}}",self.latin.family,self.chinese.family,self.math.family));}css
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        for (face, primary, asset) in [
+            (&self.chinese, "宋体", &CHINESE),
+            (&self.latin, "Times New Roman", &LATIN),
+            (&self.math, "Cambria Math", &MATH),
+        ] {
+            match (&face.data, &face.license) {
+                (None, None) if face.family == primary => (),
+                (Some(bytes), Some(license))
+                    if face.family == asset.family
+                        && hex::encode(Sha256::digest(bytes)) == asset.sha256
+                        && hex::encode(Sha256::digest(license.as_bytes()))
+                            == asset.combined_license_sha256 =>
+                {
+                    ()
+                }
+                _ => return Err(RenderError::Invalid("导出字体未通过固定资源校验".into())),
+            }
+        }
+        let mut checked=std::collections::HashSet::new();for face in self.glyph_fallbacks.values(){if !checked.insert(std::sync::Arc::as_ptr(face)){continue;}let asset=[&CHINESE,&LATIN,&MATH].into_iter().find(|asset|asset.family==face.family).ok_or_else(||RenderError::Invalid("缺字备用字体不属于固定资源".into()))?;if face.data.as_ref().is_none_or(|bytes|hex::encode(Sha256::digest(bytes))!=asset.sha256)||face.license.as_ref().is_none_or(|license|hex::encode(Sha256::digest(license.as_bytes()))!=asset.combined_license_sha256){return Err(RenderError::Invalid("缺字备用字体未通过固定资源校验".into()));}}
+        Ok(())
+    }
+}

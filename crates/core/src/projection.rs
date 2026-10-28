@@ -1,0 +1,349 @@
+use regex::Regex;
+use rusqlite::{Connection, params, params_from_iter};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::sync::OnceLock;
+
+use crate::casefold_data::CASEFOLD_MAPPING;
+use crate::workspace::{CoreError, decode_record};
+
+pub(crate) const PROJECTION_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS question_index (
+    question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
+    category TEXT NOT NULL,
+    chapter TEXT NOT NULL,
+    lesson TEXT NOT NULL,
+    section TEXT NOT NULL,
+    question_type TEXT NOT NULL,
+    difficulty INTEGER,
+    source_order INTEGER NOT NULL,
+    search_text TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS question_knowledge (
+    question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+    value TEXT NOT NULL,
+    PRIMARY KEY(question_id, value)
+);
+CREATE TABLE IF NOT EXISTS question_methods (
+    question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+    value TEXT NOT NULL,
+    PRIMARY KEY(question_id, value)
+);
+CREATE TABLE IF NOT EXISTS workspace_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS question_catalog (
+    question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS question_category ON question_index(category, chapter, lesson);
+CREATE INDEX IF NOT EXISTS question_kind ON question_index(question_type, difficulty);
+CREATE INDEX IF NOT EXISTS knowledge_lookup ON question_knowledge(value, question_id);
+CREATE INDEX IF NOT EXISTS method_lookup ON question_methods(value, question_id);
+CREATE INDEX IF NOT EXISTS snapshot_basket ON snapshots(basket_id);
+CREATE INDEX IF NOT EXISTS mistake_question ON mistakes(question_id);
+"#;
+
+const QUESTION_TYPES: [&str; 5] = ["选择题", "填空题", "解答题", "综合题", "待判断"];
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct QuestionFilter {
+    pub q: String,
+    pub group: String,
+    pub chapter: String,
+    pub lesson: String,
+    pub knowledge: String,
+    pub method: String,
+    pub difficulty: Option<i64>,
+    pub question_type: String,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+impl Default for QuestionFilter {
+    fn default() -> Self {
+        Self {
+            q: String::new(),
+            group: String::new(),
+            chapter: String::new(),
+            lesson: String::new(),
+            knowledge: String::new(),
+            method: String::new(),
+            difficulty: None,
+            question_type: String::new(),
+            page: 1,
+            page_size: 16,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct QuestionPage {
+    pub items: Vec<Value>,
+    pub total: i64,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+fn text_field<'record>(record: &'record Value, field: &str) -> &'record str {
+    record.get(field).and_then(Value::as_str).unwrap_or("")
+}
+
+pub(crate) fn casefold(source: &str) -> String {
+    let mut folded = String::with_capacity(source.len());
+    for character in source.chars() {
+        match CASEFOLD_MAPPING
+            .binary_search_by_key(&(character as u32), |(codepoint, _)| *codepoint)
+        {
+            Ok(index) => folded.push_str(CASEFOLD_MAPPING[index].1),
+            Err(_) => folded.push(character),
+        }
+    }
+    folded
+}
+
+fn python_whitespace(character: char) -> bool {
+    character.is_whitespace() || matches!(character, '\u{001c}'..='\u{001f}')
+}
+
+pub(crate) fn derived_question_type(record: &Value) -> String {
+    static TAG_PATTERN: OnceLock<Regex> = OnceLock::new();
+    let tag_pattern = TAG_PATTERN.get_or_init(|| {
+        Regex::new(r"【题型[\s\x1c-\x1f]*[：:][\s\x1c-\x1f]*(选择题|填空题|解答题|综合题|待判断)[\s\x1c-\x1f]*】").unwrap()
+    });
+    let notes = text_field(record, "notes");
+    let tags: Vec<_> = tag_pattern.captures_iter(notes).collect();
+    let explicit = ["question_type", "type"].into_iter().find_map(|field| {
+        let value = text_field(record, field);
+        QUESTION_TYPES.contains(&value).then_some(value)
+    });
+    let automatic = notes
+        .trim_start_matches(python_whitespace)
+        .starts_with("【网页模型分类】")
+        && tags.len() == 1;
+    if !tags.is_empty() && !(automatic && explicit.is_some()) {
+        return tags.last().unwrap()[1].to_owned();
+    }
+    if let Some(value) = explicit {
+        return value.to_owned();
+    }
+    "待判断".to_owned()
+}
+
+pub(crate) fn project_question(
+    connection: &Connection,
+    identity: i64,
+    record: &Value,
+) -> Result<(), CoreError> {
+    let mut catalog=serde_json::Map::new();
+    for field in ["source_key","package_source_key","course_id","catalog_path","catalog_source","group","chapter","lesson","section","source_group","source_chapter","source_lesson","source_section","number"] {
+        if let Some(value)=record.get(field) {catalog.insert(field.into(),value.clone());}
+    }
+    catalog.insert("id".into(),identity.into());
+    connection.execute("INSERT INTO question_catalog(question_id,payload) VALUES (?,?) ON CONFLICT(question_id) DO UPDATE SET payload=excluded.payload",params![identity,serde_json::to_string(&catalog)?])?;
+    let mut tags = Vec::new();
+    for field in ["knowledge", "methods"] {
+        if let Some(values) = record.get(field).and_then(Value::as_array) {
+            tags.extend(values.iter().filter_map(Value::as_str));
+        }
+    }
+    let search = casefold(&format!(
+        "{} {} {}",
+        text_field(record, "plain_text"),
+        text_field(record, "notes"),
+        tags.join(" ")
+    ));
+    connection.execute(
+        "INSERT INTO question_index(question_id,category,chapter,lesson,section,question_type,difficulty,source_order,search_text) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) \
+         ON CONFLICT(question_id) DO UPDATE SET category=excluded.category,chapter=excluded.chapter,\
+         lesson=excluded.lesson,section=excluded.section,question_type=excluded.question_type,\
+         difficulty=excluded.difficulty,source_order=excluded.source_order,search_text=excluded.search_text",
+        params![
+            identity,
+            text_field(record, "group"),
+            text_field(record, "chapter"),
+            text_field(record, "lesson"),
+            text_field(record, "section"),
+            derived_question_type(record),
+            record.get("difficulty").and_then(Value::as_i64),
+            identity,
+            search,
+        ],
+    )?;
+    for (field, table) in [
+        ("knowledge", "question_knowledge"),
+        ("methods", "question_methods"),
+    ] {
+        connection.execute(
+            &format!("DELETE FROM {table} WHERE question_id=?"),
+            [identity],
+        )?;
+        if let Some(values) = record.get(field).and_then(Value::as_array) {
+            for value in values.iter().filter_map(Value::as_str) {
+                connection.execute(
+                    &format!("INSERT OR IGNORE INTO {table}(question_id,value) VALUES (?,?)"),
+                    params![identity, value],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn rebuild(connection: &Connection) -> Result<(), CoreError> {
+    connection.execute_batch(
+        "DELETE FROM question_index; DELETE FROM question_knowledge; DELETE FROM question_methods; DELETE FROM question_catalog;",
+    )?;
+    let mut statement = connection.prepare("SELECT id,payload FROM questions ORDER BY id")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let identity = row.get(0)?;
+        let record = decode_record(identity, &row.get::<_, String>(1)?)?;
+        project_question(connection, identity, &record)?;
+    }
+    connection.execute(
+        "INSERT INTO workspace_meta(key,value) VALUES ('projection_version','3') \
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        [],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn list(
+    connection: &Connection,
+    filter: &QuestionFilter,
+) -> Result<QuestionPage, CoreError> {
+    let page = filter.page.max(1);
+    let page_size = filter.page_size.clamp(1, 100);
+    let mut clauses = Vec::new();
+    let mut arguments: Vec<rusqlite::types::Value> = Vec::new();
+    for (column, value) in [
+        ("category", &filter.group),
+        ("chapter", &filter.chapter),
+        ("lesson", &filter.lesson),
+        ("question_type", &filter.question_type),
+    ] {
+        if !value.is_empty() {
+            clauses.push(format!("p.{column}=?"));
+            arguments.push(value.clone().into());
+        }
+    }
+    if let Some(value) = filter.difficulty {
+        clauses.push("p.difficulty=?".into());
+        arguments.push(value.into());
+    }
+    for (table, value) in [
+        ("question_knowledge", &filter.knowledge),
+        ("question_methods", &filter.method),
+    ] {
+        if !value.is_empty() {
+            clauses.push(format!(
+                "EXISTS (SELECT 1 FROM {table} t WHERE t.question_id=p.question_id AND t.value=?)"
+            ));
+            arguments.push(value.clone().into());
+        }
+    }
+    static ID_PATTERN: OnceLock<Regex> = OnceLock::new();
+    let identity_pattern = ID_PATTERN.get_or_init(|| {
+        Regex::new(r"(?i)^(?:no\.?[\s\x1c-\x1f]*|#[\s\x1c-\x1f]*)?([0-9]+)$").unwrap()
+    });
+    if let Some(captures) = identity_pattern.captures(filter.q.trim_matches(python_whitespace)) {
+        let digits = captures[1].trim_start_matches('0');
+        let parsed = if digits.is_empty() {
+            Ok(0)
+        } else {
+            digits.parse::<i64>()
+        };
+        match parsed {
+            Ok(identity) => {
+                clauses.push("p.question_id=?".into());
+                arguments.push(identity.into());
+            }
+            Err(_) => clauses.push("0".into()),
+        }
+    } else {
+        for term in casefold(&filter.q)
+            .split(python_whitespace)
+            .filter(|term| !term.is_empty())
+        {
+            clauses.push("instr(p.search_text,?)>0".into());
+            arguments.push(term.to_owned().into());
+        }
+    }
+    let condition = if clauses.is_empty() {
+        "1".into()
+    } else {
+        clauses.join(" AND ")
+    };
+    let total = connection.query_row(
+        &format!("SELECT COUNT(*) FROM question_index p WHERE {condition}"),
+        params_from_iter(arguments.iter()),
+        |row| row.get(0),
+    )?;
+    arguments.push(page_size.into());
+    arguments.push(page.saturating_sub(1).saturating_mul(page_size).into());
+    let mut statement = connection.prepare(&format!(
+        "SELECT q.id,q.payload FROM question_index p JOIN questions q ON q.id=p.question_id \
+         WHERE {condition} ORDER BY p.question_id DESC LIMIT ? OFFSET ?"
+    ))?;
+    let mut rows = statement.query(params_from_iter(arguments.iter()))?;
+    let mut items = Vec::new();
+    while let Some(row) = rows.next()? {
+        let mut record = decode_record(row.get(0)?, &row.get::<_, String>(1)?)?;
+        record["preview_question_type"] = derived_question_type(&record).into();
+        items.push(record);
+    }
+    Ok(QuestionPage {
+        items,
+        total,
+        page,
+        page_size,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::casefold;
+    use crate::casefold_data::{CASEFOLD_MAPPING, CASEFOLD_UNICODE_VERSION};
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn every_unicode_scalar_matches_the_locked_python_unicode15_baseline() {
+        let golden = include_str!("../tests/fixtures/casefold-unicode15.json");
+        let metadata: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/casefold-unicode15-metadata.json"
+        ))
+        .unwrap();
+        assert_eq!(CASEFOLD_UNICODE_VERSION, "15.0.0");
+        assert_eq!(metadata["unicode_version"], CASEFOLD_UNICODE_VERSION);
+        assert_eq!(
+            hex::encode(Sha256::digest(golden.as_bytes())),
+            metadata["golden_sha256"]
+        );
+        let expected: BTreeMap<u32, String> = serde_json::from_str::<Vec<(u32, String)>>(golden)
+            .unwrap()
+            .into_iter()
+            .collect();
+        assert_eq!(expected.len(), 1530);
+        assert_eq!(CASEFOLD_MAPPING.len(), expected.len());
+        assert_eq!(metadata["mapping_count"], expected.len());
+        assert!(
+            CASEFOLD_MAPPING
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0)
+        );
+        for codepoint in 0..=0x10ffff_u32 {
+            if let Some(character) = char::from_u32(codepoint) {
+                let source = character.to_string();
+                let folded = casefold(&source);
+                let target = expected
+                    .get(&codepoint)
+                    .map(String::as_str)
+                    .unwrap_or(&source);
+                assert_eq!(folded, target, "U+{codepoint:04X}");
+            }
+        }
+        assert_eq!(casefold("Straße Σ ς α数学 𐐀"), "strasse σ σ α数学 𐐨");
+    }
+}

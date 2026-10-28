@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recommendations-list"
+description = "Enables the recommendations_list command without any pre-configured scope."
+commands.allow = ["recommendations_list"]
+
+[[permission]]
+identifier = "deny-recommendations-list"
+description = "Denies the recommendations_list command without any pre-configured scope."
+commands.deny = ["recommendations_list"]

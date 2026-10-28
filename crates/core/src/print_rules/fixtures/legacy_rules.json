@@ -1,0 +1,4328 @@
+{
+  "trees": [
+    {
+      "source": "<p>a &amp; b &unknown; &#x3b1; &#13;</p>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "p",
+            "attrs": [],
+            "children": [
+              "a & b &unknown; α \r"
+            ]
+          }
+        ]
+      },
+      "serialized": "<p>a &amp; b &amp;unknown; α \r</p>"
+    },
+    {
+      "source": "<p class=\"first\" id=\"a\" class=\"last\" disabled>x<br/>y</p>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "p",
+            "attrs": [
+              [
+                "class",
+                "last"
+              ],
+              [
+                "id",
+                "a"
+              ],
+              [
+                "disabled",
+                null
+              ]
+            ],
+            "children": [
+              "x",
+              {
+                "tag": "br",
+                "attrs": [],
+                "children": []
+              },
+              "y"
+            ]
+          }
+        ]
+      },
+      "serialized": "<p class=\"last\" id=\"a\" disabled=\"\">x<br>y</p>"
+    },
+    {
+      "source": "<p>a<div>b</p>c</div>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "p",
+            "attrs": [],
+            "children": [
+              "a",
+              {
+                "tag": "div",
+                "attrs": [],
+                "children": [
+                  "b"
+                ]
+              }
+            ]
+          },
+          "c"
+        ]
+      },
+      "serialized": "<p>a<div>b</div></p>c"
+    },
+    {
+      "source": "<math xmlns=\"x\"><m:mi/><mi>x</mi></math>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "math",
+            "attrs": [
+              [
+                "xmlns",
+                "x"
+              ]
+            ],
+            "children": [
+              {
+                "tag": "mi",
+                "attrs": [],
+                "children": [
+                  {
+                    "tag": "mi",
+                    "attrs": [],
+                    "children": [
+                      "x"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "serialized": "<math xmlns=\"x\"><mi><mi>x</mi></mi></math>"
+    },
+    {
+      "source": "<p>A<!--comment-->B</p>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "p",
+            "attrs": [],
+            "children": [
+              "A",
+              "B"
+            ]
+          }
+        ]
+      },
+      "serialized": "<p>AB</p>"
+    },
+    {
+      "source": "<script>a<b && c</script><style>x>y</style>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "script",
+            "attrs": [],
+            "children": [
+              "a<b && c"
+            ]
+          },
+          {
+            "tag": "style",
+            "attrs": [],
+            "children": [
+              "x>y"
+            ]
+          }
+        ]
+      },
+      "serialized": "<script>a&lt;b &amp;&amp; c</script><style>x&gt;y</style>"
+    },
+    {
+      "source": "<DIV a=one a=two b='&copy'>X</DIV>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "div",
+            "attrs": [
+              [
+                "a",
+                "two"
+              ],
+              [
+                "b",
+                "©"
+              ]
+            ],
+            "children": [
+              "X"
+            ]
+          }
+        ]
+      },
+      "serialized": "<div a=\"two\" b=\"©\">X</div>"
+    },
+    {
+      "source": "<?xml version=\"1.0\"?><p>q</p>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "p",
+            "attrs": [],
+            "children": [
+              "q"
+            ]
+          }
+        ]
+      },
+      "serialized": "<p>q</p>"
+    },
+    {
+      "source": "<p>literal < unknown &copy text</p>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "p",
+            "attrs": [],
+            "children": [
+              "literal ",
+              "<",
+              " unknown © text"
+            ]
+          }
+        ]
+      },
+      "serialized": "<p>literal &lt; unknown © text</p>"
+    },
+    {
+      "source": "<math><mfrac><mi>x</mi><mn>2</mn></mfrac></math>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "math",
+            "attrs": [],
+            "children": [
+              {
+                "tag": "mfrac",
+                "attrs": [],
+                "children": [
+                  {
+                    "tag": "mi",
+                    "attrs": [],
+                    "children": [
+                      "x"
+                    ]
+                  },
+                  {
+                    "tag": "mn",
+                    "attrs": [],
+                    "children": [
+                      "2"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "serialized": "<math><mfrac><mi>x</mi><mn>2</mn></mfrac></math>"
+    },
+    {
+      "source": "<p\r\nclass=\"a\r\nb\">a\r\nb</p>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "p",
+            "attrs": [
+              [
+                "class",
+                "a\r\nb"
+              ]
+            ],
+            "children": [
+              "a\r\nb"
+            ]
+          }
+        ]
+      },
+      "serialized": "<p class=\"a\r\nb\">a\r\nb</p>"
+    },
+    {
+      "source": "<p title=\"&notit; &copyx;\">&#x80; &apos;</p>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "p",
+            "attrs": [
+              [
+                "title",
+                "¬it; ©x;"
+              ]
+            ],
+            "children": [
+              "€ '"
+            ]
+          }
+        ]
+      },
+      "serialized": "<p title=\"¬it; ©x;\">€ &#x27;</p>"
+    },
+    {
+      "source": "<script>a\r\n&copy;</script>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "script",
+            "attrs": [],
+            "children": [
+              "a\r\n&copy;"
+            ]
+          }
+        ]
+      },
+      "serialized": "<script>a\r\n&amp;copy;</script>"
+    },
+    {
+      "source": "<script>unfinished",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "script",
+            "attrs": [],
+            "children": []
+          }
+        ]
+      },
+      "serialized": "<script></script>"
+    },
+    {
+      "source": "<math><mo>&InvisibleTimes;</mo></math>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "math",
+            "attrs": [],
+            "children": [
+              {
+                "tag": "mo",
+                "attrs": [],
+                "children": [
+                  "⁢"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "serialized": "<math><mo>⁢</mo></math>"
+    },
+    {
+      "source": "<p a=\"quoted > text\" a disabled>body</p>",
+      "tree": {
+        "tag": "root",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "p",
+            "attrs": [
+              [
+                "a",
+                null
+              ],
+              [
+                "disabled",
+                null
+              ]
+            ],
+            "children": [
+              "body"
+            ]
+          }
+        ]
+      },
+      "serialized": "<p a=\"\" disabled=\"\">body</p>"
+    }
+  ],
+  "math": [
+    {
+      "source": "<math><mrow><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><msup><mo>)</mo><mn>2</mn></msup></mrow></math>",
+      "expected": "<math><mrow><msup><mrow><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow><mn>2</mn></msup></mrow></math>"
+    },
+    {
+      "source": "<p>(x+1)<sup>2</sup></p>",
+      "expected": "<p>(x+1)<sup>2</sup></p>"
+    },
+    {
+      "source": "<math><mo>[</mo><mi>x</mi><msup><mo>)</mo><mn>2</mn></msup></math>",
+      "expected": "<math><mo>[</mo><mi>x</mi><msup><mo>)</mo><mn>2</mn></msup></math>"
+    },
+    {
+      "source": "<math><mo>[</mo><mo>(</mo><mi>x</mi><msub><mo>)</mo><mi>i</mi></msub><msubsup><mo>]</mo><mi>j</mi><mn>2</mn></msubsup></math>",
+      "expected": "<math><msubsup><mrow><mo>[</mo><msub><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow><mi>i</mi></msub><mo>]</mo></mrow><mi>j</mi><mn>2</mn></msubsup></math>"
+    },
+    {
+      "source": "<math><mfrac><mo>(</mo><msup><mo>)</mo><mn>2</mn></msup></mfrac></math>",
+      "expected": "<math><mfrac><mo>(</mo><msup><mo>)</mo><mn>2</mn></msup></mfrac></math>"
+    }
+  ],
+  "calculations": [
+    {
+      "source": "<p>计算：</p><p>(1)x+y；(2)x-y；</p>",
+      "expected": "<p>计算：</p><div class=\"subitems cols2 calculation-items\"><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(1)</span><span class=\"item-body\">x+y；</span></p></div><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(2)</span><span class=\"item-body\">x-y；</span></p></div></div>"
+    },
+    {
+      "source": "<p>化简：(1)x；(2)y；(3)z</p>",
+      "expected": "<p>化简：</p><div class=\"subitems cols2 calculation-items\"><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(1)</span><span class=\"item-body\">x；</span></p></div><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(2)</span><span class=\"item-body\">y；</span></p></div><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(3)</span><span class=\"item-body\">z</span></p></div></div>"
+    },
+    {
+      "source": "<p>求证：</p><p>（1）证明三角形全等；</p><p>（2）求面积。</p>",
+      "expected": "<p>求证：</p><p><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(1)</span>证明三角形全等；</p><p><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(2)</span>求面积。</p>"
+    },
+    {
+      "source": "<p>(1)+(2)</p>",
+      "expected": "<p>(1)+(2)</p>"
+    },
+    {
+      "source": "<p>计算：</p><p>(1)x；(3)y</p>",
+      "expected": "<p>计算：</p><p><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(1)</span>x；</p><p><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(3)</span>y</p>"
+    },
+    {
+      "source": "<p>计算：</p><p>(1)<math><mfrac><mi>x</mi><mi>y</mi></mfrac></math>；(2)<math><msup><mi>x</mi><mn>2</mn></msup></math></p>",
+      "expected": "<p>计算：</p><div class=\"subitems cols2 calculation-items\"><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(1)</span><span class=\"item-body\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mrow><mfrac><mi>x</mi><mi>y</mi></mfrac></mrow></math>；</span></p></div><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(2)</span><span class=\"item-body\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mrow><msup><mi>x</mi><mn>2</mn></msup></mrow></math></span></p></div></div>"
+    },
+    {
+      "source": "<div class=\"options\"><p>计算：(1)x；(2)y</p></div>",
+      "expected": "<div class=\"options\"><p>计算：(1)x；(2)y</p></div>"
+    },
+    {
+      "source": "<p>计算：</p><p><math><mrow><mo>(</mo></mrow></math> <math><mn>1</mn><mo>)</mo><mi>x</mi></math>；</p>\n<p>(2)y；</p>",
+      "expected": "<p>计算：</p><div class=\"subitems cols2 calculation-items\"><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(1)</span><span class=\"item-body\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mrow><mi>x</mi></mrow></math>；</span></p></div><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(2)</span><span class=\"item-body\">y；</span></p></div></div>"
+    }
+  ],
+  "sizes": [
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "diagram",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        34.0,
+        25.5
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "diagram",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        30.0,
+        22.5
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "diagram",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        38.0,
+        28.5
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "diagram",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        73.333333,
+        55.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "diagram",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        4.533333,
+        34.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "diagram",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        4.0,
+        30.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "diagram",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        5.066667,
+        38.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "diagram",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        7.333333,
+        55.0
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "diagram",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        34.0,
+        3.1875
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "diagram",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        30.0,
+        2.8125
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "diagram",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        38.0,
+        3.5625
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "diagram",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        11.25
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "grid",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        38.0,
+        28.5
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "grid",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        30.0,
+        22.5
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "grid",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        38.0,
+        28.5
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "grid",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        90.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "grid",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        5.066667,
+        38.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "grid",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        4.0,
+        30.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "grid",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        5.066667,
+        38.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "grid",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "grid",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        38.0,
+        3.5625
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "grid",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        30.0,
+        2.8125
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "grid",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        38.0,
+        3.5625
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "grid",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        11.25
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "composite",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        45.333333,
+        34.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "composite",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        40.0,
+        30.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "composite",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        101.333333,
+        76.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "composite",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        90.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "composite",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "composite",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "composite",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        10.133333,
+        76.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "composite",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "composite",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        175.0,
+        16.40625
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "composite",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        175.0,
+        16.40625
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "composite",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        114.0,
+        10.6875
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "composite",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        11.25
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "flowchart",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        45.333333,
+        34.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "flowchart",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        40.0,
+        30.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "flowchart",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        50.666667,
+        38.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "flowchart",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        90.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "flowchart",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "flowchart",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "flowchart",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "flowchart",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "flowchart",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        175.0,
+        16.40625
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "flowchart",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        175.0,
+        16.40625
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "flowchart",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        175.0,
+        16.40625
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "flowchart",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        11.25
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "option",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        34.0,
+        25.5
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "option",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        30.0,
+        22.5
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "option",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        38.0,
+        28.5
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "选择题",
+      "role": "option",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        73.333333,
+        55.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "option",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        4.533333,
+        34.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "option",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        4.0,
+        30.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "option",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        5.066667,
+        38.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "选择题",
+      "role": "option",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        7.333333,
+        55.0
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "option",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        34.0,
+        3.1875
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "option",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        30.0,
+        2.8125
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "option",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        38.0,
+        3.5625
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "选择题",
+      "role": "option",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        11.25
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        40.0,
+        30.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        36.0,
+        27.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        44.0,
+        33.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        73.333333,
+        55.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        5.333333,
+        40.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        4.8,
+        36.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        5.866667,
+        44.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        7.333333,
+        55.0
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        40.0,
+        3.75
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        36.0,
+        3.375
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        44.0,
+        4.125
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        11.25
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "grid",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        44.0,
+        33.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "grid",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        36.0,
+        27.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "grid",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        44.0,
+        33.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "grid",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        90.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "grid",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        5.866667,
+        44.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "grid",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        4.8,
+        36.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "grid",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        5.866667,
+        44.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "grid",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "grid",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        44.0,
+        4.125
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "grid",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        36.0,
+        3.375
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "grid",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        44.0,
+        4.125
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "grid",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        11.25
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "composite",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        53.333333,
+        40.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "composite",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        48.0,
+        36.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "composite",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        117.333333,
+        88.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "composite",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        90.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "composite",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "composite",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "composite",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        11.733333,
+        88.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "composite",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "composite",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        175.0,
+        16.40625
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "composite",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        175.0,
+        16.40625
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "composite",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        132.0,
+        12.375
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "composite",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        11.25
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "flowchart",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        53.333333,
+        40.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "flowchart",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        48.0,
+        36.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "flowchart",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        58.666667,
+        44.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "flowchart",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        90.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "flowchart",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "flowchart",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "flowchart",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "flowchart",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        13.333333,
+        100.0
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "flowchart",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        175.0,
+        16.40625
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "flowchart",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        175.0,
+        16.40625
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "flowchart",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        175.0,
+        16.40625
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "flowchart",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        11.25
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "option",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        40.0,
+        30.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "option",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        36.0,
+        27.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "option",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        44.0,
+        33.0
+      ]
+    },
+    {
+      "pixels": [
+        640,
+        480
+      ],
+      "kind": "解答题",
+      "role": "option",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        73.333333,
+        55.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "option",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        5.333333,
+        40.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "option",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        4.8,
+        36.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "option",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        5.866667,
+        44.0
+      ]
+    },
+    {
+      "pixels": [
+        80,
+        600
+      ],
+      "kind": "解答题",
+      "role": "option",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        7.333333,
+        55.0
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "option",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        40.0,
+        3.75
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "option",
+      "complexity": "simple",
+      "width_mm": null,
+      "panels": null,
+      "expected": [
+        36.0,
+        3.375
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "option",
+      "complexity": "complex",
+      "width_mm": null,
+      "panels": [
+        2,
+        3
+      ],
+      "expected": [
+        44.0,
+        4.125
+      ]
+    },
+    {
+      "pixels": [
+        1600,
+        150
+      ],
+      "kind": "解答题",
+      "role": "option",
+      "complexity": "standard",
+      "width_mm": 120,
+      "panels": null,
+      "expected": [
+        120.0,
+        11.25
+      ]
+    },
+    {
+      "pixels": [
+        0,
+        20
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "error": "题图尺寸无效"
+    },
+    {
+      "pixels": [
+        -1,
+        20
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": null,
+      "width_mm": null,
+      "panels": null,
+      "error": "题图尺寸无效"
+    },
+    {
+      "pixels": [
+        20,
+        20
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": "bad",
+      "width_mm": null,
+      "panels": null,
+      "error": "题图复杂程度无效"
+    },
+    {
+      "pixels": [
+        20,
+        20
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": null,
+      "width_mm": -1,
+      "panels": null,
+      "error": "题图宽度无效"
+    },
+    {
+      "pixels": [
+        1,
+        1
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": null,
+      "width_mm": 3.5e-06,
+      "panels": null,
+      "expected": [
+        3e-06,
+        3e-06
+      ]
+    },
+    {
+      "pixels": [
+        1,
+        1
+      ],
+      "kind": "解答题",
+      "role": "diagram",
+      "complexity": null,
+      "width_mm": 4.5e-06,
+      "panels": null,
+      "expected": [
+        5e-06,
+        5e-06
+      ]
+    }
+  ],
+  "measurements": [
+    {
+      "source": "<p>abc def</p>",
+      "width": 14,
+      "height": null,
+      "natural": [
+        9.877777777777778
+      ]
+    },
+    {
+      "source": "<p>abc def</p>",
+      "width": 35,
+      "height": 6.444999999999999,
+      "natural": [
+        9.877777777777778
+      ]
+    },
+    {
+      "source": "<p>abc def</p>",
+      "width": 175,
+      "height": 6.444999999999999,
+      "natural": [
+        9.877777777777778
+      ]
+    },
+    {
+      "source": "<p>中文 ab<br>cd</p>",
+      "width": 14,
+      "height": null,
+      "natural": [
+        9.877777777777778,
+        2.822222222222222
+      ]
+    },
+    {
+      "source": "<p>中文 ab<br>cd</p>",
+      "width": 35,
+      "height": 10.889999999999999,
+      "natural": [
+        9.877777777777778,
+        2.822222222222222
+      ]
+    },
+    {
+      "source": "<p>中文 ab<br>cd</p>",
+      "width": 175,
+      "height": 10.889999999999999,
+      "natural": [
+        9.877777777777778,
+        2.822222222222222
+      ]
+    },
+    {
+      "source": "lead<div><p>next</p></div>tail",
+      "width": 14,
+      "height": null,
+      "natural": [
+        5.644444444444444,
+        5.644444444444444,
+        5.644444444444444
+      ]
+    },
+    {
+      "source": "lead<div><p>next</p></div>tail",
+      "width": 35,
+      "height": 19.334999999999997,
+      "natural": [
+        5.644444444444444,
+        5.644444444444444,
+        5.644444444444444
+      ]
+    },
+    {
+      "source": "lead<div><p>next</p></div>tail",
+      "width": 175,
+      "height": 19.334999999999997,
+      "natural": [
+        5.644444444444444,
+        5.644444444444444,
+        5.644444444444444
+      ]
+    },
+    {
+      "source": "<p>x<math><mfrac><mi>x</mi><mn>2</mn></mfrac></math>y</p>",
+      "width": 14,
+      "height": null,
+      "natural": [
+        5.0172839506172835
+      ]
+    },
+    {
+      "source": "<p>x<math><mfrac><mi>x</mi><mn>2</mn></mfrac></math>y</p>",
+      "width": 35,
+      "height": 6.444999999999999,
+      "natural": [
+        5.0172839506172835
+      ]
+    },
+    {
+      "source": "<p>x<math><mfrac><mi>x</mi><mn>2</mn></mfrac></math>y</p>",
+      "width": 175,
+      "height": 6.444999999999999,
+      "natural": [
+        5.0172839506172835
+      ]
+    },
+    {
+      "source": "<p><span class=\"fraction\"><span>x</span><span>2</span></span></p>",
+      "width": 14,
+      "height": null,
+      "natural": [
+        2.1950617283950615
+      ]
+    },
+    {
+      "source": "<p><span class=\"fraction\"><span>x</span><span>2</span></span></p>",
+      "width": 35,
+      "height": 6.444999999999999,
+      "natural": [
+        2.1950617283950615
+      ]
+    },
+    {
+      "source": "<p><span class=\"fraction\"><span>x</span><span>2</span></span></p>",
+      "width": 175,
+      "height": 6.444999999999999,
+      "natural": [
+        2.1950617283950615
+      ]
+    },
+    {
+      "source": "<p>a<span class=\"blank\" data-blank-width-mm=\"22\">___</span>b</p>",
+      "width": 14,
+      "height": null,
+      "natural": [
+        24.822222222222223
+      ]
+    },
+    {
+      "source": "<p>a<span class=\"blank\" data-blank-width-mm=\"22\">___</span>b</p>",
+      "width": 35,
+      "height": 6.444999999999999,
+      "natural": [
+        24.822222222222223
+      ]
+    },
+    {
+      "source": "<p>a<span class=\"blank\" data-blank-width-mm=\"22\">___</span>b</p>",
+      "width": 175,
+      "height": 6.444999999999999,
+      "natural": [
+        24.822222222222223
+      ]
+    },
+    {
+      "source": "<table><tr><td>x</td></tr></table>",
+      "width": 14,
+      "height": null,
+      "natural": null
+    },
+    {
+      "source": "<table><tr><td>x</td></tr></table>",
+      "width": 35,
+      "height": null,
+      "natural": null
+    },
+    {
+      "source": "<table><tr><td>x</td></tr></table>",
+      "width": 175,
+      "height": null,
+      "natural": null
+    },
+    {
+      "source": "<div class=\"options\"><p>a</p><p>bb</p><p>ccc</p><p>dddd</p></div>",
+      "width": 14,
+      "height": null,
+      "natural": null
+    },
+    {
+      "source": "<div class=\"options\"><p>a</p><p>bb</p><p>ccc</p><p>dddd</p></div>",
+      "width": 35,
+      "height": null,
+      "natural": null
+    },
+    {
+      "source": "<div class=\"options\"><p>a</p><p>bb</p><p>ccc</p><p>dddd</p></div>",
+      "width": 175,
+      "height": 6.444999999999999,
+      "natural": null
+    },
+    {
+      "source": "<div class=\"options cols1\"><p>abcdefghij</p><p>klmnop</p></div>",
+      "width": 14,
+      "height": null,
+      "natural": null
+    },
+    {
+      "source": "<div class=\"options cols1\"><p>abcdefghij</p><p>klmnop</p></div>",
+      "width": 35,
+      "height": 6.444999999999999,
+      "natural": null
+    },
+    {
+      "source": "<div class=\"options cols1\"><p>abcdefghij</p><p>klmnop</p></div>",
+      "width": 175,
+      "height": 6.444999999999999,
+      "natural": null
+    },
+    {
+      "source": "<div class=\"figure-caption\">invisible</div>",
+      "width": 14,
+      "height": null,
+      "natural": null
+    },
+    {
+      "source": "<div class=\"figure-caption\">invisible</div>",
+      "width": 35,
+      "height": 0,
+      "natural": null
+    },
+    {
+      "source": "<div class=\"figure-caption\">invisible</div>",
+      "width": 175,
+      "height": 0,
+      "natural": null
+    },
+    {
+      "source": "<p><img src=\"/assets/wide\"></p>",
+      "width": 14,
+      "height": null,
+      "natural": null
+    },
+    {
+      "source": "<p><img src=\"/assets/wide\"></p>",
+      "width": 35,
+      "height": null,
+      "natural": null
+    },
+    {
+      "source": "<p><img src=\"/assets/wide\"></p>",
+      "width": 175,
+      "height": null,
+      "natural": null
+    }
+  ],
+  "answer_space": [
+    {
+      "pages": [
+        "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+      ],
+      "target": 0,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 19.0,
+        "rows": [
+          {
+            "images": 1,
+            "height_mm": 19.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 19.0
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+      ],
+      "target": 3,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 19.0,
+        "rows": [
+          {
+            "images": 1,
+            "height_mm": 19.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 19.0
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+      ],
+      "target": 12,
+      "expected": {
+        "lines": 9,
+        "credit_mm": 19.0,
+        "rows": [
+          {
+            "images": 1,
+            "height_mm": 19.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 19.0
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div>"
+      ],
+      "target": 0,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 55.0,
+        "rows": [
+          {
+            "images": 1,
+            "height_mm": 55.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 55.0
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div>"
+      ],
+      "target": 3,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 55.0,
+        "rows": [
+          {
+            "images": 1,
+            "height_mm": 55.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 55.0
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div>"
+      ],
+      "target": 12,
+      "expected": {
+        "lines": 2,
+        "credit_mm": 55.0,
+        "rows": [
+          {
+            "images": 1,
+            "height_mm": 55.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 55.0
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/missing\"></div>"
+      ],
+      "target": 0,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 0,
+        "rows": []
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/missing\"></div>"
+      ],
+      "target": 3,
+      "expected": {
+        "lines": 3,
+        "credit_mm": 0,
+        "rows": []
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/missing\"></div>"
+      ],
+      "target": 12,
+      "expected": {
+        "lines": 12,
+        "credit_mm": 0,
+        "rows": []
+      }
+    },
+    {
+      "pages": [
+        "<p>inline<img src=\"/assets/tall\"></p>"
+      ],
+      "target": 0,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 0,
+        "rows": []
+      }
+    },
+    {
+      "pages": [
+        "<p>inline<img src=\"/assets/tall\"></p>"
+      ],
+      "target": 3,
+      "expected": {
+        "lines": 3,
+        "credit_mm": 0,
+        "rows": []
+      }
+    },
+    {
+      "pages": [
+        "<p>inline<img src=\"/assets/tall\"></p>"
+      ],
+      "target": 12,
+      "expected": {
+        "lines": 12,
+        "credit_mm": 0,
+        "rows": []
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"options\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>"
+      ],
+      "target": 0,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 0,
+        "rows": []
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"options\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>"
+      ],
+      "target": 3,
+      "expected": {
+        "lines": 3,
+        "credit_mm": 0,
+        "rows": []
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"options\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>"
+      ],
+      "target": 12,
+      "expected": {
+        "lines": 12,
+        "credit_mm": 0,
+        "rows": []
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>"
+      ],
+      "target": 0,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 57.0,
+        "rows": [
+          {
+            "images": 1,
+            "height_mm": 19.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 19.0
+          },
+          {
+            "images": 1,
+            "height_mm": 38.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 38.0
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>"
+      ],
+      "target": 3,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 57.0,
+        "rows": [
+          {
+            "images": 1,
+            "height_mm": 19.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 19.0
+          },
+          {
+            "images": 1,
+            "height_mm": 38.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 38.0
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>"
+      ],
+      "target": 12,
+      "expected": {
+        "lines": 2,
+        "credit_mm": 57.0,
+        "rows": [
+          {
+            "images": 1,
+            "height_mm": 19.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 19.0
+          },
+          {
+            "images": 1,
+            "height_mm": 38.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 38.0
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<img src=\"/assets/wide\" data-print-width-mm=\"38\">  <img src=\"/assets/square\" data-print-width-mm=\"38\">"
+      ],
+      "target": 0,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 19.0,
+        "rows": [
+          {
+            "images": 2,
+            "height_mm": 38.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 19.0
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<img src=\"/assets/wide\" data-print-width-mm=\"38\">  <img src=\"/assets/square\" data-print-width-mm=\"38\">"
+      ],
+      "target": 3,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 19.0,
+        "rows": [
+          {
+            "images": 2,
+            "height_mm": 38.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 19.0
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<img src=\"/assets/wide\" data-print-width-mm=\"38\">  <img src=\"/assets/square\" data-print-width-mm=\"38\">"
+      ],
+      "target": 12,
+      "expected": {
+        "lines": 9,
+        "credit_mm": 19.0,
+        "rows": [
+          {
+            "images": 2,
+            "height_mm": 38.0,
+            "text_overlap_mm": 0,
+            "credit_mm": 19.0
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"print-layout-side\"><div class=\"print-text\"><p>short prose</p></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>"
+      ],
+      "target": 0,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 48.555,
+        "rows": [
+          {
+            "images": 1,
+            "height_mm": 55.0,
+            "text_overlap_mm": 6.444999999999999,
+            "credit_mm": 48.555
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"print-layout-side\"><div class=\"print-text\"><p>short prose</p></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>"
+      ],
+      "target": 3,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 48.555,
+        "rows": [
+          {
+            "images": 1,
+            "height_mm": 55.0,
+            "text_overlap_mm": 6.444999999999999,
+            "credit_mm": 48.555
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"print-layout-side\"><div class=\"print-text\"><p>short prose</p></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>"
+      ],
+      "target": 12,
+      "expected": {
+        "lines": 4,
+        "credit_mm": 48.555,
+        "rows": [
+          {
+            "images": 1,
+            "height_mm": 55.0,
+            "text_overlap_mm": 6.444999999999999,
+            "credit_mm": 48.555
+          }
+        ]
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"print-layout-side\"><div class=\"print-text\"><table><tr><td>unknown</td></tr></table></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>"
+      ],
+      "target": 0,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 0,
+        "rows": []
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"print-layout-side\"><div class=\"print-text\"><table><tr><td>unknown</td></tr></table></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>"
+      ],
+      "target": 3,
+      "expected": {
+        "lines": 3,
+        "credit_mm": 0,
+        "rows": []
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"print-layout-side\"><div class=\"print-text\"><table><tr><td>unknown</td></tr></table></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>"
+      ],
+      "target": 12,
+      "expected": {
+        "lines": 12,
+        "credit_mm": 0,
+        "rows": []
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"source-panel\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>"
+      ],
+      "target": 0,
+      "expected": {
+        "lines": 0,
+        "credit_mm": 0,
+        "rows": []
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"source-panel\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>"
+      ],
+      "target": 3,
+      "expected": {
+        "lines": 3,
+        "credit_mm": 0,
+        "rows": []
+      }
+    },
+    {
+      "pages": [
+        "<div class=\"source-panel\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>"
+      ],
+      "target": 12,
+      "expected": {
+        "lines": 12,
+        "credit_mm": 0,
+        "rows": []
+      }
+    }
+  ],
+  "figure_rows": [
+    {
+      "sizes": [],
+      "width": 175,
+      "expected": []
+    },
+    {
+      "sizes": [
+        [
+          30,
+          20
+        ],
+        [
+          30,
+          20
+        ],
+        [
+          30,
+          20
+        ],
+        [
+          30,
+          20
+        ],
+        [
+          30,
+          20
+        ]
+      ],
+      "width": 175,
+      "expected": [
+        [
+          [
+            30,
+            20
+          ],
+          [
+            30,
+            20
+          ],
+          [
+            30,
+            20
+          ],
+          [
+            30,
+            20
+          ]
+        ],
+        [
+          [
+            30,
+            20
+          ]
+        ]
+      ]
+    },
+    {
+      "sizes": [
+        [
+          40,
+          10
+        ],
+        [
+          40,
+          20
+        ],
+        [
+          40,
+          30
+        ]
+      ],
+      "width": 84,
+      "expected": [
+        [
+          [
+            40,
+            10
+          ],
+          [
+            40,
+            20
+          ]
+        ],
+        [
+          [
+            40,
+            30
+          ]
+        ]
+      ]
+    },
+    {
+      "sizes": [
+        [
+          85.5,
+          20
+        ],
+        [
+          85.5,
+          30
+        ]
+      ],
+      "width": 175,
+      "expected": [
+        [
+          [
+            85.5,
+            20
+          ],
+          [
+            85.5,
+            30
+          ]
+        ]
+      ]
+    },
+    {
+      "sizes": [
+        [
+          176,
+          1
+        ]
+      ],
+      "width": 175,
+      "error": "image wider than column"
+    }
+  ],
+  "configured_calculations": [
+    {
+      "source": "<p>计算：</p><p>(1)x+y；(2)x-y；</p>",
+      "lines": 0,
+      "expected": "<p>计算：</p><div class=\"subitems cols2 calculation-items\" data-print-columns=\"2\"><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(1)</span><span class=\"item-body\">x+y；</span></p></div><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(2)</span><span class=\"item-body\">x-y；</span></p></div></div>",
+      "tail": true
+    },
+    {
+      "source": "<p>计算：</p><p>(1)x+y；(2)x-y；</p>",
+      "lines": 3,
+      "expected": "<p>计算：</p><div class=\"subitems cols2 calculation-items\" data-print-columns=\"2\"><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(1)</span><span class=\"item-body\">x+y；</span></p><div class=\"calculation-space\" data-answer-lines=\"3\"></div></div><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(2)</span><span class=\"item-body\">x-y；</span></p><div class=\"calculation-space\" data-answer-lines=\"3\"></div></div></div>",
+      "tail": true
+    },
+    {
+      "source": "<p>化简：(1)x；(2)y；(3)z</p>",
+      "lines": 0,
+      "expected": "<p>化简：</p><div class=\"subitems cols2 calculation-items\" data-print-columns=\"2\"><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(1)</span><span class=\"item-body\">x；</span></p></div><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(2)</span><span class=\"item-body\">y；</span></p></div><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(3)</span><span class=\"item-body\">z</span></p></div></div>",
+      "tail": true
+    },
+    {
+      "source": "<p>化简：(1)x；(2)y；(3)z</p>",
+      "lines": 3,
+      "expected": "<p>化简：</p><div class=\"subitems cols2 calculation-items\" data-print-columns=\"2\"><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(1)</span><span class=\"item-body\">x；</span></p><div class=\"calculation-space\" data-answer-lines=\"3\"></div></div><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(2)</span><span class=\"item-body\">y；</span></p><div class=\"calculation-space\" data-answer-lines=\"3\"></div></div><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(3)</span><span class=\"item-body\">z</span></p><div class=\"calculation-space\" data-answer-lines=\"3\"></div></div></div>",
+      "tail": true
+    },
+    {
+      "source": "<p>计算：</p><p>(1)x<span class=\"blank\"></span>；(2)y<span class=\"blank\"></span></p>",
+      "lines": 0,
+      "expected": "<p>计算：</p><div class=\"subitems cols2 calculation-items\" data-print-columns=\"2\"><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(1)</span><span class=\"item-body\">x<span class=\"blank\"></span>；</span></p></div><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(2)</span><span class=\"item-body\">y<span class=\"blank\"></span></span></p></div></div>",
+      "tail": true
+    },
+    {
+      "source": "<p>计算：</p><p>(1)x<span class=\"blank\"></span>；(2)y<span class=\"blank\"></span></p>",
+      "lines": 3,
+      "expected": "<p>计算：</p><div class=\"subitems cols2 calculation-items\" data-print-columns=\"2\"><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(1)</span><span class=\"item-body\">x<span class=\"blank\"></span>；</span></p></div><div class=\"math-item\"><p class=\"calculation-prompt\"><span class=\"item-label subquestion-label\" data-math-role=\"abbreviation\">(2)</span><span class=\"item-body\">y<span class=\"blank\"></span></span></p></div></div>",
+      "tail": true
+    }
+  ],
+  "sized_figures": [
+    {
+      "source": "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>",
+      "kind": "选择题",
+      "expected": "<div class=\"figure-group\" data-print-width-mm=\"38\" data-print-role=\"diagram\"><img src=\"/assets/wide\" data-print-width-mm=\"38\" data-print-role=\"diagram\"><div class=\"figure-caption\">第7题</div></div>"
+    },
+    {
+      "source": "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>",
+      "kind": "解答题",
+      "expected": "<div class=\"figure-group\" data-print-width-mm=\"38\" data-print-role=\"diagram\"><img src=\"/assets/wide\" data-print-width-mm=\"38\" data-print-role=\"diagram\"></div>"
+    },
+    {
+      "source": "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div>",
+      "kind": "选择题",
+      "expected": "<div class=\"figure-group\" data-print-width-mm=\"18.3333\" data-print-role=\"diagram\"><img src=\"/assets/tall\" data-print-width-mm=\"18.3333\" data-print-role=\"diagram\"><div class=\"figure-caption\">第7题</div></div>"
+    },
+    {
+      "source": "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div>",
+      "kind": "解答题",
+      "expected": "<div class=\"figure-group\" data-print-width-mm=\"18.3333\" data-print-role=\"diagram\"><img src=\"/assets/tall\" data-print-width-mm=\"18.3333\" data-print-role=\"diagram\"></div>"
+    },
+    {
+      "source": "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/missing\"></div>",
+      "kind": "选择题",
+      "expected": "<div class=\"figure-group\" data-print-width-mm=\"38\" data-print-role=\"diagram\"><img src=\"/assets/missing\" data-print-width-mm=\"38\" data-print-role=\"diagram\"><div class=\"figure-caption\">第7题</div></div>"
+    },
+    {
+      "source": "<div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/missing\"></div>",
+      "kind": "解答题",
+      "expected": "<div class=\"figure-group\" data-print-width-mm=\"38\" data-print-role=\"diagram\"><img src=\"/assets/missing\" data-print-width-mm=\"38\" data-print-role=\"diagram\"></div>"
+    },
+    {
+      "source": "<div class=\"graphic-options\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>",
+      "kind": "选择题",
+      "expected": "<div class=\"graphic-options\" data-print-columns=\"4\"><div class=\"figure-group\" data-print-width-mm=\"38\" data-print-role=\"option\"><img src=\"/assets/wide\" data-print-width-mm=\"38\" data-print-role=\"option\"></div><div class=\"figure-group\" data-print-width-mm=\"18.3333\" data-print-role=\"option\"><img src=\"/assets/tall\" data-print-width-mm=\"18.3333\" data-print-role=\"option\"></div></div>"
+    },
+    {
+      "source": "<div class=\"graphic-options\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>",
+      "kind": "解答题",
+      "expected": "<div class=\"graphic-options\" data-print-columns=\"4\"><div class=\"figure-group\" data-print-width-mm=\"38\" data-print-role=\"option\"><img src=\"/assets/wide\" data-print-width-mm=\"38\" data-print-role=\"option\"></div><div class=\"figure-group\" data-print-width-mm=\"18.3333\" data-print-role=\"option\"><img src=\"/assets/tall\" data-print-width-mm=\"18.3333\" data-print-role=\"option\"></div></div>"
+    },
+    {
+      "source": "<div class=\"source-panel\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>",
+      "kind": "选择题",
+      "expected": "<div class=\"source-panel\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>"
+    },
+    {
+      "source": "<div class=\"source-panel\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>",
+      "kind": "解答题",
+      "expected": "<div class=\"source-panel\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div>"
+    }
+  ],
+  "source_sha256": {
+    "exports.py": "8b604d443148c7c0e49eac953b285b2c4cc8296799aa662e16dcd47407be213e",
+    "math_structure.py": "e7976f424410f78678a1be1b6fd7d236a5115fa0b53be1ef6eed8044c637521d",
+    "calculation_layout.py": "15071a7cb4d55b5902a0afd6685547ac2eeeb1f1e711c869fe52c77702da8bc6",
+    "figure_layout.py": "6f087bbafd33e061e6fb1129e372baa4fc2e129be02af1b703d4e443f9187772",
+    "answer_space.py": "1065c509f7271bfd53a9282ab1b786fe0d3f4eeef4c409c3fed650fe97555382"
+  },
+  "figure_flow": [
+    {
+      "source": "<p>短正文</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>",
+      "question": {
+        "question_type": "选择题",
+        "type": "选择题",
+        "print_layout": {},
+        "score": 8
+      },
+      "expected": "<div class=\"print-layout-side\" data-print-side=\"question\"><div class=\"print-text\"><p>短正文</p></div><div class=\"print-figures question-figure-panel side-figure-panel\" data-print-width-mm=\"80.0\"><div class=\"print-figure-line\" data-print-width-mm=\"80.0\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div></div><div class=\"figure-caption question-figure-caption\">第7题</div></div></div>"
+    },
+    {
+      "source": "<p>短正文</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>",
+      "question": {
+        "question_type": "解答题",
+        "type": "解答题",
+        "print_layout": {},
+        "score": 8
+      },
+      "expected": "<p>短正文</p><div class=\"print-figures question-figure-panel\" data-print-width-mm=\"175\"><div class=\"print-figure-line\" data-print-width-mm=\"80.0\" data-print-align=\"right\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div></div></div>"
+    },
+    {
+      "source": "<p>长正文几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>",
+      "question": {
+        "question_type": "选择题",
+        "type": "选择题",
+        "print_layout": {},
+        "score": 8
+      },
+      "expected": "<div class=\"print-layout-side\" data-print-side=\"question\"><div class=\"print-text\"><p>长正文几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件</p></div><div class=\"print-figures question-figure-panel side-figure-panel\" data-print-width-mm=\"60.333332999999996\"><div class=\"print-figure-line\" data-print-width-mm=\"60.333332999999996\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div></div><div class=\"figure-caption question-figure-caption\">第7题</div></div></div>"
+    },
+    {
+      "source": "<p>长正文几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>",
+      "question": {
+        "question_type": "解答题",
+        "type": "解答题",
+        "print_layout": {},
+        "score": 8
+      },
+      "expected": "<p>长正文几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件几何关系与已知条件</p><div class=\"print-figures question-figure-panel\" data-print-width-mm=\"175\"><div class=\"print-figure-line\" data-print-width-mm=\"60.333332999999996\" data-print-align=\"right\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div></div></div>"
+    },
+    {
+      "source": "<p>选出正确结果</p><div class=\"options\"><p>A.甲</p><p>B.乙</p><p>C.丙</p><p>D.丁</p></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>",
+      "question": {
+        "question_type": "选择题",
+        "type": "选择题",
+        "print_layout": {
+          "figure_flow": "options-right"
+        },
+        "score": 8
+      },
+      "expected": "<p>选出正确结果</p><div class=\"print-layout-side\" data-print-side=\"options\"><div class=\"print-text\"><div class=\"options\"><p>A.甲</p><p>B.乙</p><p>C.丙</p><p>D.丁</p></div></div><div class=\"print-figures question-figure-panel side-figure-panel\" data-print-width-mm=\"80.0\"><div class=\"print-figure-line\" data-print-width-mm=\"80.0\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div></div><div class=\"figure-caption question-figure-caption\">第7题</div></div></div>"
+    },
+    {
+      "source": "<p>选出正确结果</p><div class=\"options\"><p>A.甲</p><p>B.乙</p><p>C.丙</p><p>D.丁</p></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>",
+      "question": {
+        "question_type": "解答题",
+        "type": "解答题",
+        "print_layout": {
+          "figure_flow": "options-right"
+        },
+        "score": 8
+      },
+      "expected": "<p>选出正确结果</p><div class=\"options\"><p>A.甲</p><p>B.乙</p><p>C.丙</p><p>D.丁</p></div><div class=\"print-figures question-figure-panel\" data-print-width-mm=\"175\"><div class=\"print-figure-line\" data-print-width-mm=\"80.0\" data-print-align=\"right\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div></div></div>"
+    },
+    {
+      "source": "<p>正文</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div>",
+      "question": {
+        "question_type": "选择题",
+        "type": "选择题",
+        "print_layout": {
+          "figure_flow": "row"
+        },
+        "score": 8
+      },
+      "expected": "<p>正文</p><div class=\"print-figures question-figure-panel\" data-print-width-mm=\"175\"><div class=\"print-figure-line\" data-print-width-mm=\"60.333332999999996\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div><div class=\"figure-caption question-figure-caption\">第7题</div></div>"
+    },
+    {
+      "source": "<p>正文</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div>",
+      "question": {
+        "question_type": "解答题",
+        "type": "解答题",
+        "print_layout": {
+          "figure_flow": "row"
+        },
+        "score": 8
+      },
+      "expected": "<p>正文</p><div class=\"print-figures question-figure-panel\" data-print-width-mm=\"175\"><div class=\"print-figure-line\" data-print-width-mm=\"60.333332999999996\" data-print-align=\"right\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/tall\"></div></div></div>"
+    },
+    {
+      "source": "<p>短正文</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>",
+      "question": {
+        "question_type": "选择题",
+        "type": "选择题",
+        "print_layout": {},
+        "score": 8
+      },
+      "expected": "<p>短正文</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>"
+    },
+    {
+      "source": "<p>短正文</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>",
+      "question": {
+        "question_type": "解答题",
+        "type": "解答题",
+        "print_layout": {},
+        "score": 8
+      },
+      "expected": "<div class=\"print-layout-right\" data-print-side=\"question\"><div class=\"print-text\"><p>短正文</p></div><div class=\"print-figures question-figure-panel side-figure-panel\" data-print-width-mm=\"38.0\"><div class=\"print-figure-line\" data-print-width-mm=\"38.0\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div></div></div></div>"
+    },
+    {
+      "source": "<table><tr><td>未知文字几何</td></tr></table><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>",
+      "question": {
+        "question_type": "选择题",
+        "type": "选择题",
+        "print_layout": {},
+        "score": 8
+      },
+      "expected": "<table><tr><td>未知文字几何</td></tr></table><div class=\"print-figures question-figure-panel\" data-print-width-mm=\"175\"><div class=\"print-figure-line\" data-print-width-mm=\"80.0\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div></div><div class=\"figure-caption question-figure-caption\">第7题</div></div>"
+    },
+    {
+      "source": "<table><tr><td>未知文字几何</td></tr></table><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>",
+      "question": {
+        "question_type": "解答题",
+        "type": "解答题",
+        "print_layout": {},
+        "score": 8
+      },
+      "expected": "<table><tr><td>未知文字几何</td></tr></table><div class=\"print-figures question-figure-panel\" data-print-width-mm=\"175\"><div class=\"print-figure-line\" data-print-width-mm=\"80.0\" data-print-align=\"right\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div></div></div>"
+    },
+    {
+      "source": "<p>正文</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/missing\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>",
+      "question": {
+        "question_type": "选择题",
+        "type": "选择题",
+        "print_layout": {},
+        "score": 8
+      },
+      "expected": "<p>正文</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/missing\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>"
+    },
+    {
+      "source": "<p>正文</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/missing\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>",
+      "question": {
+        "question_type": "解答题",
+        "type": "解答题",
+        "print_layout": {},
+        "score": 8
+      },
+      "expected": "<p>正文</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/missing\"></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/square\"></div>"
+    }
+  ],
+  "short_figure_rows": [
+    {
+      "questions": [
+        {
+          "id": 0,
+          "source_key": "synthetic:0",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p0",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 1,
+          "source_key": "synthetic:1",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p1",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 2,
+          "source_key": "synthetic:2",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p2",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 3,
+          "source_key": "synthetic:3",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p3",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 4,
+          "source_key": "synthetic:4",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p4",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        }
+      ],
+      "teacher": false,
+      "expected": [
+        {
+          "id": 0,
+          "source_key": "synthetic:0",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "print",
+              "html": "<p>条件</p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          },
+          "stem_html": "<p>条件</p>",
+          "_figure_batch": true,
+          "_figure_batch_start": true
+        },
+        {
+          "id": 1,
+          "source_key": "synthetic:1",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "print",
+              "html": "<p>条件</p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          },
+          "stem_html": "<p>条件</p>",
+          "_figure_batch": true
+        },
+        {
+          "id": 2,
+          "source_key": "synthetic:2",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "print",
+              "html": "<p>条件</p><div class=\"print-figures graphic-options shared-figure-row\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"><div class=\"figure-caption\">第1题</div></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"><div class=\"figure-caption\">第2题</div></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"><div class=\"figure-caption\">第3题</div></div></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          },
+          "stem_html": "<p>条件</p><div class=\"print-figures graphic-options shared-figure-row\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"><div class=\"figure-caption\">第1题</div></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"><div class=\"figure-caption\">第2题</div></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"><div class=\"figure-caption\">第3题</div></div></div>",
+          "_figure_batch": true,
+          "_figure_batch_end": true
+        },
+        {
+          "id": 3,
+          "source_key": "synthetic:3",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "print",
+              "html": "<p>条件</p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          },
+          "stem_html": "<p>条件</p>",
+          "_figure_batch": true,
+          "_figure_batch_start": true
+        },
+        {
+          "id": 4,
+          "source_key": "synthetic:4",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "print",
+              "html": "<p>条件</p><div class=\"print-figures graphic-options shared-figure-row\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"><div class=\"figure-caption\">第4题</div></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"><div class=\"figure-caption\">第5题</div></div></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          },
+          "stem_html": "<p>条件</p><div class=\"print-figures graphic-options shared-figure-row\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"><div class=\"figure-caption\">第4题</div></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"><div class=\"figure-caption\">第5题</div></div></div>",
+          "_figure_batch": true,
+          "_figure_batch_end": true
+        }
+      ]
+    },
+    {
+      "questions": [
+        {
+          "id": 0,
+          "source_key": "synthetic:0",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p0",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 1,
+          "source_key": "synthetic:1",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p1",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 2,
+          "source_key": "synthetic:2",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p2",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 3,
+          "source_key": "synthetic:3",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p3",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 4,
+          "source_key": "synthetic:4",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p4",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        }
+      ],
+      "teacher": true,
+      "expected": [
+        {
+          "id": 0,
+          "source_key": "synthetic:0",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p0",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 1,
+          "source_key": "synthetic:1",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p1",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 2,
+          "source_key": "synthetic:2",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p2",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 3,
+          "source_key": "synthetic:3",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p3",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 4,
+          "source_key": "synthetic:4",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p4",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        }
+      ]
+    },
+    {
+      "questions": [
+        {
+          "id": 0,
+          "source_key": "synthetic:0",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p0",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 1,
+          "source_key": "synthetic:1",
+          "question_type": "填空题",
+          "pages": [
+            {
+              "id": "p1",
+              "html": "<p>无图填空</p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 2,
+          "source_key": "synthetic:2",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p2",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 3,
+          "source_key": "synthetic:3",
+          "question_type": "解答题",
+          "pages": [
+            {
+              "id": "p3",
+              "html": "<p>大题边界</p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 4,
+          "source_key": "synthetic:4",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p4",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        }
+      ],
+      "teacher": false,
+      "expected": [
+        {
+          "id": 0,
+          "source_key": "synthetic:0",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "print",
+              "html": "<p>条件</p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          },
+          "stem_html": "<p>条件</p>",
+          "_figure_batch": true,
+          "_figure_batch_start": true
+        },
+        {
+          "id": 1,
+          "source_key": "synthetic:1",
+          "question_type": "填空题",
+          "pages": [
+            {
+              "id": "p1",
+              "html": "<p>无图填空</p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 2,
+          "source_key": "synthetic:2",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "print",
+              "html": "<p>条件</p><div class=\"print-figures graphic-options shared-figure-row\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"><div class=\"figure-caption\">第1题</div></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"><div class=\"figure-caption\">第3题</div></div></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          },
+          "stem_html": "<p>条件</p><div class=\"print-figures graphic-options shared-figure-row\"><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"><div class=\"figure-caption\">第1题</div></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"><div class=\"figure-caption\">第3题</div></div></div>",
+          "_figure_batch": true,
+          "_figure_batch_end": true
+        },
+        {
+          "id": 3,
+          "source_key": "synthetic:3",
+          "question_type": "解答题",
+          "pages": [
+            {
+              "id": "p3",
+              "html": "<p>大题边界</p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 4,
+          "source_key": "synthetic:4",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "print",
+              "html": "<div class=\"print-layout-side\" data-print-side=\"question\"><div class=\"print-text\"><p>条件</p></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          },
+          "stem_html": "<div class=\"print-layout-side\" data-print-side=\"question\"><div class=\"print-text\"><p>条件</p></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div></div>"
+        }
+      ]
+    },
+    {
+      "questions": [
+        {
+          "id": 0,
+          "source_key": "synthetic:0",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p0",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 1,
+          "source_key": "synthetic:1",
+          "question_type": "填空题",
+          "pages": [
+            {
+              "id": "p1",
+              "html": "<p>无图填空</p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 2,
+          "source_key": "synthetic:2",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p2",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 3,
+          "source_key": "synthetic:3",
+          "question_type": "解答题",
+          "pages": [
+            {
+              "id": "p3",
+              "html": "<p>大题边界</p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 4,
+          "source_key": "synthetic:4",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p4",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        }
+      ],
+      "teacher": true,
+      "expected": [
+        {
+          "id": 0,
+          "source_key": "synthetic:0",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p0",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 1,
+          "source_key": "synthetic:1",
+          "question_type": "填空题",
+          "pages": [
+            {
+              "id": "p1",
+              "html": "<p>无图填空</p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 2,
+          "source_key": "synthetic:2",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p2",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 3,
+          "source_key": "synthetic:3",
+          "question_type": "解答题",
+          "pages": [
+            {
+              "id": "p3",
+              "html": "<p>大题边界</p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        },
+        {
+          "id": 4,
+          "source_key": "synthetic:4",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p4",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        }
+      ]
+    },
+    {
+      "questions": [
+        {
+          "id": 0,
+          "source_key": "synthetic:0",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p0",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "question-right"
+          }
+        },
+        {
+          "id": 1,
+          "source_key": "synthetic:1",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p1",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "row"
+          }
+        },
+        {
+          "id": 2,
+          "source_key": "synthetic:2",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p2",
+              "html": "<p>行内受保护图片<img src=\"/assets/wide\"></p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        }
+      ],
+      "teacher": false,
+      "expected": [
+        {
+          "id": 0,
+          "source_key": "synthetic:0",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "print",
+              "html": "<div class=\"print-layout-side\" data-print-side=\"question\"><div class=\"print-text\"><p>条件</p></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "question-right"
+          },
+          "stem_html": "<div class=\"print-layout-side\" data-print-side=\"question\"><div class=\"print-text\"><p>条件</p></div><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div></div>"
+        },
+        {
+          "id": 1,
+          "source_key": "synthetic:1",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p1",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "row"
+          }
+        },
+        {
+          "id": 2,
+          "source_key": "synthetic:2",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p2",
+              "html": "<p>行内受保护图片<img src=\"/assets/wide\"></p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        }
+      ]
+    },
+    {
+      "questions": [
+        {
+          "id": 0,
+          "source_key": "synthetic:0",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p0",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "question-right"
+          }
+        },
+        {
+          "id": 1,
+          "source_key": "synthetic:1",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p1",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "row"
+          }
+        },
+        {
+          "id": 2,
+          "source_key": "synthetic:2",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p2",
+              "html": "<p>行内受保护图片<img src=\"/assets/wide\"></p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        }
+      ],
+      "teacher": true,
+      "expected": [
+        {
+          "id": 0,
+          "source_key": "synthetic:0",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p0",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "question-right"
+          }
+        },
+        {
+          "id": 1,
+          "source_key": "synthetic:1",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p1",
+              "html": "<p>条件</p><div class=\"figure-group\" data-print-width-mm=\"38\"><img src=\"/assets/wide\"></div>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "row"
+          }
+        },
+        {
+          "id": 2,
+          "source_key": "synthetic:2",
+          "question_type": "选择题",
+          "pages": [
+            {
+              "id": "p2",
+              "html": "<p>行内受保护图片<img src=\"/assets/wide\"></p>"
+            }
+          ],
+          "answer_space": 0,
+          "print_layout": {
+            "figure_flow": "auto"
+          }
+        }
+      ]
+    }
+  ]
+}

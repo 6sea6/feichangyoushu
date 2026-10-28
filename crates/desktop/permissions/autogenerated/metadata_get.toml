@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-metadata-get"
+description = "Enables the metadata_get command without any pre-configured scope."
+commands.allow = ["metadata_get"]
+
+[[permission]]
+identifier = "deny-metadata-get"
+description = "Denies the metadata_get command without any pre-configured scope."
+commands.deny = ["metadata_get"]

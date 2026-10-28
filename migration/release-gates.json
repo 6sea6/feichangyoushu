@@ -1,0 +1,108 @@
+{
+  "format": "math-bank-rust-release-gates",
+  "version": 2,
+  "profile": "personal-windows-x64",
+  "plan": "个人版执行方案.md",
+  "evidence_policy": "继承未受修改影响的既有证据；只验证本批和直接回归风险；候选构建与实际成果绑定构建指纹",
+  "release_enabled": false,
+  "gates": [
+    {
+      "id": "data-compatibility",
+      "required": true,
+      "status": "partial",
+      "evidence_scope": "合成独立工作区与固定旧协议向量",
+      "evidence": "../qa/rust-migration/business-checkpoint-20261025/checkpoint.json",
+      "remaining": "最终从旧版一致性备份迁移实际使用数据并核对个人记录及原稿"
+    },
+    {
+      "id": "all-user-entries",
+      "required": true,
+      "status": "partial",
+      "evidence_scope": "41明确IPC；主要业务代码和React接线；隔离窗口12题导入/多来源目录/三格式正常导出已实测",
+      "evidence": "progress-20261025.md",
+      "remaining": "用户使用验收：编辑/题篮/错题/填写/备份恢复全流程；教师题篮与冻结快照成果"
+    },
+    {
+      "id": "print-exports",
+      "required": true,
+      "status": "partial",
+      "evidence_scope": "共享布局与跨题短题共排均已实现；6项适配测试；12题目录正常导出及内置PDF实际打开",
+      "remaining": "用户使用验收：教师版题篮、冻结快照、WPS公式编辑保存重开与实际排版",
+      "evidence": "../qa/rust-migration/personal-12/cli-preview/preview-result.json"
+    },
+    {
+      "id": "classroom-html",
+      "required": true,
+      "status": "partial",
+      "evidence_scope": "完整生成已接；固定对照通过；隔离窗口实际目录跳转/板书/含笔迹保存",
+      "remaining": "用户使用验收：图片操作、保存重开与单来源行为；工具file协议受限未冒记通过"
+    },
+    {
+      "id": "course-cli",
+      "required": true,
+      "status": "partial",
+      "evidence_scope": "同一EXE四命令及12题三格式实际成功，Python-S薄包装validate通过",
+      "remaining": "最终候选绑定指纹后核对，收尾新增公共布局变化和任务/资源生命周期",
+      "evidence": "../qa/rust-migration/personal-12/cli-preview/preview-result.json"
+    },
+    {
+      "id": "lifecycle",
+      "required": true,
+      "status": "partial",
+      "evidence_scope": "两重任务/单PDF、取消重试、崩溃任务标记、保存保护与未保存退出已实现；2项核心任务测试及原生完成事件已验证",
+      "remaining": "用户使用验收：取消/失败重试/未保存退出/重复启动与正常退出"
+    },
+    {
+      "id": "personal-fonts",
+      "required": true,
+      "status": "partial",
+      "evidence_scope": "DirectWrite命名字体与三固定备用；字符回退嵌入，ᵢ原生测量和12题PDF可见",
+      "remaining": "用户使用验收：WPS公式编辑保存重开与实际显示；未承诺全Unicode"
+    },
+    {
+      "id": "offline-installer",
+      "required": true,
+      "status": "partial",
+      "evidence_scope": "个人身份GNU Release离线候选包已生成并本机安装成功，234760386字节，安装载荷SHA一致",
+      "remaining": "最终DLL/许可证清单；用户或具备条件环境中的缺Runtime断网安装、升级与卸载保留"
+    },
+    {
+      "id": "runtime-independence",
+      "required": true,
+      "status": "partial",
+      "evidence_scope": "独立Release EXE/资源已安装，安装版CLI validate通过；PE导入已核对，无Python/Node发行载荷",
+      "remaining": "完整依赖交付清单与用户实际使用核验"
+    },
+    {
+      "id": "performance-basics",
+      "required": true,
+      "status": "pending",
+      "evidence_scope": "继承既有1000/10000题查询记录，不重建基线",
+      "remaining": "最终候选一次启动顺畅、代表三格式耗时、连续三次PDF内存趋势、安装包/目录/共享Runtime体积"
+    },
+    {
+      "id": "msvc-second-toolchain",
+      "required": false,
+      "status": "deferred",
+      "evidence_scope": "个人版使用已验证GNU链路",
+      "reason": "用户个人版方案明确取消双工具链门槛"
+    },
+    {
+      "id": "microsoft-word-second-office",
+      "required": false,
+      "status": "deferred",
+      "evidence_scope": "个人版以WPS真实编辑与成果检查验收",
+      "reason": "不要求安装Word；不要求WPS内部字体身份完全一致"
+    },
+    {
+      "id": "broad-compatibility-and-optimization",
+      "required": false,
+      "status": "deferred",
+      "evidence_scope": "固定12题、八产物及一次原生闭环",
+      "reason": "不做全Unicode、断电/磁盘损坏、全库导出、多Windows矩阵、P95或极限压缩"
+    }
+  ],
+  "acceptance_owner": "user",
+  "implementation_state": "major-functional-migration-complete-candidate",
+  "acceptance_handoff": "2026-10-26"
+}

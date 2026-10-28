@@ -1,0 +1,32 @@
+* text=auto
+*.rs text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.sh text eol=lf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.dll binary
+*.zip binary
+*.ttf binary
+*.otf binary
+*.pdf binary
+*.docx binary
+
+# Preserve hash-pinned vendor files and runtime resources byte for byte.
+crates/desktop/resources/** -text
+crates/core/resources/** -text
+crates/render/resources/** -text
+crates/render/src/latex/vendor/** -text
+migration/vendor/** -text

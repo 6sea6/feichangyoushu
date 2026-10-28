@@ -1,0 +1,1233 @@
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use math_bank_core::{
+    classroom_catalog::{CatalogNode, plan_columns},
+    export_tree::{Node, Tree},
+};
+use regex::Regex;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::OnceLock;
+
+const TOOLS: &str = "<div class=\"fig-tools\"><button data-act=\"copy\">复制</button><button data-act=\"reset\">复位</button><button data-act=\"delete\">删除</button></div>";
+fn invalid(message: impl Into<String>) -> RenderError {
+    RenderError::Invalid(message.into())
+}
+fn esc(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#x27;")
+}
+fn serialized(value: &Value) -> Result<String> {
+    serde_json::to_string(value)
+        .map(|text| text.replace('<', r"\u003c"))
+        .map_err(|error| invalid(error.to_string()))
+}
+fn back(parent: Option<&str>) -> String {
+    parent
+        .filter(|value| !value.is_empty())
+        .map(|parent| {
+            format!(
+                "<button class=\"jump back-link\" data-jump=\"{}\">返回上级</button>",
+                esc(parent)
+            )
+        })
+        .unwrap_or_default()
+}
+fn head(node: &CatalogNode, columns: bool) -> String {
+    format!(
+        "<div class=\"dir-head\">{}<h1>{}</h1>{}</div>",
+        if columns && !node.context.is_empty() {
+            format!("<div class=\"eyebrow\">{}</div>", esc(&node.context))
+        } else {
+            String::new()
+        },
+        esc(&node.title),
+        if columns {
+            "<div class=\"subtitle\">点击题号进入题目</div>"
+        } else {
+            ""
+        }
+    )
+}
+fn links(ids: &[String], index: usize) -> String {
+    if ids.len() < 2 {
+        return String::new();
+    }
+    format!(
+        "<div class=\"page-links\">{}{}</div>",
+        if index > 0 {
+            format!(
+                "<button class=\"jump\" data-jump=\"{}\">上一页</button>",
+                esc(&ids[index - 1])
+            )
+        } else {
+            String::new()
+        },
+        if index + 1 < ids.len() {
+            format!(
+                "<button class=\"jump\" data-jump=\"{}\">下一页</button>",
+                esc(&ids[index + 1])
+            )
+        } else {
+            String::new()
+        }
+    )
+}
+fn walk<'a>(node: &'a Node, result: &mut Vec<&'a Node>) {
+    result.push(node);
+    for child in node.children.iter().filter_map(Tree::element) {
+        walk(child, result);
+    }
+}
+fn has_class(node: &Node, class: &str) -> bool {
+    node.has_class(class)
+        || node
+            .children
+            .iter()
+            .filter_map(Tree::element)
+            .any(|node| has_class(node, class))
+}
+fn plain_label(node: &Node) -> String {
+    let mut texts = vec![];
+    fn visit(node: &Node, texts: &mut Vec<String>) {
+        for child in &node.children {
+            match child {
+                Tree::Text(text) => {
+                    let text = text.trim();
+                    if !text.is_empty() {
+                        texts.push(text.into());
+                    }
+                }
+                Tree::Element(node) => visit(node, texts),
+            }
+        }
+    }
+    visit(node, &mut texts);
+    texts.join(" ")
+}
+
+struct Page {
+    metadata: Value,
+    html: String,
+}
+struct Builder<'a> {
+    document: &'a ClassroomDocument,
+    assets: &'a mut dyn FnMut(&str) -> Result<ClassroomAsset>,
+    used: HashSet<String>,
+    pages: Vec<(String, Page)>,
+    packed: BTreeMap<String, Value>,
+    encoded: BTreeMap<String, String>,
+    instances: BTreeMap<String, String>,
+    images: HashMap<String, (String, ClassroomAsset)>,
+    labels: HashMap<usize, String>,
+    question_order: Vec<String>,
+    number: usize,
+    asset_bytes: usize,
+    encode_assets:bool,
+}
+impl Builder<'_> {
+    fn unique(&mut self, value: &str) -> String {
+        let value = value
+            .chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() || "_.-".contains(character) {
+                    character
+                } else {
+                    '-'
+                }
+            })
+            .collect::<String>();
+        let mut result = if value.is_empty() {
+            "page".into()
+        } else {
+            value.clone()
+        };
+        let mut index = 1;
+        while self.used.contains(&result) {
+            index += 1;
+            result = format!("{value}-{index}");
+        }
+        self.used.insert(result.clone());
+        result
+    }
+    fn add(&mut self, id: String, kind: &str, parent: Option<&str>, html: String, counter: String) {
+        self.pages.push((id,Page{metadata:json!({"kind":kind,"parent":parent,"counter":counter,"prev":null,"next":null}),html}));
+    }
+    fn chain(&mut self, ids: &[String]) {
+        for (index, id) in ids.iter().enumerate() {
+            if let Some((_, page)) = self.pages.iter_mut().find(|(known, _)| known == id) {
+                page.metadata["prev"] = index
+                    .checked_sub(1)
+                    .map(|index| json!(ids[index]))
+                    .unwrap_or(Value::Null);
+                page.metadata["next"] = ids
+                    .get(index + 1)
+                    .map(|id| json!(id))
+                    .unwrap_or(Value::Null);
+            }
+        }
+    }
+    fn image(&mut self, source: &str, canonical: Option<&str>) -> Result<(String, ClassroomAsset)> {
+        if let Some(image) = self.images.get(source) {
+            return Ok(image.clone());
+        }
+        let asset = (self.assets)(source)?;
+        if ![
+            "image/png",
+            "image/webp",
+            "image/jpeg",
+            "image/gif",
+            "image/svg+xml",
+        ]
+        .contains(&asset.mime.as_str())
+            || asset.bytes.is_empty()
+            || asset.bytes.len() > 64 * 1024 * 1024
+            || ![asset.width, asset.height]
+                .iter()
+                .all(|value| value.is_finite() && *value > 0.)
+        {
+            return Err(invalid("课堂图片格式、大小或尺寸无效"));
+        }
+        self.asset_bytes = self
+            .asset_bytes
+            .checked_add(asset.bytes.len())
+            .ok_or_else(|| invalid("课堂素材超过预算"))?;
+        if self.asset_bytes > 512 * 1024 * 1024 {
+            return Err(invalid("课堂素材超过预算"));
+        }
+        let key = format!("a{}", &hex::encode(Sha256::digest(&asset.bytes))[..24]);
+        if !self.packed.contains_key(&key) {
+            self.packed.insert(
+                key.clone(),
+                json!({"mime":asset.mime,"canonical":canonical.unwrap_or(&key)}),
+            );
+            if self.encode_assets{self.encoded.insert(key.clone(), STANDARD.encode(&asset.bytes));}
+        }
+        self.images
+            .insert(source.into(), (key.clone(), asset.clone()));
+        Ok((key, asset))
+    }
+    fn safe(&self, source: &Tree, allow_layout: bool, in_math: bool) -> Result<Vec<Tree>> {
+        let Some(node) = source.element() else {
+            return Ok(vec![Tree::Text(source.text().replace('。',"."))]);
+        };
+        if [
+            "script", "style", "iframe", "object", "embed", "input", "button", "link", "meta",
+        ]
+        .contains(&node.tag.as_str())
+        {
+            return Ok(vec![]);
+        }
+        let in_math = in_math || node.tag == "math";
+        let blank =
+            !in_math && (node.has_class("blank") || node.attr("data-math-role") == Some("blank"));
+        let blank_line = blank
+            && node
+                .text()
+                .chars()
+                .all(|character| character.is_whitespace() || "_＿".contains(character))
+            && {
+                fn glyphs(node: &Node) -> bool {
+                    node.children.iter().all(|child| {
+                        child.element().is_none_or(|node| {
+                            ["span", "sub", "sup", "b", "strong", "i", "em"]
+                                .contains(&node.tag.as_str())
+                                && glyphs(node)
+                        })
+                    })
+                }
+                glyphs(node)
+            };
+        let mut output = Node::new(&node.tag);
+        for (key, value) in &node.attrs {
+            if let Some(value) = value.as_deref().filter(|value| !value.is_empty()) {
+                if [
+                    "class",
+                    "alt",
+                    "title",
+                    "colspan",
+                    "rowspan",
+                    "display",
+                    "mathvariant",
+                    "encoding",
+                    "width",
+                    "height",
+                    "open",
+                    "close",
+                    "separators",
+                    "data-math-role",
+                ]
+                .contains(&key.as_str())
+                    || in_math && key == "stretchy" && ["true", "false"].contains(&value)
+                    || ["data-print-role","data-print-complexity","data-print-panel-rows","data-print-panel-columns"].contains(&key.as_str())
+                    || allow_layout && key == "style"
+                    || allow_layout && (["data-figure-id","data-original","data-layout-revision","data-asset-id","data-text-gap"].contains(&key.as_str()) || key.starts_with("data-auto-") || key.starts_with("data-base-"))
+                {
+                    if key == "style"
+                        && (value.to_ascii_lowercase().contains("url(")
+                            || value.to_ascii_lowercase().contains("expression"))
+                    {
+                        return Err(invalid("原课堂布局含不允许的样式引用"));
+                    }
+                    output.set_attr(key, value);
+                }
+            }
+        }
+        if !blank_line {
+            for child in &node.children {
+                output
+                    .children
+                    .extend(self.safe(child, allow_layout, in_math)?);
+            }
+        }
+        if blank {
+            if !output.has_class("blank") {
+                output.set_attr(
+                    "class",
+                    format!("{} blank", output.attr("class").unwrap_or("")).trim(),
+                );
+            }
+            let text = node.text();
+            let width = text
+                .trim_matches(' ')
+                .chars()
+                .map(|character| match character {
+                    '_' => 0.5,
+                    '＿' | '\u{3000}' => 1.,
+                    '\u{a0}' | ' ' => 0.25,
+                    _ => 0.,
+                })
+                .sum::<f64>();
+            let style = output.attr("style").unwrap_or("");
+            if blank_line
+                && width > 0.
+                && !style
+                    .to_ascii_lowercase()
+                    .split(';')
+                    .any(|part| part.trim_start().starts_with("width:"))
+            {
+                output.set_attr(
+                    "style",
+                    format!(
+                        "{}{}width:{}em",
+                        style.trim_end_matches([';', ' ']),
+                        if style.trim().is_empty() { "" } else { ";" },
+                        width
+                    ),
+                );
+            }
+        }
+        if node.tag == "img" {
+            output.set_attr("src", node.attr("src").unwrap_or(""));
+            output.set_attr("draggable", "false");
+            if !output.has_class("question-image") {
+                output.set_attr("class", format!("{} question-image", output.attr("class").unwrap_or("")).trim());
+            }
+        } else if node.tag == "math" {
+            output.set_attr("xmlns", "http://www.w3.org/1998/Math/MathML");
+        }
+        Ok(vec![output.into()])
+    }
+    fn safe_html(&self, source: &str, allow_layout: bool) -> Result<Node> {
+        if source.len() > 16 * 1024 * 1024 {
+            return Err(invalid("课堂正文超过输入预算"));
+        }
+        self.safe(
+            &math_bank_core::export_tree::parse(source).into(),
+            allow_layout,
+            false,
+        )?
+        .pop()
+        .and_then(|tree| tree.element().cloned())
+        .ok_or_else(|| invalid("课堂正文根节点无效"))
+    }
+    fn pack_tree(&mut self, node: &mut Node) -> Result<()> {
+        if node.tag == "img" {
+            let (key, _) = self.image(node.attr("src").unwrap_or(""), None)?;
+            node.attrs.retain(|(name, _)| name != "src");
+            node.set_attr("data-pack-asset", key);
+        }
+        for child in node.children.iter_mut().filter_map(Tree::element_mut) {
+            self.pack_tree(child)?;
+        }
+        Ok(())
+    }
+    fn figure(
+        &mut self,
+        figure: &FigureSpec,
+        index: usize,
+        count: usize,
+        layout: &str,
+        classroom: Option<&Value>,
+        legacy_defaults:bool,
+    ) -> Result<String> {
+        let mut settings = vec![
+            ("figure_height", json!(320)),
+            ("figure_center_x", json!(1040)),
+            ("figure_top", json!(350)),
+            ("figure_right", json!(1514)),
+            ("figure_max_width", json!(1200)),
+            ("figure_text_gap", json!(18)),
+        ];
+        if let Some(settings_override) = classroom.and_then(Value::as_object) {
+            for (name, value) in &mut settings {
+                if let Some(overridden) = settings_override.get(*name) {
+                    *value = overridden.clone();
+                }
+            }
+        }
+        if legacy_defaults && (settings[0].1 == 400 || settings[0].1 == 360) {
+            settings[0].1 = 320.into();
+        }
+        let setting = |name: &str| -> Result<f64> {
+            settings
+                .iter()
+                .find(|(key, _)| *key == name)
+                .and_then(|(_, value)| value.as_f64())
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| invalid("课堂默认位置参数无效"))
+        };
+        let fid = self.unique(if figure.id.is_empty() {
+            "figure"
+        } else {
+            &figure.id
+        });
+        let asset_id = if figure.asset_id.is_empty() {
+            &fid
+        } else {
+            &figure.asset_id
+        };
+        let (key, asset) = self.image(&figure.src, Some(&fid))?;
+        self.instances.insert(fid.clone(), key.clone());
+        let (w, h) = (asset.width, asset.height);
+        let caption = if figure.label.is_empty() { 0. } else { 60. };
+        let (mut x, mut y, mut width) = if layout == "right" {
+            let width = 490_f64.min(setting("figure_height")? * w / h + 20.);
+            (965. + (535. - width) / 2., 300., width)
+        } else if layout == "options" {
+            let width = 300_f64.min((1428. - (count - 1) as f64 * 35.) / count as f64);
+            (
+                86. + index as f64 * (width + 35.)
+                    + (1428. - (count as f64 * width + (count - 1) as f64 * 35.)) / 2.,
+                285.,
+                width,
+            )
+        } else if count > 1 {
+            let columns = count.min(4);
+            let slot = (1428. - (columns - 1) as f64 * 35.) / columns as f64;
+            let width = slot.min(100_f64.max(if count <= 4 {
+                setting("figure_height")? * w / h + 20.
+            } else {
+                (260. - caption) * w / h
+            }));
+            (
+                86. + (index % columns) as f64 * (slot + 35.) + (slot - width) / 2.,
+                if count <= 4 {
+                    setting("figure_top")?
+                } else {
+                    420.
+                } + (index / columns) as f64 * 300.,
+                width,
+            )
+        } else {
+            let width = setting("figure_max_width")?.min(setting("figure_height")? * w / h + 20.);
+            (
+                (setting("figure_right")? - width).min(setting("figure_center_x")? - width / 2.),
+                setting("figure_top")?,
+                width,
+            )
+        };
+        let automatic =
+            !["right", "options"].contains(&layout) && count <= 4 && figure.placement.is_none();
+        if let Some(placement) = &figure.placement {
+            x = placement.x;
+            y = placement.y;
+            width = placement.width;
+        }
+        if !(0.0..=1500.).contains(&x)
+            || !(90.0..=760.).contains(&y)
+            || !(100.0..=1450.).contains(&width)
+        {
+            return Err(invalid(format!("题图位置超出课堂画布：{fid}")));
+        }
+        let revision = if !figure.layout_revision.is_empty() {
+            figure.layout_revision.clone()
+        } else if automatic {
+            let mut parts = vec![];
+            for (name, value) in &settings {
+                parts.push(format!(
+                    "{}:{}",
+                    serde_json::to_string(name).unwrap(),
+                    math_bank_core::compat_json::serialize(
+                        value,
+                        math_bank_core::compat_json::PythonJsonStyle::CourseCompact
+                    )
+                    .map_err(invalid)?
+                ));
+            }
+            for (name, value) in [
+                ("fit_policy", json!("free-space-v4")),
+                ("role", json!(figure.role)),
+                ("count", json!(count)),
+                ("index", json!(index)),
+            ] {
+                parts.push(format!(
+                    "{}:{}",
+                    serde_json::to_string(name).unwrap(),
+                    math_bank_core::compat_json::serialize(
+                        &value,
+                        math_bank_core::compat_json::PythonJsonStyle::CourseCompact
+                    )
+                    .map_err(invalid)?
+                ));
+            }
+            format!(
+                "lower-right-{}",
+                &hex::encode(Sha256::digest(
+                    format!("{{{}}}", parts.join(","))
+                        .replace('<', r"\u003c")
+                        .as_bytes()
+                ))[..12]
+            )
+        } else {
+            String::new()
+        };
+        let revision = if revision.is_empty() {
+            String::new()
+        } else {
+            format!(" data-layout-revision=\"{}\"", esc(&revision))
+        };
+        let auto = if automatic {
+            let center = if count == 1 {
+                settings[1].1.clone()
+            } else {
+                json!(x + width / 2.)
+            };
+            let columns = count.min(4);
+            let slot = (1428. - (columns - 1) as f64 * 35.) / columns as f64;
+            let right = if count == 1 {
+                settings[3].1.clone()
+            } else {
+                json!(86. + (index % columns) as f64 * (slot + 35.) + slot)
+            };
+            let minimum_left=if count==1 {86.} else {86.+(index%columns) as f64*(slot+35.)};
+            format!(
+                " data-auto-position=\"lower-right\" data-auto-min-left=\"{minimum_left:.2}\" data-auto-top=\"{}\" data-text-gap=\"{}\" data-auto-width=\"{width:.2}\" data-auto-left=\"{x:.2}\" data-auto-center=\"{}\" data-auto-right=\"{}\" data-auto-min-scale=\"{}\"",
+                settings[2].1,
+                settings[5].1,
+                center,
+                right,
+                if figure.role.as_deref() == Some("composite") || count > 1 {
+                    "0.85"
+                } else {
+                    "1"
+                }
+            )
+        } else {
+            String::new()
+        };
+        Ok(format!(
+            "<div class=\"{}\" data-figure-id=\"{fid}\" data-asset-id=\"{}\" data-original=\"1\"{revision}{auto} style=\"left:{x:.2}px;top:{y:.2}px;width:{width:.2}px\"><img alt=\"{}\" width=\"{}\" height=\"{}\" data-pack-asset=\"{key}\">{}{TOOLS}</div>",
+            if layout == "options" || figure.role.as_deref() == Some("option") {
+                "figure-group option-figure"
+            } else {
+                "figure-group"
+            },
+            esc(asset_id),
+            esc(&figure.alt),
+            w.round_ties_even(),
+            h.round_ties_even(),
+            if figure.label.is_empty() {
+                String::new()
+            } else {
+                format!("<div class=\"figure-caption\">{}</div>", esc(&figure.label))
+            }
+        ))
+    }
+    fn original_tools(
+        &mut self,
+        node: &mut Node,
+        question: &ClassroomQuestion,
+        pid: &str,
+        ordinal: &mut usize,
+        preserve_identity:bool,
+    ) -> Result<()> {
+        if node.has_class("figure-group") {
+            *ordinal += 1;
+            let mut nodes = vec![];
+            walk(node, &mut nodes);
+            let key = nodes
+                .iter()
+                .find(|node| node.tag == "img")
+                .and_then(|node| node.attr("data-pack-asset"))
+                .map(str::to_owned);
+            let tools = nodes.iter().any(|node| node.has_class("fig-tools"));
+            if let Some(key) = key {
+                let preferred=if preserve_identity{node.attr("data-figure-id").map(str::to_owned)}else{None};
+                let fid = self.unique(&preferred.unwrap_or_else(||format!("{}-{pid}-fig{}", question.id, ordinal)));
+                node.set_attr("data-figure-id", &fid);
+                node.set_attr("data-original", "1");
+                self.instances.insert(fid, key);
+                if !tools {
+                    node.children
+                        .extend(math_bank_core::export_tree::parse(TOOLS).children);
+                }
+            }
+        }
+        for child in node.children.iter_mut().filter_map(Tree::element_mut) {
+            self.original_tools(child, question, pid, ordinal,preserve_identity)?;
+        }
+        Ok(())
+    }
+    fn render_question(&mut self, index: usize, parent: &str) -> Result<String> {
+        self.number += 1;
+        let number = self.number;
+        let question = self.document.questions[index].clone();
+        let label = self.labels[&index].clone();
+        static DECIMAL: OnceLock<Regex> = OnceLock::new();
+        let label = if DECIMAL
+            .get_or_init(|| Regex::new(r"^\p{Nd}+$").unwrap())
+            .is_match(&label)
+        {
+            format!("第 {label} 题")
+        } else {
+            label
+        };
+        let mut ids = vec![];
+        for (pi, page) in question.pages.iter().enumerate() {
+            let raw_id = if page.id.is_empty() {
+                format!("{}-p{}", question.id, pi + 1)
+            } else {
+                page.id.clone()
+            };
+            let pid = self.unique(&raw_id);
+            let (mut content, class) = match page.mode {
+                PageMode::Semantic => {
+                    let mut source = self.safe_html(&page.html, false)?;
+                    self.pack_tree(&mut source)?;
+                    let mut content = format!("<div class=\"qtext\">{}</div>", source.serialize());
+                    for (fi, figure) in page.figures.iter().enumerate() {
+                        content.push_str(&self.figure(
+                            figure,
+                            fi,
+                            page.figures.len(),
+                            &page.layout,
+                            question.classroom_layout.as_ref(),
+                            question.content_version<3,
+                        )?);
+                    }
+                    (
+                        content,
+                        format!(
+                            "question {}{}",
+                            page.layout,
+                            if page.compact { " compact" } else { "" }
+                        ),
+                    )
+                }
+                PageMode::OriginalHtml|PageMode::Authored => {
+                    let mut root = self.safe_html(&page.html, true)?;
+                    self.pack_tree(&mut root)?;
+                    self.original_tools(&mut root, &question, &pid, &mut 0,page.mode==PageMode::Authored)?;
+                    remove_shell(&mut root, false);
+                    (
+                        root.serialize(),
+                        format!(
+                            "question {}",
+                            page.classes
+                                .iter()
+                                .filter(|class| class.as_str() != "source-layout")
+                                .map(|class| class.replace("layout-", ""))
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        ),
+                    )
+                }
+                PageMode::EditedLegacy => {
+                    let mut source = math_bank_core::export_tree::parse(&page.html);
+                    math_bank_core::print_content::group_explicit_options(&mut source);
+                    let mut root = self.safe_html(&source.serialize(), false)?;
+                    remove_shell(&mut root, true);
+                    let mut figures = vec![];
+                    extract_figures(&mut root, &question.id, &pid, &mut figures)?;
+                    self.pack_tree(&mut root)?;
+                    let mut content = format!("<div class=\"qtext\">{}</div>", root.serialize());
+                    for (fi, figure) in figures.iter().enumerate() {
+                        content.push_str(&self.figure(
+                            figure,
+                            fi,
+                            figures.len(),
+                            "text",
+                            question.classroom_layout.as_ref(),
+                            question.content_version<3,
+                        )?);
+                    }
+                    (content, "question text".into())
+                }
+            };
+            let continued = if question.pages.len() > 1 {
+                format!(" · 本题 {}/{}", pi + 1, question.pages.len())
+            } else {
+                String::new()
+            };
+            let heading = format!(
+                "<div class=\"slide-head\"><div class=\"slide-title\">{}</div>{}</div>",
+                esc(&(label.clone() + &continued)),
+                if question.lesson_title.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "<div class=\"lesson-label\">{}</div>",
+                        esc(&question.lesson_title)
+                    )
+                }
+            );
+            let group = if question.source_group.is_empty() {
+                "lesson-practice"
+            } else {
+                &question.source_group
+            };
+            content = format!(
+                "<section class=\"slide {}\" id=\"{pid}\" data-question-id=\"{}\" data-source-page-id=\"{}\" data-group-id=\"{}\">{heading}{content}{}</section>",
+                esc(&class),
+                esc(&question.id),
+                esc(&page.id),
+                esc(group),
+                back(Some(parent))
+            );
+            self.add(
+                pid.clone(),
+                "question",
+                Some(parent),
+                content,
+                format!("{number} / {}{continued}", self.document.questions.len()),
+            );
+            ids.push(pid.clone());
+            self.question_order.push(pid);
+        }
+        if self.document.teacher && question.answer_reviewed && !question.answer_html.is_empty() {
+            let pid = self.unique(&format!("{}-answer", question.id));
+            let mut answer = self.safe_html(&question.answer_html, false)?;
+            self.pack_tree(&mut answer)?;
+            let answer = answer.serialize();
+            self.add(pid.clone(),"question",Some(parent),format!("<section class=\"slide question\" id=\"{pid}\"><div class=\"slide-head\"><div class=\"slide-title\">{} · 参考答案</div></div><div class=\"qtext\">{answer}</div>{}</section>",esc(&label),back(Some(parent))),format!("{number} / {} · 参考答案",self.document.questions.len()));
+            self.question_order.push(pid);
+        }
+        ids.into_iter()
+            .next()
+            .ok_or_else(|| invalid("课堂题目没有正文页面"))
+    }
+    fn catalog(
+        &mut self,
+        node: &CatalogNode,
+        parent: Option<&str>,
+        tabs: Option<&str>,
+        first_id: Option<&str>,
+        split_sources: bool,
+        depth: usize,
+    ) -> Result<String> {
+        if depth > 128 {
+            return Err(invalid("课堂目录层级超过预算"));
+        }
+        if node.kind == "lesson" && split_sources {
+            let mut selected = vec![];
+            collect_questions(node, &mut selected);
+            let mut sources = vec![];
+            for index in selected {
+                let source = &self.document.questions[index].source;
+                if !sources.iter().any(|(id, _)| id == &source.id) {
+                    sources.push((source.id.clone(), source.title.clone()));
+                }
+            }
+            let targets = sources
+                .iter()
+                .map(|(id, _)| self.unique(&format!("{}-source-{id}", node.id)))
+                .collect::<Vec<_>>();
+            for (index, (id, _)) in sources.iter().enumerate() {
+                let filtered = filtered(node, id, &self.document.questions);
+                let bar = format!(
+                    "<div class=\"source-tabs\" aria-label=\"资料来源\">资料来源：{}</div>",
+                    sources
+                        .iter()
+                        .zip(&targets)
+                        .map(|((other, title), target)| format!(
+                            "<button class=\"jump{}\" data-jump=\"{}\">{}</button>",
+                            if other == id { " active-source" } else { "" },
+                            esc(target),
+                            esc(title)
+                        ))
+                        .collect::<String>()
+                );
+                self.catalog(
+                    &filtered,
+                    parent,
+                    if sources.len() > 1 { Some(&bar) } else { None },
+                    Some(&targets[index]),
+                    false,
+                    depth + 1,
+                )?;
+            }
+            if let Some(first) = targets.first() {
+                return Ok(first.clone());
+            }
+        }
+        let terminal = ["lesson", "topic", "section"].contains(&node.kind.as_str())
+            || node.children.is_empty()
+            || node.children.iter().all(|child| child.kind == "section");
+        if terminal {
+            let plan = plan_columns(node, tabs.is_some(), &self.labels)
+                .map_err(|error| invalid(error.to_string()))?;
+            let mut ids = (0..plan.pages.len())
+                .map(|index| self.unique(&format!("{}-catalog-{}", node.id, index + 1)))
+                .collect::<Vec<_>>();
+            if let Some(first) = first_id {
+                ids[0] = first.into();
+            }
+            for (index, batch) in plan.pages.iter().enumerate() {
+                let pid = &ids[index];
+                let mut content = format!(
+                    "<section class=\"slide directory\" id=\"{pid}\">{}{}<div class=\"column-grid\" style=\"--column-count:{};--catalog-column-height:{:.2}px\">",
+                    head(node, true),
+                    tabs.unwrap_or(""),
+                    batch.len().max(1),
+                    plan.column_height
+                );
+                for column in batch {
+                    content.push_str(&format!(
+                        "<section class=\"column\"><h2>{}</h2>",
+                        esc(&column.title)
+                    ));
+                    for block in &column.blocks {
+                        if !block.title.is_empty() {
+                            content.push_str(&format!(
+                                "<h3 class=\"catalog-subheading\">{}</h3>",
+                                esc(&block.title)
+                            ));
+                        }
+                        content.push_str("<div class=\"links\">");
+                        for question in &block.questions {
+                            let target = self.render_question(*question, pid)?;
+                            content.push_str(&format!(
+                                "<button class=\"jump\" data-jump=\"{target}\">{}</button>",
+                                esc(&self.labels[question])
+                            ));
+                        }
+                        content.push_str("</div>");
+                    }
+                    content.push_str("</section>");
+                }
+                content.push_str(&format!(
+                    "</div>{}{}{}</section>",
+                    back(parent),
+                    links(&ids, index),
+                    ""
+                ));
+                self.add(pid.clone(), "lesson", parent, content, String::new());
+            }
+            self.chain(&ids);
+            return Ok(ids[0].clone());
+        }
+        let count = node.children.len() + node.questions.len();
+        let mut ids = (0..count.div_ceil(15).max(1))
+            .map(|index| self.unique(&format!("{}-catalog-{}", node.id, index + 1)))
+            .collect::<Vec<_>>();
+        if let Some(first) = first_id {
+            ids[0] = first.into();
+        }
+        let mut cards = vec![];
+        for (index, child) in node.children.iter().enumerate() {
+            let target =
+                self.catalog(child, Some(&ids[index / 15]), None, None, true, depth + 1)?;
+            cards.push((target, child.title.clone()));
+        }
+        for (index, question) in node.questions.iter().enumerate() {
+            let target =
+                self.render_question(*question, &ids[(index + node.children.len()) / 15])?;
+            cards.push((target, self.labels[question].clone()));
+        }
+        for (index, pid) in ids.iter().enumerate() {
+            let mut content = format!(
+                "<section class=\"slide directory card-directory\" id=\"{pid}\">{}{}<div class=\"card-grid\">",
+                head(node, false),
+                tabs.unwrap_or("")
+            );
+            for (ordinal, (target, label)) in cards.iter().enumerate().skip(index * 15).take(15) {
+                content.push_str(&format!("<button class=\"card\" data-jump=\"{}\"><div class=\"card-no\">{:02}</div><div class=\"card-title\">{}</div></button>",esc(target),ordinal+1,esc(label)));
+            }
+            content.push_str(&format!(
+                "</div>{}{}{}</section>",
+                back(parent),
+                links(&ids, index),
+                ""
+            ));
+            self.add(pid.clone(), "directory", parent, content, String::new());
+        }
+        self.chain(&ids);
+        Ok(ids[0].clone())
+    }
+}
+fn remove_shell(node: &mut Node, legacy: bool) {
+    let mut children = vec![];
+    for mut child in std::mem::take(&mut node.children) {
+        if let Some(current) = child.element_mut() {
+            if ["slide-head", "source-note", "back-link"]
+                .iter()
+                .any(|class| current.has_class(class))
+                || legacy && current.has_class("fig-tools")
+            {
+                continue;
+            }
+            remove_shell(current, legacy);
+            if legacy && current.has_class("qtext") {
+                children.append(&mut current.children);
+                continue;
+            }
+        }
+        children.push(child);
+    }
+    node.children = children;
+}
+fn extract_figures(
+    node: &mut Node,
+    question: &str,
+    pid: &str,
+    figures: &mut Vec<FigureSpec>,
+) -> Result<()> {
+    let mut children = vec![];
+    for mut child in std::mem::take(&mut node.children) {
+        if let Some(group) = child.element_mut() {
+            if group.has_class("figure-group") {
+                if has_class(group, "source-panel") {
+                    children.append(&mut group.children);
+                    continue;
+                }
+                let mut nodes = vec![];
+                walk(group, &mut nodes);
+                let picture_nodes = nodes
+                    .iter()
+                    .filter(|node| node.tag == "img" && node.has_attr("src"))
+                    .copied()
+                    .collect::<Vec<_>>();
+                let label = nodes
+                    .iter()
+                    .find(|node| node.has_class("figure-caption") || node.tag == "figcaption")
+                    .map(|node| plain_label(node))
+                    .unwrap_or_default();
+                if picture_nodes.is_empty() {
+                    children.append(&mut group.children);
+                } else {
+                    for image in picture_nodes {
+                        let src = image.attr("src").unwrap().to_owned();
+                        figures.push(FigureSpec {
+                            id: format!("{question}-{pid}-fig{}", figures.len() + 1),
+                            src,
+                            asset_id: String::new(),
+                            alt: image.attr("alt").unwrap_or("题图").into(),
+                            label: label.clone(),
+                            placement: None,
+                            layout_revision: String::new(),
+                            role: image.attr("data-print-role").or_else(||group.attr("data-print-role")).or_else(||group.has_class("option-figure").then_some("option")).map(str::to_owned),
+                        });
+                    }
+                }
+                continue;
+            }
+            extract_figures(group, question, pid, figures)?;
+        }
+        children.push(child);
+    }
+    node.children = children;
+    Ok(())
+}
+fn collect_questions(node: &CatalogNode, questions: &mut Vec<usize>) {
+    questions.extend(&node.questions);
+    for child in &node.children {
+        collect_questions(child, questions);
+    }
+}
+fn filtered(node: &CatalogNode, source: &str, questions: &[ClassroomQuestion]) -> CatalogNode {
+    let mut node = node.clone();
+    node.questions
+        .retain(|index| questions[*index].source.id == source);
+    node.children = node
+        .children
+        .iter()
+        .map(|child| filtered(child, source, questions))
+        .filter(|child| !child.questions.is_empty() || !child.children.is_empty())
+        .collect();
+    node
+}
+fn tree(document: &ClassroomDocument) -> (CatalogNode, HashMap<usize, String>) {
+    // Navigation starts at the deepest shared course/chapter/lesson. A single
+    // lesson export must not contain intermediary cards for its ancestors.
+    // Topics and sections stay inside the lesson's question-number directory.
+    let first = document.questions.first().map(|question|question.path.as_slice()).unwrap_or(&[]);
+    let common_depth = first.iter().enumerate().take_while(|(index,node)| {
+        !node.id.is_empty() && matches!(node.kind.as_str(),"course"|"chapter"|"lesson") &&
+        document.questions.iter().all(|question|question.path.get(*index)
+            .is_some_and(|entry|entry.id==node.id && entry.kind==node.kind))
+    }).count();
+    let common = common_depth.checked_sub(1).and_then(|index|first.get(index));
+    let mut root = CatalogNode {
+        id: "root".into(),
+        title: common
+            .map(|root| root.title.clone())
+            .unwrap_or_else(|| document.title.clone()),
+        kind: common.map(|node|node.kind.clone()).unwrap_or_default(),
+        context: common_depth.checked_sub(2).and_then(|index|first.get(index)).map(|node|node.title.clone()).unwrap_or_default(),
+        ..Default::default()
+    };
+    let mut labels = HashMap::new();
+    for (index, question) in document.questions.iter().enumerate() {
+        let mut node = &mut root;
+        for entry in question.path.iter().skip(common_depth) {
+            if entry.id.is_empty() {
+                continue;
+            }
+            let position = node
+                .children
+                .iter()
+                .position(|child| child.id == entry.id)
+                .unwrap_or_else(|| {
+                    node.children.push(CatalogNode {
+                        id: entry.id.clone(),
+                        title: if entry.title.is_empty() {
+                            entry.id.clone()
+                        } else {
+                            entry.title.clone()
+                        },
+                        kind: entry.kind.clone(),
+                        context: node.title.clone(),
+                        ..Default::default()
+                    });
+                    node.children.len() - 1
+                });
+            node = &mut node.children[position];
+        }
+        let local = node
+            .questions
+            .iter()
+            .filter(|previous| document.questions[**previous].source.id == question.source.id)
+            .count()
+            + 1;
+        labels.insert(
+            index,
+            if question.label.is_empty() {
+                local.to_string()
+            } else {
+                question.label.clone()
+            },
+        );
+        node.questions.push(index);
+    }
+    omit_redundant_category_chapter(&mut root);
+    (root, labels)
+}
+
+// A category with a single identically named chapter is one navigation scope.
+// Keep the category identity and its caller's return target, while exposing the
+// chapter's entries directly. Distinct sibling paths are never merged.
+fn omit_redundant_category_chapter(node: &mut CatalogNode) {
+    if node.kind == "course" && node.questions.is_empty() && node.children.len() == 1 {
+        let chapter = &node.children[0];
+        if chapter.kind == "chapter" && !node.title.trim().is_empty()
+            && node.title.trim() == chapter.title.trim()
+        {
+            let chapter = node.children.remove(0);
+            node.questions = chapter.questions;
+            node.children = chapter.children;
+        }
+    }
+    for child in &mut node.children {
+        omit_redundant_category_chapter(child);
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+    fn document(paths: Vec<Vec<(&str,&str)>>)->ClassroomDocument {
+        serde_json::from_value(json!({"title":"选题","filename":"选题.html","generator_revision":"scope-test","course_id":"scope-test","teacher":false,
+            "questions":paths.into_iter().enumerate().map(|(index,path)|json!({"id":format!("q{index}"),"label":format!("{}",index+7),
+                "path":path.into_iter().map(|(kind,id)|json!({"id":id,"kind":kind,"title":"同名目录"})).collect::<Vec<_>>(),
+                "source":{"id":"source","title":"来源"},"pages":[{"id":format!("p{index}"),"html":"<p>正文</p>"}]})).collect::<Vec<_>>() })).unwrap()
+    }
+    #[test]
+    fn shared_ancestors_are_trimmed_by_identity_while_lesson_groups_are_retained() {
+        let cases=[
+            (vec![vec![("course","c"),("chapter","ch"),("lesson","l"),("section","a")],vec![("course","c"),("chapter","ch"),("lesson","l"),("section","b")]],"lesson",2),
+            (vec![vec![("course","c"),("chapter","ch"),("lesson","one"),("section","a")],vec![("course","c"),("chapter","ch"),("lesson","two"),("section","a")]],"chapter",2),
+            (vec![vec![("course","c"),("chapter","one"),("lesson","l"),("section","a")],vec![("course","c"),("chapter","two"),("lesson","l"),("section","a")]],"course",2),
+            (vec![vec![("course","one"),("chapter","ch"),("lesson","l"),("section","a")],vec![("course","two"),("chapter","ch"),("lesson","l"),("section","a")]],"",2),
+            (vec![vec![("course","c"),("chapter","ch"),("lesson","l"),("topic","topic"),("section","a")]],"lesson",1),
+            (vec![vec![]],"",0),
+        ];
+        for (paths,kind,children) in cases {
+            let input=document(paths);let before=serde_json::to_value(&input).unwrap();
+            let (root,labels)=tree(&input);
+            assert_eq!(root.kind,kind);assert_eq!(root.children.len(),children);
+            assert_eq!(labels[&0],"7");assert_eq!(serde_json::to_value(&input).unwrap(),before);
+            // Changing every identity and display name keeps the same rule.
+            let mut renamed=input.clone();for q in &mut renamed.questions {for n in &mut q.path{n.id=format!("renamed-{}",n.id);n.title="另一个名称".into();}}
+            let (other,_)=tree(&renamed);assert_eq!(other.kind,kind);assert_eq!(other.children.len(),children);
+        }
+    }
+    #[test]
+    fn redundant_category_chapter_is_displayed_once_without_merging_siblings() {
+        for prefix in ["first", "renamed"] {
+            let mut input=document(vec![
+                vec![("course","category"),("chapter","chapter"),("lesson","one")],
+                vec![("course","category"),("chapter","chapter"),("lesson","two")],
+                vec![("course","other"),("chapter","other-chapter"),("lesson","three")],
+            ]);
+            for q in &mut input.questions {for n in &mut q.path{n.id=format!("{prefix}-{}",n.id);n.title=format!("{prefix}同名");}}
+            let before=serde_json::to_value(&input).unwrap();
+            let (root,_)=tree(&input);
+            assert_eq!(root.children.len(),2,"Same-titled sibling courses remain distinct");
+            assert_eq!(root.children[0].children.iter().map(|n|n.kind.as_str()).collect::<Vec<_>>(),["lesson","lesson"]);
+            assert_eq!(root.children[1].children[0].kind,"lesson");
+            assert_eq!(serde_json::to_value(&input).unwrap(),before,"Stored paths are unchanged");
+            let mut distinct=input.clone();distinct.questions[0].path[1].title="不同章名".into();distinct.questions[1].path[1].title="不同章名".into();
+            assert_eq!(tree(&distinct).0.children[0].children[0].kind,"chapter");
+            let mut multiple=input.clone();multiple.questions[1].path[1].id="second-chapter".into();
+            assert_eq!(tree(&multiple).0.children[0].children.len(),2);
+            assert_eq!(tree(&multiple).0.children[0].children[0].kind,"chapter");
+            let mut direct=input.clone();direct.questions[1].path.truncate(1);
+            assert_eq!(tree(&direct).0.children[0].children[0].kind,"chapter","Direct questions prevent skipping the category");
+            input.questions.pop();
+            let scoped=tree(&input).0;
+            assert_eq!(scoped.kind,"chapter");
+            assert_eq!(scoped.children.len(),2);
+        }
+    }
+}
+/// Capture the existing renderer's body/layout into the canonical authored page form.
+pub(super) fn canonical_pages(document:&ClassroomDocument,assets:&mut dyn FnMut(&str)->Result<ClassroomAsset>)->Result<Vec<Value>> {
+    // Answers are metadata and the normal teacher export renders them separately.
+    let mut body_document=document.clone();body_document.teacher=false;
+    let document=&body_document;
+    let (_,labels)=tree(document);
+    let mut builder=Builder{document,assets,used:HashSet::new(),pages:vec![],packed:BTreeMap::new(),encoded:BTreeMap::new(),instances:BTreeMap::new(),images:HashMap::new(),labels,question_order:vec![],number:0,asset_bytes:0,encode_assets:false};
+    let mut result=vec![];
+    for index in 0..document.questions.len(){
+        let start=builder.pages.len();builder.render_question(index,"canonical-root")?;
+        let sources:HashMap<_,_>=builder.images.iter().map(|(source,(key,_))|(key.clone(),source.clone())).collect();
+        let mut pages=vec![];
+        for (id,page) in &builder.pages[start..] {
+            let root=math_bank_core::export_tree::parse(&page.html);
+            let mut section=root.children.iter().find_map(Tree::element).cloned().ok_or_else(||invalid("课堂页面缺少根节点"))?;
+            let classes:Vec<_>=section.attr("class").unwrap_or("").split_whitespace().filter(|c|!["slide","question","active"].contains(c)).map(str::to_owned).collect();
+            fn clean(node:&mut Node,sources:&HashMap<String,String>)->Result<()> {
+                if node.tag=="img" {if let Some(key)=node.attr("data-pack-asset"){let source=sources.get(key).ok_or_else(||invalid("课堂图片映射缺失"))?.clone();node.attrs.retain(|(key,_)|key!="data-pack-asset");node.set_attr("src",source);}}
+                let mut children=vec![];
+                for mut child in std::mem::take(&mut node.children){
+                    if let Some(current)=child.element_mut(){
+                        if ["slide-head","source-note","back-link","page-links","fig-tools"].iter().any(|c|current.has_class(c)){continue;}
+                        clean(current,sources)?;
+                    }children.push(child);
+                }node.children=children;Ok(())
+            }
+            clean(&mut section,&sources)?;
+            let mut section=builder.safe_html(&section.children.iter().map(Tree::serialize).collect::<String>(),true)?;
+            fn order_attributes(node:&mut Node){node.attrs.sort_by(|a,b|a.0.cmp(&b.0));for child in node.children.iter_mut().filter_map(Tree::element_mut){order_attributes(child);}}
+            order_attributes(&mut section);
+            let mut nodes=vec![];walk(&section,&mut nodes);let mut figures=vec![];
+            for group in nodes.iter().filter(|n|n.has_class("figure-group")){
+                let mut inner=vec![];walk(group,&mut inner);
+                if let (Some(fid),Some(img))=(group.attr("data-figure-id"),inner.iter().find(|n|n.tag=="img")){
+                    let label=inner.iter().find(|n|n.has_class("figure-caption")).map(|n|plain_label(n)).unwrap_or_default();
+                    figures.push(json!({"id":fid,"src":img.attr("src").unwrap_or(""),"alt":img.attr("alt").unwrap_or("题图"),"label":label,"layout_revision":group.attr("data-layout-revision").unwrap_or("")}));
+                }
+            }
+            let html=section.children.iter().map(Tree::serialize).collect::<String>();
+            let compact=classes.iter().any(|class|class=="compact");
+            pages.push(json!({"id":id,"html":html,"layout":"authored","classes":classes,"figures":figures,"compact":compact,"compact_reason":if compact{"迁移保留已确认的30px课堂布局和字号"}else{""}}));
+        }
+        result.push(json!({"number":builder.labels[&index],"pages":pages}));
+    }
+    Ok(result)
+}
+
+pub(super) fn export(
+    document: &ClassroomDocument,
+    fonts: &ExportFonts,
+    assets: &mut dyn FnMut(&str) -> Result<ClassroomAsset>,
+) -> Result<String> {
+    if document.questions.is_empty() || document.questions.len() > 10000 {
+        return Err(invalid("课堂导出须包含1至10000道题目"));
+    }
+    fonts.validate()?;
+    let (root, labels) = tree(document);
+    let mut builder = Builder {
+        document,
+        assets,
+        used: HashSet::new(),
+        pages: vec![],
+        packed: BTreeMap::new(),
+        encoded: BTreeMap::new(),
+        instances: BTreeMap::new(),
+        images: HashMap::new(),
+        labels,
+        question_order: vec![],
+        number: 0,
+        asset_bytes: 0,
+        encode_assets:true,
+    };
+    let root_id = builder.catalog(&root, None, None, None, true, 0)?;
+    builder.chain(&builder.question_order.clone());
+    let pages = builder
+        .pages
+        .iter()
+        .map(|(id, page)| (id.clone(), page.metadata.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let course = json!({"version":1,"id":document.course_id,"title":document.title,"root":root_id,"pages":pages,"filename":document.filename,"generator_revision":document.generator_revision,"counts":{"questions":document.questions.len(),"pages":builder.question_order.len(),"figures":builder.instances.len()}});
+    let pack = json!({"version":1,"maxMountedPages":3,"instances":builder.instances,"assets":builder.packed});
+    let mut records = String::new();
+    for (id, page) in &builder.pages {
+        records.push_str(&format!(
+            "<script type=\"application/json\" id=\"packed-page-{}\">{}</script>",
+            esc(id),
+            serialized(&json!(page.html))?
+        ));
+    }
+    let mut encoded = String::new();
+    for (key, value) in &builder.encoded {
+        encoded.push_str(&format!(
+            "<script type=\"application/octet-stream\" id=\"packed-asset-{key}\">{value}</script>"
+        ));
+    }
+    let root_html = builder
+        .pages
+        .iter()
+        .find(|(id, _)| id == &root_id)
+        .unwrap()
+        .1
+        .html
+        .replacen("class=\"slide ", "class=\"slide active ", 1);
+    let mut font_resources = String::new();
+    font_resources.push_str(&format!("<style>{}</style>",fonts.glyph_css()));
+    for face in fonts.faces() {
+        if let Some(data) = &face.data {
+            let mime = if data.starts_with(b"OTTO") {
+                "font/otf"
+            } else {
+                "font/ttf"
+            };
+            font_resources.push_str(&format!("<style>@font-face{{font-family:'{}';src:url(data:{mime};base64,{});font-display:block;}}body{{font-family:'{}','{}',serif;}}math{{font-family:'{}',math;}}</style><template class=\"font-license\">{}</template>",face.family,STANDARD.encode(data),fonts.latin.family,fonts.chinese.family,fonts.math.family,esc(face.license.as_deref().unwrap_or(""))));
+        }
+    }
+    Ok(format!(
+        "<!DOCTYPE html><html data-courseware-version=\"1\" data-device=\"classroom-touch\" lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><title>{}</title>{}{font_resources}<script type=\"application/json\" id=\"course-data\">{}</script><script type=\"application/json\" id=\"portable-state\">{{\"ink\":{{}},\"figures\":{{}}}}</script><script type=\"application/json\" id=\"pack-data\">{}</script></head><body><div id=\"viewport\"><main id=\"deck\">{root_html}{}</main></div>{}<div id=\"packed-pages\" hidden>{records}</div><script id=\"course-runtime\">{}</script><div id=\"packed-assets\" hidden>{encoded}</div></body></html>",
+        esc(&document.title),
+        include_str!("../../resources/classroom/style.html"),
+        serialized(&course)?,
+        serialized(&pack)?,
+        include_str!("../../resources/classroom/shell.html"),
+        include_str!("../../resources/classroom/arrows.html"),
+        concat!(include_str!("../../resources/classroom/layout.js"),"\n",include_str!("../../resources/classroom/runtime.js"))
+    ))
+}

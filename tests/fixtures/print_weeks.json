@@ -1,0 +1,2419 @@
+{
+  "description": "Reviewed week 5/6/7 text and image dimensions; tests use synthetic image pixels, QA reuses unchanged bank pixels.",
+  "weeks": {
+    "5": [
+      {
+        "id": "week5-q1",
+        "title": "选择题 第1题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week5-q1-content",
+            "html": "<p>下列结论中，正确的是（　　）。</p><div class=\"options cols2\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\">等腰三角形是等边三角形</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\">等边三角形是等腰三角形</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\">等腰三角形一定是锐角三角形</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\">等腰三角形一定是钝角三角形</span></div></div>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week5-q2",
+        "title": "选择题 第2题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week5-q2-content",
+            "html": "<p>如图，若△<i data-math-role=\"identifier\">ABC</i>≌△<i data-math-role=\"identifier\">DEF</i>，对应顶点依次对应，若∠<i data-math-role=\"identifier\">A</i>＝<span data-math-role=\"number\">50</span>°，∠<i data-math-role=\"identifier\">B</i>＝<span data-math-role=\"number\">60</span>°，则∠<i data-math-role=\"identifier\">F</i>的度数为（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\"><span data-math-role=\"number\">50</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\"><span data-math-role=\"number\">60</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\"><span data-math-role=\"number\">70</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\"><span data-math-role=\"number\">80</span>°</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q2-fig1",
+                "asset_id": "week5-q2-fig1-asset",
+                "src": "/assets/d943230a2bf4351695f7a2a7bed1851606f8c25199b3e4ab26307790cedd93a4.webp",
+                "alt": "第2题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q2-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q3",
+        "title": "选择题 第3题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week5-q3-content",
+            "html": "<p>下列说法错误的是（　　）。</p><div class=\"options cols2\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\">一个真命题的逆命题可能是真命题</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\">一个定理不一定有逆定理</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\">任何一个定理都有逆定理</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\">若<i data-math-role=\"identifier\">a</i>＞<i data-math-role=\"identifier\">b</i>，则<i data-math-role=\"identifier\">a</i><sup><span data-math-role=\"number\">2</span></sup>＞<i data-math-role=\"identifier\">b</i><sup><span data-math-role=\"number\">2</span></sup>的逆命题是若<i data-math-role=\"identifier\">a</i><sup><span data-math-role=\"number\">2</span></sup>＞<i data-math-role=\"identifier\">b</i><sup><span data-math-role=\"number\">2</span></sup>，则<i data-math-role=\"identifier\">a</i>＞<i data-math-role=\"identifier\">b</i></span></div></div>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week5-q4",
+        "title": "选择题 第4题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week5-q4-content",
+            "html": "<p>如图，点<i data-math-role=\"identifier\">E</i>，<i data-math-role=\"identifier\">F</i>在<i data-math-role=\"identifier\">AC</i>上，<i data-math-role=\"identifier\">AD</i>＝<i data-math-role=\"identifier\">BC</i>，<i data-math-role=\"identifier\">AD</i>∥<i data-math-role=\"identifier\">BC</i>，下列条件中不能使△<i data-math-role=\"identifier\">ADF</i>≌△<i data-math-role=\"identifier\">CBE</i>成立是（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\"><i data-math-role=\"identifier\">DF</i>＝<i data-math-role=\"identifier\">BE</i></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\"><i data-math-role=\"identifier\">AE</i>＝<i data-math-role=\"identifier\">CF</i></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\"><i data-math-role=\"identifier\">BE</i>∥<i data-math-role=\"identifier\">DF</i></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\">∠<i data-math-role=\"identifier\">D</i>＝∠<i data-math-role=\"identifier\">B</i></span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q4-fig1",
+                "asset_id": "week5-q4-fig1-asset",
+                "src": "/assets/7c589b668d9a2ba62465c7d795598b4e354041aeb635993369ca593a5bd281ac.webp",
+                "alt": "第4题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q4-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q5",
+        "title": "选择题 第5题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week5-q5-content",
+            "html": "<p>如图，在等腰△<i data-math-role=\"identifier\">ABC</i>中，<i data-math-role=\"identifier\">AB</i>＝<i data-math-role=\"identifier\">BC</i>，∠<i data-math-role=\"identifier\">ACB</i>＝<span data-math-role=\"number\">60</span>°，∠<i data-math-role=\"identifier\">E</i>＝∠<i data-math-role=\"identifier\">D</i>＝<span data-math-role=\"number\">90</span>°，<i data-math-role=\"identifier\">AE</i>＝<i data-math-role=\"identifier\">CD</i>，则∠<i data-math-role=\"identifier\">EAD</i>的值为（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\"><span data-math-role=\"number\">120</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\"><span data-math-role=\"number\">135</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\"><span data-math-role=\"number\">145</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\"><span data-math-role=\"number\">150</span>°</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q5-fig1",
+                "asset_id": "week5-q5-fig1-asset",
+                "src": "/assets/49bb53e2bbae2ac7de4c51e60ca0647631119053e411bdc2723ea19479070f9e.webp",
+                "alt": "第5题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q5-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q6",
+        "title": "选择题 第6题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week5-q6-content",
+            "html": "<p>如图，<i data-math-role=\"identifier\">AD</i>是等边三角形<i data-math-role=\"identifier\">ABC</i>的角平分线，点<i data-math-role=\"identifier\">E</i>是边<i data-math-role=\"identifier\">AB</i>的中点，点<i data-math-role=\"identifier\">P</i>是<i data-math-role=\"identifier\">AD</i>上一动点，连接<i data-math-role=\"identifier\">PB</i>、<i data-math-role=\"identifier\">PE</i>，已知<i data-math-role=\"identifier\">AD</i>＝<span data-math-role=\"number\">6</span>，则<i data-math-role=\"identifier\">PB</i>＋<i data-math-role=\"identifier\">PE</i>最小值为（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\"><span data-math-role=\"number\">3</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\"><span data-math-role=\"number\">6</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\"><span data-math-role=\"number\">9</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\"><span data-math-role=\"number\">12</span></span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q6-fig1",
+                "asset_id": "week5-q6-fig1-asset",
+                "src": "/assets/1f29d04140b97a8272e0e80963e1cb32d762d357a210e44b431b7b64f680acc3.webp",
+                "alt": "第6题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q6-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q7",
+        "title": "选择题 第7题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week5-q7-content",
+            "html": "<p>如图，在△<i data-math-role=\"identifier\">ABC</i>中，<i data-math-role=\"identifier\">AC</i>＝<i data-math-role=\"identifier\">BC</i>，∠<i data-math-role=\"identifier\">B</i>＝<span data-math-role=\"number\">30</span>°，<i data-math-role=\"identifier\">BC</i>的垂直平分线交<i data-math-role=\"identifier\">BC</i>于点<i data-math-role=\"identifier\">E</i>，交<i data-math-role=\"identifier\">AB</i>于点<i data-math-role=\"identifier\">D</i>，若<i data-math-role=\"identifier\">DE</i>＝<span data-math-role=\"number\">3</span>，则<i data-math-role=\"identifier\">AB</i>的长为（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\"><span data-math-role=\"number\">12</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\"><span data-math-role=\"number\">14</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\"><span data-math-role=\"number\">16</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\"><span data-math-role=\"number\">18</span></span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q7-fig1",
+                "asset_id": "week5-q7-fig1-asset",
+                "src": "/assets/40c47e7299945dc73adc70b4f5fb20ad4de0c77724c43247fee0eba8beddf2e9.webp",
+                "alt": "第7题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q7-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q8",
+        "title": "选择题 第8题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week5-q8-content",
+            "html": "<p>如图，在<span data-math-role=\"abbreviation\">Rt</span>△<i data-math-role=\"identifier\">ABC</i>中，∠<i data-math-role=\"identifier\">ACB</i>＝<span data-math-role=\"number\">90</span>°，以点<i data-math-role=\"identifier\">A</i>为圆心，小于<i data-math-role=\"identifier\">AC</i>长为半径画弧分别交<i data-math-role=\"identifier\">AC</i>、<i data-math-role=\"identifier\">AB</i>于点<i data-math-role=\"identifier\">P</i>、<i data-math-role=\"identifier\">Q</i>，又分别以<i data-math-role=\"identifier\">P</i>、<i data-math-role=\"identifier\">Q</i>为圆心，大于<math><mfrac><mn>1</mn><mn>2</mn></mfrac></math><i data-math-role=\"identifier\">PQ</i>为半径画弧交于点<i data-math-role=\"identifier\">M</i>，连接<i data-math-role=\"identifier\">AM</i>交<i data-math-role=\"identifier\">BC</i>于点<i data-math-role=\"identifier\">D</i>。已知<i data-math-role=\"identifier\">AB</i>＝<span data-math-role=\"number\">5</span>，<i data-math-role=\"identifier\">CD</i>＝<span data-math-role=\"number\">2</span>，则△<i data-math-role=\"identifier\">ABD</i>的面积是（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\"><span data-math-role=\"number\">2</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\"><span data-math-role=\"number\">3</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\"><span data-math-role=\"number\">4</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\"><span data-math-role=\"number\">5</span></span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q8-fig1",
+                "asset_id": "week5-q8-fig1-asset",
+                "src": "/assets/f7d6733e03c81ed1471258d47b02810bdaf5216d64327673c898a9ade1377bbe.webp",
+                "alt": "第8题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q8-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q9",
+        "title": "选择题 第9题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week5-q9-content",
+            "html": "<p>如图，在四边形<i data-math-role=\"identifier\">ABCD</i>中，<i data-math-role=\"identifier\">AB</i>＝<span data-math-role=\"number\">12</span> <span data-math-role=\"unit\">cm</span>，<i data-math-role=\"identifier\">BC</i>＝<span data-math-role=\"number\">14</span> <span data-math-role=\"unit\">cm</span>，<i data-math-role=\"identifier\">CD</i>＞<i data-math-role=\"identifier\">AB</i>，∠<i data-math-role=\"identifier\">B</i>＝∠<i data-math-role=\"identifier\">C</i>，点<i data-math-role=\"identifier\">E</i>为<i data-math-role=\"identifier\">AB</i>边的中点。点<i data-math-role=\"identifier\">P</i>在<i data-math-role=\"identifier\">BC</i>边上由点<i data-math-role=\"identifier\">B</i>向点<i data-math-role=\"identifier\">C</i>运动，同时点<i data-math-role=\"identifier\">Q</i>在<i data-math-role=\"identifier\">CD</i>边上由点<i data-math-role=\"identifier\">C</i>向点<i data-math-role=\"identifier\">D</i>运动，连接<i data-math-role=\"identifier\">PE</i>、<i data-math-role=\"identifier\">PQ</i>。当△<i data-math-role=\"identifier\">BPE</i>≌△<i data-math-role=\"identifier\">CQP</i>时，点<i data-math-role=\"identifier\">Q</i>运动的路程为（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\"><span data-math-role=\"number\">6</span> <span data-math-role=\"unit\">cm</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\"><span data-math-role=\"number\">8</span> <span data-math-role=\"unit\">cm</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\"><span data-math-role=\"number\">9</span> <span data-math-role=\"unit\">cm</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\"><span data-math-role=\"number\">10</span> <span data-math-role=\"unit\">cm</span></span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q9-fig1",
+                "asset_id": "week5-q9-fig1-asset",
+                "src": "/assets/333ffe1b0d6d06481342f444e2e73dfad66d6b7ce11c670a9b62f192c70a78ec.webp",
+                "alt": "第9题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q9-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q10",
+        "title": "选择题 第10题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week5-q10-content",
+            "html": "<p>如图，△<i data-math-role=\"identifier\">DAC</i>和△<i data-math-role=\"identifier\">EBC</i>均是等边三角形，<i data-math-role=\"identifier\">A</i>，<i data-math-role=\"identifier\">C</i>，<i data-math-role=\"identifier\">B</i>三点共线，<i data-math-role=\"identifier\">AE</i>与<i data-math-role=\"identifier\">BD</i>相交于点<i data-math-role=\"identifier\">P</i>，<i data-math-role=\"identifier\">AE</i>与<i data-math-role=\"identifier\">BD</i>分别与<i data-math-role=\"identifier\">CD</i>，<i data-math-role=\"identifier\">CE</i>交于点<i data-math-role=\"identifier\">M</i>，<i data-math-role=\"identifier\">N</i>。有下列结论：①△<i data-math-role=\"identifier\">ACE</i>≌△<i data-math-role=\"identifier\">DCB</i>；②<i data-math-role=\"identifier\">DC</i>∥<i data-math-role=\"identifier\">EB</i>；③<i data-math-role=\"identifier\">CM</i>＝<i data-math-role=\"identifier\">CN</i>；④<i data-math-role=\"identifier\">EM</i>＝<i data-math-role=\"identifier\">BN</i>；⑤∠<i data-math-role=\"identifier\">CMN</i>＝<span data-math-role=\"number\">60</span>°。其中正确结论的个数是（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\"><span data-math-role=\"number\">1</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\"><span data-math-role=\"number\">2</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\"><span data-math-role=\"number\">3</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\"><span data-math-role=\"number\">5</span></span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q10-fig1",
+                "asset_id": "week5-q10-fig1-asset",
+                "src": "/assets/7e093705ad7ebc28caa410cba096ea8970fdbaa4ae911bcdb7c2e88b9514f03c.webp",
+                "alt": "第10题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q10-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q11",
+        "title": "填空题 第11题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week5-q11-content",
+            "html": "<p>如图，<i data-math-role=\"identifier\">AC</i>⊥<i data-math-role=\"identifier\">BD</i>于点<i data-math-role=\"identifier\">P</i>，<i data-math-role=\"identifier\">AP</i>＝<i data-math-role=\"identifier\">CP</i>，添加一个条件，能利用“<span data-math-role=\"abbreviation\">HL</span>”判定△<i data-math-role=\"identifier\">ABP</i>≌△<i data-math-role=\"identifier\">CDP</i>的条件是________。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q11-fig1",
+                "asset_id": "week5-q11-fig1-asset",
+                "src": "/assets/3ef7f91fff96d96345a5339d39d95b0585b0f02b6bddd5f73924da4b101cab2d.webp",
+                "alt": "第11题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q11-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q12",
+        "title": "填空题 第12题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week5-q12-content",
+            "html": "<p>命题“同位角相等，两直线平行”的逆命题是：________________。</p>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week5-q13",
+        "title": "填空题 第13题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week5-q13-content",
+            "html": "<p>如图，图形的各个顶点都在<span data-math-role=\"number\">3</span>×<span data-math-role=\"number\">3</span>的正方形（每个小正方形的边长为<span data-math-role=\"number\">1</span>）网格的格点上，∠<span data-math-role=\"number\">1</span>＋∠<span data-math-role=\"number\">2</span>＝________。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q13-fig1",
+                "asset_id": "week5-q13-fig1-asset",
+                "src": "/assets/0e636ea5a4a952357be459c5dfe8f28aa61a88ed0fa545bdb62cfea85d6f1d23.webp",
+                "alt": "第13题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q13-fig1",
+              "role": "grid"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q14",
+        "title": "填空题 第14题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week5-q14-content",
+            "html": "<p>如图，根据作图痕迹，可以判定△<i data-math-role=\"identifier\">ABC</i>≌△<i data-math-role=\"identifier\">DBC</i>的依据是________（填全等理由）。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q14-fig1",
+                "asset_id": "week5-q14-fig1-asset",
+                "src": "/assets/fafe694074cb3e4684ca006a40ebfe8d673a3582dfe842a93ab855dd0acb7687.webp",
+                "alt": "第14题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q14-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q15",
+        "title": "填空题 第15题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week5-q15-content",
+            "html": "<p>如图，在△<i data-math-role=\"identifier\">ABC</i>中，<i data-math-role=\"identifier\">AD</i>是<i data-math-role=\"identifier\">BC</i>边上的中线，<i data-math-role=\"identifier\">AC</i>＝<span data-math-role=\"number\">4</span>，<i data-math-role=\"identifier\">AD</i>＝<span data-math-role=\"number\">5</span>，<i data-math-role=\"identifier\">AB</i>的长度为偶数，则<i data-math-role=\"identifier\">AB</i>的所有可能值为________。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q15-fig1",
+                "asset_id": "week5-q15-fig1-asset",
+                "src": "/assets/df7208291713e6a3497574614c64dc1c3eb155c9d6c1aa5344d7b9abc4da78ca.webp",
+                "alt": "第15题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q15-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q16",
+        "title": "填空题 第16题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week5-q16-content",
+            "html": "<p>如图，在平面直角坐标系中，<i data-math-role=\"identifier\">A</i>（<span data-math-role=\"number\">1</span>，−<span data-math-role=\"number\">1</span>），<i data-math-role=\"identifier\">B</i>（<span data-math-role=\"number\">2</span>，<span data-math-role=\"number\">2</span>），△<i data-math-role=\"identifier\">ABC</i>为等腰直角三角形，且∠<i data-math-role=\"identifier\">B</i>＝<span data-math-role=\"number\">90</span>°，则点<i data-math-role=\"identifier\">C</i>的坐标为________。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q16-fig1",
+                "asset_id": "week5-q16-fig1-asset",
+                "src": "/assets/330a81808d0add799026865ff80d993230e823391597b3fe53898bef849f92e3.webp",
+                "alt": "第16题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q16-fig1",
+              "role": "grid"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q17",
+        "title": "填空题 第17题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week5-q17-content",
+            "html": "<p>如图，三角形纸片<i data-math-role=\"identifier\">ABC</i>中，<i data-math-role=\"identifier\">AB</i>＝<i data-math-role=\"identifier\">AC</i>，∠<i data-math-role=\"identifier\">BAC</i>＝<span data-math-role=\"number\">120</span>°，<i data-math-role=\"identifier\">BC</i>＝<span data-math-role=\"number\">30</span>，折叠纸片，使点<i data-math-role=\"identifier\">C</i>和点<i data-math-role=\"identifier\">A</i>重合，折痕与<i data-math-role=\"identifier\">AC</i>，<i data-math-role=\"identifier\">BC</i>交于点<i data-math-role=\"identifier\">D</i>和点<i data-math-role=\"identifier\">E</i>，则折痕<i data-math-role=\"identifier\">DE</i>的长为________。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q17-fig1",
+                "asset_id": "week5-q17-fig1-asset",
+                "src": "/assets/d49641aeff8934bed4e41af93dc18997951d6acdc943b517bba1363ff92f9e26.webp",
+                "alt": "第17题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q17-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q18",
+        "title": "填空题 第18题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week5-q18-content",
+            "html": "<p>如图，直尺的一边经过含<span data-math-role=\"number\">30</span>°（∠<i data-math-role=\"identifier\">B</i>＝<span data-math-role=\"number\">30</span>°）的直角三角板的顶点<i data-math-role=\"identifier\">A</i>，对边与三角板的<i data-math-role=\"identifier\">AB</i>和<i data-math-role=\"identifier\">AC</i>边分别交于点<i data-math-role=\"identifier\">D</i>，<i data-math-role=\"identifier\">E</i>，若<i data-math-role=\"identifier\">AD</i>＝<i data-math-role=\"identifier\">AE</i>，则∠<span data-math-role=\"number\">1</span>的度数是________。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q18-fig1",
+                "asset_id": "week5-q18-fig1-asset",
+                "src": "/assets/a34d1481887260d33eae9955070daab3a19ceae52c47dab41a0dc216a3841c6b.webp",
+                "alt": "第18题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q18-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q19",
+        "title": "解答题 第19题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week5-q19-content",
+            "html": "<p>已知：线段<i data-math-role=\"identifier\">a</i>，<i data-math-role=\"identifier\">b</i>和∠α（如图）。用尺规作图，作△<i data-math-role=\"identifier\">ABC</i>，使<i data-math-role=\"identifier\">AB</i>＝<i data-math-role=\"identifier\">a</i>，<i data-math-role=\"identifier\">AC</i>＝<i data-math-role=\"identifier\">b</i>，∠<i data-math-role=\"identifier\">A</i>＝α。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q19-fig1",
+                "asset_id": "week5-q19-fig1-asset",
+                "src": "/assets/7d5c9f8e6968219e55d2a3a097a7bda5b43f6c8f247122834893fe0f0b1cdb40.webp",
+                "alt": "第19题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q19-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q20",
+        "title": "解答题 第20题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week5-q20-content",
+            "html": "<p>如图，在△<i data-math-role=\"identifier\">ABC</i>中，∠<i data-math-role=\"identifier\">C</i>＝<span data-math-role=\"number\">60</span>°，点<i data-math-role=\"identifier\">D</i>在<i data-math-role=\"identifier\">AB</i>上。</p><p>（<span data-math-role=\"number\">1</span>）求作线段<i data-math-role=\"identifier\">DE</i>，使得<i data-math-role=\"identifier\">DE</i>∥<i data-math-role=\"identifier\">BC</i>，且交<i data-math-role=\"identifier\">AC</i>于点<i data-math-role=\"identifier\">E</i>（要求：尺规作图，不写作法，保留作图痕迹）。</p><p>（<span data-math-role=\"number\">2</span>）在（<span data-math-role=\"number\">1</span>）的条件下，连接<i data-math-role=\"identifier\">CD</i>，若∠<i data-math-role=\"identifier\">EDC</i>＝∠<i data-math-role=\"identifier\">ECD</i>，求∠<i data-math-role=\"identifier\">ACD</i>的度数。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q20-fig1",
+                "asset_id": "week5-q20-fig1-asset",
+                "src": "/assets/7b73e236ad6c2f40fd331564aa1ab587f88a787127e3d41700a3870e460fe5c8.webp",
+                "alt": "第20题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q20-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q21",
+        "title": "解答题 第21题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week5-q21-content",
+            "html": "<p>如图，在△<i data-math-role=\"identifier\">ABC</i>中，<i data-math-role=\"identifier\">D</i>是<i data-math-role=\"identifier\">BC</i>的中点，连接<i data-math-role=\"identifier\">AD</i>，<i data-math-role=\"identifier\">E</i>是<i data-math-role=\"identifier\">AB</i>边上一点，过点<i data-math-role=\"identifier\">C</i>作<i data-math-role=\"identifier\">CF</i>∥<i data-math-role=\"identifier\">AB</i>交<i data-math-role=\"identifier\">ED</i>的延长线于点<i data-math-role=\"identifier\">F</i>。</p><p>（<span data-math-role=\"number\">1</span>）若<i data-math-role=\"identifier\">AB</i>＝<i data-math-role=\"identifier\">AC</i>，求证：<i data-math-role=\"identifier\">AD</i>⊥<i data-math-role=\"identifier\">BC</i>。</p><p>（<span data-math-role=\"number\">2</span>）若<i data-math-role=\"identifier\">EF</i>＝<span data-math-role=\"number\">12</span>，求<i data-math-role=\"identifier\">DF</i>的长。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q21-fig1",
+                "asset_id": "week5-q21-fig1-asset",
+                "src": "/assets/edbb3bf2f61821d67e67cb20935565df7de33a967b690dbb35754caea8f9b809.webp",
+                "alt": "第21题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q21-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q22",
+        "title": "解答题 第22题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week5-q22-content",
+            "html": "<p>在△<i data-math-role=\"identifier\">ABC</i>中，<i data-math-role=\"identifier\">BD</i>平分∠<i data-math-role=\"identifier\">ABC</i>，<i data-math-role=\"identifier\">CD</i>平分∠<i data-math-role=\"identifier\">ACB</i>。</p><p>（<span data-math-role=\"number\">1</span>）如图①，若∠<i data-math-role=\"identifier\">ABC</i>＝<span data-math-role=\"number\">60</span>°，∠<i data-math-role=\"identifier\">ACB</i>＝<span data-math-role=\"number\">40</span>°，求∠<i data-math-role=\"identifier\">BDC</i>的度数。</p><p>（<span data-math-role=\"number\">2</span>）如图②，连接<i data-math-role=\"identifier\">AD</i>，过点<i data-math-role=\"identifier\">D</i>作<i data-math-role=\"identifier\">DE</i>⊥<i data-math-role=\"identifier\">AB</i>于点<i data-math-role=\"identifier\">E</i>，<i data-math-role=\"identifier\">DE</i>＝<span data-math-role=\"number\">2</span>，<i data-math-role=\"identifier\">AC</i>＝<span data-math-role=\"number\">4</span>，求△<i data-math-role=\"identifier\">ADC</i>的面积。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q22-fig1",
+                "asset_id": "week5-q22-fig1-asset",
+                "src": "/assets/2b6273b27d1de28fb47dbc92e3ac2b54142c47a142507bff0542342c7b1d9392.webp",
+                "alt": "第22题图形1",
+                "label": ""
+              },
+              {
+                "id": "week5-q22-fig2",
+                "asset_id": "week5-q22-fig2-asset",
+                "src": "/assets/2e1255fd781f88fffe379b2d10f30fd453d4aa7825b50cb8236755ac86611b8d.webp",
+                "alt": "第22题图形2",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q22-fig1"
+            },
+            {
+              "id": "week5-q22-fig2"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q23",
+        "title": "解答题 第23题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week5-q23-content",
+            "html": "<p>在△<i data-math-role=\"identifier\">ABC</i>中，∠<i data-math-role=\"identifier\">ACB</i>＝<span data-math-role=\"number\">90</span>°，<i data-math-role=\"identifier\">AC</i>＝<i data-math-role=\"identifier\">BC</i>，过点<i data-math-role=\"identifier\">C</i>作直线<i data-math-role=\"identifier\">MN</i>，过点<i data-math-role=\"identifier\">A</i>作<i data-math-role=\"identifier\">AM</i>⊥<i data-math-role=\"identifier\">MN</i>于点<i data-math-role=\"identifier\">M</i>，过点<i data-math-role=\"identifier\">B</i>作<i data-math-role=\"identifier\">BN</i>⊥<i data-math-role=\"identifier\">MN</i>于点<i data-math-role=\"identifier\">N</i>。</p><p>（<span data-math-role=\"number\">1</span>）如图<span data-math-role=\"number\">1</span>，当直线<i data-math-role=\"identifier\">MN</i>在△<i data-math-role=\"identifier\">ABC</i>外时，证明：<i data-math-role=\"identifier\">MN</i>＝<i data-math-role=\"identifier\">AM</i>＋<i data-math-role=\"identifier\">BN</i>。</p><p>（<span data-math-role=\"number\">2</span>）如图<span data-math-role=\"number\">2</span>，当直线<i data-math-role=\"identifier\">MN</i>经过△<i data-math-role=\"identifier\">ABC</i>内部时，其他条件不变，则<i data-math-role=\"identifier\">AM</i>、<i data-math-role=\"identifier\">BN</i>与<i data-math-role=\"identifier\">MN</i>之间有怎样的数量关系？请说明理由。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q23-fig1",
+                "asset_id": "week5-q23-fig1-asset",
+                "src": "/assets/a7eff2ed15d0e8dc71cd8355b046e27db8e3fa2cd7ecce18500a14b649d1e8d1.webp",
+                "alt": "第23题图形1",
+                "label": ""
+              },
+              {
+                "id": "week5-q23-fig2",
+                "asset_id": "week5-q23-fig2-asset",
+                "src": "/assets/842db0e44937ba3c6c0546bc27e3ae27673cf50bcf15bae134140163ca81b862.webp",
+                "alt": "第23题图形2",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q23-fig1"
+            },
+            {
+              "id": "week5-q23-fig2"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q24",
+        "title": "解答题 第24题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week5-q24-content",
+            "html": "<p>已知，△<i data-math-role=\"identifier\">ABC</i>中，∠<i data-math-role=\"identifier\">BAC</i>＝α，∠<i data-math-role=\"identifier\">B</i>＝∠<i data-math-role=\"identifier\">C</i>，点<i data-math-role=\"identifier\">D</i>，<i data-math-role=\"identifier\">E</i>分别在<i data-math-role=\"identifier\">BC</i>，<i data-math-role=\"identifier\">AC</i>边上，∠<i data-math-role=\"identifier\">BAD</i>＝∠<i data-math-role=\"identifier\">CDE</i>。</p><p>（<span data-math-role=\"number\">1</span>）如图<span data-math-role=\"number\">1</span>，若α＝<span data-math-role=\"number\">40</span>°，且<i data-math-role=\"identifier\">AD</i>恰好平分∠<i data-math-role=\"identifier\">BAC</i>，则∠<i data-math-role=\"identifier\">ADE</i>的度数为________°。</p><p>类比思考：（<span data-math-role=\"number\">2</span>）如图<span data-math-role=\"number\">2</span>，若α＝<span data-math-role=\"number\">50</span>°，且点<i data-math-role=\"identifier\">D</i>是<i data-math-role=\"identifier\">BC</i>边上的任意一点，小颖发现∠<i data-math-role=\"identifier\">ADE</i>的度数为定值。求∠<i data-math-role=\"identifier\">ADE</i>的度数。</p><p>联系拓广：（<span data-math-role=\"number\">3</span>）如图<span data-math-role=\"number\">3</span>，将问题情境中的“点<i data-math-role=\"identifier\">D</i>，<i data-math-role=\"identifier\">E</i>分别在<i data-math-role=\"identifier\">BC</i>，<i data-math-role=\"identifier\">AC</i>边上”改为“点<i data-math-role=\"identifier\">D</i>，<i data-math-role=\"identifier\">E</i>分别在<i data-math-role=\"identifier\">BC</i>、<i data-math-role=\"identifier\">AC</i>的延长线上”，其余条件不变。直接写出∠<i data-math-role=\"identifier\">ADE</i>的度数________（用含α的式子表示）。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q24-fig1",
+                "asset_id": "week5-q24-fig1-asset",
+                "src": "/assets/3fcbb7c3df31873688b7fef9c79a9d748a139c74aba024cfffa3bfc9a1ba34a2.webp",
+                "alt": "第24题图形1",
+                "label": ""
+              },
+              {
+                "id": "week5-q24-fig2",
+                "asset_id": "week5-q24-fig2-asset",
+                "src": "/assets/233829fb025061bf4b6d295e2d6d8a94586992e19d9917911c8aa08eae24d364.webp",
+                "alt": "第24题图形2",
+                "label": ""
+              },
+              {
+                "id": "week5-q24-fig3",
+                "asset_id": "week5-q24-fig3-asset",
+                "src": "/assets/c9fb6b33d166b95b9d2883069015597f57683d31eac5d38eb383d1ea67c38504.webp",
+                "alt": "第24题图形3",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q24-fig1"
+            },
+            {
+              "id": "week5-q24-fig2"
+            },
+            {
+              "id": "week5-q24-fig3"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q25",
+        "title": "解答题 第25题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week5-q25-content",
+            "html": "<p>如图，以△<i data-math-role=\"identifier\">ABC</i>的边<i data-math-role=\"identifier\">AB</i>、<i data-math-role=\"identifier\">AC</i>分别向外作等腰直角△<i data-math-role=\"identifier\">ABD</i>与等腰直角△<i data-math-role=\"identifier\">ACE</i>，∠<i data-math-role=\"identifier\">BAD</i>＝∠<i data-math-role=\"identifier\">CAE</i>＝<span data-math-role=\"number\">90</span>°，连接<i data-math-role=\"identifier\">BE</i>和<i data-math-role=\"identifier\">CD</i>相交于点<i data-math-role=\"identifier\">O</i>，<i data-math-role=\"identifier\">AB</i>交<i data-math-role=\"identifier\">CD</i>于点<i data-math-role=\"identifier\">F</i>，<i data-math-role=\"identifier\">AC</i>交<i data-math-role=\"identifier\">BE</i>于点<i data-math-role=\"identifier\">G</i>。</p><p>（<span data-math-role=\"number\">1</span>）试说明：△<i data-math-role=\"identifier\">DAC</i>≌△<i data-math-role=\"identifier\">BAE</i>；</p><p>（<span data-math-role=\"number\">2</span>）试说明：<i data-math-role=\"identifier\">DC</i>⊥<i data-math-role=\"identifier\">BE</i>。</p><p>（<span data-math-role=\"number\">3</span>）试说明：点<i data-math-role=\"identifier\">A</i>到边<i data-math-role=\"identifier\">CD</i>，<i data-math-role=\"identifier\">BE</i>所在直线的距离相等。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q25-fig1",
+                "asset_id": "week5-q25-fig1-asset",
+                "src": "/assets/568e04755245b2838bacce9ef37aac908201a88ca202e56eaf0f0acce953f0a2.webp",
+                "alt": "第25题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q25-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week5-q26",
+        "title": "解答题 第26题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week5-q26-content",
+            "html": "<p>如图，在平面直角坐标系中，<i data-math-role=\"identifier\">A</i>（−<span data-math-role=\"number\">1</span>，<span data-math-role=\"number\">1</span>），<i data-math-role=\"identifier\">B</i>（−<span data-math-role=\"number\">3</span>，<span data-math-role=\"number\">3</span>），<i data-math-role=\"identifier\">C</i>（−<span data-math-role=\"number\">2</span>，<span data-math-role=\"number\">4</span>）。</p><p>（<span data-math-role=\"number\">1</span>）画出△<i data-math-role=\"identifier\">ABC</i>关于<i data-math-role=\"identifier\">x</i>轴对称的△<i data-math-role=\"identifier\">A′</i><i data-math-role=\"identifier\">B′</i><i data-math-role=\"identifier\">C′</i>，并直接写出点<i data-math-role=\"identifier\">C′</i>的坐标________；</p><p>（<span data-math-role=\"number\">2</span>）在坐标轴上找一点<i data-math-role=\"identifier\">Q</i>，使△<i data-math-role=\"identifier\">ABQ</i>与△<i data-math-role=\"identifier\">ABC</i>全等，请直接写出一个符合条件的点<i data-math-role=\"identifier\">Q</i>的坐标________；</p><p>（<span data-math-role=\"number\">3</span>）点<i data-math-role=\"identifier\">F</i>在<i data-math-role=\"identifier\">y</i>轴上，且△<i data-math-role=\"identifier\">ACF</i>为等腰三角形，满足条件的点<i data-math-role=\"identifier\">F</i>有________个。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week5-q26-fig1",
+                "asset_id": "week5-q26-fig1-asset",
+                "src": "/assets/c7f26d70b8f90b639530f204b603d3239106ee16031a47d29d232c4edc3bdfcd.webp",
+                "alt": "第26题图形1",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week5-q26-fig1",
+              "role": "grid"
+            }
+          ]
+        }
+      }
+    ],
+    "6": [
+      {
+        "id": "week6-q1",
+        "title": "选择题 第1题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week6-q1-content",
+            "html": "<p>市教育部门高度重视校园安全教育，要求各级各类学校从认识安全警告标志入手开展安全教育。下列安全图标不是轴对称图形的是（　　）。</p>",
+            "layout": "options",
+            "figures": [
+              {
+                "id": "week6-q1-fig1",
+                "asset_id": "week6-q1-asset1",
+                "src": "/assets/e4fe52accc0a5f4d36f60395685849fd4c8b9d362352099060eb3b2bf53b8206.png",
+                "alt": "第1题题图",
+                "label": "A. 注意安全"
+              },
+              {
+                "id": "week6-q1-fig2",
+                "asset_id": "week6-q1-asset2",
+                "src": "/assets/1f46a80daf5391c531c174923413cb1da9eb0654c143144a8f4869fcdc3f7515.png",
+                "alt": "第1题题图",
+                "label": "B. 水深危险"
+              },
+              {
+                "id": "week6-q1-fig3",
+                "asset_id": "week6-q1-asset3",
+                "src": "/assets/9f844affee8ceab68e51534dd5ac744af156a872f1c51b2e8f92e58e9b208923.png",
+                "alt": "第1题题图",
+                "label": "C. 必须戴安全帽"
+              },
+              {
+                "id": "week6-q1-fig4",
+                "asset_id": "week6-q1-asset4",
+                "src": "/assets/5a037443f3181e284a2d7f6fbf9c5312f8ce92c46bec4817e7b3f5735ea69c55.png",
+                "alt": "第1题题图",
+                "label": "D. 注意通风"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q1-fig1",
+              "role": "option"
+            },
+            {
+              "id": "week6-q1-fig2",
+              "role": "option"
+            },
+            {
+              "id": "week6-q1-fig3",
+              "role": "option"
+            },
+            {
+              "id": "week6-q1-fig4",
+              "role": "option"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q2",
+        "title": "选择题 第2题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week6-q2-content",
+            "html": "<p>若一个等腰三角形的两边长分别为<span data-math-role=\"number\">2</span>，<span data-math-role=\"number\">4</span>，则第三边的长为（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\"><span data-math-role=\"number\">2</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\"><span data-math-role=\"number\">3</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\"><span data-math-role=\"number\">4</span></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\"><span data-math-role=\"number\">2</span>或<span data-math-role=\"number\">4</span></span></div></div>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week6-q3",
+        "title": "选择题 第3题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week6-q3-content",
+            "html": "<p>在平面直角坐标系中，点<i data-math-role=\"identifier\">A</i>（−<span data-math-role=\"number\">1</span>，<span data-math-role=\"number\">2</span>）关于<i data-math-role=\"identifier\">y</i>轴对称的点<i data-math-role=\"identifier\">B</i>的坐标为（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\">（−<span data-math-role=\"number\">1</span>，<span data-math-role=\"number\">2</span>）</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\">（<span data-math-role=\"number\">1</span>，<span data-math-role=\"number\">2</span>）</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\">（<span data-math-role=\"number\">1</span>，−<span data-math-role=\"number\">2</span>）</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\">（−<span data-math-role=\"number\">1</span>，−<span data-math-role=\"number\">2</span>）</span></div></div>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week6-q4",
+        "title": "选择题 第4题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week6-q4-content",
+            "html": "<p>如图，在△<i data-math-role=\"identifier\">ABC</i>中，<i data-math-role=\"identifier\">AB</i>＝<i data-math-role=\"identifier\">AD</i>＝<i data-math-role=\"identifier\">DC</i>，∠<i data-math-role=\"identifier\">B</i>＝<span data-math-role=\"number\">70</span>°，则∠<i data-math-role=\"identifier\">BAC</i>的度数为（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\"><span data-math-role=\"number\">75</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\"><span data-math-role=\"number\">70</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\"><span data-math-role=\"number\">65</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\"><span data-math-role=\"number\">35</span>°</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q4-fig1",
+                "asset_id": "week6-q4-asset1",
+                "src": "/assets/5dd8a4a06ca6d12b54dda9288c08587fc9d9c6f51c808391be74c40f0a602dbb.png",
+                "alt": "第4题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q4-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q5",
+        "title": "选择题 第5题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week6-q5-content",
+            "html": "<p>如图，<i data-math-role=\"identifier\">AB</i>＝<i data-math-role=\"identifier\">AD</i>，那么添加下列一个条件后，仍无法判定△<i data-math-role=\"identifier\">ABC</i>≌△<i data-math-role=\"identifier\">ADC</i>的是（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\">∠<i data-math-role=\"identifier\">B</i>＝∠<i data-math-role=\"identifier\">D</i>＝<span data-math-role=\"number\">90</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\">∠<i data-math-role=\"identifier\">BAC</i>＝∠<i data-math-role=\"identifier\">DAC</i></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\">∠<i data-math-role=\"identifier\">BCA</i>＝∠<i data-math-role=\"identifier\">DCA</i></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\"><i data-math-role=\"identifier\">CB</i>＝<i data-math-role=\"identifier\">CD</i></span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q5-fig1",
+                "asset_id": "week6-q5-asset1",
+                "src": "/assets/2ceaf96e5d75ad11e75bec6316e525c1a755b555babf5695e81ea1036acd2ae4.png",
+                "alt": "第5题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q5-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q6",
+        "title": "选择题 第6题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week6-q6-content",
+            "html": "<p>如图，等边△<i data-math-role=\"identifier\">ABC</i>的顶点<i data-math-role=\"identifier\">A</i>、<i data-math-role=\"identifier\">B</i>分别在网格图的格点上，则∠<i data-math-role=\"identifier\">α</i>的度数为（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\"><span data-math-role=\"number\">15</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\"><span data-math-role=\"number\">20</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\"><span data-math-role=\"number\">25</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\"><span data-math-role=\"number\">30</span>°</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q6-fig1",
+                "asset_id": "week6-q6-asset1",
+                "src": "/assets/b73917ad55b0978147f95cafac2acd1e3b3d1c12319a7ab6ca1e19dac5e427df.png",
+                "alt": "第6题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q6-fig1",
+              "role": "grid"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q7",
+        "title": "选择题 第7题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week6-q7-content",
+            "html": "<p>一平面镜与水平面成<span data-math-role=\"number\">45</span>°角固定在水平面上，如图所示，一小球以<span data-math-role=\"number\">1</span> <span data-math-role=\"unit\">cm/s</span>的速度沿桌面向平面镜匀速滚去，则小球在平面镜里所成的像（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\">以<span data-math-role=\"number\">1</span> <span data-math-role=\"unit\">cm/s</span>的速度，做竖直向上运动</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\">以<span data-math-role=\"number\">1</span> <span data-math-role=\"unit\">cm/s</span>的速度，做竖直向下运动</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\">以<span data-math-role=\"number\">2</span> <span data-math-role=\"unit\">cm/s</span>的速度，做竖直向上运动</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\">以<span data-math-role=\"number\">2</span> <span data-math-role=\"unit\">cm/s</span>的速度，做竖直向下运动</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q7-fig1",
+                "asset_id": "week6-q7-asset1",
+                "src": "/assets/4d13f9b616c768d03ba20a5cd751ff576d3f3887ccd7c625bd1b5e7ca4972280.png",
+                "alt": "第7题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q7-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q8",
+        "title": "选择题 第8题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week6-q8-content",
+            "html": "<p>如图，由下列条件不能推出△<i data-math-role=\"identifier\">ABC</i>是等腰三角形的是（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\">∠<i data-math-role=\"identifier\">B</i>＝∠<i data-math-role=\"identifier\">C</i></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\"><i data-math-role=\"identifier\">AD</i>⊥<i data-math-role=\"identifier\">BC</i>，∠<i data-math-role=\"identifier\">BAD</i>＝∠<i data-math-role=\"identifier\">CAD</i></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\"><i data-math-role=\"identifier\">AD</i>⊥<i data-math-role=\"identifier\">BC</i>，<i data-math-role=\"identifier\">BD</i>＝<i data-math-role=\"identifier\">CD</i></span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\"><i data-math-role=\"identifier\">AD</i>⊥<i data-math-role=\"identifier\">BC</i>，∠<i data-math-role=\"identifier\">BAD</i>＝∠<i data-math-role=\"identifier\">ACD</i></span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q8-fig1",
+                "asset_id": "week6-q8-asset1",
+                "src": "/assets/49051a27900af252ef324a64c62eb1a67b99a78c8229bd6b8258bb3a041b7ece.png",
+                "alt": "第8题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q8-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q9",
+        "title": "选择题 第9题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week6-q9-content",
+            "html": "<p>如图，长方形<i data-math-role=\"identifier\">ABCD</i>中∠<i data-math-role=\"identifier\">ACB</i>＝<span data-math-role=\"number\">56</span>°，请依据尺规作图的痕迹，则∠<i data-math-role=\"identifier\">α</i>等于（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\"><span data-math-role=\"number\">28</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\"><span data-math-role=\"number\">34</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\"><span data-math-role=\"number\">56</span>°</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\"><span data-math-role=\"number\">62</span>°</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q9-fig1",
+                "asset_id": "week6-q9-asset1",
+                "src": "/assets/8efd567c2e71263364b2527302f4736065d76ec41b0fd75c47d64b35bc2b9f0e.png",
+                "alt": "第9题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q9-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q10",
+        "title": "选择题 第10题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week6-q10-content",
+            "html": "<p>如图，△<i data-math-role=\"identifier\">ABC</i>是等边三角形，<i data-math-role=\"identifier\">D</i>是线段<i data-math-role=\"identifier\">BC</i>上一点（不与点<i data-math-role=\"identifier\">B</i>、<i data-math-role=\"identifier\">C</i>重合），连接<i data-math-role=\"identifier\">AD</i>，点<i data-math-role=\"identifier\">E</i>、<i data-math-role=\"identifier\">F</i>分别在线段<i data-math-role=\"identifier\">AB</i>、<i data-math-role=\"identifier\">AC</i>的延长线上，且<i data-math-role=\"identifier\">DE</i>＝<i data-math-role=\"identifier\">DF</i>＝<i data-math-role=\"identifier\">AD</i>。点<i data-math-role=\"identifier\">D</i>从<i data-math-role=\"identifier\">B</i>运动到<i data-math-role=\"identifier\">C</i>的过程中，△<i data-math-role=\"identifier\">BED</i>周长的变化规律是（　　）。</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">A.</span><span class=\"item-body\">不变</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">B.</span><span class=\"item-body\">一直变小</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">C.</span><span class=\"item-body\">先变大后变小</span></div><div class=\"math-item\"><span class=\"item-label\" data-math-role=\"abbreviation\">D.</span><span class=\"item-body\">先变小后变大</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q10-fig1",
+                "asset_id": "week6-q10-asset1",
+                "src": "/assets/3ec0b5624b69c60f046949974ac0b87312896fcf2b9363cf655bbc11ca6522d9.png",
+                "alt": "第10题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q10-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q11",
+        "title": "填空题 第11题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week6-q11-content",
+            "html": "<p>等腰三角形的一边的长为<span data-math-role=\"number\">4</span>，另一边的长是<span data-math-role=\"number\">10</span>，则这个三角形的周长是<span class=\"blank\"></span>。</p>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week6-q12",
+        "title": "填空题 第12题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week6-q12-content",
+            "html": "<p>如图，在△<i data-math-role=\"identifier\">ABC</i>中，<i data-math-role=\"identifier\">D</i>是<i data-math-role=\"identifier\">BC</i>上的一点，<i data-math-role=\"identifier\">DE</i>平分∠<i data-math-role=\"identifier\">ADB</i>，<i data-math-role=\"identifier\">DF</i>平分∠<i data-math-role=\"identifier\">ADC</i>，且<i data-math-role=\"identifier\">EF</i>∥<i data-math-role=\"identifier\">BC</i>。若<i data-math-role=\"identifier\">EF</i>交<i data-math-role=\"identifier\">AD</i>于<i data-math-role=\"identifier\">M</i>，<i data-math-role=\"identifier\">EF</i>＝<span data-math-role=\"number\">12</span>，则<i data-math-role=\"identifier\">DM</i>＝<span class=\"blank\"></span>。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q12-fig1",
+                "asset_id": "week6-q12-asset1",
+                "src": "/assets/8d56fd13f37c3613c00388829d3277eaf69fb329cc34144f3efe4d5b0b8099d9.png",
+                "alt": "第12题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q12-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q13",
+        "title": "填空题 第13题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week6-q13-content",
+            "html": "<p>如图，<i data-math-role=\"identifier\">D</i>是<i data-math-role=\"identifier\">AB</i>边上的中点，将△<i data-math-role=\"identifier\">ABC</i>沿过点<i data-math-role=\"identifier\">D</i>的直线折叠，使点<i data-math-role=\"identifier\">A</i>落在<i data-math-role=\"identifier\">BC</i>边上的点<i data-math-role=\"identifier\">F</i>处。若∠<i data-math-role=\"identifier\">B</i>＝<span data-math-role=\"number\">50</span>°，则∠<i data-math-role=\"identifier\">BDF</i>＝<span class=\"blank\"></span>度。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q13-fig1",
+                "asset_id": "week6-q13-asset1",
+                "src": "/assets/d01003c93d81cb141c1340cd13674218621e1fa08c6860bf7644e164ba651c35.svg",
+                "alt": "第13题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q13-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q14",
+        "title": "填空题 第14题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week6-q14-content",
+            "html": "<p>如图，在△<i data-math-role=\"identifier\">ABC</i>中，<i data-math-role=\"identifier\">AB</i>的垂直平分线交<i data-math-role=\"identifier\">AB</i>于点<i data-math-role=\"identifier\">D</i>，交<i data-math-role=\"identifier\">BC</i>于点<i data-math-role=\"identifier\">E</i>。若<i data-math-role=\"identifier\">BC</i>＝<span data-math-role=\"number\">6</span>，<i data-math-role=\"identifier\">AC</i>＝<span data-math-role=\"number\">5</span>，则△<i data-math-role=\"identifier\">ACE</i>的周长为<span class=\"blank\"></span>。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q14-fig1",
+                "asset_id": "week6-q14-asset1",
+                "src": "/assets/ffd32b4b491f20333fd8af450ab8359440b12cdd95dae4b516a750cc5e8d0204.png",
+                "alt": "第14题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q14-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q15",
+        "title": "填空题 第15题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week6-q15-content",
+            "html": "<p>如图，∠<i data-math-role=\"identifier\">MAN</i>＝<span data-math-role=\"number\">60</span>°，点<i data-math-role=\"identifier\">B</i>在射线<i data-math-role=\"identifier\">AM</i>上，且<i data-math-role=\"identifier\">AB</i>＝<span data-math-role=\"number\">2</span>，点<i data-math-role=\"identifier\">C</i>在射线<i data-math-role=\"identifier\">AN</i>上。若△<i data-math-role=\"identifier\">ABC</i>是锐角三角形，则<i data-math-role=\"identifier\">AC</i>的取值范围是<span class=\"blank\"></span>。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q15-fig1",
+                "asset_id": "week6-q15-asset1",
+                "src": "/assets/55942ea7718d3d120812f1fa9d955080ddfcbc6b1f4252afae9711b0cfed1563.png",
+                "alt": "第15题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q15-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q16",
+        "title": "填空题 第16题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week6-q16-content",
+            "html": "<p>△<i data-math-role=\"identifier\">ABC</i>中，<i data-math-role=\"identifier\">AB</i>＝<i data-math-role=\"identifier\">AC</i>，<i data-math-role=\"identifier\">AB</i>的垂直平分线与直线<i data-math-role=\"identifier\">AC</i>相交所成锐角为<span data-math-role=\"number\">40</span>°，则此等腰三角形的顶角为<span class=\"blank\"></span>。</p>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week6-q17",
+        "title": "填空题 第17题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week6-q17-content",
+            "html": "<p>如图，已知∠<i data-math-role=\"identifier\">ABC</i>＝<span data-math-role=\"number\">120</span>°，<i data-math-role=\"identifier\">BD</i>平分∠<i data-math-role=\"identifier\">ABC</i>，∠<i data-math-role=\"identifier\">DAC</i>＝<span data-math-role=\"number\">60</span>°。若<i data-math-role=\"identifier\">AB</i>＝<span data-math-role=\"number\">5</span>，<i data-math-role=\"identifier\">BC</i>＝<span data-math-role=\"number\">3</span>，则<i data-math-role=\"identifier\">BD</i>的长是<span class=\"blank\"></span>。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q17-fig1",
+                "asset_id": "week6-q17-asset1",
+                "src": "/assets/39bca1843772b3b6bfdd0823f6173ff948500142e0d09f33be081db27dfcbd4e.png",
+                "alt": "第17题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q17-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q18",
+        "title": "填空题 第18题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week6-q18-content",
+            "html": "<p>如图，在△<i data-math-role=\"identifier\">ABC</i>中，<i data-math-role=\"identifier\">AC</i>＝<i data-math-role=\"identifier\">BC</i>，点<i data-math-role=\"identifier\">E</i>满足关系∠<i data-math-role=\"identifier\">CBE</i>＝∠<i data-math-role=\"identifier\">CAE</i>。过点<i data-math-role=\"identifier\">C</i>作射线<i data-math-role=\"identifier\">BE</i>的垂线，垂足为点<i data-math-role=\"identifier\">D</i>，连接<i data-math-role=\"identifier\">AE</i>。若<i data-math-role=\"identifier\">DE</i>＝<span data-math-role=\"number\">2</span>，<i data-math-role=\"identifier\">AE</i>＝<span data-math-role=\"number\">7</span>，则<i data-math-role=\"identifier\">BD</i>的长度为<span class=\"blank\"></span>。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q18-fig1",
+                "asset_id": "week6-q18-asset1",
+                "src": "/assets/9081b1c2638257a4b263fac05c1f6c43bbf468abb21c6c84492e1a48330b6d8b.png",
+                "alt": "第18题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q18-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q19",
+        "title": "解答题 第19题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week6-q19-content",
+            "html": "<p>如图，△<i data-math-role=\"identifier\">ABC</i>中，<i data-math-role=\"identifier\">AB</i>＝<i data-math-role=\"identifier\">AC</i>，<i data-math-role=\"identifier\">AD</i>＝<i data-math-role=\"identifier\">DE</i>＝<i data-math-role=\"identifier\">EB</i>，<i data-math-role=\"identifier\">BC</i>＝<i data-math-role=\"identifier\">BD</i>，求∠<i data-math-role=\"identifier\">A</i>的度数。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q19-fig1",
+                "asset_id": "week6-q19-asset1",
+                "src": "/assets/f70d0452615d43844cacc6bb97bf7fefa35211fa75aef1b6543af7ba9376a964.png",
+                "alt": "第19题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q19-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q20",
+        "title": "解答题 第20题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week6-q20-content",
+            "html": "<p>如图，某地区要在区域<i data-math-role=\"identifier\">S</i>内建一个超市<i data-math-role=\"identifier\">M</i>。按照要求，超市<i data-math-role=\"identifier\">M</i>到两个新建的居民小区<i data-math-role=\"identifier\">A</i>、<i data-math-role=\"identifier\">B</i>的距离相等，到两条公路<i data-math-role=\"identifier\">OC</i>、<i data-math-role=\"identifier\">OD</i>的距离也相等。这个超市应该建在何处？</p><p>（本题要求：尺规作图，不写作法，保留作图痕迹）</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q20-fig1",
+                "asset_id": "week6-q20-asset1",
+                "src": "/assets/b3567902c80b18f900a98e740eb4a21035dc853706d41cbb3b30a02991704af8.png",
+                "alt": "第20题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q20-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q21",
+        "title": "解答题 第21题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week6-q21-content",
+            "html": "<p>如图，在平面直角坐标系中，△<i data-math-role=\"identifier\">ABC</i>各顶点的坐标分别为：<i data-math-role=\"identifier\">A</i>（<span data-math-role=\"number\">4</span>，<span data-math-role=\"number\">0</span>），<i data-math-role=\"identifier\">B</i>（−<span data-math-role=\"number\">1</span>，<span data-math-role=\"number\">4</span>），<i data-math-role=\"identifier\">C</i>（−<span data-math-role=\"number\">3</span>，<span data-math-role=\"number\">1</span>）。</p><p>（<span data-math-role=\"number\">1</span>）在图中作△<i data-math-role=\"identifier\">A</i>′<i data-math-role=\"identifier\">B</i>′<i data-math-role=\"identifier\">C</i>′，使△<i data-math-role=\"identifier\">A</i>′<i data-math-role=\"identifier\">B</i>′<i data-math-role=\"identifier\">C</i>′和△<i data-math-role=\"identifier\">ABC</i>关于<i data-math-role=\"identifier\">x</i>轴对称；</p><p>（<span data-math-role=\"number\">2</span>）写出点<i data-math-role=\"identifier\">A</i>′、<i data-math-role=\"identifier\">B</i>′、<i data-math-role=\"identifier\">C</i>′的坐标；</p><p>（<span data-math-role=\"number\">3</span>）求△<i data-math-role=\"identifier\">ABC</i>的面积。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q21-fig1",
+                "asset_id": "week6-q21-asset1",
+                "src": "/assets/24382482e27045484db52b9baba0181fb03b2b4c772d1fcc2d2084129e24241a.png",
+                "alt": "第21题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q21-fig1",
+              "role": "grid"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q22",
+        "title": "解答题 第22题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week6-q22-content",
+            "html": "<p>如图，已知△<i data-math-role=\"identifier\">ABC</i>中，<i data-math-role=\"identifier\">AB</i>＜<i data-math-role=\"identifier\">AC</i>，<i data-math-role=\"identifier\">BC</i>边上的垂直平分线<i data-math-role=\"identifier\">DE</i>交<i data-math-role=\"identifier\">BC</i>于点<i data-math-role=\"identifier\">D</i>，交<i data-math-role=\"identifier\">AC</i>于<i data-math-role=\"identifier\">E</i>。若<i data-math-role=\"identifier\">AC</i>＝<span data-math-role=\"number\">9</span> <span data-math-role=\"unit\">cm</span>，△<i data-math-role=\"identifier\">ABE</i>的周长为<span data-math-role=\"number\">16</span> <span data-math-role=\"unit\">cm</span>，求<i data-math-role=\"identifier\">AB</i>的长。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q22-fig1",
+                "asset_id": "week6-q22-asset1",
+                "src": "/assets/9d48cdb14804d404580485e67b704f18da751a5603a27ff95cd6ab3768b9eedc.png",
+                "alt": "第22题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q22-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q23",
+        "title": "解答题 第23题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week6-q23-content",
+            "html": "<p>如图，已知<i data-math-role=\"identifier\">AB</i>＝<i data-math-role=\"identifier\">AC</i>，<i data-math-role=\"identifier\">AD</i>＝<i data-math-role=\"identifier\">AE</i>，<i data-math-role=\"identifier\">BD</i>和<i data-math-role=\"identifier\">CE</i>相交于点<i data-math-role=\"identifier\">O</i>。</p><p>（<span data-math-role=\"number\">1</span>）求证：△<i data-math-role=\"identifier\">ABD</i>≌△<i data-math-role=\"identifier\">ACE</i>；</p><p>（<span data-math-role=\"number\">2</span>）判断△<i data-math-role=\"identifier\">BOC</i>的形状，并说明理由。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q23-fig1",
+                "asset_id": "week6-q23-asset1",
+                "src": "/assets/4888499e2e2fd142706ee8d82bc0c0842ae7aae4ff41d3083418c5f2de0159d3.png",
+                "alt": "第23题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q23-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q24",
+        "title": "解答题 第24题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week6-q24-content",
+            "html": "<p>如图，<i data-math-role=\"identifier\">AB</i>＝<i data-math-role=\"identifier\">AC</i>，<i data-math-role=\"identifier\">CD</i>∥<i data-math-role=\"identifier\">AB</i>，点<i data-math-role=\"identifier\">E</i>是<i data-math-role=\"identifier\">AC</i>上一点，且∠<i data-math-role=\"identifier\">ABE</i>＝∠<i data-math-role=\"identifier\">CAD</i>，延长<i data-math-role=\"identifier\">BE</i>交<i data-math-role=\"identifier\">AD</i>于点<i data-math-role=\"identifier\">F</i>。</p><p>（<span data-math-role=\"number\">1</span>）求证：△<i data-math-role=\"identifier\">ABE</i>≌△<i data-math-role=\"identifier\">CAD</i>；</p><p>（<span data-math-role=\"number\">2</span>）如果∠<i data-math-role=\"identifier\">ABC</i>＝<span data-math-role=\"number\">65</span>°，∠<i data-math-role=\"identifier\">ABE</i>＝<span data-math-role=\"number\">25</span>°，求∠<i data-math-role=\"identifier\">D</i>的度数。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q24-fig1",
+                "asset_id": "week6-q24-asset1",
+                "src": "/assets/360a868462d629a94ba8669dcb07b9a8abe43a58f79dfa7aab9fc379df3d55f1.png",
+                "alt": "第24题题图",
+                "label": ""
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q24-fig1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q25",
+        "title": "解答题 第25题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week6-q25-content",
+            "html": "<p>在等边△<i data-math-role=\"identifier\">ABC</i>中，点<i data-math-role=\"identifier\">D</i>在<i data-math-role=\"identifier\">BC</i>边上（不与点<i data-math-role=\"identifier\">B</i>、点<i data-math-role=\"identifier\">C</i>重合），点<i data-math-role=\"identifier\">E</i>在<i data-math-role=\"identifier\">AC</i>的延长线上，<i data-math-role=\"identifier\">DE</i>＝<i data-math-role=\"identifier\">DA</i>（如图<span data-math-role=\"number\">1</span>）。</p><p>（<span data-math-role=\"number\">1</span>）若∠<i data-math-role=\"identifier\">CAD</i>＝<span data-math-role=\"number\">44</span>°，则∠<i data-math-role=\"identifier\">BAD</i>＝<span class=\"blank\"></span>°，∠<i data-math-role=\"identifier\">EDC</i>＝<span class=\"blank\"></span>°。</p><p>（<span data-math-role=\"number\">2</span>）猜想∠<i data-math-role=\"identifier\">BAD</i>与∠<i data-math-role=\"identifier\">EDC</i>的大小关系，并说明理由。</p><p>（<span data-math-role=\"number\">3</span>）点<i data-math-role=\"identifier\">E</i>关于直线<i data-math-role=\"identifier\">BC</i>的对称点为<i data-math-role=\"identifier\">M</i>，连接<i data-math-role=\"identifier\">DM</i>、<i data-math-role=\"identifier\">AM</i>。</p><p>①依题意将图<span data-math-role=\"number\">2</span>补全；</p><p>②若点<i data-math-role=\"identifier\">D</i>在<i data-math-role=\"identifier\">BC</i>边上运动，求证：△<i data-math-role=\"identifier\">ADM</i>是等边三角形。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q25-fig1",
+                "asset_id": "week6-q25-asset1",
+                "src": "/assets/f73d86771c38fd0b89ed2464bf179d0591571125e23972013de7706048aa492c.png",
+                "alt": "第25题 图1",
+                "label": "图1"
+              },
+              {
+                "id": "week6-q25-fig2",
+                "asset_id": "week6-q25-asset2",
+                "src": "/assets/2e505be9556a3495662c19d70f7000d9096ed0155a749b920c1aecd89cb00be7.png",
+                "alt": "第25题 图2",
+                "label": "图2"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q25-fig1"
+            },
+            {
+              "id": "week6-q25-fig2"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week6-q26",
+        "title": "解答题 第26题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week6-q26-content",
+            "html": "<p>如图<span data-math-role=\"number\">1</span>，在同一平面内，若将点<i data-math-role=\"identifier\">M</i>绕定点<i data-math-role=\"identifier\">P</i>顺时针旋转<span data-math-role=\"number\">90</span>°后得到点<i data-math-role=\"identifier\">N</i>，则称点<i data-math-role=\"identifier\">N</i>为点<i data-math-role=\"identifier\">M</i>关于点<i data-math-role=\"identifier\">P</i>的旋垂点。</p><p>（<span data-math-role=\"number\">1</span>）如图<span data-math-role=\"number\">2</span>，直线<i data-math-role=\"identifier\">l</i>经过定点<i data-math-role=\"identifier\">A</i>，过<i data-math-role=\"identifier\">B</i>、<i data-math-role=\"identifier\">C</i>两点作直线<i data-math-role=\"identifier\">l</i>的垂线，垂足分别为<i data-math-role=\"identifier\">D</i>、<i data-math-role=\"identifier\">E</i>。若<i data-math-role=\"identifier\">AD</i>＝<i data-math-role=\"identifier\">CE</i>，<i data-math-role=\"identifier\">BD</i>＝<i data-math-role=\"identifier\">AE</i>，求证：点<i data-math-role=\"identifier\">B</i>为点<i data-math-role=\"identifier\">C</i>关于点<i data-math-role=\"identifier\">A</i>的旋垂点。</p><p>（<span data-math-role=\"number\">2</span>）如图<span data-math-role=\"number\">3</span>，点<i data-math-role=\"identifier\">B</i>为点<i data-math-role=\"identifier\">C</i>关于点<i data-math-role=\"identifier\">A</i>的旋垂点，<i data-math-role=\"identifier\">M</i>为<i data-math-role=\"identifier\">AB</i>上一点，点<i data-math-role=\"identifier\">N</i>为点<i data-math-role=\"identifier\">M</i>关于点<i data-math-role=\"identifier\">C</i>的旋垂点，连接<i data-math-role=\"identifier\">BN</i>交<i data-math-role=\"identifier\">AC</i>于点<i data-math-role=\"identifier\">Q</i>。若<math><mfrac><mi data-math-role=\"identifier\">AM</mi><mi data-math-role=\"identifier\">BM</mi></mfrac><mo>＝</mo><mfrac><mn>3</mn><mn>5</mn></mfrac></math>，求<math><mfrac><mi data-math-role=\"identifier\">AQ</mi><mi data-math-role=\"identifier\">CQ</mi></mfrac></math>的值。</p><p>（<span data-math-role=\"number\">3</span>）已知点<i data-math-role=\"identifier\">G</i>（<span data-math-role=\"number\">3</span>，<span data-math-role=\"number\">0</span>），点<i data-math-role=\"identifier\">Q</i>（<i data-math-role=\"identifier\">t</i>，<span data-math-role=\"number\">2</span><i data-math-role=\"identifier\">t</i>），若点<i data-math-role=\"identifier\">Q</i>关于点<i data-math-role=\"identifier\">G</i>的旋垂点在坐标轴上，请直接写出点<i data-math-role=\"identifier\">Q</i>的坐标。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "id": "week6-q26-fig1",
+                "asset_id": "week6-q26-asset1",
+                "src": "/assets/568272688f8a641aa795c68af3c2471f3f6283ba4861efeaa70c7fe51b74eb89.png",
+                "alt": "第26题 图1",
+                "label": "图1"
+              },
+              {
+                "id": "week6-q26-fig2",
+                "asset_id": "week6-q26-asset2",
+                "src": "/assets/4534bcbba5a5431fa532c0db06f0ab882964cc25a363294e1b3112e4b6c77823.png",
+                "alt": "第26题 图2",
+                "label": "图2"
+              },
+              {
+                "id": "week6-q26-fig3",
+                "asset_id": "week6-q26-asset3",
+                "src": "/assets/50e50866b6ca63a751ab23eafe0687e2a412d2f80fa49194b8637df7bdc8bd39.png",
+                "alt": "第26题 图3",
+                "label": "图3"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week6-q26-fig1"
+            },
+            {
+              "id": "week6-q26-fig2"
+            },
+            {
+              "id": "week6-q26-fig3"
+            }
+          ]
+        }
+      }
+    ],
+    "7": [
+      {
+        "id": "week7-q1",
+        "title": "选择题 第1题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week7-q1-content",
+            "html": "<p>我国古代数学的发展历史源远流长，在历代数学家的不懈探索中，诞生了很多重大的数学发现。下列有关我国古代数学发现的图示中，不是轴对称图形的是（　　）</p>",
+            "layout": "options",
+            "figures": [
+              {
+                "alt": "第7周 第1题选项A已验收增强图",
+                "asset_id": "week7-q1-A-asset",
+                "id": "week7-q1-A-p1-fig",
+                "label": "A",
+                "placement": {
+                  "width": 280.0,
+                  "x": 126.0,
+                  "y": 335.0
+                },
+                "src": "/assets/c0839717b960e4a4a7beb8e9398db75732466f879d29ee318e4dacb48a7ca41e.webp"
+              },
+              {
+                "alt": "第7周 第1题选项B已验收增强图",
+                "asset_id": "week7-q1-B-asset",
+                "id": "week7-q1-B-p1-fig",
+                "label": "B",
+                "placement": {
+                  "width": 280.0,
+                  "x": 476.0,
+                  "y": 335.0
+                },
+                "src": "/assets/ae9d44041249e47ffaa4c09278cc56a33982e7101fe171e9735f4b0197e22079.webp"
+              },
+              {
+                "alt": "第7周 第1题选项C已验收增强图",
+                "asset_id": "week7-q1-C-asset",
+                "id": "week7-q1-C-p1-fig",
+                "label": "C",
+                "placement": {
+                  "width": 280.0,
+                  "x": 826.0,
+                  "y": 335.0
+                },
+                "src": "/assets/623cf78719b410940a327f26e22d8c1e93eb8486ccd7bbd40ac37d21ded9c576.webp"
+              },
+              {
+                "alt": "第7周 第1题选项D已验收增强图",
+                "asset_id": "week7-q1-D-asset",
+                "id": "week7-q1-D-p1-fig",
+                "label": "D",
+                "placement": {
+                  "width": 280.0,
+                  "x": 1176.0,
+                  "y": 335.0
+                },
+                "src": "/assets/b58ac8b9fbeb85dec47a5d6ec4217a5c655303319aee40c8a9c9d9ca3a4e3f95.webp"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week7-q1-A-p1-fig",
+              "role": "option"
+            },
+            {
+              "id": "week7-q1-B-p1-fig",
+              "role": "option"
+            },
+            {
+              "id": "week7-q1-C-p1-fig",
+              "role": "option"
+            },
+            {
+              "id": "week7-q1-D-p1-fig",
+              "role": "option"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week7-q2",
+        "title": "选择题 第2题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week7-q2-content",
+            "html": "<p>已知 <i>x</i><sup>2</sup>－2<i>x</i>＋1＝0，则代数式 <i>x</i>(<i>x</i>－2)＋3 的值为（　　）</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\">A.</span><span class=\"item-body\">0</span></div><div class=\"math-item\"><span class=\"item-label\">B.</span><span class=\"item-body\">2</span></div><div class=\"math-item\"><span class=\"item-label\">C.</span><span class=\"item-body\">1</span></div><div class=\"math-item\"><span class=\"item-label\">D.</span><span class=\"item-body\">3</span></div></div>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week7-q3",
+        "title": "选择题 第3题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week7-q3-content",
+            "html": "<p>数学课上，老师讲了单项式乘多项式，放学回到家，小曾在复习课堂笔记时发现有一道题：</p><p>－4<i>x</i><i>y</i>(3<i>y</i>－2<i>x</i>＋3)＝－12<i>x</i><i>y</i><sup>2</sup>＋□－12<i>x</i><i>y</i>，□的地方被墨水弄污了，你认为□内应填写（　　）</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\">A.</span><span class=\"item-body\">8<i>x</i><sup>2</sup><i>y</i></span></div><div class=\"math-item\"><span class=\"item-label\">B.</span><span class=\"item-body\">－8<i>x</i><sup>2</sup><i>y</i></span></div><div class=\"math-item\"><span class=\"item-label\">C.</span><span class=\"item-body\">8<i>x</i><i>y</i></span></div><div class=\"math-item\"><span class=\"item-label\">D.</span><span class=\"item-body\">－8<i>x</i><i>y</i><sup>2</sup></span></div></div>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week7-q4",
+        "title": "选择题 第4题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week7-q4-content",
+            "html": "<p>如图，小明用四个边长为 <i>a</i> 的正方形，两个长和宽分别为 2<i>a</i> 和 <i>b</i> 的长方形拼成图1和图2。下列四个关系式中，能利用图1和图2验证的是（　　）</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\">A.</span><span class=\"item-body\">2<i>a</i>＝4<i>b</i></span></div><div class=\"math-item\"><span class=\"item-label\">B.</span><span class=\"item-body\"><i>a</i><sup>2</sup>＝2<i>a</i><i>b</i></span></div><div class=\"math-item\"><span class=\"item-label\">C.</span><span class=\"item-body\">4<i>a</i>(<i>a</i>＋<i>b</i>)＝(2<i>a</i>＋<i>b</i>)<sup>2</sup>－<i>b</i><sup>2</sup></span></div><div class=\"math-item\"><span class=\"item-label\">D.</span><span class=\"item-body\">(2<i>a</i>＋<i>b</i>)<sup>2</sup>＝4<i>a</i><sup>2</sup>＋4<i>a</i><i>b</i></span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "alt": "第7周 第4题已验收增强图",
+                "asset_id": "week7-q4-asset",
+                "id": "week7-q4-p1-fig",
+                "label": "",
+                "placement": {
+                  "width": 1100.0,
+                  "x": 250.0,
+                  "y": 315.0
+                },
+                "src": "/assets/d3c249dca0fe93eadd09aac073ac687c3cc476f387afd33fe0c1e72ca7bc042d.webp"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week7-q4-p1-fig",
+              "role": "composite"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week7-q5",
+        "title": "选择题 第5题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week7-q5-content",
+            "html": "<p>点 <i>P</i> 在第三象限内，<i>P</i> 到 <i>x</i> 轴的距离是2，到 <i>y</i> 轴的距离是6，那么点 <i>P</i> 关于 <i>y</i> 轴对称点的坐标是（　　）</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\">A.</span><span class=\"item-body\">(－2，－6)</span></div><div class=\"math-item\"><span class=\"item-label\">B.</span><span class=\"item-body\">(－6，－2)</span></div><div class=\"math-item\"><span class=\"item-label\">C.</span><span class=\"item-body\">(6，－2)</span></div><div class=\"math-item\"><span class=\"item-label\">D.</span><span class=\"item-body\">(－2，6)</span></div></div>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week7-q6",
+        "title": "选择题 第6题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week7-q6-content",
+            "html": "<p>如图，在 <span data-math-role=\"abbreviation\">Rt</span>△<i>ABC</i> 中，∠<i>C</i>＝90°，以顶点 <i>A</i> 为圆心，适当长为半径画弧，分别交 <i>AC</i>、<i>AB</i> 于点 <i>M</i>、<i>N</i>，再分别以点 <i>M</i>、<i>N</i> 为圆心，大于 <span class=\"fraction\"><span>1</span><span>2</span></span><i>MN</i> 的长为半径画弧，两弧交于点 <i>P</i>，作射线 <i>AP</i> 交边 <i>BC</i> 于点 <i>D</i>。若 <i>CD</i>＝4，<i>BD</i>＝5，则 <span class=\"fraction\"><span><i>AB</i></span><span><i>AC</i></span></span> 的值是（　　）</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\">A.</span><span class=\"item-body\">1</span></div><div class=\"math-item\"><span class=\"item-label\">B.</span><span class=\"item-body\"><span class=\"fraction\"><span>4</span><span>3</span></span></span></div><div class=\"math-item\"><span class=\"item-label\">C.</span><span class=\"item-body\"><span class=\"fraction\"><span>5</span><span>4</span></span></span></div><div class=\"math-item\"><span class=\"item-label\">D.</span><span class=\"item-body\">2</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "alt": "第7周 第6题已验收增强图",
+                "asset_id": "week7-q6-asset",
+                "id": "week7-q6-p1-fig",
+                "label": "",
+                "placement": {
+                  "width": 490.0,
+                  "x": 990.0,
+                  "y": 320.0
+                },
+                "src": "/assets/624da31bd7061e708f0f0316a0658ac1aa0836bedad6cab1e69df8e112c74c09.webp"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week7-q6-p1-fig"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week7-q7",
+        "title": "选择题 第7题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week7-q7-content",
+            "html": "<p>若 (<i>x</i><sup>2</sup>－<i>a</i><i>x</i>＋<i>b</i>)(2<i>x</i>－4) 展开后不含 <i>x</i> 的一次项，则 <i>a</i> 与 <i>b</i> 的关系是（　　）</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\">A.</span><span class=\"item-body\"><i>a</i>＝2<i>b</i></span></div><div class=\"math-item\"><span class=\"item-label\">B.</span><span class=\"item-body\"><i>a</i>＋2<i>b</i>＝0</span></div><div class=\"math-item\"><span class=\"item-label\">C.</span><span class=\"item-body\"><i>b</i>＋2<i>a</i>＝0</span></div><div class=\"math-item\"><span class=\"item-label\">D.</span><span class=\"item-body\"><i>b</i>＝2<i>a</i></span></div></div>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week7-q8",
+        "title": "选择题 第8题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week7-q8-content",
+            "html": "<p>如图，已知 <i>OB</i>＝<i>AB</i>，∠<i>AOB</i>＝35°，在射线 <i>BM</i> 上找一点 <i>P</i>（<i>P</i> 不与点 <i>B</i> 重合），使得△<i>ABP</i> 为等腰三角形，则∠<i>APB</i> 的度数是（　　）</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\">A.</span><span class=\"item-body\">70°或55°</span></div><div class=\"math-item\"><span class=\"item-label\">B.</span><span class=\"item-body\">55°或40°</span></div><div class=\"math-item\"><span class=\"item-label\">C.</span><span class=\"item-body\">40°或70°</span></div><div class=\"math-item\"><span class=\"item-label\">D.</span><span class=\"item-body\">70°或55°或40°</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "alt": "第7周 第8题已验收增强图",
+                "asset_id": "week7-q8-asset",
+                "id": "week7-q8-p1-fig",
+                "label": "",
+                "placement": {
+                  "width": 490.0,
+                  "x": 990.0,
+                  "y": 360.0
+                },
+                "src": "/assets/e1441db96247c24427e6d5114749304ee53f392d6ab34b65ced2aacef424c8d0.webp"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week7-q8-p1-fig"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week7-q9",
+        "title": "选择题 第9题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week7-q9-content",
+            "html": "<p>有足够多张如图所示的A类、B类正方形卡片和C类长方形卡片。若要拼一个长为 3<i>a</i>＋2<i>b</i>，宽为 <i>a</i>＋<i>b</i> 的大长方形，则需要C类卡片的张数为（　　）</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\">A.</span><span class=\"item-body\">3</span></div><div class=\"math-item\"><span class=\"item-label\">B.</span><span class=\"item-body\">4</span></div><div class=\"math-item\"><span class=\"item-label\">C.</span><span class=\"item-body\">5</span></div><div class=\"math-item\"><span class=\"item-label\">D.</span><span class=\"item-body\">6</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "alt": "第7周 第9题已验收增强图",
+                "asset_id": "week7-q9-asset",
+                "id": "week7-q9-p1-fig",
+                "label": "",
+                "placement": {
+                  "width": 550.0,
+                  "x": 965.0,
+                  "y": 390.0
+                },
+                "src": "/assets/859854445ff2b6aa9e7ce066ca8b60ba9982e9e882c64132ea1972d24070895d.webp"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week7-q9-p1-fig",
+              "role": "composite"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week7-q10",
+        "title": "选择题 第10题",
+        "question_type": "选择题",
+        "pages": [
+          {
+            "id": "week7-q10-content",
+            "html": "<p>如图，在等腰三角形 <i>ABC</i> 中，<i>AB</i>＝<i>AC</i>＝13，<i>BC</i>＝10，<i>D</i> 是 <i>BC</i> 边上的中点，<i>AD</i>＝12，<i>M</i>、<i>N</i> 分别是 <i>AD</i> 和 <i>AB</i> 上的动点，则 <i>BM</i>＋<i>MN</i> 的最小值是（　　）</p><div class=\"options\"><div class=\"math-item\"><span class=\"item-label\">A.</span><span class=\"item-body\">10</span></div><div class=\"math-item\"><span class=\"item-label\">B.</span><span class=\"item-body\"><span class=\"fraction\"><span>60</span><span>13</span></span></span></div><div class=\"math-item\"><span class=\"item-label\">C.</span><span class=\"item-body\">12</span></div><div class=\"math-item\"><span class=\"item-label\">D.</span><span class=\"item-body\"><span class=\"fraction\"><span>120</span><span>13</span></span></span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "alt": "第7周 第10题已验收增强图",
+                "asset_id": "week7-q10-asset",
+                "id": "week7-q10-p1-fig",
+                "label": "",
+                "placement": {
+                  "width": 470.0,
+                  "x": 1010.0,
+                  "y": 280.0
+                },
+                "src": "/assets/f296a26683919ee29ab9da81cf09bc94cb3c7b98adbc9151ffd2b30d61f672fd.webp"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week7-q10-p1-fig"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week7-q11",
+        "title": "填空题 第11题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week7-q11-content",
+            "html": "<p>如图，在等腰△<i>ABC</i> 中，<i>AB</i>＝<i>AC</i>，点 <i>D</i> 在 <i>AC</i> 上，且 <i>AD</i>＝<i>CD</i>，<i>BC</i>＝<i>BD</i>，则∠<i>A</i> 的度数是 <span class=\"blank\"></span>。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "alt": "第7周 第11题已验收增强图",
+                "asset_id": "week7-q11-asset",
+                "id": "week7-q11-p1-fig",
+                "label": "",
+                "placement": {
+                  "width": 540.0,
+                  "x": 970.0,
+                  "y": 310.0
+                },
+                "src": "/assets/5ce6b951eaa90459c9fdd57ffd15804ca9a09c7477683e4685dad1482a33d639.webp"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week7-q11-p1-fig"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week7-q12",
+        "title": "填空题 第12题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week7-q12-content",
+            "html": "<p>现规定一种运算：<i>x</i>⊕<i>y</i>＝<i>x</i><i>y</i>＋<i>x</i>－<i>y</i>，其中 <i>x</i>、<i>y</i> 为实数，则 <i>x</i>⊕<i>y</i>＋(<i>y</i>－<i>x</i>)⊕<i>y</i>＝<span class=\"blank\"></span>。</p>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week7-q13",
+        "title": "填空题 第13题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week7-q13-content",
+            "html": "<p>(－2<i>a</i><i>b</i><sup>2</sup>)<sup>3</sup>＝<span class=\"blank\"></span>。</p>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week7-q14",
+        "title": "填空题 第14题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week7-q14-content",
+            "html": "<p>已知 3<sup><i>x</i></sup>＝4，9<sup><i>y</i></sup>＝7，则 3<sup><i>x</i>＋2<i>y</i></sup> 的值为 <span class=\"blank\"></span>。</p>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week7-q15",
+        "title": "填空题 第15题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week7-q15-content",
+            "html": "<p>若计算 (<i>x</i><sup>2</sup>＋<i>a</i><i>x</i>＋5)·(－2<i>x</i>)－6<i>x</i><sup>2</sup> 的结果中不含 <i>x</i><sup>2</sup> 项，则常数 <i>a</i> 的值为 <span class=\"blank\"></span>。</p>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week7-q16",
+        "title": "填空题 第16题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week7-q16-content",
+            "html": "<p>如图，△<i>ABC</i> 是等腰三角形，点 <i>O</i> 是底边 <i>BC</i> 上任意一点，<i>OE</i>、<i>OF</i> 分别与两边垂直，等腰三角形的腰长为6，面积为15，则 <i>OE</i>＋<i>OF</i> 的值为 <span class=\"blank\"></span>。</p>",
+            "layout": "text",
+            "figures": [
+              {
+                "alt": "第7周 第16题已验收增强图",
+                "asset_id": "week7-q16-asset",
+                "id": "week7-q16-p1-fig",
+                "label": "",
+                "placement": {
+                  "width": 430.0,
+                  "x": 1010.0,
+                  "y": 270.0
+                },
+                "src": "/assets/5869103c801faf5841e7062aa4e7d6a1499a12f95f65ba4563e743d7a8565d73.webp"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week7-q16-p1-fig"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week7-q17",
+        "title": "填空题 第17题",
+        "question_type": "填空题",
+        "pages": [
+          {
+            "id": "week7-q17-content",
+            "html": "<p>在平面直角坐标系 <i>xOy</i> 中，点 <i>C</i>(1，4)，点 <i>A</i> 是 <i>x</i> 轴上一点，点 <i>B</i> 满足 <i>CA</i>⊥<i>CB</i>，<i>CA</i>＝<i>CB</i>。</p><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（1）</span><span class=\"item-body\">若 <i>A</i>(－1，0) 且点 <i>B</i> 在第一象限，则点 <i>B</i> 的坐标为 <span class=\"blank\"></span>；</span></div><div class=\"math-item\"><span class=\"item-label\">（2）</span><span class=\"item-body\">若点 <i>B</i> 在 <i>y</i> 轴右侧，则线段 <i>OB</i> 的最小值为 <span class=\"blank\"></span>。</span></div></div>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week7-q18",
+        "title": "解答题 第18题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week7-q18-content",
+            "html": "<p>如图，已知△<i>ABC</i> 中，∠<i>B</i>＝2∠<i>C</i>。</p><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（1）</span><span class=\"item-body\">请用基本的尺规作图：作∠<i>BAC</i> 的角平分线交 <i>BC</i> 于点 <i>D</i>，在 <i>AC</i> 上取一点 <i>E</i>，使得 <i>AB</i>＝<i>AE</i>，连接 <i>DE</i>（不写作法，不下结论，保留作图痕迹）。</span></div></div><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（2）</span><span class=\"item-body\">在（1）所作的图形中，探究线段 <i>AB</i>、<i>AC</i> 与 <i>BD</i> 之间的数量关系，并说明理由。</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "alt": "第7周 第18题已验收增强图",
+                "asset_id": "week7-q18-asset",
+                "id": "week7-q18-p1-fig",
+                "label": "",
+                "placement": {
+                  "width": 510.0,
+                  "x": 985.0,
+                  "y": 400.0
+                },
+                "src": "/assets/0f766df1ef83de1b16382b86e02e415d384835c6a3e99ffbb73a3d9ab4a56ad2.webp"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week7-q18-p1-fig"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week7-q19",
+        "title": "解答题 第19题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week7-q19-content",
+            "html": "<p>如图，在平面直角坐标系中，<i>AP</i>＝<i>OP</i>，点 <i>A</i> 的坐标为(0，1)，点 <i>B</i> 为 <i>y</i> 轴正半轴上一动点，点 <i>C</i> 为第一象限的一点，且 <i>BP</i>＝<i>CP</i>，∠<i>BPC</i>＝∠<i>OPA</i>＝45°，<i>CA</i> 的延长线交 <i>x</i> 轴于点 <i>E</i>，当点 <i>B</i> 运动时，请回答：</p><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（1）</span><span class=\"item-body\">图中有没有全等三角形，若有请找出来并进行证明。</span></div><div class=\"math-item\"><span class=\"item-label\">（2）</span><span class=\"item-body\">求∠<i>BAP</i> 的度数。</span></div></div><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（3）</span><span class=\"item-body\">点 <i>E</i> 的坐标是否也随着变化？若不变，求出点 <i>E</i> 的坐标；若变化，请说明理由。</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "alt": "第7周 第19题已验收增强图",
+                "asset_id": "week7-q19-asset",
+                "id": "week7-q19-p1-fig",
+                "label": "",
+                "placement": {
+                  "width": 410.0,
+                  "x": 1040.0,
+                  "y": 220.0
+                },
+                "src": "/assets/4d70227826f2526abb367d96c6bbf761688e891740207a3e4c9d2edb53b26db1.webp"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week7-q19-p1-fig"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week7-q20",
+        "title": "解答题 第20题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week7-q20-content",
+            "html": "<p>如图，△<i>ABC</i> 的外角平分线交 <i>BC</i> 边的垂直平分线 <i>PQ</i> 于点 <i>P</i>，<i>PD</i>⊥<i>AB</i> 于点 <i>D</i>，<i>PE</i>⊥<i>AC</i> 于点 <i>E</i>。</p><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（1）</span><span class=\"item-body\">求证：<i>BD</i>＝<i>CE</i>；</span></div></div><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（2）</span><span class=\"item-body\">若 <i>AB</i>＝7<span class=\"unit\">cm</span>，<i>AC</i>＝11<span class=\"unit\">cm</span>，求 <i>AD</i> 的长。</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "alt": "第7周 第20题已验收增强图",
+                "asset_id": "week7-q20-asset",
+                "id": "week7-q20-p1-fig",
+                "label": "",
+                "placement": {
+                  "width": 480.0,
+                  "x": 1000.0,
+                  "y": 260.0
+                },
+                "src": "/assets/22cbc779d29ec4999376c192a32e64b1fcfe2900d21f2a98da6bea967ba70ea5.webp"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week7-q20-p1-fig"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week7-q21",
+        "title": "解答题 第21题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week7-q21-content",
+            "html": "<p>如图，在平面直角坐标系中，△<i>ABC</i> 的三个顶点均在正方形网格的格点上。</p><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（1）</span><span class=\"item-body\">请你画出△<i>ABC</i> 关于 <i>y</i> 轴的对称图形△<i>A</i><sub>1</sub><i>B</i><sub>1</sub><i>C</i><sub>1</sub>，并写出点 <i>A</i><sub>1</sub> 的坐标；</span></div></div><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（2）</span><span class=\"item-body\">若 <i>x</i> 轴上有一点 <i>P</i>，使 <i>PB</i>＋<i>PC</i> 最小，请在图中画出点 <i>P</i>。</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "alt": "第7周 第21题已验收增强图",
+                "asset_id": "week7-q21-asset",
+                "id": "week7-q21-p1-fig",
+                "label": "",
+                "placement": {
+                  "width": 500.0,
+                  "x": 1000.0,
+                  "y": 170.0
+                },
+                "src": "/assets/2f997b4615a25320dabba6d8650362f0e0e35b568a852c903b202244bb18e371.webp"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week7-q21-p1-fig",
+              "role": "grid"
+            }
+          ]
+        }
+      },
+      {
+        "id": "week7-q22",
+        "title": "解答题 第22题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week7-q22-content",
+            "html": "<p>计算：</p><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（1）</span><span class=\"item-body\">(－<i>x</i><sup>2</sup>)<sup>4</sup>＋(<i>x</i><sup>3</sup>)<sup>2</sup>·<i>x</i><sup>2</sup></span></div><div class=\"math-item\"><span class=\"item-label\">（2）</span><span class=\"item-body\">(2<i>x</i><sup>3</sup><i>y</i>)<sup>2</sup>·<i>x</i><sup>3</sup><i>y</i>＋(－14<i>x</i><sup>6</sup>)·(－<i>x</i><i>y</i>)<sup>3</sup></span></div></div><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（3）</span><span class=\"item-body\">若 2<i>m</i>＋<i>n</i>－3＝0，求 4<sup><i>m</i></sup>×2<sup><i>n</i></sup>＝<span class=\"blank\"></span>。</span></div><div class=\"math-item\"><span class=\"item-label\">（4）</span><span class=\"item-body\">(<i>p</i>－<i>q</i>)<sup>5</sup>·(<i>q</i>－<i>p</i>)<sup>2</sup>；</span></div></div><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（5）</span><span class=\"item-body\">已知 2<sup><i>m</i></sup>＝4，32<sup><i>n</i></sup>＝2，求 2<sup>3<i>m</i>＋10<i>n</i></sup> 的值。</span></div><div class=\"math-item\"><span class=\"item-label\">（6）</span><span class=\"item-body\">化简：<i>x</i>(<i>x</i>－3)－(2<i>x</i>－1)(<i>x</i>＋2)。</span></div></div><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（7）</span><span class=\"item-body\">比较 3<sup>555</sup>、4<sup>444</sup>、5<sup>333</sup> 的大小。</span></div></div>",
+            "layout": "text",
+            "figures": []
+          }
+        ],
+        "print_layout": {
+          "figures": []
+        }
+      },
+      {
+        "id": "week7-q23",
+        "title": "解答题 第23题",
+        "question_type": "解答题",
+        "pages": [
+          {
+            "id": "week7-q23-content",
+            "html": "<p>如图，等腰 <span data-math-role=\"abbreviation\">Rt</span>△<i>ABC</i>，∠<i>ABC</i>＝90°，<i>AB</i>＝<i>BC</i>；等腰 <span data-math-role=\"abbreviation\">Rt</span>△<i>BDE</i>，∠<i>DBE</i>＝90°，<i>BD</i>＝<i>BE</i>。点 <i>A</i>(<i>a</i>，0)、<i>B</i>(0，<i>b</i>) 分别在 <i>x</i> 轴、<i>y</i> 轴的正半轴上，且 <math><mrow><msqrt><mrow><mi>a</mi><mo>－</mo><mn>5</mn></mrow></msqrt><mo>＋</mo><msup><mrow><mo>(</mo><mi>b</mi><mo>－</mo><mn>2</mn><mo>)</mo></mrow><mn>2</mn></msup><mo>＝</mo><mn>0</mn></mrow></math>。</p><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（1）</span><span class=\"item-body\">直接写出点 <i>C</i> 的坐标：<span class=\"blank\"></span>；</span></div><div class=\"math-item\"><span class=\"item-label\">（2）</span><span class=\"item-body\">求证：<i>D</i> 为 <i>CE</i> 的中点。</span></div></div><div class=\"subitems cols1\"><div class=\"math-item\"><span class=\"item-label\">（3）</span><span class=\"item-body\">若点 <i>D</i> 在 <i>x</i> 轴负半轴上，且 <i>S</i><sub>△<i>ADB</i></sub>＝9，连接 <i>CE</i> 交 <i>y</i> 轴于点 <i>F</i>，求点 <i>F</i> 坐标。</span></div></div>",
+            "layout": "text",
+            "figures": [
+              {
+                "alt": "第7周 第23题已验收增强图",
+                "asset_id": "week7-q23-asset",
+                "id": "week7-q23-p1-fig",
+                "label": "",
+                "placement": {
+                  "width": 470.0,
+                  "x": 1000.0,
+                  "y": 330.0
+                },
+                "src": "/assets/d9b1d9dbfb673d9ba693b091406ab8cfb03a50e51823ee40590fa1d42eb44d94.webp"
+              }
+            ]
+          }
+        ],
+        "print_layout": {
+          "figures": [
+            {
+              "id": "week7-q23-p1-fig"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "image_sizes": {
+    "d943230a2bf4351695f7a2a7bed1851606f8c25199b3e4ab26307790cedd93a4.webp": [
+      1356,
+      1160
+    ],
+    "7c589b668d9a2ba62465c7d795598b4e354041aeb635993369ca593a5bd281ac.webp": [
+      1700,
+      925
+    ],
+    "49bb53e2bbae2ac7de4c51e60ca0647631119053e411bdc2723ea19479070f9e.webp": [
+      1330,
+      1182
+    ],
+    "1f29d04140b97a8272e0e80963e1cb32d762d357a210e44b431b7b64f680acc3.webp": [
+      1229,
+      1280
+    ],
+    "40c47e7299945dc73adc70b4f5fb20ad4de0c77724c43247fee0eba8beddf2e9.webp": [
+      1905,
+      826
+    ],
+    "f7d6733e03c81ed1471258d47b02810bdaf5216d64327673c898a9ade1377bbe.webp": [
+      1222,
+      1287
+    ],
+    "333ffe1b0d6d06481342f444e2e73dfad66d6b7ce11c670a9b62f192c70a78ec.webp": [
+      1239,
+      1270
+    ],
+    "7e093705ad7ebc28caa410cba096ea8970fdbaa4ae911bcdb7c2e88b9514f03c.webp": [
+      1522,
+      1033
+    ],
+    "3ef7f91fff96d96345a5339d39d95b0585b0f02b6bddd5f73924da4b101cab2d.webp": [
+      1601,
+      983
+    ],
+    "0e636ea5a4a952357be459c5dfe8f28aa61a88ed0fa545bdb62cfea85d6f1d23.webp": [
+      1254,
+      1254
+    ],
+    "fafe694074cb3e4684ca006a40ebfe8d673a3582dfe842a93ab855dd0acb7687.webp": [
+      1308,
+      1202
+    ],
+    "df7208291713e6a3497574614c64dc1c3eb155c9d6c1aa5344d7b9abc4da78ca.webp": [
+      1871,
+      841
+    ],
+    "330a81808d0add799026865ff80d993230e823391597b3fe53898bef849f92e3.webp": [
+      1461,
+      1077
+    ],
+    "d49641aeff8934bed4e41af93dc18997951d6acdc943b517bba1363ff92f9e26.webp": [
+      1881,
+      836
+    ],
+    "a34d1481887260d33eae9955070daab3a19ceae52c47dab41a0dc216a3841c6b.webp": [
+      1456,
+      1080
+    ],
+    "7d5c9f8e6968219e55d2a3a097a7bda5b43f6c8f247122834893fe0f0b1cdb40.webp": [
+      1373,
+      1146
+    ],
+    "7b73e236ad6c2f40fd331564aa1ab587f88a787127e3d41700a3870e460fe5c8.webp": [
+      1195,
+      1316
+    ],
+    "edbb3bf2f61821d67e67cb20935565df7de33a967b690dbb35754caea8f9b809.webp": [
+      1675,
+      939
+    ],
+    "2b6273b27d1de28fb47dbc92e3ac2b54142c47a142507bff0542342c7b1d9392.webp": [
+      1470,
+      1070
+    ],
+    "2e1255fd781f88fffe379b2d10f30fd453d4aa7825b50cb8236755ac86611b8d.webp": [
+      1468,
+      1071
+    ],
+    "a7eff2ed15d0e8dc71cd8355b046e27db8e3fa2cd7ecce18500a14b649d1e8d1.webp": [
+      1423,
+      1105
+    ],
+    "842db0e44937ba3c6c0546bc27e3ae27673cf50bcf15bae134140163ca81b862.webp": [
+      1360,
+      1156
+    ],
+    "3fcbb7c3df31873688b7fef9c79a9d748a139c74aba024cfffa3bfc9a1ba34a2.webp": [
+      988,
+      1592
+    ],
+    "233829fb025061bf4b6d295e2d6d8a94586992e19d9917911c8aa08eae24d364.webp": [
+      997,
+      1578
+    ],
+    "c9fb6b33d166b95b9d2883069015597f57683d31eac5d38eb383d1ea67c38504.webp": [
+      1106,
+      1422
+    ],
+    "568e04755245b2838bacce9ef37aac908201a88ca202e56eaf0f0acce953f0a2.webp": [
+      1287,
+      1222
+    ],
+    "c7f26d70b8f90b639530f204b603d3239106ee16031a47d29d232c4edc3bdfcd.webp": [
+      1233,
+      1275
+    ],
+    "e4fe52accc0a5f4d36f60395685849fd4c8b9d362352099060eb3b2bf53b8206.png": [
+      1337,
+      1177
+    ],
+    "1f46a80daf5391c531c174923413cb1da9eb0654c143144a8f4869fcdc3f7515.png": [
+      1289,
+      1220
+    ],
+    "9f844affee8ceab68e51534dd5ac744af156a872f1c51b2e8f92e58e9b208923.png": [
+      1254,
+      1254
+    ],
+    "5a037443f3181e284a2d7f6fbf9c5312f8ce92c46bec4817e7b3f5735ea69c55.png": [
+      1237,
+      1271
+    ],
+    "5dd8a4a06ca6d12b54dda9288c08587fc9d9c6f51c808391be74c40f0a602dbb.png": [
+      1401,
+      1123
+    ],
+    "2ceaf96e5d75ad11e75bec6316e525c1a755b555babf5695e81ea1036acd2ae4.png": [
+      1386,
+      1135
+    ],
+    "b73917ad55b0978147f95cafac2acd1e3b3d1c12319a7ab6ca1e19dac5e427df.png": [
+      1214,
+      1295
+    ],
+    "4d13f9b616c768d03ba20a5cd751ff576d3f3887ccd7c625bd1b5e7ca4972280.png": [
+      1451,
+      1084
+    ],
+    "49051a27900af252ef324a64c62eb1a67b99a78c8229bd6b8258bb3a041b7ece.png": [
+      1186,
+      1327
+    ],
+    "8efd567c2e71263364b2527302f4736065d76ec41b0fd75c47d64b35bc2b9f0e.png": [
+      1300,
+      1209
+    ],
+    "3ec0b5624b69c60f046949974ac0b87312896fcf2b9363cf655bbc11ca6522d9.png": [
+      1261,
+      1247
+    ],
+    "8d56fd13f37c3613c00388829d3277eaf69fb329cc34144f3efe4d5b0b8099d9.png": [
+      1312,
+      1199
+    ],
+    "d01003c93d81cb141c1340cd13674218621e1fa08c6860bf7644e164ba651c35.svg": [
+      315,
+      287
+    ],
+    "ffd32b4b491f20333fd8af450ab8359440b12cdd95dae4b516a750cc5e8d0204.png": [
+      1300,
+      1210
+    ],
+    "55942ea7718d3d120812f1fa9d955080ddfcbc6b1f4252afae9711b0cfed1563.png": [
+      1289,
+      1220
+    ],
+    "39bca1843772b3b6bfdd0823f6173ff948500142e0d09f33be081db27dfcbd4e.png": [
+      1153,
+      1364
+    ],
+    "9081b1c2638257a4b263fac05c1f6c43bbf468abb21c6c84492e1a48330b6d8b.png": [
+      1143,
+      1376
+    ],
+    "f70d0452615d43844cacc6bb97bf7fefa35211fa75aef1b6543af7ba9376a964.png": [
+      1072,
+      1467
+    ],
+    "b3567902c80b18f900a98e740eb4a21035dc853706d41cbb3b30a02991704af8.png": [
+      1187,
+      1325
+    ],
+    "24382482e27045484db52b9baba0181fb03b2b4c772d1fcc2d2084129e24241a.png": [
+      1207,
+      1303
+    ],
+    "9d48cdb14804d404580485e67b704f18da751a5603a27ff95cd6ab3768b9eedc.png": [
+      1446,
+      1087
+    ],
+    "4888499e2e2fd142706ee8d82bc0c0842ae7aae4ff41d3083418c5f2de0159d3.png": [
+      1135,
+      1386
+    ],
+    "360a868462d629a94ba8669dcb07b9a8abe43a58f79dfa7aab9fc379df3d55f1.png": [
+      1265,
+      1243
+    ],
+    "f73d86771c38fd0b89ed2464bf179d0591571125e23972013de7706048aa492c.png": [
+      1180,
+      1333
+    ],
+    "2e505be9556a3495662c19d70f7000d9096ed0155a749b920c1aecd89cb00be7.png": [
+      1180,
+      1333
+    ],
+    "568272688f8a641aa795c68af3c2471f3f6283ba4861efeaa70c7fe51b74eb89.png": [
+      1060,
+      1484
+    ],
+    "4534bcbba5a5431fa532c0db06f0ab882964cc25a363294e1b3112e4b6c77823.png": [
+      1328,
+      1184
+    ],
+    "50e50866b6ca63a751ab23eafe0687e2a412d2f80fa49194b8637df7bdc8bd39.png": [
+      1573,
+      1000
+    ],
+    "c0839717b960e4a4a7beb8e9398db75732466f879d29ee318e4dacb48a7ca41e.webp": [
+      1326,
+      1187
+    ],
+    "ae9d44041249e47ffaa4c09278cc56a33982e7101fe171e9735f4b0197e22079.webp": [
+      1268,
+      1240
+    ],
+    "623cf78719b410940a327f26e22d8c1e93eb8486ccd7bbd40ac37d21ded9c576.webp": [
+      1271,
+      1237
+    ],
+    "b58ac8b9fbeb85dec47a5d6ec4217a5c655303319aee40c8a9c9d9ca3a4e3f95.webp": [
+      1187,
+      1326
+    ],
+    "d3c249dca0fe93eadd09aac073ac687c3cc476f387afd33fe0c1e72ca7bc042d.webp": [
+      2137,
+      736
+    ],
+    "624da31bd7061e708f0f0316a0658ac1aa0836bedad6cab1e69df8e112c74c09.webp": [
+      1602,
+      982
+    ],
+    "e1441db96247c24427e6d5114749304ee53f392d6ab34b65ced2aacef424c8d0.webp": [
+      1632,
+      964
+    ],
+    "859854445ff2b6aa9e7ce066ca8b60ba9982e9e882c64132ea1972d24070895d.webp": [
+      2170,
+      725
+    ],
+    "f296a26683919ee29ab9da81cf09bc94cb3c7b98adbc9151ffd2b30d61f672fd.webp": [
+      1391,
+      1131
+    ],
+    "5ce6b951eaa90459c9fdd57ffd15804ca9a09c7477683e4685dad1482a33d639.webp": [
+      1622,
+      970
+    ],
+    "5869103c801faf5841e7062aa4e7d6a1499a12f95f65ba4563e743d7a8565d73.webp": [
+      1323,
+      1189
+    ],
+    "0f766df1ef83de1b16382b86e02e415d384835c6a3e99ffbb73a3d9ab4a56ad2.webp": [
+      1720,
+      914
+    ],
+    "4d70227826f2526abb367d96c6bbf761688e891740207a3e4c9d2edb53b26db1.webp": [
+      1195,
+      1316
+    ],
+    "22cbc779d29ec4999376c192a32e64b1fcfe2900d21f2a98da6bea967ba70ea5.webp": [
+      1455,
+      1081
+    ],
+    "2f997b4615a25320dabba6d8650362f0e0e35b568a852c903b202244bb18e371.webp": [
+      1247,
+      1261
+    ],
+    "d9b1d9dbfb673d9ba693b091406ab8cfb03a50e51823ee40590fa1d42eb44d94.webp": [
+      1453,
+      1082
+    ]
+  }
+}

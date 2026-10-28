@@ -1,0 +1,678 @@
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool,Ordering};
+use std::time::Duration;
+
+use crate::projection::{self, QuestionFilter, QuestionPage};
+
+const BASE_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY, source_key TEXT UNIQUE, payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS baskets(id INTEGER PRIMARY KEY, payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS snapshots(id INTEGER PRIMARY KEY,basket_id INTEGER,payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS mistakes(id INTEGER PRIMARY KEY,question_id INTEGER UNIQUE REFERENCES questions(id),payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS datasets(id TEXT PRIMARY KEY,payload TEXT NOT NULL);
+"#;
+
+#[derive(Debug, thiserror::Error)]
+pub enum CoreError {
+    #[error("工作区必须使用显式绝对路径")]
+    InvalidWorkspace,
+    #[error("无效输入：{0}")]
+    InvalidInput(String),
+    #[error("记录不存在：{0}")]
+    NotFound(i64),
+    #[error("题目 {id} 版本冲突，预期 {expected}，当前 {actual}")]
+    RevisionConflict { id: i64, expected: i64, actual: i64 },
+    #[error("课程版本冲突：{0}")]
+    CourseVersionConflict(String),
+    #[error("操作已取消")]
+    Cancelled,
+    #[error("该工作区已由另一个程序实例打开")]
+    WorkspaceInUse,
+    #[error("{message}")]
+    ContentValidation { message: String, errors: Vec<Value> },
+    #[error("{message}")]
+    ContentConflict { message: String, errors: Vec<Value> },
+    #[error("存储锁不可用")]
+    LockUnavailable,
+    #[error("文件操作失败：{0}")]
+    Io(#[from] std::io::Error),
+    #[error("数据库操作失败：{0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("数据格式无效：{0}")]
+    Json(#[from] serde_json::Error),
+    #[error("数据格式无效：{0}")]
+    StrictJson(#[from] crate::strict_json::StrictJsonError),
+}
+
+impl CoreError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidWorkspace | Self::InvalidInput(_) | Self::ContentValidation { .. } => "invalid_input",
+            Self::NotFound(_) => "not_found",
+            Self::RevisionConflict { .. } | Self::CourseVersionConflict(_) | Self::ContentConflict { .. } => "version_conflict",
+            Self::Cancelled => "cancelled",
+            Self::WorkspaceInUse => "workspace_in_use",
+            Self::LockUnavailable
+            | Self::Io(_)
+            | Self::Sqlite(_)
+            | Self::Json(_)
+            | Self::StrictJson(_) => "storage_error",
+        }
+    }
+
+    pub fn details(&self) -> Option<Value> {
+        match self {
+            Self::ContentValidation {errors,..} | Self::ContentConflict {errors,..} => Some(json!({"errors":errors})),
+            Self::RevisionConflict {
+                id,
+                expected,
+                actual,
+            } => Some(json!({"id":id,"expected_revision":expected,"actual_revision":actual})),
+            _ => None,
+        }
+    }
+}
+
+impl Serialize for CoreError {
+    fn serialize<Serializer>(
+        &self,
+        serializer: Serializer,
+    ) -> Result<Serializer::Ok, Serializer::Error>
+    where
+        Serializer: serde::Serializer,
+    {
+        #[derive(Serialize)]
+        struct SerializedError<'error> {
+            code: &'error str,
+            message: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            details: Option<Value>,
+        }
+        SerializedError {
+            code: self.code(),
+            message: self.to_string(),
+            details: self.details(),
+        }
+        .serialize(serializer)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct WorkspaceConfig {
+    root: PathBuf,
+}
+
+impl WorkspaceConfig {
+    pub fn new(root: impl Into<PathBuf>) -> Result<Self, CoreError> {
+        let root = root.into();
+        if !root.is_absolute() {
+            return Err(CoreError::InvalidWorkspace);
+        }
+        Ok(Self { root })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+    pub fn database_path(&self) -> PathBuf {
+        self.root.join("bank.sqlite3")
+    }
+    pub fn assets_path(&self) -> PathBuf {
+        self.root.join("assets")
+    }
+    pub fn originals_path(&self) -> PathBuf {
+        self.root.join("originals")
+    }
+    pub fn exports_path(&self) -> PathBuf {
+        self.root.join("exports")
+    }
+}
+
+pub struct Workspace {
+    config: WorkspaceConfig,
+    connection: Mutex<Connection>,
+    _workspace_lock: std::fs::File,
+    _directories: Mutex<Vec<crate::archive::DirectoryGuard>>,
+    _database_file: Mutex<Option<std::fs::File>>,
+    unavailable: AtomicBool,
+    pub(crate) catalog_cache: Mutex<Option<(i64, Value)>>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct QuestionPatch {
+    pub id: i64,
+    pub expected_revision: i64,
+    pub changes: Map<String, Value>,
+}
+
+fn regular_file(metadata: &std::fs::Metadata) -> Result<(), CoreError> {
+    #[cfg(windows)]
+    let reparse = { use std::os::windows::fs::MetadataExt; metadata.file_attributes() & 0x400 != 0 };
+    #[cfg(not(windows))]
+    let reparse = metadata.file_type().is_symlink();
+    if reparse || !metadata.is_file() { return Err(CoreError::InvalidWorkspace); }
+    Ok(())
+}
+
+fn managed_file(path: &Path) -> Result<std::fs::File, CoreError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => regular_file(&metadata)?,
+        Err(error) if error.kind()==std::io::ErrorKind::NotFound => {},
+        Err(error) => return Err(error.into()),
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    { use std::os::windows::fs::OpenOptionsExt; options.share_mode(3).custom_flags(0x00200000); }
+    let file = options.open(path)?;
+    regular_file(&file.metadata()?)?;
+    Ok(file)
+}
+
+pub(crate) fn decode_record(identity: i64, content: &str) -> Result<Value, CoreError> {
+    let mut record = crate::strict_json::parse(content.as_bytes(), content.len())?;
+    let object = record
+        .as_object_mut()
+        .ok_or_else(|| CoreError::InvalidInput("题目正文记录必须为对象".into()))?;
+    object.insert("id".into(), identity.into());
+    Ok(record)
+}
+
+fn validate_record(record: &Value) -> Result<(), CoreError> {
+    if !record.is_object() {
+        return Err(CoreError::InvalidInput("题目记录必须为对象".into()));
+    }
+    for field in ["source_key", "stem_html"] {
+        if record
+            .get(field)
+            .and_then(Value::as_str)
+            .is_none_or(|value| value.trim().is_empty())
+        {
+            return Err(CoreError::InvalidInput(format!("{field}必须为非空文本")));
+        }
+    }
+    for field in [
+        "group",
+        "chapter",
+        "lesson",
+        "section",
+        "notes",
+        "plain_text",
+    ] {
+        if record.get(field).is_some_and(|value| !value.is_string()) {
+            return Err(CoreError::InvalidInput(format!("{field}必须为文本")));
+        }
+    }
+    for field in ["knowledge", "methods"] {
+        if let Some(value) = record.get(field) {
+            let tags = value
+                .as_array()
+                .ok_or_else(|| CoreError::InvalidInput(format!("{field}必须为数组")))?;
+            if tags.len() > 100
+                || tags.iter().any(|value| {
+                    value
+                        .as_str()
+                        .is_none_or(|text| text.trim().is_empty() || text.chars().count() > 100)
+                })
+            {
+                return Err(CoreError::InvalidInput(format!(
+                    "{field}必须为最多100个非空短文本"
+                )));
+            }
+        }
+    }
+    if let Some(value) = record.get("difficulty") {
+        if value
+            .as_i64()
+            .is_none_or(|number| !(1..=5).contains(&number))
+        {
+            return Err(CoreError::InvalidInput("难度必须为1至5的整数".into()));
+        }
+    }
+    if record
+        .get("revision")
+        .and_then(Value::as_i64)
+        .is_none_or(|revision| revision < 1)
+    {
+        return Err(CoreError::InvalidInput("revision必须为正整数".into()));
+    }
+    Ok(())
+}
+
+pub(crate) fn bump_workspace_revision(connection: &Connection) -> Result<(), CoreError> {
+    connection.execute(
+        "INSERT INTO workspace_meta(key,value) VALUES ('revision','1') \
+         ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT)",
+        [],
+    )?;
+    Ok(())
+}
+
+impl Workspace {
+    fn directories(config:&WorkspaceConfig)->Result<Vec<crate::archive::DirectoryGuard>,CoreError> {
+        let mut directories = Vec::new();
+        for directory in [
+            config.root().to_owned(),
+            config.assets_path(),
+            config.originals_path(),
+            config.exports_path(),
+        ] {
+            directories.push(crate::archive::create_guarded_directory(&directory)
+                .map_err(|error|CoreError::InvalidInput(error.to_string()))?);
+        }
+        Ok(directories)
+    }
+
+    fn open_connection(config:&WorkspaceConfig)->Result<Connection,CoreError> {
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let path = config.root().join(format!("bank.sqlite3{suffix}"));
+            if let Ok(metadata) = std::fs::symlink_metadata(&path) { regular_file(&metadata)?; }
+        }
+        let mut connection = Connection::open_with_flags(config.database_path(),rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+        connection.busy_timeout(Duration::from_secs(60))?;
+        connection.pragma_update(None, "foreign_keys", "ON")?;
+        connection.pragma_update(None, "trusted_schema", "OFF")?;
+        connection.pragma_update(None, "journal_mode", "WAL")?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(BASE_SCHEMA)?;
+        transaction.execute_batch(projection::PROJECTION_SCHEMA)?;
+        let titles_removed = crate::question_record::migrate_database(&transaction)?;
+        if titles_removed {
+            bump_workspace_revision(&transaction)?;
+        }
+        let version: Option<String> = transaction
+            .query_row(
+                "SELECT value FROM workspace_meta WHERE key='projection_version'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let consistent: bool = transaction.query_row(
+            "SELECT (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_index) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_catalog)",
+            [],
+            |row| row.get(0),
+        )?;
+        if version.as_deref() != Some("3") || !consistent || titles_removed {
+            projection::rebuild(&transaction)?;
+        }
+        transaction.execute(
+            "INSERT OR IGNORE INTO workspace_meta(key,value) VALUES ('revision','0')",
+            [],
+        )?;
+        transaction.commit()?;
+        crate::course_publication::recover(config.root(), &connection)?;
+        Ok(connection)
+    }
+
+    pub fn open(config: WorkspaceConfig) -> Result<Self, CoreError> {
+        let root_guard=crate::archive::create_guarded_directory(config.root()).map_err(|error|CoreError::InvalidInput(error.to_string()))?;
+        let workspace_lock=managed_file(&config.root().join(".workspace.lock"))?;
+        workspace_lock.try_lock().map_err(|_|CoreError::WorkspaceInUse)?;
+        crate::backup_restore::recover_before_open(&config)?;
+        let directories=Self::directories(&config)?;
+        drop(root_guard);
+        let database_file=managed_file(&config.database_path())?;
+        let connection=Self::open_connection(&config)?;
+        Ok(Self {
+            config,
+            connection: Mutex::new(connection),
+            _workspace_lock: workspace_lock,
+            _directories: Mutex::new(directories),
+            _database_file: Mutex::new(Some(database_file)),
+            unavailable: AtomicBool::new(false),
+            catalog_cache: Mutex::new(None),
+        })
+    }
+
+    pub fn config(&self) -> &WorkspaceConfig {
+        &self.config
+    }
+
+    pub fn backup_restore(&self,backup:&crate::backup_restore::ValidatedBackup,is_cancelled:impl FnMut()->bool)->Result<Value,CoreError> {
+        self.backup_restore_checked(backup,None,is_cancelled)
+    }
+
+    pub fn backup_restore_if_revision(&self,backup:&crate::backup_restore::ValidatedBackup,expected_revision:i64,is_cancelled:impl FnMut()->bool)->Result<Value,CoreError> {
+        self.backup_restore_checked(backup,Some(expected_revision),is_cancelled)
+    }
+
+    fn backup_restore_checked(&self,backup:&crate::backup_restore::ValidatedBackup,expected_revision:Option<i64>,mut is_cancelled:impl FnMut()->bool)->Result<Value,CoreError> {
+        if !backup.summary().restore_ready { return Err(CoreError::InvalidInput("备份未完成完整校验".into())); }
+        let mut connection=self.connection()?;
+        let current:i64=connection.query_row("SELECT CAST(value AS INTEGER) FROM workspace_meta WHERE key='revision'",[],|row|row.get(0))?;
+        if expected_revision.is_some_and(|expected|expected<0||expected!=current) {return Err(CoreError::CourseVersionConflict("恢复预览后工作区已有新修改，请重新预览备份".into()));}
+        let next_revision=current.checked_add(1).ok_or_else(||CoreError::InvalidInput("工作区修订号溢出".into()))?;
+        if is_cancelled() { return Err(CoreError::Cancelled); }
+        let previous=self.config.exports_path().join(format!("before-restore-{}.zip",uuid::Uuid::new_v4().simple()));
+        let previous_backup=crate::backup::create_from_path(&self.config,&previous,&mut is_cancelled)?;
+        if is_cancelled() { return Err(CoreError::Cancelled); }
+        // Construct the placeholder first so allocation failure leaves the live session intact.
+        let placeholder=Connection::open_in_memory()?;
+        let mut database_file=self._database_file.lock().map_err(|_|CoreError::LockUnavailable)?;
+        let mut directories=self._directories.lock().map_err(|_|CoreError::LockUnavailable)?;
+        let mut catalog_cache=self.catalog_cache.lock().map_err(|_|CoreError::LockUnavailable)?;
+        connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
+        let old=std::mem::replace(&mut *connection,placeholder);
+        if let Err((old,error))=old.close() { *connection=old;return Err(error.into()); }
+        database_file.take();
+        directories.clear();
+        let operation=crate::backup_restore::apply_closed(&self.config,backup,&mut is_cancelled);
+        let reopened=(|| {
+            crate::backup_restore::recover_before_open(&self.config)?;
+            let guarded=Self::directories(&self.config)?;
+            let file=managed_file(&self.config.database_path())?;
+            let reopened=Self::open_connection(&self.config)?;
+            Ok::<_,CoreError>((guarded,file,reopened))
+        })();
+        match reopened {
+            Ok((guarded,file,reopened))=>{
+                *connection=reopened;*database_file=Some(file);*directories=guarded;
+                *catalog_cache=None;
+                if operation.is_ok() {connection.execute("UPDATE workspace_meta SET value=? WHERE key='revision'",[next_revision.to_string()])?;}
+            },
+            Err(error)=>{
+                self.unavailable.store(true,Ordering::Release);
+                return Err(CoreError::Io(std::io::Error::other(format!("工作区恢复后未能重新打开，请重新启动以恢复完整工作区：{error}"))));
+            }
+        }
+        let mut result=operation?;
+        result["previous_backup"]=previous_backup;
+        Ok(result)
+    }
+
+    pub(crate) fn connection(&self) -> Result<MutexGuard<'_, Connection>, CoreError> {
+        let connection=self.connection
+            .lock()
+            .map_err(|_| CoreError::LockUnavailable)?;
+        if self.unavailable.load(Ordering::Acquire) { return Err(CoreError::Io(std::io::Error::other("工作区需要重新启动完成恢复"))); }
+        Ok(connection)
+    }
+
+    pub fn workspace_revision(&self) -> Result<i64, CoreError> {
+        Ok(self.connection()?.query_row(
+            "SELECT CAST(value AS INTEGER) FROM workspace_meta WHERE key='revision'",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn rebuild_projections(&self) -> Result<(), CoreError> {
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        projection::rebuild(&transaction)?;
+        bump_workspace_revision(&transaction)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn questions_list(&self, filter: &QuestionFilter) -> Result<QuestionPage, CoreError> {
+        let connection = self.connection()?;
+        projection::list(&connection, filter)
+    }
+
+    pub fn metadata(&self) -> Result<Value, CoreError> {
+        let connection = self.connection()?;
+        let mut result = Map::new();
+        for (field, table, column) in [
+            ("knowledge", "question_knowledge", "value"),
+            ("methods", "question_methods", "value"),
+            ("groups", "question_index", "category"),
+            ("chapters", "question_index", "chapter"),
+            ("lessons", "question_index", "lesson"),
+        ] {
+            let mut statement = connection.prepare(&format!(
+                "SELECT DISTINCT {column} FROM {table} WHERE {column}<>'' ORDER BY {column}"
+            ))?;
+            let values: Vec<String> = statement
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            result.insert(field.into(), json!(values));
+        }
+        let types = ["选择题", "填空题", "解答题", "综合题", "待判断"];
+        let mut type_counts = Map::new();
+        for kind in types {
+            let count: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM question_index WHERE question_type=?",
+                [kind],
+                |row| row.get(0),
+            )?;
+            type_counts.insert(kind.into(), count.into());
+        }
+        let mut counts = Map::new();
+        for table in ["questions", "baskets", "mistakes"] {
+            let count: i64 =
+                connection.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })?;
+            counts.insert(table.into(), count.into());
+        }
+        let assets = std::fs::read_dir(self.config.assets_path())?
+            .collect::<Result<Vec<_>, _>>()?
+            .len();
+        counts.insert("assets".into(), json!(assets));
+        result.insert("question_types".into(), json!(types));
+        result.insert("question_type_counts".into(), type_counts.into());
+        result.insert("counts".into(), counts.into());
+        result.insert("default_import_path".into(), "".into());
+        let mut statement = connection.prepare("SELECT value FROM workspace_meta WHERE key LIKE 'course_recovery_warning:%' ORDER BY key")?;
+        let warnings: Vec<Value> = statement.query_map([], |row|row.get::<_,String>(0))?
+            .map(|message|message.map(|message|json!({"code":"course_recovery_incomplete","message":message})))
+            .collect::<Result<_,_>>()?;
+        result.insert("workspace_warnings".into(), warnings.into());
+        Ok(result.into())
+    }
+
+    pub fn question_get(&self, identity: i64) -> Result<Value, CoreError> {
+        let connection = self.connection()?;
+        let payload: Option<String> = connection
+            .query_row(
+                "SELECT payload FROM questions WHERE id=?",
+                [identity],
+                |row| row.get(0),
+            )
+            .optional()?;
+        decode_record(identity, &payload.ok_or(CoreError::NotFound(identity))?)
+    }
+
+    pub fn question_insert(&self, mut record: Value) -> Result<Value, CoreError> {
+        crate::question_record::strip_title(&mut record);
+        if let Some(object) = record.as_object_mut() {
+            object.remove("id");
+            object.entry("revision").or_insert(json!(1));
+        }
+        validate_record(&record)?;
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute(
+            "INSERT INTO questions(source_key,payload) VALUES (?,?)",
+            params![
+                record["source_key"].as_str(),
+                serde_json::to_string(&record)?
+            ],
+        )?;
+        let identity = transaction.last_insert_rowid();
+        projection::project_question(&transaction, identity, &record)?;
+        bump_workspace_revision(&transaction)?;
+        transaction.commit()?;
+        record["id"] = identity.into();
+        Ok(record)
+    }
+
+    pub fn question_update(
+        &self,
+        identity: i64,
+        expected_revision: i64,
+        changes: Map<String, Value>,
+    ) -> Result<Value, CoreError> {
+        let patch = QuestionPatch {
+            id: identity,
+            expected_revision,
+            changes,
+        };
+        Ok(self.questions_update(&[patch])?.remove(0))
+    }
+
+    pub fn question_create_with_renderers(&self,changes:Map<String,Value>,validator:&dyn crate::question_edit::EditedAssetValidator,renderer:&dyn crate::question_edit::FormulaRenderer)->Result<Value,CoreError>{
+        let mut connection=self.connection()?;let transaction=connection.transaction_with_behavior(TransactionBehavior::Immediate)?;let mut publication=None;
+        let result=(||{
+            let now=time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).map_err(|error|CoreError::InvalidInput(error.to_string()))?;
+            let original=serde_json::json!({"source_key":format!("manual:{}",uuid::Uuid::new_v4().simple()),"group":"手工录入","chapter":"","lesson":"","pages":[],"stem_html":"","knowledge":[],"methods":[],"difficulty":3,"answer_html":"","latex":"","notes":"","reviewed":false,"answer_reviewed":false,"revision":1,"created_at":now});
+            let(changes,assets)=crate::question_edit::prepare_inline_assets(&changes,validator)?;
+            if !assets.is_empty(){publication=Some(crate::course_publication::Publication::prepare_assets(self.config.root(),&assets)?);publication.as_mut().unwrap().publish()?;}
+            let mut record=crate::question_edit::normalize_question_edit_with_renderer(&original,&changes,&self.config.assets_path(),renderer)?;crate::question_edit::validate_question_edit_assets(&record,&self.config.assets_path(),validator)?;validate_record(&record)?;
+            transaction.execute("INSERT INTO questions(source_key,payload) VALUES (?,?)",params![record["source_key"].as_str(),serde_json::to_string(&record)?])?;let id=transaction.last_insert_rowid();projection::project_question(&transaction,id,&record)?;bump_workspace_revision(&transaction)?;if let Some(staged)=&publication{transaction.execute("INSERT INTO workspace_meta(key,value) VALUES (?,?)",params![staged.marker(),"committed"])?;}record["id"]=id.into();Ok::<_,CoreError>(record)
+        })();
+        let mut record=match result{Ok(record)=>{if let Err(error)=transaction.commit(){if let Some(staged)=&mut publication{staged.rollback(&connection)?;}return Err(error.into());}record},Err(error)=>{drop(transaction);if let Some(staged)=&mut publication{staged.rollback(&connection)?;}return Err(error);}};
+        if let Some(staged)=&mut publication{if let Err(error)=staged.finish(&connection){record["storage_warning"]=format!("题目已创建，素材暂存将在下次启动重试清理：{error}").into();}}Ok(record)
+    }
+
+    pub fn questions_update(&self, patches: &[QuestionPatch]) -> Result<Vec<Value>, CoreError> {
+        self.questions_update_checked(patches, None, None)
+    }
+
+    pub fn question_update_with_asset_validator(
+        &self,
+        identity: i64,
+        expected_revision: i64,
+        changes: Map<String, Value>,
+        validator: &dyn crate::question_edit::EditedAssetValidator,
+    ) -> Result<Value, CoreError> {
+        let patches = [QuestionPatch { id: identity, expected_revision, changes }];
+        Ok(self.questions_update_checked(&patches,Some(validator),None)?.remove(0))
+    }
+
+    pub fn question_update_with_renderers(&self,identity:i64,expected_revision:i64,changes:Map<String,Value>,validator:&dyn crate::question_edit::EditedAssetValidator,renderer:&dyn crate::question_edit::FormulaRenderer)->Result<Value,CoreError> {
+        let patches=[QuestionPatch{id:identity,expected_revision,changes}];
+        Ok(self.questions_update_checked(&patches,Some(validator),Some(renderer))?.remove(0))
+    }
+
+    fn questions_update_checked(&self, patches: &[QuestionPatch], validator: Option<&dyn crate::question_edit::EditedAssetValidator>, renderer:Option<&dyn crate::question_edit::FormulaRenderer>) -> Result<Vec<Value>, CoreError> {
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut publications=Vec::<crate::course_publication::Publication>::new();
+        let apply_result=(|| {
+        let mut updated = Vec::new();
+        let mut identities = std::collections::HashSet::new();
+        for patch in patches {
+            if patch.expected_revision < 1 || !identities.insert(patch.id) {
+                return Err(CoreError::InvalidInput(
+                    "必须提供正整数版本且批次题号不能重复".into(),
+                ));
+            }
+            let payload: Option<String> = transaction
+                .query_row(
+                    "SELECT payload FROM questions WHERE id=?",
+                    [patch.id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let mut record =
+                decode_record(patch.id, &payload.ok_or(CoreError::NotFound(patch.id))?)?;
+            let actual = match record.get("revision") {
+                None => 1,
+                Some(value) => {
+                    value
+                        .as_i64()
+                        .filter(|revision| *revision > 0)
+                        .ok_or_else(|| {
+                            CoreError::InvalidInput(
+                                "现有revision无效或超出支持范围，拒绝覆盖".into(),
+                            )
+                        })?
+                }
+            };
+            if actual != patch.expected_revision {
+                return Err(CoreError::RevisionConflict {
+                    id: patch.id,
+                    expected: patch.expected_revision,
+                    actual,
+                });
+            }
+            let changes=if let Some(validator)=validator {
+                let (changes,assets)=crate::question_edit::prepare_inline_assets(&patch.changes,validator)?;
+                if !assets.is_empty() {
+                    publications.push(crate::course_publication::Publication::prepare_assets(self.config.root(),&assets)?);
+                    publications.last_mut().unwrap().publish()?;
+                }
+                changes
+            } else {patch.changes.clone()};
+            record=match renderer {
+                Some(renderer)=>crate::question_edit::normalize_question_edit_with_renderer(&record,&changes,&self.config.assets_path(),renderer)?,
+                None=>crate::question_edit::normalize_question_edit(&record,&changes,&self.config.assets_path())?,
+            };
+            if let Some(validator) = validator {
+                crate::question_edit::validate_question_edit_assets(&record,&self.config.assets_path(),validator)?;
+            }
+            let revision = actual
+                .checked_add(1)
+                .ok_or_else(|| CoreError::InvalidInput("revision溢出".into()))?;
+            record["revision"] = revision.into();
+            record["updated_at"] = time::OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)
+                .map_err(|error| CoreError::InvalidInput(error.to_string()))?
+                .into();
+            validate_record(&record)?;
+            record.as_object_mut().unwrap().remove("id");
+            transaction.execute(
+                "UPDATE questions SET payload=? WHERE id=?",
+                params![serde_json::to_string(&record)?, patch.id],
+            )?;
+            projection::project_question(&transaction, patch.id, &record)?;
+            record["id"] = patch.id.into();
+            updated.push(record);
+        }
+        if !patches.is_empty() {
+            bump_workspace_revision(&transaction)?;
+        }
+        for publication in &publications {transaction.execute("INSERT INTO workspace_meta(key,value) VALUES (?,?)",params![publication.marker(),"committed"])?;}
+        Ok(updated)
+        })();
+        let mut updated=match apply_result {
+            Ok(updated)=>{
+                if let Err(error)=transaction.commit(){for publication in &mut publications{publication.rollback(&connection)?;}return Err(error.into());}
+                updated
+            },
+            Err(error)=>{drop(transaction);for publication in &mut publications{publication.rollback(&connection)?;}return Err(error);}
+        };
+        for publication in &mut publications {
+            if let Err(error)=publication.finish(&connection) {
+                // The committed journal remains recoverable at next startup.
+                for record in &mut updated {record["storage_warning"]=format!("题目已保存，素材暂存将在下次启动重试清理：{error}").into();}
+            }
+        }
+        Ok(updated)
+    }
+
+    pub fn backup_base_database(&self, target: &Path) -> Result<(), CoreError> {
+        if !target.is_absolute() || target.exists() {
+            return Err(CoreError::InvalidInput(
+                "备份目标必须为尚不存在的绝对文件路径".into(),
+            ));
+        }
+        let parent = target.parent().ok_or(CoreError::InvalidWorkspace)?;
+        let temporary = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
+        let connection = self.connection()?;
+        let mut backup_connection = Connection::open(&temporary)?;
+        {
+            let backup = rusqlite::backup::Backup::new(&connection, &mut backup_connection)?;
+            backup.run_to_completion(32, Duration::from_millis(5), None)?;
+        }
+        backup_connection.execute_batch(
+            "DROP TABLE question_knowledge; DROP TABLE question_methods; DROP TABLE question_index; DROP TABLE question_catalog; DROP TABLE workspace_meta; DROP INDEX IF EXISTS snapshot_basket; DROP INDEX IF EXISTS mistake_question;",
+        )?;
+        backup_connection.pragma_update(None, "journal_mode", "DELETE")?;
+        backup_connection
+            .close()
+            .map_err(|(_, error)| CoreError::Sqlite(error))?;
+        temporary
+            .persist_noclobber(target)
+            .map_err(|error| CoreError::Io(error.error))?;
+        Ok(())
+    }
+}

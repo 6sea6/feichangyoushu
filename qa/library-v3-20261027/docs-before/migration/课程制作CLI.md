@@ -1,0 +1,25 @@
+# Rust 课程制作命令
+
+同一个 `feichang-math.exe` 提供桌面及 `course` CLI。所有输入、数据及输出路径使用绝对路径；不传 `--data-dir` 就不会导入用户题库。PDF 预览需要当前 Windows 桌面用户会话。
+
+```powershell
+$courseApp = 'D:\实验\1\dev-runtime\feichang-math.exe'
+& $courseApp course build --manifest 'E:\制作\manifest.json' --assets 'E:\制作\assets.json' --output 'E:\交付\课程.zip' --revision 1 --require-figure-complexity --require-panel-grid
+& $courseApp course validate 'E:\交付\课程.zip'
+& $courseApp course import 'E:\交付\课程.zip' --data-dir 'E:\验收\独立题库'
+& $courseApp course preview 'E:\交付\课程.zip' --output 'E:\验收\制作预览' --formats html docx pdf
+```
+
+上述 EXE 由根目录 `启动斐常有数.cmd` 增量更新，日常开发不制作安装包。`--overwrite` 明确允许覆盖已有构建或预览成果。冲突导入默认保留本地内容；`--use-incoming` 只能提供当前预览确有冲突的稳定来源键。各命令支持 `--report <绝对JSON路径>`；预览还保存 `preview-result.json`，错误会以非零退出码报告。PowerShell 调用 GUI 子系统 EXE 时可用 `Start-Process -Wait -PassThru` 等待并检查退出码。
+
+旧命令 `python -m backend.course_package ...` 现在只转发新 EXE；可用 `MATH_BANK_DESKTOP_EXE` 指定绝对 EXE 路径。它不再调用 Python 导出器，也不用于证明最终程序依赖 Python。旧函数仍留作开发差异基准，普通桌面与 CLI 不调用它们。
+
+构建复用批准记录的当前候选，核对批准版本和选用字节；PNG/WEBP/SVG 保留原字节，静态 JPEG/GIF 转为 PNG 并核对尺寸、RGBA、ICC，动画拒绝。三格式预览与目录、题篮、快照调用同一导出服务。数学题句号统一使用英文 `.`，只修改导出文本副本。
+
+当前实测样本为 `qa/rust-migration/personal-12`：Rust 构建、校验、独立导入 12 题、三格式预览已执行。最终安装、WPS 编辑及课堂保存重开状态以滚动进度记录为准，不能把 CLI 成功当作这些项目已通过。
+
+## 制作端布局复核
+
+默认沿用数据包 Skill 的 AI 逐页排版验收：按上述 build/preview 命令生成成果，AI 实际查看全部目录、题目和续页，修正并保存分页与必要位置，再进行独立导入再导出验收。普通 HTML 导出不强制运行机器布局检查，也不要求机器报告。
+
+需要辅助定位时，可选 `course preview <候选ZIP绝对路径> --output <检查目录绝对路径> --formats html --check-layout`，原生检查输出 layout-report.json，失败附 PNG 且退出非零，保留供 AI 查看和修正的 HTML。可选 `course build ... --require-layout-review <报告绝对路径>` 会拒绝失败、过期或覆盖不完整的报告，并保留已有目标。这两个参数不是默认制作或发布的强制步骤，不能代替全部页面的 AI 视觉验收。完整规则见根目录数据包协议和制作Skill。

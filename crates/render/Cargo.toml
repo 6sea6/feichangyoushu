@@ -1,0 +1,25 @@
+[package]
+name = "math-bank-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+math-bank-core = { path = "../core" }
+serde.workspace = true
+serde_json.workspace = true
+quick-xml.workspace = true
+zip.workspace = true
+resvg.workspace = true
+image.workspace = true
+lopdf.workspace = true
+thiserror.workspace = true
+base64 = "=0.22.1"
+tempfile.workspace = true
+sha2.workspace = true
+hex.workspace = true
+regex.workspace = true
+html5ever = "=0.29.1"
+kuchikiki = "=0.8.8-speedreader"
+pdfium-render = { version = "=0.9.4", default-features = false, features = ["pdfium_7881"] }
+

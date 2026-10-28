@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mistakes-update"
+description = "Enables the mistakes_update command without any pre-configured scope."
+commands.allow = ["mistakes_update"]
+
+[[permission]]
+identifier = "deny-mistakes-update"
+description = "Denies the mistakes_update command without any pre-configured scope."
+commands.deny = ["mistakes_update"]

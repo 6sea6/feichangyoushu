@@ -1,0 +1,24 @@
+{
+  "format": "math-bank-content",
+  "version": 1,
+  "questions": [
+    {
+      "id": 900001,
+      "expected_revision": 1,
+      "source_key": "fictional-example:right-triangle",
+      "stem_html": "<p>【虚构格式演示】直角三角形的两条直角边为3和4，求斜边。</p>",
+      "pages": [
+        {
+          "id": "fictional-p1",
+          "html": "<p>【虚构格式演示】直角三角形的两条直角边为3和4，求斜边。</p>"
+        }
+      ],
+      "knowledge": [],
+      "methods": [],
+      "difficulty": 3,
+      "answer_html": "",
+      "latex": "",
+      "notes": ""
+    }
+  ]
+}

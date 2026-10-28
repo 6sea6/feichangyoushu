@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-unsaved-state"
+description = "Enables the unsaved_state command without any pre-configured scope."
+commands.allow = ["unsaved_state"]
+
+[[permission]]
+identifier = "deny-unsaved-state"
+description = "Denies the unsaved_state command without any pre-configured scope."
+commands.deny = ["unsaved_state"]

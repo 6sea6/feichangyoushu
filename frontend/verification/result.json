@@ -1,0 +1,88 @@
+{
+  "cards": 8,
+  "assets": "/static/index-BVIn7ME3.js",
+  "modules": [
+    {
+      "name": "组卷题篮",
+      "heading": "把好题，组成一堂好课."
+    },
+    {
+      "name": "错题本",
+      "heading": "从错题里，看见进步."
+    },
+    {
+      "name": "资料导入",
+      "heading": "让已有资料，成为你的题库."
+    },
+    {
+      "name": "AI 识题",
+      "heading": "把纸上的好题，带进题库."
+    },
+    {
+      "name": "设置与备份",
+      "heading": "一个可靠的教学工作空间."
+    }
+  ],
+  "previews": [
+    {
+      "kind": "formula",
+      "id": 490,
+      "fractions": [
+        {
+          "display": "inline-flex",
+          "border": "1px"
+        },
+        {
+          "display": "inline-flex",
+          "border": "1px"
+        },
+        {
+          "display": "inline-flex",
+          "border": "1px"
+        },
+        {
+          "display": "inline-flex",
+          "border": "1px"
+        }
+      ],
+      "blanks": [],
+      "images": [
+        {
+          "loaded": true,
+          "src": "/assets/a27578adc9db871fe6b41e816ffcf0bbfd2475ac2819e8f8d0e16e6057cf0448.webp"
+        }
+      ]
+    },
+    {
+      "kind": "geometry",
+      "id": 761,
+      "fractions": [],
+      "blanks": [],
+      "images": [
+        {
+          "loaded": true,
+          "src": "/assets/6cdb71d00a1765f57b16806d7242898a30373830866c1c09d95cd854ae1a7ac1.svg"
+        },
+        {
+          "loaded": true,
+          "src": "/assets/eaf38f47ae780e085a2df144eb84246641521a95e1fb2a89e84c58a036850857.webp"
+        }
+      ]
+    },
+    {
+      "kind": "image",
+      "id": 1169,
+      "fractions": [],
+      "blanks": [],
+      "images": [
+        {
+          "loaded": true,
+          "src": "/assets/96b9c03f0bdd3d36f9ba81bbbd98a605e8674c9b5326d105d06e266567a0b950.svg"
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "difficultyFilter": [],
+  "mobileOverflow": false
+}

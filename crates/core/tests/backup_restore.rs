@@ -1,0 +1,336 @@
+use math_bank_core::{
+    CoreError, Workspace, WorkspaceConfig,
+    archive::AbsoluteFile,
+    backup_restore::{BackupBinaryValidator, ValidatedBackup, apply_closed, recover_before_open},
+    originals,
+};
+use rusqlite::Connection;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::File,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+const SCHEMA: &str = "
+CREATE TABLE questions(id INTEGER PRIMARY KEY,source_key TEXT UNIQUE,payload TEXT NOT NULL);
+CREATE TABLE baskets(id INTEGER PRIMARY KEY,payload TEXT NOT NULL);
+CREATE TABLE snapshots(id INTEGER PRIMARY KEY,basket_id INTEGER,payload TEXT NOT NULL);
+CREATE TABLE mistakes(id INTEGER PRIMARY KEY,question_id INTEGER UNIQUE REFERENCES questions(id),payload TEXT NOT NULL);
+CREATE TABLE jobs(id INTEGER PRIMARY KEY,payload TEXT NOT NULL);
+CREATE TABLE settings(key TEXT PRIMARY KEY,payload TEXT NOT NULL);";
+const PAYLOAD: &str = r#"{"source_key":"restored:q","title":"旧版正文","stem_html":"<p>可编辑 α²</p>","pages":[],"notes":"个人笔记","revision":4,"future":{"huge":18446744073709551616,"small":1e-400,"negative":-0.0}}"#;
+
+#[derive(Default)]
+struct Validator {
+    assets: AtomicUsize,
+    originals: AtomicUsize,
+    reject_pdf: bool,
+}
+impl BackupBinaryValidator for Validator {
+    fn validate_asset(&self, _: &str, mut file: File) -> Result<(), CoreError> {
+        self.assets.fetch_add(1, Ordering::SeqCst);
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        if !bytes.starts_with(b"<svg") {
+            return Err(CoreError::InvalidInput(
+                "test asset decoder rejected container".into(),
+            ));
+        }
+        Ok(())
+    }
+    fn validate_original(&self, _: &str, mut file: File) -> Result<(), CoreError> {
+        self.originals.fetch_add(1, Ordering::SeqCst);
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        if self.reject_pdf || !bytes.starts_with(b"%PDF-") {
+            return Err(CoreError::InvalidInput(
+                "test native PDF decoder rejected document".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn package(
+    directory: &Path,
+    html: Option<&str>,
+    asset_bytes: &[u8],
+) -> (PathBuf, String, originals::OriginalMetadata, Vec<u8>) {
+    let source = directory.join("backup-source");
+    std::fs::create_dir(&source).unwrap();
+    let connection = Connection::open(source.join("bank.sqlite3")).unwrap();
+    connection.execute_batch(SCHEMA).unwrap();
+    let payload = html
+        .map(|html| {
+            let mut value: serde_json::Value = serde_json::from_str(PAYLOAD).unwrap();
+            value["stem_html"] = html.into();
+            value.to_string()
+        })
+        .unwrap_or_else(|| PAYLOAD.into());
+    connection
+        .execute("INSERT INTO questions VALUES(7,'restored:q',?)", [&payload])
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO snapshots VALUES(8,NULL,?)",
+            [
+                json!({"questions":[{"id":7,"stem_html":"<p>冻结正文</p>"}],"future":true})
+                    .to_string(),
+            ],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO baskets VALUES(9,?)",
+            [json!({"question_ids":[7],"personal":{"keep":true}}).to_string()],
+        )
+        .unwrap();
+    drop(connection);
+    let asset = format!("assets/{}.svg", hex::encode(Sha256::digest(asset_bytes)));
+    std::fs::create_dir(source.join("assets")).unwrap();
+    std::fs::write(source.join(&asset), asset_bytes).unwrap();
+    let metadata = originals::store_original(
+        &source,
+        b"%PDF-1.7\nsynthetic raw original; the callback is a test double\n",
+    )
+    .unwrap();
+    let compressed = std::fs::read(source.join(&metadata.stored_file)).unwrap();
+    let path = directory.join("legacy-v1.zip");
+    let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+    for (name, bytes) in [
+        (
+            "manifest.json".to_owned(),
+            br#"{"format":"math-bank-backup","version":1}"#.to_vec(),
+        ),
+        (
+            "bank.sqlite3".to_owned(),
+            std::fs::read(source.join("bank.sqlite3")).unwrap(),
+        ),
+        (asset.clone(), asset_bytes.to_vec()),
+        (metadata.stored_file.clone(), compressed.clone()),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&bytes).unwrap();
+    }
+    zip.finish().unwrap();
+    (path, asset, metadata, compressed)
+}
+
+#[test]
+fn six_table_backup_replaces_managed_data_and_retires_only_question_titles()
+{
+    let temporary = tempfile::tempdir().unwrap();
+    let config = WorkspaceConfig::new(temporary.path().join("workspace")).unwrap();
+    drop(Workspace::open(config.clone()).unwrap());
+    std::fs::create_dir(config.root().join("private")).unwrap();
+    std::fs::write(config.root().join("private/keep.txt"), b"private").unwrap();
+    std::fs::write(config.exports_path().join("keep.txt"), b"export").unwrap();
+    std::fs::write(
+        config.assets_path().join(format!("{}.svg", "a".repeat(64))),
+        b"old approved bytes",
+    )
+    .unwrap();
+    let bytes = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+    let (path, asset, metadata, compressed) = package(temporary.path(), None, bytes);
+    let validator = Validator::default();
+    let staged = temporary.path().join("validation");
+    std::fs::create_dir(&staged).unwrap();
+    let backup = ValidatedBackup::open(
+        &mut AbsoluteFile::open(&path).unwrap(),
+        &staged,
+        &validator,
+        || false,
+    )
+    .unwrap();
+    assert!(backup.summary().restore_ready);
+    assert!(
+        !backup
+            .summary()
+            .requires_question_content_semantic_validation
+    );
+    assert!(backup.summary().legacy_without_datasets);
+    assert_eq!(validator.assets.load(Ordering::SeqCst), 1);
+    assert_eq!(validator.originals.load(Ordering::SeqCst), 1);
+    let source_before = std::fs::read(temporary.path().join("backup-source/bank.sqlite3")).unwrap();
+    let result = apply_closed(&config, &backup, || false).unwrap();
+    assert_eq!(result["ok"], true);
+    recover_before_open(&config).unwrap();
+    let workspace = Workspace::open(config.clone()).unwrap();
+    assert_eq!(workspace.question_get(7).unwrap()["notes"], "个人笔记");
+    let connection = Connection::open(config.database_path()).unwrap();
+    let payload: String = connection
+        .query_row("SELECT payload FROM questions WHERE id=7", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let mut expected:serde_json::Value=serde_json::from_str(PAYLOAD).unwrap();
+    expected.as_object_mut().unwrap().remove("title");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&payload).unwrap(),expected);
+    assert_eq!(std::fs::read(config.root().join(&asset)).unwrap(), bytes);
+    assert_eq!(
+        std::fs::read(config.root().join(&metadata.stored_file)).unwrap(),
+        compressed
+    );
+    assert_eq!(
+        originals::read_original(config.root(), &metadata, metadata.size).unwrap(),
+        b"%PDF-1.7\nsynthetic raw original; the callback is a test double\n"
+    );
+    assert_eq!(
+        std::fs::read(config.root().join("private/keep.txt")).unwrap(),
+        b"private"
+    );
+    assert_eq!(
+        std::fs::read(config.exports_path().join("keep.txt")).unwrap(),
+        b"export"
+    );
+    assert!(
+        !config
+            .assets_path()
+            .join(format!("{}.svg", "a".repeat(64)))
+            .exists()
+    );
+    assert_eq!(
+        std::fs::read(temporary.path().join("backup-source/bank.sqlite3")).unwrap(),
+        source_before
+    );
+}
+
+#[test]
+fn live_workspace_restore_reopens_same_object_and_retains_exclusive_lock_and_previous_backup() {
+    let directory=tempfile::tempdir().unwrap();
+    let config=WorkspaceConfig::new(directory.path().join("在线 工作区")).unwrap();
+    let workspace=Workspace::open(config.clone()).unwrap();
+    let old=workspace.question_insert(json!({"source_key":"old:q","title":"恢复前","stem_html":"<p>旧库</p>","revision":1})).unwrap();
+    let _=workspace.catalog_get().unwrap();
+    let (path,_,_,_)=package(directory.path(),None,b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
+    let stage=directory.path().join("validation");std::fs::create_dir(&stage).unwrap();
+    let backup=ValidatedBackup::open(&mut AbsoluteFile::open(path).unwrap(),&stage,&Validator::default(),||false).unwrap();
+    let result=workspace.backup_restore(&backup,||false).unwrap();
+    assert_eq!(result["ok"],true);
+    assert_eq!(workspace.question_get(7).unwrap()["notes"],"个人笔记");
+    assert!(workspace.question_get(old["id"].as_i64().unwrap()).is_err());
+    assert_eq!(workspace.metadata().unwrap()["counts"]["questions"],1);
+    assert!(matches!(Workspace::open(config.clone()),Err(CoreError::WorkspaceInUse)));
+    let previous=config.exports_path().join(result["previous_backup"]["filename"].as_str().unwrap());
+    assert!(previous.is_file());
+    let mut updated=serde_json::Map::new();updated.insert("notes".into(),json!("恢复后可继续编辑"));
+    workspace.question_update(7,4,updated).unwrap();
+    drop(workspace);
+    let reopened=Workspace::open(config).unwrap();
+    assert_eq!(reopened.question_get(7).unwrap()["notes"],"恢复后可继续编辑");
+}
+
+#[test]
+fn restore_previews_are_read_only_workspace_bound_and_stale_edits_require_a_new_preview() {
+    let directory=tempfile::tempdir().unwrap();
+    let config=WorkspaceConfig::new(directory.path().join("workspace")).unwrap();
+    let workspace=Workspace::open(config.clone()).unwrap();
+    let (path,_,_,_)=package(directory.path(),None,b"<svg/>");
+    let stage=directory.path().join("validation");std::fs::create_dir(&stage).unwrap();
+    let previews=math_bank_core::backup_previews::BackupRestores::new(&stage).unwrap();
+    let preview=previews.preview(&workspace,&mut AbsoluteFile::open(&path).unwrap(),&Validator::default(),||false).unwrap();
+    assert_eq!(preview["counts"]["questions"],1);
+    assert_eq!(preview["counts"]["assets"],1);
+    assert_eq!(preview["counts"]["originals"],1);
+    assert_eq!(workspace.metadata().unwrap()["counts"]["questions"],0);
+    let token=preview["preview_id"].as_str().unwrap();
+    let other=Workspace::open(WorkspaceConfig::new(directory.path().join("other")).unwrap()).unwrap();
+    assert!(previews.apply(&other,token,||false).is_err());
+    let local=workspace.question_insert(json!({"source_key":"local:q","title":"预览后的新编辑","stem_html":"<p>必须保留</p>"})).unwrap();
+    assert!(matches!(previews.apply(&workspace,token,||false),Err(CoreError::CourseVersionConflict(_))));
+    assert_eq!(workspace.question_get(local["id"].as_i64().unwrap()).unwrap(),local);
+    previews.cancel(token).unwrap();
+    assert!(previews.apply(&workspace,token,||false).is_err());
+    let preview=previews.preview(&workspace,&mut AbsoluteFile::open(&path).unwrap(),&Validator::default(),||false).unwrap();
+    assert_eq!(previews.apply(&workspace,preview["preview_id"].as_str().unwrap(),||false).unwrap()["ok"],true);
+    assert_eq!(workspace.question_get(7).unwrap()["notes"],"个人笔记");
+}
+
+#[test]
+fn startup_rolls_back_every_interrupted_rename_boundary_before_recreating_managed_directories() {
+    for (old_moved,new_installed) in [(0,0),(1,0),(2,0),(3,0),(3,1),(3,2),(3,3)] {
+        let directory=tempfile::tempdir().unwrap();
+        let config=WorkspaceConfig::new(directory.path().join("workspace")).unwrap();
+        drop(Workspace::open(config.clone()).unwrap());
+        std::fs::write(config.assets_path().join("old-marker"),b"old").unwrap();
+        let token=format!("restore-{}","b".repeat(32));
+        let stage=config.root().join(".backup-restores").join(&token);
+        std::fs::create_dir_all(stage.join("old")).unwrap();
+        std::fs::create_dir_all(stage.join("new/assets")).unwrap();
+        std::fs::create_dir_all(stage.join("new/originals")).unwrap();
+        std::fs::write(stage.join("new/bank.sqlite3"),b"incomplete candidate only for rollback").unwrap();
+        std::fs::write(stage.join("new/assets/new-marker"),b"new").unwrap();
+        std::fs::write(stage.join("journal.json"),json!({"version":1,"token":token,"phase":"installing"}).to_string()).unwrap();
+        let names=["bank.sqlite3","assets","originals"];
+        for name in &names[..old_moved] { std::fs::rename(config.root().join(name),stage.join("old").join(name)).unwrap(); }
+        for name in &names[..new_installed] { std::fs::rename(stage.join("new").join(name),config.root().join(name)).unwrap(); }
+        let workspace=Workspace::open(config.clone()).unwrap();
+        assert_eq!(workspace.metadata().unwrap()["counts"]["questions"],0,"{old_moved}/{new_installed}");
+        assert_eq!(std::fs::read(config.assets_path().join("old-marker")).unwrap(),b"old");
+        assert!(!config.assets_path().join("new-marker").exists());
+        assert!(!stage.exists());
+    }
+}
+
+#[test]
+fn committed_journal_with_missing_new_database_must_preserve_the_old_recovery_copy() {
+    let directory=tempfile::tempdir().unwrap();
+    let config=WorkspaceConfig::new(directory.path().join("workspace")).unwrap();
+    drop(Workspace::open(config.clone()).unwrap());
+    let token=format!("restore-{}","c".repeat(32));
+    let stage=config.root().join(".backup-restores").join(&token);
+    std::fs::create_dir_all(stage.join("old")).unwrap();
+    std::fs::create_dir_all(stage.join("new")).unwrap();
+    std::fs::rename(config.database_path(),stage.join("old/bank.sqlite3")).unwrap();
+    std::fs::write(stage.join("journal.json"),json!({"version":1,"token":token,"phase":"committed"}).to_string()).unwrap();
+    assert!(recover_before_open(&config).is_err());
+    assert!(stage.join("old/bank.sqlite3").is_file());
+    assert!(Workspace::open(config.clone()).is_err());
+    assert!(!config.database_path().exists());
+}
+
+#[test]
+fn validation_rejects_executable_html_damaged_assets_and_pdf_failure_before_live_changes() {
+    for (html,asset,reject_pdf) in [(Some("<p onclick=\"bad()\">恶意</p>"),b"<svg/>".as_slice(),false),(None,b"damaged image".as_slice(),false),(None,b"<svg/>".as_slice(),true)] {
+        let directory=tempfile::tempdir().unwrap();
+        let config=WorkspaceConfig::new(directory.path().join("workspace")).unwrap();
+        let workspace=Workspace::open(config.clone()).unwrap();
+        let revision=workspace.workspace_revision().unwrap();
+        let (path,_,_,_)=package(directory.path(),html,asset);
+        let stage=directory.path().join("validation");std::fs::create_dir(&stage).unwrap();
+        let validator=Validator{reject_pdf,..Default::default()};
+        assert!(ValidatedBackup::open(&mut AbsoluteFile::open(path).unwrap(),&stage,&validator,||false).is_err());
+        assert_eq!(workspace.workspace_revision().unwrap(),revision);
+        assert_eq!(workspace.metadata().unwrap()["counts"]["questions"],0);
+        assert_eq!(std::fs::read_dir(&stage).unwrap().count(),0);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn failed_live_directory_switch_reopens_complete_old_workspace_and_can_retry() {
+    let directory=tempfile::tempdir().unwrap();
+    let config=WorkspaceConfig::new(directory.path().join("workspace")).unwrap();
+    let workspace=Workspace::open(config.clone()).unwrap();
+    let original=workspace.question_insert(json!({"source_key":"old:q","title":"旧库保持","stem_html":"<p>原正文</p>"})).unwrap();
+    let old_asset=config.assets_path().join("approved.svg");std::fs::write(&old_asset,b"original approved byte input").unwrap();
+    let pin=AbsoluteFile::open(&old_asset).unwrap();
+    let (path,_,_,_)=package(directory.path(),None,b"<svg/>");
+    let stage=directory.path().join("validation");std::fs::create_dir(&stage).unwrap();
+    let backup=ValidatedBackup::open(&mut AbsoluteFile::open(path).unwrap(),&stage,&Validator::default(),||false).unwrap();
+    // Use a managed hash name so the pre-restore v1 snapshot is itself valid.
+    drop(pin);
+    let valid_name=config.assets_path().join(format!("{}.svg",hex::encode(Sha256::digest(b"original approved byte input"))));
+    std::fs::rename(&old_asset,&valid_name).unwrap();
+    let pin=AbsoluteFile::open(&valid_name).unwrap();
+    assert!(workspace.backup_restore(&backup,||false).is_err());
+    assert_eq!(workspace.question_get(original["id"].as_i64().unwrap()).unwrap(),original);
+    assert_eq!(std::fs::read(&valid_name).unwrap(),b"original approved byte input");
+    drop(pin);
+    assert_eq!(workspace.backup_restore(&backup,||false).unwrap()["ok"],true);
+    assert_eq!(workspace.question_get(7).unwrap()["notes"],"个人笔记");
+}

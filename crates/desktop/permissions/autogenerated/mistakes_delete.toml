@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mistakes-delete"
+description = "Enables the mistakes_delete command without any pre-configured scope."
+commands.allow = ["mistakes_delete"]
+
+[[permission]]
+identifier = "deny-mistakes-delete"
+description = "Denies the mistakes_delete command without any pre-configured scope."
+commands.deny = ["mistakes_delete"]
