@@ -24,6 +24,7 @@ const{chromium}=require('C:/Users/MSI-NB/.cache/codex-runtimes/codex-primary-run
     window.__calls.push({command,args});
     if(command==='plugin:event|listen'){window.__listeners[args.event]=window.__callbacks[args.handler];return 1;}
     if(command==='plugin:window|is_maximized')return false;
+    if(command==='workspace_session')return 'test-session';
     if(command==='metadata_get')return {counts:{questions:2}};
     if(command==='questions_list')return {items:Object.values(window.__questions),total:2,page:1,page_size:16};
     if(command==='question_get')return window.__questions[args.id];

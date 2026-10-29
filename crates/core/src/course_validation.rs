@@ -572,6 +572,7 @@ pub fn validate_manifest_structure(document: &Value) -> Result<(), CoreError> {
             return Err(invalid("批准素材ID重复"));
         }
     }
+    let approved_files: HashSet<_> = receipts.values().copied().collect();
     let mut questions = HashSet::new();
     let mut page_ids = HashSet::new();
     let mut figure_ids = HashSet::new();
@@ -623,11 +624,11 @@ pub fn validate_manifest_structure(document: &Value) -> Result<(), CoreError> {
                 if let Some(source)=content.get(field).and_then(Value::as_str).filter(|s|!s.is_empty()) {
                     let name=source.strip_prefix('/').ok_or_else(||invalid("原图须为受管素材"))?;
                     asset_name(name,false)?;
-                    if !receipts.values().any(|file|*file==name) {return Err(invalid("原图缺少批准素材"));}
+                    if !approved_files.contains(name) {return Err(invalid("原图缺少批准素材"));}
                     used.insert(name.into());
                 }
             }
-            collect_current_assets(text(&content["stem_html"],"当前正文")?,&receipts,&mut used)?;
+            collect_current_assets(text(&content["stem_html"],"当前正文")?,&approved_files,&mut used)?;
             for field in ["pages","source_pages"] {
                 if let Some(value)=content.get(field) {
                     let pages=array(value,"当前正文页")?;
@@ -636,7 +637,7 @@ pub fn validate_manifest_structure(document: &Value) -> Result<(), CoreError> {
                     for page in pages {
                         keys(page,&["id","html"],&["id","html"],"当前正文页")?;
                         unique_id(&page["id"],&mut identities,"当前正文页")?;
-                        collect_current_assets(text(&page["html"],"当前正文页HTML")?,&receipts,&mut used)?;
+                        collect_current_assets(text(&page["html"],"当前正文页HTML")?,&approved_files,&mut used)?;
                     }
                 }
             }
@@ -672,7 +673,7 @@ pub fn validate_manifest_structure(document: &Value) -> Result<(), CoreError> {
         if let Some(answer) = question.get("answer_html") {
             if document["version"]==3 || question.get("current_content").is_some() {
                 if document["version"]==3{validate_authored_html(text(answer,"答案")?)?;}
-                collect_current_assets(text(answer,"答案")?,&receipts,&mut used)?;
+                collect_current_assets(text(answer,"答案")?,&approved_files,&mut used)?;
             } else {validate_body_html(text(answer, "答案")?)?;}
         }
         let pages = array(&question["pages"], "正文页")?;
@@ -706,7 +707,7 @@ pub fn validate_manifest_structure(document: &Value) -> Result<(), CoreError> {
             if layout=="authored" {
                 if document["version"]!=3{return Err(invalid("确认版课堂布局须使用v3数据包"));}
                 validate_authored_html(text(&page["html"],"确认版正文")?)?;
-                collect_current_assets(text(&page["html"],"确认版正文")?,&receipts,&mut used)?;
+                collect_current_assets(text(&page["html"],"确认版正文")?,&approved_files,&mut used)?;
             }else{validate_body_html(text(&page["html"], "正文HTML")?)?;}
             if let Some(classes)=page.get("classes"){for class in array(classes,"课堂样式")?{identifier(class,false)?;}}
             optional_text(page, &["compact_reason"])?;
@@ -783,7 +784,7 @@ pub fn validate_manifest_structure(document: &Value) -> Result<(), CoreError> {
     if questions.is_empty() || questions != references {
         return Err(invalid("目录题目不完整"));
     }
-    if receipts.values().map(|name|name.to_string()).collect::<HashSet<_>>() != used {
+    if approved_files.len() != used.len() || used.iter().any(|name| !approved_files.contains(name.as_str())) {
         return Err(invalid("批准素材含未引用文件"));
     }
     reject_maker_paths(document)?;
@@ -805,14 +806,14 @@ pub fn validate_authored_html(html:&str)->Result<(),CoreError>{
     visit(&crate::export_tree::parse(html))
 }
 
-fn collect_current_assets(html:&str,receipts:&HashMap<&str,&str>,used:&mut HashSet<String>)->Result<(),CoreError> {
+fn collect_current_assets(html:&str,approved_files:&HashSet<&str>,used:&mut HashSet<String>)->Result<(),CoreError> {
     let safe=crate::question_edit::sanitize_edit_html(html)?;
     let document=kuchikiki::parse_html().one(safe).document_node;
     for node in document.select("img").map_err(|_|invalid("正文图片无效"))? {
         let attributes=node.attributes.borrow();
         let name=attributes.get("src").and_then(|src|src.strip_prefix('/')).ok_or_else(||invalid("正文图片须为受管素材"))?;
         asset_name(name,false)?;
-        if !receipts.values().any(|file|*file==name) {return Err(invalid("正文图片缺少批准素材"));}
+        if !approved_files.contains(name) {return Err(invalid("正文图片缺少批准素材"));}
         used.insert(name.to_owned());
     }
     Ok(())

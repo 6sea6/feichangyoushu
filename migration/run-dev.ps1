@@ -29,37 +29,16 @@ New-Item -ItemType Directory -Path (Join-Path $project '.build') -Force | Out-Nu
 try { $launchLock = [IO.File]::Open((Join-Path $project '.build\development-launch.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
 catch [IO.IOException] { Write-Host 'The development application is already starting.'; return }
 try {
-    # Metadata may retain physical paths even when Cargo uses a mapped drive.
-    $drive = @('R','Q','S','T','U','V','W','X','Y','Z') | Where-Object { [Environment]::GetLogicalDrives() -notcontains ($_ + ':\') } | Select-Object -First 1
-    if (-not $drive) { throw 'No free temporary drive letter is available for the GNU development build.' }
-    $alias = $drive + ':'
-    & subst.exe $alias $project
-    if ($LASTEXITCODE -ne 0) { throw 'The temporary GNU build mapping could not be created.' }
-    $saved = @{}
-    foreach ($name in @('PATH','CARGO_TARGET_DIR','RUSTUP_TOOLCHAIN','TAURI_CONFIG','CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER','MATH_BANK_LINK_ROOT','MATH_BANK_LINK_ALIAS','MATH_BANK_GNU_LINKER')) {
-        $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
-    }
-    Push-Location ($alias + '\')
-    try {
-        $env:PATH = 'C:\mingw64\bin;' + $env:PATH
-        $env:CARGO_TARGET_DIR = $alias + '\.build\cargo-gnu'
-        $env:RUSTUP_TOOLCHAIN = '1.94.0-x86_64-pc-windows-gnu'
+    . (Join-Path $PSScriptRoot 'gnu-workspace.ps1')
+    $publication = @{ PendingRestart = [bool]$existing }
+    Invoke-GnuWorkspace -ProjectRoot $project -Action {
         $env:TAURI_CONFIG = Get-Content -LiteralPath (Join-Path $project 'crates\desktop\tauri.dev.conf.json') -Raw -Encoding UTF8
-        $env:MATH_BANK_LINK_ROOT = $project
-        $env:MATH_BANK_LINK_ALIAS = $alias
-        $env:MATH_BANK_GNU_LINKER = (Get-Command x86_64-w64-mingw32-gcc.exe -ErrorAction Stop).Source
-        $adapter = $alias + '\.build\gnu-linker.exe'
-        $adapterSource = Join-Path $project 'migration\gnu-linker.rs'
-        if (-not (Test-Path -LiteralPath $adapter) -or (Get-Item -LiteralPath $adapterSource).LastWriteTimeUtc -gt (Get-Item -LiteralPath $adapter).LastWriteTimeUtc) {
-            & rustup.exe run $env:RUSTUP_TOOLCHAIN rustc --edition=2024 $adapterSource -o $adapter
-            if ($LASTEXITCODE -ne 0) { throw 'The GNU development linker adapter could not be compiled.' }
-        }
-        $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = $adapter
         Write-Host 'Checking the Rust development backend (incremental, offline; no installer)...'
         & rustup.exe run $env:RUSTUP_TOOLCHAIN cargo build -p math-bank-desktop --locked --offline --features development
         if ($LASTEXITCODE -ne 0) { throw 'Rust development build failed; the old executable will not be launched.' }
         Copy-Item -LiteralPath (Join-Path $project 'crates\desktop\resources\webview2-loader\WebView2Loader.dll') -Destination (Join-Path $env:CARGO_TARGET_DIR 'debug\WebView2Loader.dll') -Force
         $existing = Get-Process -Name 'feichang-math' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $executable }
+        $publication.PendingRestart = [bool]$existing
         if ($existing) {
             Write-Host 'Backend compiled. Close the existing window, then use the launcher to switch to live source mode.'
         } else {
@@ -69,15 +48,11 @@ try {
             & robocopy.exe (Join-Path $env:CARGO_TARGET_DIR 'debug\resources') (Join-Path $runtime 'resources') /E /COPY:DAT /XJ /R:1 /W:1 /NFL /NDL /NP | Out-Null
             if ($LASTEXITCODE -gt 7) { throw 'Development resources could not be published.' }
         }
-    } finally {
-        Pop-Location
-        foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
-        & subst.exe $alias /D
     }
 } finally { $launchLock.Dispose() }
 
 if ($Check) {
-    [pscustomobject]@{Mode='live-source-development';Executable=$executable;Workspace=(Join-Path $runtime 'test-data\workspace');Frontend=$frontendUrl;CargoTarget=$target;Bundling=$false;PendingRestart=[bool]$existing}
+    [pscustomobject]@{Mode='live-source-development';Executable=$executable;Workspace=(Join-Path $runtime 'test-data\workspace');Frontend=$frontendUrl;CargoTarget=$target;Bundling=$false;PendingRestart=$publication.PendingRestart}
     return
 }
 

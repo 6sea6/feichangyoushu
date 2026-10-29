@@ -55,6 +55,37 @@ fn apply(imports:&CourseImports,workspace:&Workspace,preview:&Value,selected:&[S
 }
 
 #[test]
+fn checked_records_and_projected_preview_match_full_input_with_unrelated_questions() {
+    use math_bank_core::{course_catalog, course_merge, course_package::ValidatedCoursePackage};
+    let (directory,workspace,imports)=setup();
+    let original=manifest(1);
+    let path=write_zip(directory.path(),"initial.zip",&original,&[]);
+    let checked=ValidatedCoursePackage::open(&mut AbsoluteFile::open(&path).unwrap(),directory.path(),&StructuralTestValidator,||false).unwrap();
+    assert_eq!(checked.records("fixed time").unwrap(),course_merge::records(&original,"fixed time").unwrap());
+    let mut invalid=original.clone();invalid["questions"][0]["pages"][0]["html"]="<script>bad()</script>".into();
+    assert!(course_merge::records(&invalid,"fixed time").is_err());
+    let invalid_path=write_zip(directory.path(),"invalid.zip",&invalid,&[]);
+    assert!(ValidatedCoursePackage::open(&mut AbsoluteFile::open(invalid_path).unwrap(),directory.path(),&StructuralTestValidator,||false).is_err());
+    let saved=apply(&imports,&workspace,&preview(&imports,&workspace,&path),&[]);
+    let unrelated=workspace.question_insert(json!({"source_key":"manual:unrelated","stem_html":"<p>不参与修订的长正文</p>".repeat(1000),"revision":1,"group":"另一来源","chapter":"章","lesson":"课时","notes":"私人笔记"})).unwrap();
+    let mut changed=manifest(2);
+    changed["chapters"][0]["lessons"][0]["sections"][0]["question_ids"]=json!(["q1"]);
+    changed["questions"].as_array_mut().unwrap().truncate(1);
+    changed["questions"][0]["pages"][0]["html"]="<p>修订条件</p>".into();
+    let path=write_zip(directory.path(),"one-question.zip",&changed,&[]);
+    let result=preview(&imports,&workspace,&path);
+    let mut full=saved["question_ids"].as_array().unwrap().iter().map(|id|workspace.question_get(id.as_i64().unwrap()).unwrap()).collect::<Vec<_>>();
+    full.push(unrelated.clone());
+    assert_eq!(result["structure"],course_catalog::preview_structure(&full,result["changes"].as_array().unwrap()).unwrap());
+    assert_eq!(result["structure"]["before_questions"],3);
+    assert_eq!(result["structure"]["after_questions"],3);
+    assert_eq!(result["counts"]["updated"],1);
+    apply(&imports,&workspace,&result,&[]);
+    assert_eq!(workspace.question_get(unrelated["id"].as_i64().unwrap()).unwrap(),unrelated);
+    assert_eq!(workspace.question_get(saved["question_ids"][1].as_i64().unwrap()).unwrap(),full[1]);
+}
+
+#[test]
 fn stable_identity_survives_package_rename_and_reports_stages() {
     let (directory,workspace,imports)=setup();
     let mut original=manifest(1);

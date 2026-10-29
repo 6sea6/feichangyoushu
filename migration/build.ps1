@@ -1,4 +1,4 @@
-﻿param(
+param(
     [ValidateSet('Test','Prototype','Candidate','Release')][string]$Mode = 'Test',
     [ValidateSet('msvc','gnu')][string]$Toolchain = 'gnu',
     [string]$OutputDirectory,
@@ -14,13 +14,9 @@ if ($Mode -in @('Candidate','Release')) {
 }
 & (Join-Path $PSScriptRoot 'preflight.ps1') -Toolchain $Toolchain
 $rustName = "1.94.0-x86_64-pc-windows-$Toolchain"
-if ($Toolchain -eq 'gnu' -and -not $env:CARGO_TARGET_DIR) {
-    $env:CARGO_TARGET_DIR = Join-Path $projectRoot '.build\cargo-gnu'
-}
 $cargoArguments = @('--locked')
 if ($Offline) { $cargoArguments += '--offline' }
-Push-Location $projectRoot
-try {
+$checks = {
     $env:MATH_BANK_PDFIUM_DIRECTORY = Join-Path $projectRoot 'crates\desktop\resources\pdfium'
     $env:MATH_BANK_FONT_DIRECTORY = Join-Path $projectRoot 'crates\desktop\resources\fonts'
     & rustup.exe run $rustName cargo test -p math-bank-core -p math-bank-render @cargoArguments -- --include-ignored
@@ -28,7 +24,7 @@ try {
     & rustup.exe run $rustName cargo test -p math-bank-desktop --lib @cargoArguments
     if ($LASTEXITCODE -ne 0) { throw '桌面来源隔离测试失败。' }
     & (Join-Path $PSScriptRoot 'build-frontend.ps1') -Offline:$Offline
-    & node.exe --test (Join-Path $projectRoot 'qa\rust-migration\service-cancellation.test.mjs')
+    & (Join-Path $PSScriptRoot 'check.ps1') -Module Service
     if ($LASTEXITCODE -ne 0) { throw 'TypeScript service cancellation checks failed.' }
     if ($Mode -eq 'Prototype') {
         if (-not $OutputDirectory -or $OutputDirectory -notmatch '^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)') {
@@ -58,6 +54,11 @@ try {
         if ($process.ExitCode -ne 0) { throw 'PDF 原型失败，请检查 prototype-result.json。' }
         Write-Output "原型输出：$OutputDirectory；文件生成不是实际渲染验收。"
     }
-} finally {
-    Pop-Location
+}
+if($Toolchain -eq 'gnu'){
+    . (Join-Path $PSScriptRoot 'gnu-workspace.ps1')
+    Invoke-GnuWorkspace -ProjectRoot $projectRoot -Action $checks
+}else{
+    Push-Location $projectRoot
+    try{& $checks}finally{Pop-Location}
 }

@@ -23,14 +23,17 @@ const previousFetch = globalThis.fetch;
 let invoked = [];
 let fetched = [];
 let tested = 0;
-const result = { marker: 'native response' };
+const result = { workspace_session:'test-session', marker: 'native response' };
 const json = (method, body) => ({ method, body: JSON.stringify(body) });
 
 globalThis.isTauri = true;
 globalThis.window = {
   __TAURI_INTERNALS__: {
     invoke: (command, args) => {
-      invoked.push({ command, args });
+      if(command==='workspace_session')return Promise.resolve('test-session');
+      const {workspaceSession,...businessArgs}=args??{};
+      if(workspaceSession!==undefined)assert.equal(workspaceSession,'test-session');
+      invoked.push({ command, args:businessArgs });
       return Promise.resolve(result);
     },
   },
@@ -113,20 +116,14 @@ try {
     assert.deepEqual(invoked, []);
   });
 
-  await test('original manuscript downloads send only semantic identifiers and preserve cancellation', async () => {
-    assert.equal(typeof downloadOriginal, 'function', 'Native manuscripts must use a dedicated save command');
-    assert.strictEqual(await downloadOriginal('course-id', 'original-id'), result);
-    assert.deepEqual(invoked, [{ command: 'original_download', args: { courseId: 'course-id', originalId: 'original-id' } }]);
-    const invoke = window.__TAURI_INTERNALS__.invoke;
-    window.__TAURI_INTERNALS__.invoke = () => Promise.resolve(null);
-    assert.strictEqual(await downloadOriginal('course-id', 'original-id'), null);
-    window.__TAURI_INTERNALS__.invoke = invoke;
-    invoked = [];
-    for (const identity of ['', 'course/id', 'course\\id', 'https://other.invalid']) {
-      await assert.rejects(downloadOriginal(identity, 'original-id'), error => error.code === 'invalid_input');
-      await assert.rejects(downloadOriginal('course-id', identity), error => error.code === 'invalid_input');
-    }
-    assert.deepEqual(invoked, []);
+  await test('removed original download helper stays removed; question source pages remain available', async () => {
+    assert.equal(downloadOriginal, undefined, 'The catalog download area was removed; do not restore a phantom UI contract');
+    const invoke=window.__TAURI_INTERNALS__.invoke;
+    const source={id:7,source_pages:[{id:'original-page',html:'<p>原稿页面</p><img src="/assets/'+ 'a'.repeat(64)+'.svg">'}]};
+    window.__TAURI_INTERNALS__.invoke=(command,args)=>{assert.equal(command,'question_get');assert.equal(args.id,7);return Promise.resolve(source);};
+    assert.strictEqual(await api('/questions/7'),source);
+    assert.deepEqual(source.source_pages,[{id:'original-page',html:'<p>原稿页面</p><img src="/assets/'+ 'a'.repeat(64)+'.svg">'}]);
+    window.__TAURI_INTERNALS__.invoke=invoke;
   });
 
   await test('content files and backups use native dialogs and explicit confirmation commands', async () => {

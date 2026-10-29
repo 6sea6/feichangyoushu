@@ -1,21 +1,22 @@
-use crate::{CommandError, query, require_main};
+use crate::{CommandError, query, query_in_session, require_main};
 use math_bank_core::Workspace;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 #[tauri::command]
-pub(crate) async fn question_create(window:tauri::WebviewWindow,workspace:tauri::State<'_,Arc<Workspace>>,changes:Map<String,Value>)->Result<Value,CommandError>{require_main(&window)?;query(workspace.inner().clone(),move|workspace|workspace.question_create_with_renderers(changes,&crate::course_files::NativeEditedAssetValidator,&crate::course_files::NativeFormulaRenderer)).await}
+pub(crate) async fn question_create(window:tauri::WebviewWindow,workspace:tauri::State<'_,Arc<Workspace>>,workspace_session:String,changes:Map<String,Value>)->Result<Value,CommandError>{require_main(&window)?;query_in_session(workspace.inner().clone(),workspace_session,move|workspace|workspace.question_create_with_renderers(changes,&crate::course_files::NativeEditedAssetValidator,&crate::course_files::NativeFormulaRenderer)).await}
 
 #[tauri::command]
 pub(crate) async fn question_update(
     window: tauri::WebviewWindow,
     workspace: tauri::State<'_, Arc<Workspace>>,
+    workspace_session: String,
     id: i64,
     expected_revision: i64,
     changes: Map<String, Value>,
 ) -> Result<Value, CommandError> {
     require_main(&window)?;
-    query(workspace.inner().clone(), move |workspace| {
+    query_in_session(workspace.inner().clone(), workspace_session, move |workspace| {
         workspace.question_update_with_renderers(id, expected_revision, changes, &crate::course_files::NativeEditedAssetValidator,&crate::course_files::NativeFormulaRenderer)
     })
     .await
@@ -25,10 +26,11 @@ pub(crate) async fn question_update(
 pub(crate) async fn question_delete(
     window: tauri::WebviewWindow,
     workspace: tauri::State<'_, Arc<Workspace>>,
+    workspace_session: String,
     id: i64,
 ) -> Result<Value, CommandError> {
     require_main(&window)?;
-    query(workspace.inner().clone(), move |workspace| {
+    query_in_session(workspace.inner().clone(), workspace_session, move |workspace| {
         workspace.question_delete(id)
     })
     .await
@@ -69,10 +71,11 @@ macro_rules! identity_command {
         pub(crate) async fn $command(
             window: tauri::WebviewWindow,
             workspace: tauri::State<'_, Arc<Workspace>>,
+            workspace_session: String,
             id: i64,
         ) -> Result<Value, CommandError> {
             require_main(&window)?;
-            query(workspace.inner().clone(), move |workspace| {
+            query_in_session(workspace.inner().clone(), workspace_session, move |workspace| {
                 workspace.$method(id)
             })
             .await
@@ -85,10 +88,11 @@ macro_rules! create_command {
         pub(crate) async fn $command(
             window: tauri::WebviewWindow,
             workspace: tauri::State<'_, Arc<Workspace>>,
+            workspace_session: String,
             patch: Value,
         ) -> Result<Value, CommandError> {
             require_main(&window)?;
-            query(workspace.inner().clone(), move |workspace| {
+            query_in_session(workspace.inner().clone(), workspace_session, move |workspace| {
                 workspace.$method(&patch)
             })
             .await
@@ -101,11 +105,12 @@ macro_rules! patch_command {
         pub(crate) async fn $command(
             window: tauri::WebviewWindow,
             workspace: tauri::State<'_, Arc<Workspace>>,
+            workspace_session: String,
             id: i64,
             patch: Value,
         ) -> Result<Value, CommandError> {
             require_main(&window)?;
-            query(workspace.inner().clone(), move |workspace| {
+            query_in_session(workspace.inner().clone(), workspace_session, move |workspace| {
                 workspace.$method(id, &patch)
             })
             .await

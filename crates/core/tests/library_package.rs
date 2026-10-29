@@ -245,3 +245,56 @@ fn empty_cancelled_and_failed_exports_leave_existing_destination_untouched() {
     );
     assert_eq!(std::fs::read(&target).unwrap(), b"keep-existing");
 }
+
+#[test]
+fn streamed_original_hash_failure_preserves_existing_export_and_database() {
+    let temp=tempfile::tempdir().unwrap();
+    let root=temp.path();
+    let source=workspace(&root.join("source"));
+    let staging=root.join("staging");std::fs::create_dir(&staging).unwrap();
+    let imports=CourseImports::new(&staging).unwrap();
+    let package=root.join("with-original.zip");fixture(&package,"stream-check",true);
+    let saved=import(&imports,&source,&package);
+    let id=saved["question_ids"][0].as_i64().unwrap();let before=source.question_get(id).unwrap();
+    let original=original_pdf();
+    let name=format!("{}.pdf.gz",hex::encode(Sha256::digest(&original)));
+    let mut altered=original.clone();altered[10]^=1;
+    let mut encoder=flate2::write::GzEncoder::new(Vec::new(),flate2::Compression::default());
+    encoder.write_all(&altered).unwrap();
+    std::fs::write(source.config().originals_path().join(name),encoder.finish().unwrap()).unwrap();
+    let target=root.join("keep.zip");std::fs::write(&target,b"previous export").unwrap();
+    assert!(source.library_export(&target,&Validator,||false).is_err());
+    assert_eq!(std::fs::read(&target).unwrap(),b"previous export");
+    assert_eq!(source.question_get(id).unwrap(),before);
+}
+
+#[test]
+fn final_package_validation_rejects_invalid_content_and_binary_before_publication() {
+    struct RejectBinary;
+    impl CourseBinaryValidator for RejectBinary {
+        fn validate_asset(&self, _: &str, _: File) -> Result<(), CoreError> {
+            Err(CoreError::InvalidInput("native asset rejected".into()))
+        }
+        fn validate_original(&self, _: &str, _: File) -> Result<(), CoreError> {
+            Err(CoreError::InvalidInput("native original rejected".into()))
+        }
+    }
+    let temp=tempfile::tempdir().unwrap();
+    let source=workspace(&temp.path().join("source"));
+    let staging=temp.path().join("staging");std::fs::create_dir(&staging).unwrap();
+    let imports=CourseImports::new(&staging).unwrap();
+    let package=temp.path().join("valid.zip");fixture(&package,"final-check",false);
+    let saved=import(&imports,&source,&package);
+    let id=saved["question_ids"][0].as_i64().unwrap();let before=source.question_get(id).unwrap();
+    let target=temp.path().join("keep.zip");std::fs::write(&target,b"previous export").unwrap();
+    for html in ["<script>bad()</script>","<img src=\"/../outside.svg\">"] {
+        assert!(source.library_export_with_pages(&target,&Validator,||false,&mut |_| {
+            Ok(json!({"pages":[{"id":"p","layout":"authored","html":html}]}))
+        }).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(),b"previous export");
+    }
+    let error=source.library_export(&target,&RejectBinary,||false).unwrap_err();
+    assert!(error.to_string().contains("native asset rejected"));
+    assert_eq!(std::fs::read(&target).unwrap(),b"previous export");
+    assert_eq!(source.question_get(id).unwrap(),before);
+}

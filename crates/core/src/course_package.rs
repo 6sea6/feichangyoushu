@@ -174,6 +174,10 @@ impl ValidatedCoursePackage {
         &self.manifest
     }
 
+    pub fn records(&self, created_at: &str) -> Result<Vec<Value>, CoreError> {
+        course_merge::records_from_validated(&self.manifest, created_at)
+    }
+
     pub fn digest(&self) -> &str {
         &self.digest
     }

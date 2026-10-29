@@ -38,6 +38,8 @@ pub enum CoreError {
     ContentValidation { message: String, errors: Vec<Value> },
     #[error("{message}")]
     ContentConflict { message: String, errors: Vec<Value> },
+    #[error("工作区已恢复，请重新打开编辑对象") ]
+    WorkspaceSessionChanged,
     #[error("存储锁不可用")]
     LockUnavailable,
     #[error("文件操作失败：{0}")]
@@ -58,6 +60,7 @@ impl CoreError {
             Self::RevisionConflict { .. } | Self::CourseVersionConflict(_) | Self::ContentConflict { .. } => "version_conflict",
             Self::Cancelled => "cancelled",
             Self::WorkspaceInUse => "workspace_in_use",
+            Self::WorkspaceSessionChanged => "workspace_session_changed",
             Self::LockUnavailable
             | Self::Io(_)
             | Self::Sqlite(_)
@@ -137,6 +140,7 @@ impl WorkspaceConfig {
 pub struct Workspace {
     config: WorkspaceConfig,
     connection: Mutex<Connection>,
+    session: std::sync::RwLock<String>,
     _workspace_lock: std::fs::File,
     _directories: Mutex<Vec<crate::archive::DirectoryGuard>>,
     _database_file: Mutex<Option<std::fs::File>>,
@@ -322,6 +326,7 @@ impl Workspace {
         Ok(Self {
             config,
             connection: Mutex::new(connection),
+            session: std::sync::RwLock::new(uuid::Uuid::new_v4().to_string()),
             _workspace_lock: workspace_lock,
             _directories: Mutex::new(directories),
             _database_file: Mutex::new(Some(database_file)),
@@ -335,14 +340,31 @@ impl Workspace {
     }
 
     pub fn backup_restore(&self,backup:&crate::backup_restore::ValidatedBackup,is_cancelled:impl FnMut()->bool)->Result<Value,CoreError> {
-        self.backup_restore_checked(backup,None,is_cancelled)
+        self.backup_restore_checked(backup,None,None,is_cancelled)
     }
 
     pub fn backup_restore_if_revision(&self,backup:&crate::backup_restore::ValidatedBackup,expected_revision:i64,is_cancelled:impl FnMut()->bool)->Result<Value,CoreError> {
-        self.backup_restore_checked(backup,Some(expected_revision),is_cancelled)
+        self.backup_restore_checked(backup,Some(expected_revision),None,is_cancelled)
     }
 
-    fn backup_restore_checked(&self,backup:&crate::backup_restore::ValidatedBackup,expected_revision:Option<i64>,mut is_cancelled:impl FnMut()->bool)->Result<Value,CoreError> {
+    /// Retain the read gate through the entire operation, including queued database writes.
+    pub fn in_session<T>(&self, expected: &str, operation: impl FnOnce(&Self)->Result<T,CoreError>)->Result<T,CoreError> {
+        let session=self.session.read().map_err(|_|CoreError::LockUnavailable)?;
+        if session.as_str()!=expected {return Err(CoreError::WorkspaceSessionChanged);}
+        operation(self)
+    }
+
+    pub fn workspace_session(&self)->Result<String,CoreError> {
+        Ok(self.session.read().map_err(|_|CoreError::LockUnavailable)?.clone())
+    }
+
+    pub fn backup_restore_in_session(&self,backup:&crate::backup_restore::ValidatedBackup,expected_revision:i64,expected_session:&str,is_cancelled:impl FnMut()->bool)->Result<Value,CoreError> {
+        self.backup_restore_checked(backup,Some(expected_revision),Some(expected_session),is_cancelled)
+    }
+
+    fn backup_restore_checked(&self,backup:&crate::backup_restore::ValidatedBackup,expected_revision:Option<i64>,expected_session:Option<&str>,mut is_cancelled:impl FnMut()->bool)->Result<Value,CoreError> {
+        let mut session=self.session.write().map_err(|_|CoreError::LockUnavailable)?;
+        if expected_session.is_some_and(|expected|expected!=session.as_str()) {return Err(CoreError::WorkspaceSessionChanged);}
         if !backup.summary().restore_ready { return Err(CoreError::InvalidInput("备份未完成完整校验".into())); }
         let mut connection=self.connection()?;
         let current:i64=connection.query_row("SELECT CAST(value AS INTEGER) FROM workspace_meta WHERE key='revision'",[],|row|row.get(0))?;
@@ -363,6 +385,8 @@ impl Workspace {
         database_file.take();
         directories.clear();
         let operation=crate::backup_restore::apply_closed(&self.config,backup,&mut is_cancelled);
+        // Switch identity as soon as publication succeeds, even if reopening or cleanup fails.
+        if operation.is_ok() {*session=uuid::Uuid::new_v4().to_string();}
         let reopened=(|| {
             crate::backup_restore::recover_before_open(&self.config)?;
             let guarded=Self::directories(&self.config)?;
@@ -383,6 +407,7 @@ impl Workspace {
         }
         let mut result=operation?;
         result["previous_backup"]=previous_backup;
+        result["workspace_session"]=session.clone().into();
         Ok(result)
     }
 

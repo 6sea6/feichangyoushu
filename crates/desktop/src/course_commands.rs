@@ -50,13 +50,14 @@ pub(crate) async fn package_apply(
     window:tauri::WebviewWindow,
     workspace:tauri::State<'_,Arc<Workspace>>,
     imports:tauri::State<'_,Arc<CourseImports>>,
+    workspace_session:String,
     preview_id:String,
     use_incoming:Vec<String>,
     tasks:tauri::State<'_,Arc<crate::tasks::Tasks>>,
 )->Result<Value,CommandError> {
     require_main(&window)?;
     let imports=imports.inner().clone();
-    let workspace=workspace.inner().clone();tasks.inner().clone().run("package_apply",serde_json::json!({}),move|task|{task.checkpoint()?;task.stage("导入课程，写入将串行完成",10);imports.apply(&workspace,&preview_id,&use_incoming,||task.cancelled())}).await
+    let workspace=workspace.inner().clone();tasks.inner().clone().run("package_apply",serde_json::json!({}),move|task|{task.checkpoint()?;task.stage("导入课程，写入将串行完成",10);workspace.in_session(&workspace_session,|workspace|imports.apply(workspace,&preview_id,&use_incoming,||task.cancelled()))}).await
 }
 
 #[tauri::command]

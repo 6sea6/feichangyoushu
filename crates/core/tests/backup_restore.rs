@@ -23,6 +23,42 @@ CREATE TABLE jobs(id INTEGER PRIMARY KEY,payload TEXT NOT NULL);
 CREATE TABLE settings(key TEXT PRIMARY KEY,payload TEXT NOT NULL);";
 const PAYLOAD: &str = r#"{"source_key":"restored:q","title":"旧版正文","stem_html":"<p>可编辑 α²</p>","pages":[],"notes":"个人笔记","revision":4,"future":{"huge":18446744073709551616,"small":1e-400,"negative":-0.0}}"#;
 
+#[test]
+fn restored_session_rejects_queued_writes_and_keeps_same_id_records() {
+    use std::{sync::{Arc,mpsc},thread,time::Duration};
+    let temporary=tempfile::tempdir().unwrap();
+    let workspace=Arc::new(Workspace::open(WorkspaceConfig::new(temporary.path().join("workspace")).unwrap()).unwrap());
+    let old=workspace.workspace_session().unwrap();
+    let (path,_,_,_)=package(temporary.path(),None,b"<svg/>");
+    let staged=temporary.path().join("validation");std::fs::create_dir(&staged).unwrap();
+    let backup=ValidatedBackup::open(&mut AbsoluteFile::open(path).unwrap(),&staged,&Validator::default(),||false).unwrap();
+    let revision=workspace.workspace_revision().unwrap();
+    let (entered,ready)=mpsc::channel();let (resume,release)=mpsc::channel();
+    let restore_workspace=workspace.clone();let restore_session=old.clone();
+    let restore=thread::spawn(move||{
+        let mut release=Some(release);
+        restore_workspace.backup_restore_in_session(&backup,revision,&restore_session,||{
+            if let Some(release)=release.take(){entered.send(()).unwrap();release.recv().unwrap();}false
+        }).unwrap()
+    });
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (sent,finished)=mpsc::channel();let writer_workspace=workspace.clone();let writer_session=old.clone();
+    let writer=thread::spawn(move||{
+        let result=writer_workspace.in_session(&writer_session,|workspace|workspace.basket_update(9,&json!({"name":"旧会话覆盖","question_ids":[7]})));
+        sent.send(result).unwrap();
+    });
+    assert!(finished.recv_timeout(Duration::from_millis(80)).is_err(),"queued write must remain behind the restore gate");
+    resume.send(()).unwrap();
+    let result=restore.join().unwrap();
+    assert!(matches!(finished.recv_timeout(Duration::from_secs(5)).unwrap(),Err(CoreError::WorkspaceSessionChanged)));
+    writer.join().unwrap();
+    let next=workspace.workspace_session().unwrap();assert_ne!(old,next);assert_eq!(result["workspace_session"],next);
+    assert_ne!(workspace.basket_get(9).unwrap()["name"],"旧会话覆盖");
+    workspace.in_session(&next,|workspace|workspace.basket_update(9,&json!({"name":"新会话保存","question_ids":[7]}))).unwrap();
+    assert_eq!(workspace.basket_get(9).unwrap()["name"],"新会话保存");
+    assert!(matches!(workspace.backup_restore_in_session(&ValidatedBackup::open(&mut AbsoluteFile::open(temporary.path().join("legacy-v1.zip")).unwrap(),&staged,&Validator::default(),||false).unwrap(),workspace.workspace_revision().unwrap(),&old,||false),Err(CoreError::WorkspaceSessionChanged)));
+}
+
 #[derive(Default)]
 struct Validator {
     assets: AtomicUsize,

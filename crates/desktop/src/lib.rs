@@ -112,6 +112,16 @@ async fn query<ResultType: Send + 'static>(
         .map_err(Into::into)
 }
 
+async fn query_in_session<T: Send+'static>(workspace:Arc<Workspace>,session:String,operation:impl FnOnce(&Workspace)->Result<T,CoreError>+Send+'static)->Result<T,CommandError>{
+    query(workspace,move|workspace|workspace.in_session(&session,operation)).await
+}
+
+#[tauri::command]
+async fn workspace_session(window:tauri::WebviewWindow,workspace:tauri::State<'_,Arc<Workspace>>)->Result<String,CommandError>{
+    require_main(&window)?;
+    query(workspace.inner().clone(),Workspace::workspace_session).await
+}
+
 #[tauri::command]
 async fn questions_list(
     window: tauri::WebviewWindow,
@@ -315,7 +325,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap()
         })
         .invoke_handler(tauri::generate_handler![
-            app_info, questions_list, question_get, metadata_get,
+            app_info, workspace_session, questions_list, question_get, metadata_get,
             business_commands::question_update,
             business_commands::question_create,
             business_commands::question_delete,

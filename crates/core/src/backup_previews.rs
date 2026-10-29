@@ -31,14 +31,23 @@ impl BackupRestores {
         Ok(result)
     }
     pub fn apply(&self,workspace:&Workspace,token:&str,is_cancelled:impl FnMut()->bool)->Result<Value,CoreError>{
+        self.apply_checked(workspace,token,None,is_cancelled)
+    }
+    pub fn apply_in_session(&self,workspace:&Workspace,token:&str,session:&str,is_cancelled:impl FnMut()->bool)->Result<Value,CoreError>{
+        self.apply_checked(workspace,token,Some(session),is_cancelled)
+    }
+    fn apply_checked(&self,workspace:&Workspace,token:&str,session:Option<&str>,is_cancelled:impl FnMut()->bool)->Result<Value,CoreError>{
         let saved={
             let mut cache=self.previews.lock().map_err(|_|CoreError::LockUnavailable)?;
             cache.retain(|_,preview|preview.expires>Instant::now());
             cache.get(token).filter(|preview|preview.workspace==workspace.config().root()).cloned()
                 .ok_or_else(||CoreError::CourseVersionConflict("恢复预览已过期，请重新选择备份".into()))?
         };
-        let result=workspace.backup_restore_if_revision(&saved.backup,saved.revision,is_cancelled)?;
-        self.clear()?;
+        let mut result=match session {
+            Some(session)=>workspace.backup_restore_in_session(&saved.backup,saved.revision,session,is_cancelled)?,
+            None=>workspace.backup_restore_if_revision(&saved.backup,saved.revision,is_cancelled)?,
+        };
+        if let Err(error)=self.clear(){result["cache_cleanup_message"]=error.to_string().into();}
         Ok(result)
     }
     pub fn cancel(&self,token:&str)->Result<(),CoreError>{self.previews.lock().map_err(|_|CoreError::LockUnavailable)?.remove(token);Ok(())}

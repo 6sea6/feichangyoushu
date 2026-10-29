@@ -21,6 +21,19 @@ fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::InvalidInput(message.into())
 }
 
+/// Shared metadata projection: navigation never needs question bodies or answers.
+pub(crate) fn navigation_record(question: &Value) -> Value {
+    let mut record = serde_json::Map::new();
+    for field in ["source_key", "package_source_key", "course_id", "catalog_path", "catalog_source",
+        "group", "chapter", "lesson", "section", "source_group", "source_chapter", "source_lesson",
+        "source_section", "number", "id"] {
+        if let Some(value) = question.get(field) {
+            record.insert(field.into(), value.clone());
+        }
+    }
+    Value::Object(record)
+}
+
 fn text<'value>(value: &'value Value, key: &str) -> Result<&'value str, CoreError> {
     value[key]
         .as_str()
@@ -506,13 +519,14 @@ pub fn preview_structure(existing: &[Value], changes: &[Value]) -> Result<Value,
     for question in existing {
         let identity = Identity::parse(&question["id"])?;
         if let Some(position) = positions.get(&identity) {
-            current[*position] = question.clone();
+            current[*position] = navigation_record(question);
         } else {
             positions.insert(identity, current.len());
-            current.push(question.clone());
+            current.push(navigation_record(question));
         }
     }
     let mut projected = current.clone();
+    let mut projected_positions = positions.clone();
     let mut affected_before = HashSet::new();
     let mut affected_after = HashSet::new();
     let mut moves: Vec<(Vec<Value>,Vec<Value>,usize)> = Vec::new();
@@ -545,11 +559,12 @@ pub fn preview_structure(existing: &[Value], changes: &[Value]) -> Result<Value,
         } else {
             let key = text(change,"key")?;
             let identity = Identity::Text(format!("incoming:{key}"));
-            let mut question = incoming.clone();
+            let mut question = navigation_record(incoming);
             question["id"] = identity.value();
-            if let Some(index) = projected.iter().position(|question| question["id"]==identity.value()) {
-                projected[index]=question;
+            if let Some(index) = projected_positions.get(&identity) {
+                projected[*index]=question;
             } else {
+                projected_positions.insert(identity.clone(), projected.len());
                 projected.push(question);
             }
             identity

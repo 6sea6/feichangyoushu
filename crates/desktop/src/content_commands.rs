@@ -40,10 +40,10 @@ pub(crate) async fn content_preview(window:tauri::WebviewWindow,workspace:tauri:
 }
 
 #[tauri::command]
-pub(crate) async fn content_apply(window:tauri::WebviewWindow,workspace:tauri::State<'_,Arc<Workspace>>,content:tauri::State<'_,Arc<ContentExchange>>,patch:Value,tasks:tauri::State<'_,Arc<crate::tasks::Tasks>>)->Result<Value,CommandError> {
+pub(crate) async fn content_apply(window:tauri::WebviewWindow,workspace:tauri::State<'_,Arc<Workspace>>,content:tauri::State<'_,Arc<ContentExchange>>,workspace_session:String,patch:Value,tasks:tauri::State<'_,Arc<crate::tasks::Tasks>>)->Result<Value,CommandError> {
     require_main(&window)?;
     let content=content.inner().clone();
-    let workspace=workspace.inner().clone();tasks.inner().clone().run("content_apply",json!({}),move|task|{task.checkpoint()?;task.saving();content.apply_with_renderer(&workspace,&patch,&crate::course_files::NativeFormulaRenderer)}).await
+    let workspace=workspace.inner().clone();tasks.inner().clone().run("content_apply",json!({}),move|task|{task.checkpoint()?;task.saving();workspace.in_session(&workspace_session,|workspace|content.apply_with_renderer(workspace,&patch,&crate::course_files::NativeFormulaRenderer))}).await
 }
 
 #[tauri::command]

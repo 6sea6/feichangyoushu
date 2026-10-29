@@ -1,7 +1,46 @@
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { invoke as rawInvoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 type ServiceError = { code?: string; message?: string; details?: unknown };
+
+let workspaceEpoch = 0;
+export function workspaceGeneration(){return workspaceEpoch;}
+let sessionPromise: Promise<string> | undefined;
+const sessionCommands = new Set(['question_create','question_update','question_delete','baskets_get','baskets_create','baskets_update','baskets_delete','snapshot_create','snapshot_get','mistakes_get','mistakes_create','mistakes_update','mistakes_delete','mistake_review','package_apply','content_apply','backup_restore_apply']);
+export type QuestionChange = { ids?: number[] };
+export function onQuestionsChanged(listener: (change: QuestionChange)=>void) {
+  const handler=(event:Event)=>listener((event as CustomEvent<QuestionChange>).detail);
+  window.addEventListener('math-questions-changed',handler);
+  return ()=>window.removeEventListener('math-questions-changed',handler);
+}
+function announceQuestions(change:QuestionChange) {
+  window.dispatchEvent?.(new CustomEvent('math-questions-changed',{detail:change}));
+}
+export function onWorkspaceReplaced(listener:()=>void) {
+  window.addEventListener('math-workspace-replaced',listener);
+  return ()=>window.removeEventListener('math-workspace-replaced',listener);
+}
+function staleWorkspace() {return Object.assign(new Error('工作区已恢复，请重新打开编辑对象'),{code:'workspace_session_changed'});}
+async function invoke<T>(command:string,args?:Record<string,unknown>):Promise<T> {
+  const epoch=workspaceEpoch;
+  const session=sessionCommands.has(command)
+    ? await (sessionPromise??=rawInvoke<string>('workspace_session').catch(error=>{sessionPromise=undefined;throw error;})) : undefined;
+  if(epoch!==workspaceEpoch)throw staleWorkspace();
+  const result=await rawInvoke<T>(command,session===undefined?args:{...args,workspaceSession:session});
+  if(epoch!==workspaceEpoch)throw staleWorkspace();
+  if(command==='backup_restore_apply') {
+    const next=(result as {workspace_session?:string})?.workspace_session;
+    if(!next)throw new Error('恢复响应缺少工作区会话，请重启程序');
+    sessionPromise=Promise.resolve(next);workspaceEpoch++;
+    try{globalThis.localStorage?.setItem('qinghe-selection','[]');}catch{/* A storage failure cannot retain the previous UI session. */}
+    window.dispatchEvent?.(new Event('math-workspace-replaced'));
+  } else if(['question_create','question_update','question_delete'].includes(command)) {
+    const id=Number((result as {id?:number})?.id??args?.id);
+    announceQuestions({ids:Number.isSafeInteger(id)?[id]:undefined});
+  } else if(command==='package_apply'||command==='content_apply')announceQuestions({});
+  return result;
+}
+
 
 function invalidInput(message: string): Error & ServiceError {
   return Object.assign(new Error(message), { code: 'invalid_input' });

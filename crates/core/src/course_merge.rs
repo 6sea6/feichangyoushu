@@ -184,6 +184,11 @@ pub fn compatibility_pages(pages: &[Value]) -> Result<Value, CoreError> {
 
 pub fn records(manifest: &Value, created_at: &str) -> Result<Vec<Value>, CoreError> {
     validate_manifest_structure(manifest)?;
+    records_from_validated(manifest, created_at)
+}
+
+/// Only the immutable, fully checked package may bypass repeated validation.
+pub(crate) fn records_from_validated(manifest: &Value, created_at: &str) -> Result<Vec<Value>, CoreError> {
     let course = &manifest["course"];
     let course_id = course["id"].as_str().unwrap();
     let sources: HashMap<_, _> = manifest["questions"]

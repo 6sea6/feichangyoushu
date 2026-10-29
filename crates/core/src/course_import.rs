@@ -53,20 +53,29 @@ fn dataset(connection: &Connection, course_id: &str) -> Result<Value, CoreError>
         .map(|value| value.unwrap_or(Value::Null))
 }
 
-fn questions(connection: &Connection) -> Result<HashMap<String, Value>, CoreError> {
-    let mut query = connection.prepare("SELECT id,source_key,payload FROM questions ORDER BY id")?;
-    let mut rows = query.query([])?;
+fn questions(connection: &Connection, incoming: &[Value]) -> Result<HashMap<String, Value>, CoreError> {
+    // source_key is unique and indexed. A small correction must not deserialize
+    // every unrelated question in the library, especially its duplicated HTML.
+    let mut query = connection.prepare("SELECT id,payload FROM questions WHERE source_key=?")?;
     let mut result = HashMap::new();
-    while let Some(row) = rows.next()? {
-        let identity = row.get(0)?;
-        let source: Option<String> = row.get(1)?;
-        let payload: String = row.get(2)?;
-        let record = decode_record(identity, &payload)?;
-        if let Some(source) = source {
-            result.insert(source, record);
+    for question in incoming {
+        let source = question["source_key"].as_str().unwrap();
+        let row: Option<(i64, String)> = query.query_row([source], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+        if let Some((identity, payload)) = row {
+            result.insert(source.to_owned(), decode_record(identity, &payload)?);
         }
     }
     Ok(result)
+}
+
+fn catalog_questions(connection: &Connection) -> Result<Vec<Value>, CoreError> {
+    let mut query = connection.prepare("SELECT payload FROM question_catalog ORDER BY question_id")?;
+    query.query_map([], |row| row.get::<_, String>(0))?
+        .map(|payload| {
+            let payload = payload?;
+            crate::strict_json::parse(payload.as_bytes(), payload.len()).map_err(Into::into)
+        })
+        .collect()
 }
 
 impl CourseImports {
@@ -102,20 +111,21 @@ impl CourseImports {
         }
         let package = ValidatedCoursePackage::open_with_progress(input, &self.staging_parent, validator, &mut is_cancelled,progress)?;
         progress("整理题目与来源身份",70);
-        let incoming = course_merge::records(package.manifest(), &timestamp()?)?;
+        let incoming = package.records(&timestamp()?)?;
         let course_id = package.manifest()["course"]["id"].as_str().unwrap();
         // Desktop progress persists a task using this same Workspace. Call it
         // outside the read transaction so it cannot re-lock our database mutex.
         progress("读取现有题库",75);
         if is_cancelled(){return Err(CoreError::Cancelled);}
-        let (old_dataset,old)={
+        let (old_dataset,old,catalog)={
             let connection = workspace.connection()?;
             let transaction = connection.unchecked_transaction()?;
             let old_dataset = dataset(&transaction, course_id)?;
             course_merge::validate_version((!old_dataset.is_null()).then_some(&old_dataset), package.manifest())?;
-            let old = questions(&transaction)?;
+            let old = questions(&transaction, &incoming)?;
+            let catalog = catalog_questions(&transaction)?;
             transaction.commit()?;
-            (old_dataset,old)
+            (old_dataset,old,catalog)
         };
         let mut changes = Vec::new();
         let mut existing = Vec::new();
@@ -152,10 +162,8 @@ impl CourseImports {
             existing.push(current.cloned());
             kinds.push(kind);
         }
-        let mut old_ordered: Vec<_> = old.into_values().collect();
-        old_ordered.sort_by_key(|record| record["id"].as_i64());
         progress("计算目录变化",92);
-        let structure = course_catalog::preview_structure(&old_ordered, &changes)?;
+        let structure = course_catalog::preview_structure(&catalog, &changes)?;
         let token = uuid::Uuid::new_v4().simple().to_string();
         let mut originals = Vec::new();
         for record in package.manifest()["originals"].as_array().unwrap() {
@@ -239,7 +247,7 @@ impl CourseImports {
         if course_merge::baseline(&old_dataset)? != cached.dataset_baseline {
             return Err(CoreError::CourseVersionConflict("课程已变化，请重新预览".into()));
         }
-        let current = questions(&transaction)?;
+        let current = questions(&transaction, &cached.incoming)?;
         for (record, existing) in cached.incoming.iter().zip(&cached.existing) {
             let current = current.get(record["source_key"].as_str().unwrap());
             match current {

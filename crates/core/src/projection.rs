@@ -134,11 +134,8 @@ pub(crate) fn project_question(
     identity: i64,
     record: &Value,
 ) -> Result<(), CoreError> {
-    let mut catalog=serde_json::Map::new();
-    for field in ["source_key","package_source_key","course_id","catalog_path","catalog_source","group","chapter","lesson","section","source_group","source_chapter","source_lesson","source_section","number"] {
-        if let Some(value)=record.get(field) {catalog.insert(field.into(),value.clone());}
-    }
-    catalog.insert("id".into(),identity.into());
+    let mut catalog=crate::course_catalog::navigation_record(record);
+    catalog["id"]=identity.into();
     connection.execute("INSERT INTO question_catalog(question_id,payload) VALUES (?,?) ON CONFLICT(question_id) DO UPDATE SET payload=excluded.payload",params![identity,serde_json::to_string(&catalog)?])?;
     let mut tags = Vec::new();
     for field in ["knowledge", "methods"] {

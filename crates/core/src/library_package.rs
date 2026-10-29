@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    io::Write,
     path::Path,
 };
 
@@ -389,16 +388,24 @@ impl Workspace {
         }
         let mut assets: Vec<_> = assets.into_iter().collect();
         assets.sort();
-        for file in &assets {if !asset_receipts.values().any(|used|used==file){let mut aid=identity("a",file);while asset_receipts.contains_key(&aid){aid.push('x');}asset_receipts.insert(aid,file.clone());}}
+        let registered_assets: HashSet<_> = asset_receipts.values().cloned().collect();
+        for file in &assets {if !registered_assets.contains(file){let mut aid=identity("a",file);while asset_receipts.contains_key(&aid){aid.push('x');}asset_receipts.insert(aid,file.clone());}}
         manifest["assets"] = asset_receipts.iter().map(|(id,file)|json!({"id":id,"file":file,"approved_revision":1})).collect();
         manifest["originals"] = originals.values().map(|(entry, _)| entry.clone()).collect();
-        crate::course_validation::validate_manifest_structure(&manifest)?;
+        // File references are checked when collected (and original metadata by
+        // write_verified_original). Validate the complete manifest once, from
+        // the actual ZIP below, before publishing any output.
         {
             let mut zip = zip::ZipWriter::new(temporary.as_file_mut());
             let options = zip::write::SimpleFileOptions::default()
                 .compression_method(zip::CompressionMethod::Deflated);
             zip.start_file("manifest.json", options).map_err(invalid)?;
-            zip.write_all(serde_json::to_string(&manifest)?.as_bytes())?;
+            {
+                let mut buffered = std::io::BufWriter::with_capacity(64 * 1024, &mut zip);
+                serde_json::to_writer(&mut buffered, &manifest)?;
+                // Drain the buffer without forcing an extra DEFLATE sync flush.
+                buffered.into_inner().map_err(|error| error.into_error())?;
+            }
             for name in &assets {
                 checkpoint(&mut cancel)?;
                 let file = AbsoluteFile::open(self.config().root().join(name)).map_err(invalid)?;
@@ -407,14 +414,14 @@ impl Workspace {
             }
             for (name, (_, metadata)) in &originals {
                 checkpoint(&mut cancel)?;
-                let bytes = crate::originals::read_original(
+                zip.start_file(name, options).map_err(invalid)?;
+                crate::originals::write_verified_original(
                     self.config().root(),
                     metadata,
                     512 * 1024 * 1024,
+                    &mut zip,
                 )
                 .map_err(invalid)?;
-                zip.start_file(name, options).map_err(invalid)?;
-                zip.write_all(&bytes)?;
             }
             zip.finish().map_err(invalid)?;
         }
