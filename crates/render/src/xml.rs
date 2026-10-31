@@ -5,6 +5,7 @@ use quick_xml::{
 use std::io;
 
 pub(crate) struct Xml {
+    pub flow_geometry: Option<(f64,f64)>,
     writer: Writer<Vec<u8>>,
     pub chinese_font: &'static str,
     pub latin_font: &'static str,
@@ -13,18 +14,25 @@ pub(crate) struct Xml {
     pub keep_with_next:bool,
     pub end_figure_group:bool,
     pub compact_spacing:bool,
+    pub data_cell:bool,
+    pub content_width_mm:f64,
+    pub table_depth:usize,
+    pub atomic_cell:bool,
     glyph_fallbacks:std::collections::BTreeMap<char,&'static str>,
 }
 
 impl Xml {
     pub fn fragment() -> Self {
         Self {
+            flow_geometry: None,
             writer: Writer::new(Vec::new()),
             chinese_font: "宋体",
             latin_font: "Times New Roman",
             math_font: "Cambria Math",
             fit_identifier:0,
-            keep_with_next:false,end_figure_group:false,compact_spacing:false,
+            keep_with_next:false,end_figure_group:false,compact_spacing:false,data_cell:false,
+            content_width_mm:175.,
+            table_depth:0,atomic_cell:false,
             glyph_fallbacks:Default::default(),
         }
     }

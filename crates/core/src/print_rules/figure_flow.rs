@@ -1,7 +1,8 @@
 //! Common diagram placement, selected only by content geometry and author hints.
-use super::{FONT_PT, PT_MM, PrintMetrics, answer_space::*, figure_size::*};
+use super::{PrintMetrics, answer_space::*, figure_size::*};
 use crate::export_tree::{Node, Tree};
 use serde_json::Value;
+#[path="solution_flow.rs"] mod solution_flow;
 
 fn classes(node: &Node, names: &[&str]) -> bool {
     names.iter().any(|name| node.has_class(name))
@@ -19,7 +20,7 @@ fn prose_paragraph(node:&Node)->bool {
 fn collect(node: &Node, protected: bool, figures: &mut Vec<Node>) {
     let protected = protected
         || ["table", "math"].contains(&node.tag.as_str()) || prose_paragraph(node)
-        || classes(node, &["options", "graphic-options", "source-panel"]);
+        || classes(node, &["options", "graphic-options", "source-panel", "anchored-figure", "anchored-figure-panel"]);
     if node.has_class("figure-group") {
         if !protected && !node.has_class("option-figure") && node.attr("data-print-role")!=Some("option") {
             figures.push(node.clone());
@@ -33,6 +34,7 @@ fn collect(node: &Node, protected: bool, figures: &mut Vec<Node>) {
 fn detach(node: &mut Node, figures: &[Node], wrappers: &[&str]) {
     let mut children = vec![];
     for mut child in std::mem::take(&mut node.children) {
+        if child.has_class("anchored-figure")||child.has_class("anchored-figure-panel"){children.push(child);continue;}
         if child.element().is_some_and(|node| figures.contains(node)) {
             continue;
         }
@@ -56,6 +58,33 @@ fn sizes(figures: &[Node], metrics: &impl PrintMetrics) -> Option<Vec<(f64, f64)
                 .copied()
         })
         .collect()
+}
+
+/// Group only adjacent authored insertions; never collect them across prose.
+pub fn layout_anchored_figures(pages:&mut [Node],metrics:&impl PrintMetrics)->Result<(),String>{
+    fn flush(pending:&mut Vec<Node>,output:&mut Vec<Tree>,metrics:&impl PrintMetrics)->Result<(),String>{
+        if pending.is_empty(){return Ok(());}
+        let figures=std::mem::take(pending);
+        let Some(sizes)=sizes(&figures,metrics) else {output.extend(figures.into_iter().map(Tree::from));return Ok(());};
+        let rows=figure_rows_mm(&sizes,175.)?;
+        let mut group=panel(figures,&rows,175.,false,None);
+        group.set_attr("class",format!("{} anchored-figure-panel",group.attr("class").unwrap_or("")));
+        for line in group.children.iter_mut().filter_map(Tree::element_mut).filter(|n|n.has_class("print-figure-line")){line.set_attr("data-print-align","left");}
+        output.push(group.into());Ok(())
+    }
+    fn visit(node:&mut Node,metrics:&impl PrintMetrics)->Result<(),String>{
+        let mut output=vec![];let mut pending=vec![];
+        for mut child in std::mem::take(&mut node.children){
+            if child.has_class("anchored-figure"){pending.push(child.element().unwrap().clone());continue;}
+            if !pending.is_empty()&&matches!(&child,Tree::Text(t) if t.trim().is_empty()){continue;}
+            flush(&mut pending,&mut output,metrics)?;
+            if let Some(n)=child.element_mut(){visit(n,metrics)?;}
+            output.push(child);
+        }
+        flush(&mut pending,&mut output,metrics)?;node.children=output;Ok(())
+    }
+    for page in pages{visit(page,metrics)?;}
+    Ok(())
 }
 fn height(rows: &[Vec<(f64, f64)>]) -> f64 {
     rows.iter()
@@ -177,6 +206,7 @@ pub fn layout_question_figures(
     metrics: &impl PrintMetrics,
 ) -> Result<(), String> {
     let kind = crate::export_input::question_type(question);
+    if ["解答题","综合题"].contains(&kind.as_str()) { return Ok(()); }
     let plan = &question["print_layout"];
     let flow = plan["figure_flow"].as_str().unwrap_or("auto");
     let layout = plan["layout"].as_str().unwrap_or("auto");
@@ -360,101 +390,9 @@ pub fn layout_question_figures(
     Ok(())
 }
 
-pub fn layout_solution_text_priority(
-    pages: &mut [Node],
-    question: &Value,
-    number: usize,
-    metrics: &impl PrintMetrics,
-) -> Result<(), String> {
-    if !["解答题", "综合题"].contains(&crate::export_input::question_type(question).as_str())
-    {
-        return Ok(());
-    }
-    let hints = &question["print_layout"];
-    for source in pages {
-        let mut tree = source.clone();
-        let mut figures = vec![];
-        collect(&tree, false, &mut figures);
-        if figures.is_empty() {
-            continue;
-        }
-        let Some(sizes) = sizes(&figures, metrics) else {
-            continue;
-        };
-        detach(
-            &mut tree,
-            &figures,
-            &[
-                "print-layout-right",
-                "print-layout-side",
-                "print-layout-wrap",
-                "print-text",
-                "print-figures",
-                "print-figure-line",
-            ],
-        );
-        let panel_width =
-            sizes.iter().map(|size| size.0).sum::<f64>() + FIGURE_GAP_MM * (sizes.len() - 1) as f64;
-        let bottom = matches!(hints["layout"].as_str(), Some("bottom" | "text"))
-            || hints["figure_flow"] == "row";
-        let widths = natural_text_widths_mm(&tree, metrics);
-        let prefix = format!(
-            "{number}. {}",
-            question
-                .get("score")
-                .and_then(Value::as_f64)
-                .map(|score| format!("（{}分）", general_six(score)))
-                .unwrap_or_default()
-        );
-        let prefix_width = prefix
-            .chars()
-            .map(|character| {
-                metrics
-                    .text_width_pt(&character.to_string(), FONT_PT)
-                    .map(|width| width * PT_MM)
-            })
-            .collect::<Option<Vec<_>>>()
-            .map(|widths| widths.iter().sum::<f64>());
-        let available = 175. - panel_width - FIGURE_TEXT_GAP_MM;
-        let safe = widths
-            .as_ref()
-            .zip(prefix_width)
-            .and_then(|(widths, prefix)| {
-                widths.first().map(|first| {
-                    widths
-                        .iter()
-                        .skip(1)
-                        .copied()
-                        .fold(first + prefix, f64::max)
-                })
-            });
-        let float_ok = !bottom
-            && available >= SOLUTION_TEXT_WIDTH_MM
-            && safe.is_some_and(|width| width + 2. <= available);
-        let rows = if float_ok {
-            vec![sizes]
-        } else {
-            spread_figure_rows_mm(&sizes,&figures.iter().map(figure_horizontal_units).collect::<Vec<_>>(),175.)?
-        };
-        let panel = panel(
-            figures,
-            &rows,
-            if float_ok { panel_width } else { 175. },
-            float_ok,
-            None,
-        );
-        if float_ok {
-            let mut layout = wrapper(
-                "print-layout-right",
-                vec![wrapper("print-text", tree.children).into(), panel.into()],
-            );
-            layout.set_attr("data-print-side", "question");
-            tree.children = vec![layout.into()];
-        } else {
-            tree.children.push(panel.into());
-        }
-        *source = tree;
-    }
+pub fn layout_solution_text_priority(pages:&mut [Node],question:&Value,number:usize,metrics:&impl PrintMetrics)->Result<(),String>{
+    if !["解答题","综合题"].contains(&crate::export_input::question_type(question).as_str()){return Ok(());}
+    for page in pages { solution_flow::arrange(page,question,number,metrics)?; }
     Ok(())
 }
 

@@ -1,0 +1,12 @@
+{
+  "updated_assets": [
+    "test1-p3-i3",
+    "test3-p1-i2",
+    "test6-p1-q5"
+  ],
+  "candidate_revision": 2,
+  "other_assets_unchanged": 57,
+  "updated_manifest_references": 3,
+  "userApproval": "pending",
+  "import_export_tests": "not run"
+}

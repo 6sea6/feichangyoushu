@@ -140,6 +140,15 @@ fn escape_html(source: &str) -> String {
 }
 
 pub fn compatibility_pages(pages: &[Value]) -> Result<Value, CoreError> {
+    compatibility_pages_with_ids(pages,true)
+}
+/// Old snapshots did not carry IDs on unanchored figures. Recognize only that
+/// exact generated form; actual edits and authored HTML remain authoritative.
+pub fn matches_compatibility_pages(current:&Value,pages:&[Value])->Result<bool,CoreError>{
+    let current=crate::answer_slots::normalized_pages(current);
+    Ok(current==crate::answer_slots::normalized_pages(&compatibility_pages(pages)?) || current==crate::answer_slots::normalized_pages(&compatibility_pages_with_ids(pages,false)?))
+}
+fn compatibility_pages_with_ids(pages:&[Value],instance_ids:bool)->Result<Value,CoreError>{
     let mut result = Vec::with_capacity(pages.len());
     for page in pages {
         if page["layout"]=="authored" {
@@ -149,6 +158,16 @@ pub fn compatibility_pages(pages: &[Value]) -> Result<Value, CoreError> {
         let markup = page["html"]
             .as_str()
             .ok_or_else(|| invalid("正文页HTML无效"))?;
+        let mut anchored=crate::export_tree::parse(markup);
+        if !crate::figure_anchors::references(&anchored)?.is_empty() {
+            crate::figure_anchors::validate_page(page)?;
+            let mut figures=page["figures"].as_array().into_iter().flatten().map(|f|crate::figure_anchors::figure(f,page["layout"]=="options")).collect::<Result<Vec<_>,_>>()?;
+            crate::figure_anchors::resolve(&mut anchored,&mut figures)?;
+            let mut content=format!("<div class=\"qtext\">{}</div>",anchored.serialize());
+            for figure in figures { content.push_str(&figure.serialize()); }
+            result.push(json!({"id":page["id"],"html":content}));
+            continue;
+        }
         let mut content = format!("<div class=\"qtext\">{markup}</div>");
         if let Some(figures) = page.get("figures").and_then(Value::as_array) {
             for figure in figures {
@@ -161,8 +180,9 @@ pub fn compatibility_pages(pages: &[Value]) -> Result<Value, CoreError> {
                     .as_str()
                     .ok_or_else(|| invalid("题图素材引用无效"))?;
                 let alternate = figure.get("alt").and_then(Value::as_str).unwrap_or("");
+                let identity=if instance_ids{figure["id"].as_str().filter(|id|!id.is_empty()).map(|id|format!(" data-figure-id=\"{}\"",escape_html(id))).unwrap_or_default()}else{String::new()};
                 content.push_str(&format!(
-                    "<div class=\"{class_name}\"><img src=\"{}\" alt=\"{}\">",
+                    "<div class=\"{class_name}\"{identity}><img src=\"{}\" alt=\"{}\">",
                     escape_html(source),
                     escape_html(alternate)
                 ));
@@ -232,7 +252,7 @@ pub(crate) fn records_from_validated(manifest: &Value, created_at: &str) -> Resu
                 for question_id in section["question_ids"].as_array().unwrap() {
                     let question_id = question_id.as_str().unwrap();
                     let source = sources[question_id];
-                    let original_pages=compatibility_pages(source["pages"].as_array().unwrap())?;
+                    let original_pages=compatibility_pages_with_ids(source["pages"].as_array().unwrap(),manifest["version"]==3)?;
                     let pages = source.get("current_content").and_then(|content|content.get("pages")).cloned()
                         .unwrap_or_else(||original_pages.clone());
                     let stem = pages
@@ -316,6 +336,11 @@ pub(crate) fn records_from_validated(manifest: &Value, created_at: &str) -> Resu
                         if question["stem_html"]==crate::question_edit::sanitize_edit_html(&stem)? {question["stem_html"]=stem.clone().into();}
                         question["answer_html"]=crate::question_edit::sanitize_edit_html(question["answer_html"].as_str().unwrap())?.into();
                     }
+                    if let Some(pages)=crate::prose::normalized_pages(&question) {
+                        question["stem_html"]=pages.iter().map(|p|format!("<div class=\"source-page\">{}</div>",p["html"].as_str().unwrap())).collect::<String>().into();
+                        question["pages"]=pages.into();
+                    }
+                    crate::answer_slots::normalize_body(&mut question);
                     question["plain_text"]=search_text(question["stem_html"].as_str().unwrap())?.into();
                     for (field, kind) in [
                         ("group", "course"),

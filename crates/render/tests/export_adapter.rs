@@ -37,6 +37,16 @@ fn png() -> Vec<u8> {
 }
 
 #[test]
+fn unsupported_formula_reports_selected_position_original_number_and_identity() {
+    let mut input=input();
+    input.questions[0]["pages"]=json!([{"html":"<p><math><maction><mi>x</mi></maction></math></p>"}]);
+    let before=input.questions.clone();
+    let error=ExportDocument::from_prepared(&input,&input.questions,"test",&mut |_|panic!("no image")).unwrap_err().to_string();
+    for detail in ["导出第1题","原题号 11","synthetic:stable","maction"] {assert!(error.contains(detail),"{error}");}
+    assert_eq!(before,input.questions);
+}
+
+#[test]
 fn english_sentence_periods_apply_to_body_math_and_answers_without_mutating_source() {
     let mut input = input();
     input.request.teacher = true;

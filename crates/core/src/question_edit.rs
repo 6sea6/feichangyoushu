@@ -14,8 +14,8 @@ use sha2::{Digest, Sha256};
 use crate::CoreError;
 use crate::course_validation::{search_text, validate_print_layout};
 
-pub(crate) const SAFE_TAGS: &str = "section div p span h1 h2 h3 h4 h5 h6 br hr img ul ol li table thead tbody tr td th b strong i em sub sup svg g path line polyline polygon circle ellipse rect text defs marker math mi mn mo mrow mfrac msup msub msqrt mroot msubsup munderover munder mover mtable mtr mtd annotation semantics mtext mfenced menclose mspace mpadded mphantom mmultiscripts mstyle none mprescripts";
-pub(crate) const SAFE_ATTRIBUTES: &str = "id class title alt width height viewbox d x y x1 y1 x2 y2 cx cy r rx ry points fill stroke stroke-width transform xmlns display mathvariant encoding colspan rowspan data-latex data-math-role data-transcription-status notation columnalign rowalign lspace rspace stretchy fence separator accent accentunder linethickness open close separators mathsize scriptlevel displaystyle columnspacing rowspacing data-figure-id data-print-role data-print-complexity data-print-panel-rows data-print-panel-columns";
+pub(crate) const SAFE_TAGS: &str = "section div p span h1 h2 h3 h4 h5 h6 br hr img ul ol li table caption thead tbody tr td th b strong i em sub sup svg g path line polyline polygon circle ellipse rect text defs marker math mi mn mo mrow mfrac msup msub msqrt mroot msubsup munderover munder mover mtable mtr mtd annotation semantics mtext mfenced menclose mspace mpadded mphantom mmultiscripts mstyle none mprescripts";
+pub(crate) const SAFE_ATTRIBUTES: &str = "id class title alt width height viewbox d x y x1 y1 x2 y2 cx cy r rx ry points fill stroke stroke-width transform xmlns display mathvariant encoding colspan rowspan data-latex data-math-role data-transcription-status notation columnalign rowalign lspace rspace stretchy fence separator accent accentunder linethickness open close separators mathsize scriptlevel displaystyle columnspacing rowspacing data-figure-id data-print-role data-print-complexity data-print-panel-rows data-print-panel-columns data-blank-width-mm data-blank-width-em";
 const MAXIMUM_ASSET_BYTES: u64 = 64 * 1024 * 1024;
 
 pub trait EditedAssetValidator {
@@ -228,16 +228,17 @@ pub fn sanitize_edit_html(source: &str) -> Result<String, CoreError> {
 }
 
 fn sanitize_html(source:&str,allow_formulas:bool)->Result<String,CoreError> {
+    crate::course_validation::validate_table_captions(source)?;
     let mut output = String::with_capacity(source.len());
     sanitize_node(&parse(source)?, &mut output, false, 0, allow_formulas)?;
     Ok(output)
 }
 
 fn edit_html(source:&str,renderer:Option<&dyn FormulaRenderer>)->Result<RenderedFormulas,CoreError> {
-    let Some(renderer)=renderer else {return Ok(RenderedFormulas{html:sanitize_edit_html(source)?,warnings:vec![],sources:vec![]});};
+    let Some(renderer)=renderer else {return Ok(RenderedFormulas{html:crate::prose::normalize_html(&sanitize_edit_html(source)?).html,warnings:vec![],sources:vec![]});};
     let sanitized=sanitize_html(source,true)?;
     let mut rendered=renderer.render(&sanitized)?;
-    rendered.html=sanitize_html(&rendered.html,true)?;
+    rendered.html=crate::prose::normalize_html(&sanitize_html(&rendered.html,true)?).html;
     Ok(rendered)
 }
 
@@ -645,7 +646,8 @@ fn normalize_edit(existing:&Value,changes:&Map<String,Value>,assets:&Path,render
     }
     for field in ["stem_html", "answer_html"] {
         if let Some(value) = changes.get(field) {
-            let rendered=edit_html(text(value,field)?,renderer)?;
+            let source=if field=="stem_html" {crate::answer_slots::normalize_html(text(value,field)?).html}else{text(value,field)?.to_owned()};
+            let rendered=edit_html(&source,renderer)?;
             formula_metadata(&mut record,&rendered)?;
             record[field]=rendered.html.into();
         }
@@ -670,7 +672,7 @@ fn normalize_edit(existing:&Value,changes:&Map<String,Value>,assets:&Path,render
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("{source}-p{}", index + 1));
-            let html = edit_html(text(&page["html"], "题目页HTML")?,renderer)?.html;
+            let html = edit_html(&crate::answer_slots::normalize_html(text(&page["html"], "题目页HTML")?).html,renderer)?.html;
             normalized.push(json!({"id":identity,"html":html}));
         }
         record["stem_html"] = normalized

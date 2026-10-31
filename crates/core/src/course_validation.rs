@@ -11,8 +11,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-const BODY_TAGS: &str = "div p span br hr ul ol li table thead tbody tr td th b strong i em sub sup math mi mn mo mrow mfrac msup msub msqrt mroot msubsup munderover munder mover mtable mtr mtd annotation semantics mtext mfenced menclose mspace mpadded mphantom mmultiscripts mstyle none mprescripts";
-const BODY_ATTRIBUTES: &str = "class colspan rowspan display mathvariant encoding data-math-role notation columnalign rowalign lspace rspace stretchy fence separator accent accentunder linethickness open close separators mathsize scriptlevel displaystyle columnspacing rowspacing width height depth xmlns";
+const BODY_TAGS: &str = "div p span br hr ul ol li table caption thead tbody tr td th b strong i em sub sup math mi mn mo mrow mfrac msup msub msqrt mroot msubsup munderover munder mover mtable mtr mtd annotation semantics mtext mfenced menclose mspace mpadded mphantom mmultiscripts mstyle none mprescripts";
+const BODY_ATTRIBUTES: &str = "class colspan rowspan display mathvariant encoding data-math-role data-figure-id notation columnalign rowalign lspace rspace stretchy fence separator accent accentunder linethickness open close separators mathsize scriptlevel displaystyle columnspacing rowspacing width height depth xmlns";
 const QUESTION_TYPES: [&str; 5] = ["选择题", "填空题", "解答题", "综合题", "待判断"];
 pub(crate) const CURRENT_TEXT: &[&str] = &["stem_html","notes","latex","source_image","source_page_image","ocr_text","transcription_status"];
 pub(crate) const CURRENT_FLAGS: &[&str] = &["body_edited","reviewed","needs_image_review","needs_formula_review"];
@@ -205,6 +205,7 @@ fn validate_tokens(source: &str, allowlist: bool) -> Result<String, CoreError> {
 
 pub fn validate_body_html(source: &str) -> Result<(), CoreError> {
     validate_tokens(source, true)?;
+    validate_table_captions(source)?;
     let document =
         kuchikiki::parse_fragment(QualName::new(None, ns!(html), local_name!("div")), vec![])
             .one(source);
@@ -219,6 +220,29 @@ pub fn validate_body_html(source: &str) -> Result<(), CoreError> {
         }
     }
     Ok(())
+}
+
+/// Check the source tree before an HTML parser can repair or discard a caption.
+pub fn validate_table_captions(source: &str) -> Result<(), CoreError> {
+    if source.len() > 64 * 1024 * 1024 { return Err(invalid("正文超过64MiB")); }
+    fn visit(node: &crate::export_tree::Node, parent: &str, in_caption: bool, depth: usize) -> Result<(), CoreError> {
+        if depth > 128 { return Err(invalid("正文嵌套超出限制")); }
+        if node.tag == "caption" && parent != "table" {
+            return Err(invalid("表题caption必须是table的直接子元素"));
+        }
+        if node.tag == "table" && node.children.iter().filter_map(crate::export_tree::Tree::element)
+            .filter(|child| child.tag == "caption").count() > 1 {
+            return Err(invalid("一个表格只能有一个caption表题"));
+        }
+        if in_caption && ["table", "p", "div", "ul", "ol"].contains(&node.tag.as_str()) {
+            return Err(invalid("表题caption只接受行内正文与公式"));
+        }
+        for child in node.children.iter().filter_map(crate::export_tree::Tree::element) {
+            visit(child, &node.tag, in_caption || node.tag == "caption", depth + 1)?;
+        }
+        Ok(())
+    }
+    visit(&crate::export_tree::parse(source), "", false, 0)
 }
 
 pub fn search_text(source: &str) -> Result<String, CoreError> {
@@ -405,6 +429,8 @@ pub fn validate_print_layout(plan: &Value, pages: &[Value]) -> Result<(), CoreEr
                 "repeat",
                 "complexity",
                 "panel_grid",
+                "reuse_of",
+                "label",
             ],
             "打印题图",
         )?;
@@ -427,6 +453,25 @@ pub fn validate_print_layout(plan: &Value, pages: &[Value]) -> Result<(), CoreEr
             .unwrap_or(false);
         if !seen.insert(identity) && !repeat {
             return Err(invalid("重复打印题图须明确repeat"));
+        }
+        if let Some(label)=spec.get("label"){text(label,"打印图注")?;}
+        if spec.get("reuse_of").is_some()||spec.get("label").is_some(){
+            if specs.unwrap().iter().filter(|item|item["id"]==spec["id"]).count()!=1 {
+                return Err(invalid("带复用或图注覆盖的打印实例须有独立身份"));
+            }
+        }
+        if let Some(source)=spec.get("reuse_of"){
+            let source=identifier(source,false)?;
+            if source==identity||!known.contains(source)||!repeat {
+                return Err(invalid("打印复用须引用本题另一实例并明确repeat"));
+            }
+            let sources=specs.unwrap().iter().filter(|item|item["id"]==source).collect::<Vec<_>>();
+            if sources.len()>1||sources.iter().any(|item|item.get("reuse_of").is_some()) {
+                return Err(invalid("打印复用只允许直接引用唯一的非复用实例"));
+            }
+            if ["width_mm","role","complexity","panel_grid"].iter().any(|field|spec.get(*field).is_some()) {
+                return Err(invalid("复用实例继承来源图尺寸和属性，不接受独立尺寸参数"));
+            }
         }
         if let Some(width) = spec.get("width_mm") {
             if width
@@ -777,6 +822,7 @@ pub fn validate_manifest_structure(document: &Value) -> Result<(), CoreError> {
                 }
             }
         }
+        for page in pages { crate::figure_anchors::validate_page(page)?; }
         if let Some(plan) = question.get("print_layout") {
             validate_print_layout(plan, pages)?;
         }
@@ -952,6 +998,24 @@ mod tests {
         let mut bad = value;
         bad["questions"][0]["print_layout"]["figures"][0]["id"] = json!("missing");
         assert!(validate_manifest_structure(&bad).is_err());
+    }
+    #[test]
+    fn source_figure_insertion_points_require_unique_local_empty_references() {
+        let mut value=document();let name=format!("assets/{}.svg","a".repeat(64));
+        value["assets"]=json!([{"id":"approved","file":name,"approved_revision":1}]);
+        let page=&mut value["questions"][0]["pages"][0];
+        page["figures"]=json!([{"id":"figure1","asset_id":"approved","src":format!("/{name}")}]);
+        page["html"]="<p>第一段材料</p><div class=\"figure-anchor\" data-figure-id=\"figure1\"></div><p>第二段材料</p>".into();
+        validate_manifest_structure(&value).unwrap();
+        for html in [
+            "<div class=\"figure-anchor\" data-figure-id=\"missing\"></div>",
+            "<div class=\"figure-anchor\"></div>",
+            "<div class=\"figure-anchor\" data-figure-id=\"figure1\">正文不能藏在标记内</div>",
+            "<span class=\"figure-anchor\" data-figure-id=\"figure1\"></span>",
+            "<p>行内<div class=\"figure-anchor\" data-figure-id=\"figure1\"></div></p>",
+            "<div class=\"figure-anchor\" data-figure-id=\"figure1\"></div><div class=\"figure-anchor\" data-figure-id=\"figure1\"></div>",
+        ] {let mut bad=value.clone();bad["questions"][0]["pages"][0]["html"]=html.into();assert!(validate_manifest_structure(&bad).is_err(),"{html}");}
+        let mut bad=value;bad["questions"][0]["pages"][0]["layout"]="authored".into();bad["version"]=3.into();assert!(validate_manifest_structure(&bad).is_err());
     }
     #[test]
     fn source_hierarchy_and_original_links_are_checked_together() {

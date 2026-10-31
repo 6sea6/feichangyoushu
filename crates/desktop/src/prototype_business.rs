@@ -26,14 +26,10 @@ const PROBE: &str = r#"
  const full=await invoke('baskets_get',{id:basket.id});
  assert(full.name==='已编排合成题篮'&&full.question_ids.join(',')==='2,1','basket order or name');
  assert(full.items[0].answer_space===0&&full.items[0].score===6.5,'manual zero or score');
- const snapshot=await invoke('snapshot_create',{id:basket.id});
  const updated=await invoke('question_update',{id:1,expectedRevision:original.revision,changes:{title:'本地编辑题名',notes:'保留个人笔记'}});
  assert(updated.revision===original.revision+1,'revision not advanced');
  let stale=null;try{await invoke('question_update',{id:1,expectedRevision:original.revision,changes:{notes:'禁止覆盖'}});}catch(error){stale=error;}
  assert(stale?.code==='version_conflict','stale edit not refused');
- const frozen=await invoke('snapshot_get',{id:snapshot.id});
- const frozenQuestion=frozen.questions.find(question=>question.id===1);
- assert(frozenQuestion.title===original.title&&frozenQuestion.revision===original.revision&&frozenQuestion.future_marker.keep==='完整保留','snapshot not frozen');
  const recommendations=await invoke('recommendations_list',{questionId:1,limit:12});
  assert(recommendations.items.length===1&&recommendations.items[0].id===2,'recommendation candidates');
  const mistake=await invoke('mistakes_create',{patch:{question_id:1,cause:'合成错因',notes:'合成笔记'}});
@@ -57,12 +53,11 @@ const PROBE: &str = r#"
  let deletedQuestion=null;try{await invoke('question_get',{id:2});}catch(error){deletedQuestion=error;}
  assert(deletedQuestion?.code==='not_found','question deletion did not remove the source record');
  await invoke('baskets_delete',{id:basket.id});
- assert((await invoke('snapshot_get',{id:snapshot.id})).questions.length===2,'basket deletion removed history');
  await invoke('question_delete',{id:1});
  const metadata=await invoke('metadata_get');
  assert(metadata.counts.questions===0&&metadata.counts.mistakes===0&&metadata.counts.baskets===0,'cleanup counts');
  assert(window.__PROBE_FETCHES__.length===0,'HTTP fallback detected');
- window.__BUSINESS_SMOKE__={ok:true,app,initial_total:initial.total,basket:full,snapshot_id:snapshot.id,frozen_question:frozenQuestion,updated_question:updated,stale_edit:stale,recommendations,review,metadata,invalid_reference:invalid,ipc_transport_calls:window.__PROBE_IPC_FETCHES__,fetches:window.__PROBE_FETCHES__};
+ window.__BUSINESS_SMOKE__={ok:true,app,initial_total:initial.total,basket:full,updated_question:updated,stale_edit:stale,recommendations,review,metadata,invalid_reference:invalid,ipc_transport_calls:window.__PROBE_IPC_FETCHES__,fetches:window.__PROBE_FETCHES__};
 }catch(error){window.__BUSINESS_SMOKE__={ok:false,error:String(error),stack:error?.stack};}})()
 "#;
 

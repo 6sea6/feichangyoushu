@@ -54,7 +54,7 @@ async function route(path, init, command, args) {
 }
 
 try {
-  await test('basket CRUD and frozen snapshots use explicit commands', async () => {
+  await test('basket CRUD uses explicit commands and snapshots are unavailable', async () => {
     const patch = {
       name: '中文题篮',
       question_ids: [7, 2],
@@ -66,8 +66,8 @@ try {
     await route('/baskets/13', undefined, 'baskets_get', { id: 13 });
     await route('/baskets/13', json('patch', patch), 'baskets_update', { id: 13, patch });
     await route('/baskets/13', { method: 'DELETE' }, 'baskets_delete', { id: 13 });
-    await route('/baskets/13/snapshot', { method: 'POST' }, 'snapshot_create', { id: 13 });
-    await route('/snapshots/17', undefined, 'snapshot_get', { id: 17 });
+    await assert.rejects(api('/baskets/13/snapshot', {method:'POST'}), /尚未通过桌面迁移验收/);
+    await assert.rejects(api('/snapshots/17'), /尚未通过桌面迁移验收/);
   });
 
   await test('mistake CRUD, Unicode filters, and reviews retain complete request fields', async () => {
@@ -178,7 +178,6 @@ try {
       ['/baskets', json('POST', [])],
       ['/mistakes', json('POST', null)],
       ['/mistakes/0', { method: 'DELETE' }],
-      ['/snapshots/9007199254740992', undefined],
       ['/questions/7', json('PATCH', { title: '缺版本' })],
       ...[0, -1, 1.5, '1', true, null, 9007199254740992].map(expected_revision => ['/questions/7', json('PATCH', { expected_revision })]),
       ['/recommendations', undefined],
@@ -222,11 +221,12 @@ try {
     assert.deepEqual(invoked, []);
   });
 
-  await test('catalog basket and frozen snapshot use the same native export command', async () => {
-    for (const source of [{kind:'catalog',question_ids:[3,1]},{kind:'basket',basket_id:2},{kind:'snapshot',basket_id:2,snapshot_id:7}]) {
+  await test('catalog and current basket use the same native export command', async () => {
+    for (const source of [{kind:'catalog',question_ids:[3,1]},{kind:'basket',basket_id:2}]) {
       invoked=[];const request={source,format:'docx',teacher:false};assert.strictEqual(await exportFile(request),result);assert.deepEqual(invoked,[{command:'export_start',args:{request}}]);
     }
     assert.throws(()=>exportFile({source:{kind:'catalog',question_ids:[0]},format:'pdf'}));
+    assert.throws(()=>exportFile({source:{kind:'snapshot',basket_id:2,snapshot_id:7},format:'docx'}),/快照功能已移除/);
   });
   await test('manual creation uses the same edit payload through an explicit native command',async()=>{
     await route('/questions',json('POST',{title:'合成创建',stem_html:'<p>题目.</p>'}),'question_create',{changes:{title:'合成创建',stem_html:'<p>题目.</p>'}});

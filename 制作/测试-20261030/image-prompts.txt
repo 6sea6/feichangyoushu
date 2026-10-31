@@ -1,0 +1,4 @@
+Tool: built-in image_gen.imagegen. Each of the 60 source figures was edited separately.
+Main prompt: Faithfully enhance the exact existing mathematics exam figure; remove gray paper/noise and lightly sharpen fine lines and labels on pure white; preserve every mathematical detail, coordinates, values, labels, arrows, ticks, shaded regions, solid/dashed lines, intersections, angle symbols, panels, proportions and topology; do not solve, complete, add dots or auxiliary lines.
+Repair test7-p1-i3: preserve the hollow circle at -1 and restore the explicit filled dot at 2, with original gray shading and number-line labels.
+Sources are retained read-only; algorithm cleanup and border cropping use shared prepare_candidate.py before registration.

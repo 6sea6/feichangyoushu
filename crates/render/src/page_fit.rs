@@ -47,6 +47,7 @@ fn lines(items:&[Inline],width:f64,font:f64,metrics:&impl PrintMetrics,conservat
     for item in items{match item{
         Inline::Break=>boxes.push(None),
         Inline::Blank{width_mm}=>boxes.push(Some((*width_mm,base))),
+        Inline::AnswerSlot{width_mm,fence_width_mm,..}=>boxes.push(Some((width_mm+fence_width_mm,base))),
         Inline::Formula{value}=>{
             let tree=export_tree::parse(&value.to_mathml().ok()?);
             let math=tree.children.iter().find_map(|child|child.element())?;
@@ -66,6 +67,33 @@ fn lines(items:&[Inline],width:f64,font:f64,metrics:&impl PrintMetrics,conservat
     }}
     result.push(height);Some(result)
 }
+pub(crate) fn single_line(items:&[Inline],width:f64,metrics:&impl PrintMetrics)->bool{
+    width>0.&&lines(items,width,10.5,metrics,true).is_some_and(|heights|heights.len()==1)
+}
+pub(crate) fn height_mm(contents:&[Block],width:f64,metrics:&impl PrintMetrics,conservative:bool)->Option<f64>{
+    let units=blocks(contents,width,Spacing::new(false),1.,metrics,conservative)?;
+    let(mut height,mut gap)=(0f64,0f64);
+    for unit in units{if unit.page_break{return None;}if unit.space{gap=gap.max(unit.height);}else{height+=gap+unit.height;gap=0.;}}
+    Some(height)
+}
+fn height_mm_of_content(contents:&[Block],width:f64,metrics:&impl PrintMetrics,conservative:bool)->Option<f64>{height_mm(contents,width,metrics,conservative)}
+/// Conservative baseline pages bound neighbour searches without a question cap.
+pub(crate) fn baseline_pages(document:&ExportDocument,metrics:&impl PrintMetrics)->Vec<Option<usize>>{
+    let mut cursor=Cursor{page:1,used:0.,space:0.,known:true};
+    let title=vec![Inline::Text{text:document.title.clone(),style:crate::TextStyle::Normal}];
+    let mut header=lines(&title,175.,16.,metrics,true).map(|h|vec![Unit::body(h.iter().sum(),false),Unit::space(5.)]);
+    if !document.teacher {
+        let student=vec![Inline::Text{text:"姓名：____________　班级：____________　日期：____________".into(),style:crate::TextStyle::Normal}];
+        header=header.and_then(|mut units|{let h=lines(&student,175.,10.5,metrics,true)?;units.extend([Unit::body(h.iter().sum(),false),Unit::space(5.)]);Some(units)});
+    }
+    if header.and_then(|h|cursor.advance(&h)).is_none(){cursor.known=false;}
+    document.questions.iter().enumerate().map(|(i,q)|{
+        let before=cursor.page;
+        let known=group(std::slice::from_ref(q),i,false,1.,document.teacher,metrics,true).and_then(|u|cursor.advance(&u)).is_some();
+        if !known{cursor.known=false;}
+        (known&&cursor.page==before).then_some(cursor.page)
+    }).collect()
+}
 fn paragraph(out:&mut Vec<Unit>,heights:Vec<f64>){
     if heights.len()<=3{out.push(Unit::body(heights.iter().sum(),false));return;}
     out.push(Unit::body(heights[..2].iter().sum(),false));
@@ -77,9 +105,13 @@ fn blocks(contents:&[Block],width:f64,spacing:Spacing,scale:f64,metrics:&impl Pr
     while index<contents.len(){
         let block=&contents[index];let next=contents.get(index+1);
         match block{
+            Block::FlowBox{content,height_mm,gap_before_mm}=>{
+                let measured=height_mm_of_content(content,width,metrics,conservative)?;
+                out.push(Unit::space(*gap_before_mm));out.push(Unit::body(height_mm.max(measured),false));
+            }
             Block::Paragraph{content}=>{
                 paragraph(&mut out,lines(content,width,10.5,metrics,conservative)?);
-                let before_figure=matches!(next,Some(Block::Figure{..}|Block::Table{value:crate::Table{role:TableRole::Figures|TableRole::Layout,..}}));
+                let before_figure=matches!(next,Some(Block::Figure{..}|Block::Table{value:crate::Table{role:TableRole::Figures|TableRole::Layout|TableRole::DataRow,..}}));
                 if !before_figure{out.push(Unit::space(if spacing.after_pt==3.{2.}else{spacing.after_pt*PT_MM}));}
             }
             // Word can retain body-style paragraph leading around a 9pt caption.
@@ -94,8 +126,27 @@ fn blocks(contents:&[Block],width:f64,spacing:Spacing,scale:f64,metrics:&impl Pr
             Block::PageBreak=>out.push(Unit::page_break()),
             Block::AnswerSpace{lines}=>out.push(Unit::body(f64::from(*lines)*5.5,false)),
             Block::Table{value}=>{
+                if value.role==TableRole::FlowGrid {
+                    let mut height=0f64;let mut picture=0f64;
+                    for row in &value.rows {
+                        let mut line=0f64;
+                        for cell in row {
+                            if crate::short_flow::picture_height(&cell.content).is_some() {
+                                picture=picture.max(height_mm_of_content(&cell.content,*value.columns_mm.last()?,metrics,conservative)?);
+                            } else if cell.content.iter().any(|b|matches!(b,Block::FlowBox{..})) {
+                                for b in &cell.content {if let Block::FlowBox{height_mm,gap_before_mm,..}=b{line=line.max(height_mm+gap_before_mm);}}
+                            } else if cell.row_span>1 || cell.content.iter().any(|b|matches!(b,Block::Figure{..})) {
+                                picture=picture.max(height_mm_of_content(&cell.content,*value.columns_mm.last()?,metrics,conservative)?);
+                            }
+                        }
+                        height+=line;
+                    }
+                    out.push(Unit::body(height.max(picture),true));index+=1;continue;
+                }
                 if value.rows.iter().flatten().any(|cell|cell.row_span!=1){return None;}
-                for row in &value.rows{
+                let table_start=out.len();
+                for (row_index,row) in value.rows.iter().enumerate(){
+                    if value.role==TableRole::QuestionStack&&row_index>0{out.push(Unit::space(spacing.leading_pt*PT_MM));}
                     if value.role==TableRole::Figures&&row.iter().all(|cell|!cell.header&&matches!(cell.content.as_slice(),[]|[Block::Figure{..}]|[Block::Figure{..},Block::Caption{..}])){
                         // Both outputs share a highest-picture area and a separate
                         // highest-caption area; those maxima may be in different cells.
@@ -126,6 +177,12 @@ fn blocks(contents:&[Block],width:f64,spacing:Spacing,scale:f64,metrics:&impl Pr
                     if value.role==TableRole::Data{height+=2.;}
                     if height>0.{out.push(Unit::body(height,has_figure));}
                 }
+                if let Some(content)=&value.caption {
+                    let height=lines(content,value.columns_mm.iter().sum(),9.,metrics,conservative)?.iter().sum::<f64>()+1.;
+                    if out.len()>table_start {
+                        out.last_mut().unwrap().height+=height;
+                    } else { out.push(Unit::body(height,false)); }
+                }
                 if value.role==TableRole::Figures{out.push(Unit::space(spacing.figure_after));}
             }
         }
@@ -145,6 +202,12 @@ fn group(questions:&[ExportQuestion],first:usize,compact:bool,scale:f64,teacher:
     }
     Some(units)
 }
+fn layout_group(document:&ExportDocument,start:usize,end:usize,compact:bool,scale:f64,metrics:&impl PrintMetrics,conservative:bool)->Option<Vec<Unit>>{
+    if let Some(flow)=document.short_flows.iter().find(|f|f.first==start&&f.first+f.count==end){
+        let spacing=Spacing::new(compact);let mut result=if flow.table.role==TableRole::FlowGrid{vec![]}else{vec![Unit::space(spacing.leading_pt*PT_MM)]};
+        result.extend(blocks(&crate::short_flow::body(flow),175.,spacing,1.,metrics,conservative)?);Some(result)
+    }else{group(&document.questions[start..end],start,compact,scale,document.teacher,metrics,conservative)}
+}
 fn scale_figures(blocks:&mut [Block],scale:f64){for block in blocks{match block{
     Block::Figure{value}=>{value.width_mm*=scale;value.height_mm*=scale;},
     Block::Table{value}=>for cell in value.rows.iter_mut().flatten(){scale_figures(&mut cell.content,scale);},
@@ -154,6 +217,7 @@ fn scale_figures(blocks:&mut [Block],scale:f64){for block in blocks{match block{
 pub fn fit_print_pages(document:&mut ExportDocument,metrics:&impl PrintMetrics)->Value{
     let mut report=json!({"adjustments":[],"unknown_groups":0,"uncertain_groups":0,"estimated_geometry":true});
     if document.questions.iter().any(|question|question.compact_spacing){return report;}
+    crate::short_flow::arrange(document,metrics);
     let mut cursor=Cursor{page:1,used:0.,space:0.,known:true};
     let mut upper=cursor;
     let title=vec![Inline::Text{text:document.title.clone(),style:crate::TextStyle::Normal}];
@@ -171,12 +235,21 @@ pub fn fit_print_pages(document:&mut ExportDocument,metrics:&impl PrintMetrics)-
     let mut start=0;
     while start<document.questions.len(){
         let mut end=start+1;
-        if document.questions[start].figure_group_start{
+        if let Some(flow)=document.short_flows.iter().find(|f|f.first==start){
+            end=start+flow.count;
+            // Do not create a page-tail hole to fill a hole inside a question.
+            let fits=[(cursor,false),(upper,true)].into_iter().all(|(position,conservative)|{
+                let mut trial=position;
+                position.known && layout_group(document,start,end,false,1.,metrics,conservative)
+                    .and_then(|units|trial.advance(&units)).is_some() && trial.page==position.page
+            });
+            if !fits{document.short_flows.retain(|f|f.first!=start);end=start+1;}
+        }else if document.questions[start].figure_group_start{
             while end<document.questions.len()&&!document.questions[end-1].figure_group_end{end+=1;}
         }
         let original_cursor=cursor;let original_upper=upper;
-        let baseline=group(&document.questions[start..end],start,false,1.,document.teacher,metrics,false).and_then(|units|cursor.advance(&units));
-        let upper_baseline=group(&document.questions[start..end],start,false,1.,document.teacher,metrics,true).and_then(|units|upper.advance(&units));
+        let baseline=layout_group(document,start,end,false,1.,metrics,false).and_then(|units|cursor.advance(&units));
+        let upper_baseline=layout_group(document,start,end,false,1.,metrics,true).and_then(|units|upper.advance(&units));
         if let Some(pages)=baseline{
             // A larger reader allowance alone cannot justify compressing a page.
             // Require overflow even in the natural-font budget, and fit in the
@@ -184,15 +257,16 @@ pub fn fit_print_pages(document:&mut ExportDocument,metrics:&impl PrintMetrics)-
             if upper_baseline.as_ref().is_some_and(|upper_pages|upper_pages!=&pages)||original_upper.page!=original_cursor.page{report["uncertain_groups"]=(report["uncertain_groups"].as_u64().unwrap()+1).into();}
             if upper_baseline.is_some()&&original_cursor.known&&original_upper.known&&original_upper.page==original_cursor.page&&pages.iter().any(|page|*page>original_cursor.page){
                 for percent in (90..=100).rev(){
+                    if percent<100&&document.short_flows.iter().any(|f|f.first==start){break;}
                     let scale=f64::from(percent)/100.;let mut candidate=original_upper;
-                    let trial=group(&document.questions[start..end],start,true,scale,document.teacher,metrics,true).and_then(|units|candidate.advance(&units));
+                    let trial=layout_group(document,start,end,true,scale,metrics,true).and_then(|units|candidate.advance(&units));
                     if let Some(new_pages)=trial{
                         if new_pages.len()==pages.len()&&new_pages.iter().all(|page|*page==original_cursor.page)&&new_pages.iter().zip(&pages).any(|(a,b)|a<b){
                             for question in &mut document.questions[start..end]{question.compact_spacing=true;scale_figures(&mut question.blocks,scale);}
                             report["adjustments"].as_array_mut().unwrap().push(json!({"first_question":start+1,"last_question":end,"spacing":"compact","scale_percent":percent,"figure_pages_before":pages,"figure_pages_after":new_pages}));
                             upper=candidate;
                             cursor=original_cursor;
-                            if group(&document.questions[start..end],start,true,1.,document.teacher,metrics,false).and_then(|units|cursor.advance(&units)).is_none(){cursor.known=false;}
+                            if layout_group(document,start,end,true,1.,metrics,false).and_then(|units|cursor.advance(&units)).is_none(){cursor.known=false;}
                             break;
                         }
                     }
@@ -204,5 +278,6 @@ pub fn fit_print_pages(document:&mut ExportDocument,metrics:&impl PrintMetrics)-
         if upper_baseline.is_none(){upper.known=false;}
         start=end;
     }
+    report["short_question_flows"]=document.short_flows.iter().map(|f|json!({"first_question":f.first+1,"last_question":f.first+f.count})).collect::<Vec<_>>().into();
     report
 }

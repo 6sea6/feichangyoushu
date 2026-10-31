@@ -123,6 +123,7 @@ fn main() {
     let attributes = tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(&[
             "app_info",
+            "workspace_session",
             "questions_list",
             "question_get",
             "metadata_get",
@@ -135,8 +136,6 @@ fn main() {
             "baskets_create",
             "baskets_update",
             "baskets_delete",
-            "snapshot_create",
-            "snapshot_get",
             "mistakes_list",
             "mistakes_get",
             "mistakes_create",

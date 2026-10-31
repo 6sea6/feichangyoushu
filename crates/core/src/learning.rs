@@ -205,6 +205,7 @@ pub(crate) fn normalize_basket(
     if mode != "auto" && mode != "manual" {
         return Err(invalid("答题空间模式无效"));
     }
+    crate::answer_slots::enabled(&settings)?;
     settings["default_score"] = score(settings.get("default_score").unwrap_or(&json!(5)))?;
     settings["answer_space"] =
         answer_lines(settings.get("answer_space").unwrap_or(&json!(3)), true)?;
@@ -318,29 +319,6 @@ pub(crate) fn normalize_basket(
     Ok(basket)
 }
 
-fn basket_with_snapshots(connection: &Connection, identity: i64) -> Result<Value, CoreError> {
-    let mut basket = basket_record(connection, identity)?;
-    let mut statement = connection
-        .prepare("SELECT id,payload FROM snapshots WHERE basket_id=? ORDER BY id DESC")?;
-    let rows = statement.query_map([identity], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-    })?;
-    let mut snapshots = Vec::new();
-    for row in rows {
-        let (snapshot_id, payload) = row?;
-        let snapshot = decode_record(snapshot_id, &payload)?;
-        let mut summary = Map::new();
-        for field in ["id", "created_at", "title"] {
-            if let Some(value) = snapshot.get(field) {
-                summary.insert(field.into(), value.clone());
-            }
-        }
-        snapshots.push(Value::Object(summary));
-    }
-    basket["snapshots"] = snapshots.into();
-    Ok(basket)
-}
-
 pub(crate) fn frozen_questions(connection: &Connection, basket: &Value) -> Result<Vec<Value>, CoreError> {
     let items = basket
         .get("items")
@@ -387,13 +365,13 @@ impl Workspace {
             .collect::<Result<Vec<_>, _>>()?;
         identities
             .into_iter()
-            .map(|identity| basket_with_snapshots(&connection, identity))
+            .map(|identity| basket_record(&connection, identity))
             .collect()
     }
 
     pub fn basket_get(&self, identity: i64) -> Result<Value, CoreError> {
         let connection = self.connection()?;
-        basket_with_snapshots(&connection, identity)
+        basket_record(&connection, identity)
     }
 
     pub fn basket_create(&self, patch: &Value) -> Result<Value, CoreError> {
@@ -437,37 +415,6 @@ impl Workspace {
     pub fn basket_questions(&self, identity: i64) -> Result<Vec<Value>, CoreError> {
         let connection = self.connection()?;
         frozen_questions(&connection, &basket_record(&connection, identity)?)
-    }
-
-    pub fn basket_snapshot_create(&self, identity: i64) -> Result<Value, CoreError> {
-        let mut connection = self.connection()?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let basket = basket_record(&transaction, identity)?;
-        let mut snapshot = json!({
-            "basket_id":identity,
-            "title":basket.get("name").ok_or_else(|| invalid("题篮名称缺失"))?,
-            "created_at":timestamp()?,
-            "questions":frozen_questions(&transaction, &basket)?,
-            "settings":basket.get("settings").ok_or_else(|| invalid("题篮设置缺失"))?,
-            "items":basket.get("items").ok_or_else(|| invalid("题篮项目缺失"))?
-        });
-        transaction.execute(
-            "INSERT INTO snapshots(basket_id,payload) VALUES (?,?)",
-            params![identity, serde_json::to_string(&snapshot)?],
-        )?;
-        snapshot["id"] = transaction.last_insert_rowid().into();
-        bump_workspace_revision(&transaction)?;
-        transaction.commit()?;
-        Ok(snapshot)
-    }
-
-    pub fn snapshot_get(&self, identity: i64) -> Result<Value, CoreError> {
-        let connection = self.connection()?;
-        required_record(
-            &connection,
-            "SELECT payload FROM snapshots WHERE id=?",
-            identity,
-        )
     }
 
     pub fn mistakes_list(&self, status: &str) -> Result<Vec<Value>, CoreError> {
@@ -622,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn basket_order_settings_and_snapshot_freeze_survive_edits_and_deletion() {
+    fn basket_order_settings_and_current_content_survive_edits_and_deletion() {
         let (_directory, workspace, first, second) = workspace();
         let basket = workspace
             .basket_create(&json!({
@@ -664,14 +611,6 @@ mod tests {
         assert_eq!(ui_saved["items"][1]["future_item"], json!(["保留"]));
         assert_eq!(ui_saved["items"][0]["score"], 4.0);
         assert_eq!(ui_saved["items"][0]["answer_space"], 2);
-        let frozen = workspace.basket_snapshot_create(basket_id).unwrap();
-        let snapshot_id = frozen["id"].as_i64().unwrap();
-        assert_eq!(frozen["questions"][0]["id"], first);
-        assert_eq!(frozen["questions"][0]["revision"], 1);
-        assert_eq!(
-            frozen["questions"][0]["unknown"],
-            json!({"保留":[1,null,"α"]})
-        );
         workspace
             .question_update(
                 first,
@@ -683,18 +622,13 @@ mod tests {
             workspace.basket_questions(basket_id).unwrap()[0]["notes"],
             "后来的修改"
         );
-        assert_eq!(workspace.snapshot_get(snapshot_id).unwrap(), frozen);
-        assert_eq!(
-            workspace.basket_get(basket_id).unwrap()["snapshots"][0]["id"],
-            snapshot_id
-        );
+        assert!(workspace.basket_get(basket_id).unwrap().get("snapshots").is_none());
         assert_eq!(workspace.baskets_list().unwrap().len(), 1);
         workspace.basket_delete(basket_id).unwrap();
         assert!(matches!(
             workspace.basket_get(basket_id),
             Err(CoreError::NotFound(_))
         ));
-        assert_eq!(workspace.snapshot_get(snapshot_id).unwrap(), frozen);
         assert_eq!(
             workspace.basket_delete(basket_id).unwrap(),
             json!({"ok":true})
@@ -740,14 +674,6 @@ mod tests {
         assert_eq!(updated["items"][0]["score"], 4.5);
         assert!(matches!(
             workspace.mistake_create(&json!({"question_id":999999})),
-            Err(CoreError::NotFound(999999))
-        ));
-        assert!(matches!(
-            workspace.snapshot_get(999999),
-            Err(CoreError::NotFound(999999))
-        ));
-        assert!(matches!(
-            workspace.basket_snapshot_create(999999),
             Err(CoreError::NotFound(999999))
         ));
         assert!(matches!(
@@ -844,7 +770,6 @@ mod tests {
             .basket_create(&json!({"question_ids":[first]}))
             .unwrap();
         let basket_id = basket["id"].as_i64().unwrap();
-        let snapshot = workspace.basket_snapshot_create(basket_id).unwrap();
         let mistake = workspace
             .mistake_create(&json!({"question_id":first}))
             .unwrap();
@@ -888,20 +813,9 @@ mod tests {
             workspace.basket_get(basket_id).unwrap()["question_ids"],
             json!([first])
         );
-        assert_eq!(
-            workspace
-                .snapshot_get(snapshot["id"].as_i64().unwrap())
-                .unwrap(),
-            snapshot
-        );
-        assert!(matches!(
-            workspace.basket_snapshot_create(basket_id),
-            Err(CoreError::NotFound(_))
-        ));
         assert_eq!(workspace.workspace_revision().unwrap(), revision);
         let original: Value = serde_json::from_str(&original).unwrap();
         assert_eq!(original["stem_html"], "<p>原始正文</p>");
-        assert_eq!(snapshot["questions"][0]["answer_html"], "<p>原答案</p>");
     }
 
     #[test]
@@ -911,7 +825,6 @@ mod tests {
             .basket_create(&json!({"question_ids":[first]}))
             .unwrap();
         let basket_id = basket["id"].as_i64().unwrap();
-        let snapshot = workspace.basket_snapshot_create(basket_id).unwrap();
         let mistake = workspace
             .mistake_create(&json!({"question_id":first,"notes":"原笔记"}))
             .unwrap();
@@ -928,7 +841,6 @@ mod tests {
             workspace.basket_create(&json!({"question_ids":[second]})),
             workspace.basket_update(basket_id, &json!({"name":"不能写入"})),
             workspace.basket_delete(basket_id),
-            workspace.basket_snapshot_create(basket_id),
             workspace.mistake_create(&json!({"question_id":second})),
             workspace.mistake_update(mistake_id, &json!({"notes":"不能写入"})),
             workspace.mistake_review_append(mistake_id, &json!({"note":"不能写入"})),
@@ -944,11 +856,5 @@ mod tests {
         assert_eq!(workspace.baskets_list().unwrap(), baskets_before);
         assert_eq!(workspace.mistakes_list("").unwrap(), mistakes_before);
         assert_eq!(workspace.workspace_revision().unwrap(), revision);
-        assert_eq!(
-            workspace
-                .snapshot_get(snapshot["id"].as_i64().unwrap())
-                .unwrap(),
-            snapshot
-        );
     }
 }

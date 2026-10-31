@@ -143,7 +143,7 @@ fn run(
     }
     evaluate(
         window,
-        r#"(async()=>{try{const invoke=window.__TAURI_INTERNALS__.invoke;const window_maximized=await invoke('plugin:window|is_maximized',{label:'main'});const app=await invoke('app_info');const page=await invoke('questions_list',{filter:{}});const meta=await invoke('metadata_get');let missing=null;try{await invoke('question_get',{id:1});}catch(error){missing=error;}window.__UI_SMOKE__={app,page,meta,missing,window_maximized,fetches:window.__PROBE_FETCHES__,ipc_transport_calls:window.__PROBE_IPC_FETCHES__,body:document.body.innerText,origin:location.origin};}catch(error){window.__UI_SMOKE__={error:String(error)};}})()"#,
+        r#"(async()=>{try{const invoke=window.__TAURI_INTERNALS__.invoke;const window_maximized=await invoke('plugin:window|is_maximized',{label:'main'});const app=await invoke('app_info');const workspace_session=await invoke('workspace_session');const page=await invoke('questions_list',{filter:{}});const meta=await invoke('metadata_get');let missing=null;try{await invoke('question_get',{id:1});}catch(error){missing=error;}window.__UI_SMOKE__={app,workspace_session,page,meta,missing,window_maximized,fetches:window.__PROBE_FETCHES__,ipc_transport_calls:window.__PROBE_IPC_FETCHES__,body:document.body.innerText,origin:location.origin};}catch(error){window.__UI_SMOKE__={error:String(error)};}})()"#,
     )?;
     let main = loop {
         let value = state(window, "window.__UI_SMOKE__||null")?;
@@ -155,7 +155,8 @@ fn run(
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    if main["error"].is_string()
+    if main["workspace_session"].as_str().is_none_or(|session| session.is_empty())
+        || main["error"].is_string()
         || main["page"]["total"] != 0
         || main["missing"]["code"] != "not_found"
         || main["fetches"]

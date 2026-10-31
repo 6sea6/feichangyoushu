@@ -215,7 +215,8 @@ pub fn build(
                     }
                     for page in array(question, "pages")? {
                         let authored=page["layout"]=="authored";
-                        let html=if authored {let html=text(page,"html")?;crate::course_validation::validate_authored_html(html)?;html.to_owned()}else{body(text(page,"html")?)?};
+                        let html=if authored {let html=text(page,"html")?;crate::course_validation::validate_authored_html(html)?;html.to_owned()}else{crate::prose::normalize_html(&body(text(page,"html")?)?).html};
+                        let html=crate::answer_slots::normalize_html(&html).html;
                         let mut part = json!({"id":page["id"],"html":html,"layout":page.get("layout").cloned().unwrap_or(json!("text")),"compact":page.get("compact").cloned().unwrap_or(json!(false)),"compact_reason":page.get("compact_reason").cloned().unwrap_or(json!("")),"figures":[]});
                         if let Some(classes)=page.get("classes"){part["classes"]=classes.clone();}
                         for figure in page
@@ -321,7 +322,7 @@ pub fn build(
                         && all.iter().any(|id| {
                             !specs
                                 .iter()
-                                .any(|spec| spec["id"] == *id && spec.get("complexity").is_some())
+                                .any(|spec| spec["id"] == *id && crate::print_content::effective_figure_spec(&q,spec).get("complexity").is_some())
                         })
                     {
                         return Err(invalid("新制作题图缺少复杂程度标注"));

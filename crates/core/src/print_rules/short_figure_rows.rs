@@ -21,7 +21,7 @@ fn inspect(
 ) {
     let protected = protected
         || ["table", "math"].contains(&node.tag.as_str())
-        || ["options", "source-panel"]
+        || ["options", "source-panel", "anchored-figure", "anchored-figure-panel"]
             .iter()
             .any(|class| node.has_class(class))
         || node.tag == "p"

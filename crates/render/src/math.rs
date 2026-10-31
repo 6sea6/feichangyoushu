@@ -51,9 +51,20 @@ pub enum Math {
     },
     Matrix {
         rows: Vec<Vec<Math>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        columns: Vec<String>,
     },
     Bar {
         value: Box<Math>,
+        over: bool,
+    },
+    Accent {
+        value: Box<Math>,
+        character: String,
+    },
+    Limit {
+        value: Box<Math>,
+        label: Box<Math>,
         over: bool,
     },
     Space {
@@ -128,8 +139,11 @@ impl Math {
                     child.validate(depth + 1)?;
                 }
             }
-            Self::Matrix { rows } => {
+            Self::Matrix { rows, columns } => {
                 let width = rows.first().map_or(0, Vec::len);
+                if !columns.is_empty() && (columns.len()!=width || columns.iter().any(|v| !matches!(v.as_str(),"left"|"center"|"right"))) {
+                    return Err(RenderError::Invalid("矩阵列对齐无效".into()));
+                }
                 if width == 0
                     || rows.len() > 32
                     || width > 32
@@ -142,6 +156,12 @@ impl Math {
                 }
             }
             Self::Bar { value, .. } => value.validate(depth + 1)?,
+            Self::Accent { value, character } => {
+                validate_text(character)?;
+                if character.chars().count()!=1 {return Err(RenderError::Invalid("重音符号须为单个字符".into()));}
+                value.validate(depth+1)?;
+            }
+            Self::Limit { value,label,.. } => {value.validate(depth+1)?;label.validate(depth+1)?;}
             Self::Space { em } if !em.is_finite() || *em < 0.0 || *em > 32.0 => {
                 return Err(RenderError::Invalid("公式空白宽度无效".into()));
             }
@@ -240,8 +260,10 @@ impl Math {
                 mathml_operator(xml, close)?;
                 xml.end("mrow")?;
             }
-            Self::Matrix { rows } => {
-                xml.start("mtable", &[])?;
+            Self::Matrix { rows, columns } => {
+                let alignment=columns.join(" ");
+                let attributes=if alignment.is_empty(){vec![]}else{vec![("columnalign",alignment.as_str())]};
+                xml.start("mtable", &attributes)?;
                 for row in rows {
                     xml.start("mtr", &[])?;
                     for cell in row {
@@ -261,6 +283,15 @@ impl Math {
                 xml.text("¯")?;
                 xml.end("mo")?;
                 xml.end(name)?;
+            }
+            Self::Accent {value,character} => {
+                xml.start("mover",&[("accent","true")])?;
+                value.write_mathml(xml)?;xml.start("mo",&[])?;xml.text(character)?;xml.end("mo")?;xml.end("mover")?;
+            }
+            Self::Limit {value,label,over} => {
+                let name=if *over{"mover"}else{"munder"};
+                xml.start(name,&[(if *over{"accent"}else{"accentunder"},"false")])?;
+                value.write_mathml(xml)?;label.write_mathml(xml)?;xml.end(name)?;
             }
             Self::Space { em } => xml.empty("mspace", &[("width", &format!("{em}em"))])?,
         }
@@ -374,8 +405,17 @@ impl Math {
                 }
                 xml.end("m:d")?;
             }
-            Self::Matrix { rows } => {
+            Self::Matrix { rows, columns } => {
                 xml.start("m:m", &[])?;
+                if !columns.is_empty(){
+                    xml.start("m:mPr",&[])?;xml.start("m:mcs",&[])?;
+                    for column in columns {
+                        xml.start("m:mc",&[])?;xml.start("m:mcPr",&[])?;
+                        xml.empty("m:count",&[("m:val","1")])?;xml.empty("m:mcJc",&[("m:val",column)])?;
+                        xml.end("m:mcPr")?;xml.end("m:mc")?;
+                    }
+                    xml.end("m:mcs")?;xml.end("m:mPr")?;
+                }
                 for row in rows {
                     xml.start("m:mr", &[])?;
                     for cell in row {
@@ -392,6 +432,15 @@ impl Math {
                 xml.end("m:barPr")?;
                 omml_slot(xml, "m:e", value)?;
                 xml.end("m:bar")?;
+            }
+            Self::Accent {value,character} => {
+                xml.start("m:acc",&[])?;xml.start("m:accPr",&[])?;
+                xml.empty("m:chr",&[("m:val",character)])?;xml.end("m:accPr")?;
+                omml_slot(xml,"m:e",value)?;xml.end("m:acc")?;
+            }
+            Self::Limit {value,label,over} => {
+                let name=if *over{"m:limUpp"}else{"m:limLow"};
+                xml.start(name,&[])?;omml_slot(xml,"m:e",value)?;omml_slot(xml,"m:lim",label)?;xml.end(name)?;
             }
             Self::Space { em } => {
                 xml.start("m:r", &[])?;
@@ -428,6 +477,26 @@ fn omml_slot(xml: &mut Xml, name: &str, value: &Math) -> Result<()> {
     Ok(())
 }
 
+fn math_length(value:&str)->Result<f64>{
+    let (number,factor)=if let Some(n)=value.strip_suffix("em"){(n,1.)}else if let Some(n)=value.strip_suffix("ex"){(n,0.5)}else if let Some(n)=value.strip_suffix("pt"){(n,1./10.5)}else if let Some(n)=value.strip_suffix("px"){(n,0.75/10.5)}else if value=="0"{("0",1.)}else{return Err(RenderError::Unsupported(format!("公式长度单位 {value}")));};
+    let n=number.parse::<f64>().ok().map(|n|n*factor).filter(|n|n.is_finite()&&n.abs()<=32.).ok_or_else(||RenderError::Invalid(format!("公式长度无效 {value}")))?;
+    Ok(n)
+}
+
+/// Validate with exactly the parser and native OfficeMath writer used by export.
+/// Does not rewrite source content or touch a workspace.
+pub fn validate_formula_html(source:&str)->Result<usize>{
+    fn walk(node:&math_bank_core::export_tree::Node,count:&mut usize)->Result<()>{
+        if node.tag=="math" {
+            let value=parse_mathml(&node.serialize())?;
+            value.write_omml(&mut Xml::fragment())?;
+            *count+=1;
+        }else{for child in node.children.iter().filter_map(math_bank_core::export_tree::Tree::element){walk(child,count)?;}}
+        Ok(())
+    }
+    let mut count=0;walk(&math_bank_core::export_tree::parse(source),&mut count)?;Ok(count)
+}
+
 #[derive(Default)]
 struct ParsedNode {
     tag: String,
@@ -462,7 +531,7 @@ pub fn parse_mathml(source: &str) -> Result<Math> {
                     if key.starts_with("xmlns")
                         || matches!(
                             key.as_str(),
-                            "display" | "data-math-role" | "encoding" | "accent" | "stretchy"
+                            "display" | "data-math-role" | "encoding" | "stretchy" | "class"
                         )
                     {
                         continue;
@@ -470,10 +539,22 @@ pub fn parse_mathml(source: &str) -> Result<Math> {
                     if !matches!(
                         key.as_str(),
                         "mathvariant" | "open" | "close" | "separators" | "width"
+                        | "accent" | "accentunder" | "fence" | "separator" | "columnalign"
+                        | "rowalign" | "columnspacing" | "rowspacing" | "displaystyle"
+                        | "scriptlevel" | "lspace" | "rspace" | "height" | "depth" | "voffset"
                     ) {
                         return Err(RenderError::Unsupported(format!("MathML属性 {key}")));
                     }
                     attributes.insert(key, value);
+                }
+                for key in ["fence","separator","accent","accentunder","displaystyle"] {
+                    if attributes.get(key).is_some_and(|v|!matches!(v.as_str(),"true"|"false")){return Err(RenderError::Invalid(format!("MathML {key} 须为 true/false")));}
+                }
+                for key in ["lspace","rspace","height","depth","voffset","columnspacing","rowspacing"] {
+                    if let Some(value)=attributes.get(key) {for length in value.split_whitespace(){math_length(length)?;}}
+                }
+                if let Some(level)=attributes.get("scriptlevel") {
+                    if level.parse::<i8>().ok().is_none_or(|n| !(-8..=8).contains(&n)){return Err(RenderError::Invalid("公式 scriptlevel 无效".into()));}
                 }
                 let node = ParsedNode {
                     tag,
@@ -574,13 +655,24 @@ fn convert(node: &ParsedNode, inherited: Option<MathStyle>) -> Result<Math> {
                 role,
             })
         }
-        "math" | "mrow" | "mstyle" | "mtd" | "semantics" => {
+        "math" | "mrow" | "mstyle" | "mtd" | "semantics" | "mpadded" => {
             if !node.text.trim().is_empty() {
                 return Err(RenderError::Unsupported("公式容器中的裸文本".into()));
             }
-            Ok(Math::Row {
-                children: children()?,
-            })
+            if node.tag=="mpadded" {if let Some(width)=node.attributes.get("width"){math_length(width)?;}}
+            // TeX padding wrappers are presentation hints; native Word limits
+            // center and size labels themselves. Keep all editable children.
+            if node.tag=="mrow" && node.children.first().is_some_and(|n|n.tag=="mo"&&n.attributes.get("fence").is_some_and(|v|v=="true")) {
+                let first=&node.children[0];let last=node.children.last().unwrap();
+                let pair=matches!((first.text.as_str(),last.text.as_str()),("(",")")|("[","]")|("{","}")|("|","|")|("∥","∥"));
+                let case=node.children.len()==2&&first.text=="{"&&last.tag=="mtable";
+                if pair||case {
+                    let end=node.children.len()-usize::from(pair);
+                    let values=node.children[1..end].iter().map(|n|convert(n,style)).collect::<Result<Vec<_>>>()?;
+                    return Ok(Math::Fenced{open:first.text.clone(),close:if pair{last.text.clone()}else{String::new()},separator:String::new(),children:vec![Math::Row{children:values}]});
+                }
+            }
+            Ok(Math::Row { children: children()? })
         }
         "mfrac" => {
             arity(2)?;
@@ -649,24 +741,42 @@ fn convert(node: &ParsedNode, inherited: Option<MathStyle>) -> Result<Math> {
                         .collect::<Result<Vec<_>>>()?,
                 );
             }
-            Ok(Math::Matrix { rows })
+            let width=rows.first().map_or(0,Vec::len);
+            let specified=node.attributes.get("columnalign").map(|v|v.split_whitespace().collect::<Vec<_>>()).unwrap_or_default();
+            let mut columns=vec![];
+            for index in 0..width {
+                let fallback=specified.get(index).or_else(||specified.last()).copied().unwrap_or("center");
+                let mut alignment=None;
+                for row in &node.children {
+                    let value=row.children.get(index).and_then(|cell|cell.attributes.get("columnalign")).map(String::as_str).unwrap_or(fallback);
+                    if !matches!(value,"left"|"center"|"right") {return Err(RenderError::Unsupported(format!("矩阵列对齐 {value}")));}
+                    if alignment.is_some_and(|v|v!=value){return Err(RenderError::Unsupported("同列单元格使用不同对齐".into()));}
+                    alignment=Some(value);
+                }
+                columns.push(alignment.unwrap_or(fallback).to_owned());
+            }
+            Ok(Math::Matrix { rows, columns })
         }
         "mover" | "munder" => {
             arity(2)?;
-            if !matches!(node.children[1].text.as_str(), "¯" | "‾" | "―") {
-                return Err(RenderError::Unsupported("除横线以外的公式上下装饰".into()));
+            let mark=&node.children[1];let over=node.tag=="mover";
+            if mark.tag=="mo"&&matches!(mark.text.as_str(),"¯"|"‾"|"―"|"̅") {
+                return Ok(Math::Bar{value:child(0)?,over});
             }
-            Ok(Math::Bar {
-                value: child(0)?,
-                over: node.tag == "mover",
-            })
+            let accent=node.attributes.get(if over{"accent"}else{"accentunder"}).map(String::as_str);
+            let known=matches!(mark.text.as_str(),"˙"|"̇"|"."|"⋅"|"¨"|"̈"|"^"|"ˆ"|"̂"|"~"|"˜"|"̃"|"→"|"←"|"↔"|"⃗"|"ˇ"|"˘"|"´"|"`"|"⏞");
+            if over && mark.tag=="mo" && (accent==Some("true") || accent.is_none()&&known) && mark.text.chars().count()==1 {
+                return Ok(Math::Accent{value:child(0)?,character:mark.text.clone()});
+            }
+            Ok(Math::Limit{value:child(0)?,label:child(1)?,over})
+        }
+        "munderover" => {
+            arity(3)?;
+            Ok(Math::Limit{value:Box::new(Math::Limit{value:child(0)?,label:child(1)?,over:false}),label:child(2)?,over:true})
         }
         "mspace" => {
-            let width = node.attributes.get("width").map_or("2em", String::as_str);
-            let em = width
-                .strip_suffix("em")
-                .and_then(|value| value.parse().ok())
-                .ok_or_else(|| RenderError::Unsupported("原型公式空白仅支持em".into()))?;
+            let width = node.attributes.get("width").map_or("0em", String::as_str);
+            let em = math_length(width)?;
             Ok(Math::Space { em })
         }
         _ => Err(RenderError::Unsupported(format!("MathML元素 {}", node.tag))),

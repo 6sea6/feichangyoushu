@@ -123,8 +123,6 @@ identity_command!(baskets_get, basket_get);
 create_command!(baskets_create, basket_create);
 patch_command!(baskets_update, basket_update);
 identity_command!(baskets_delete, basket_delete);
-identity_command!(snapshot_create, basket_snapshot_create);
-identity_command!(snapshot_get, snapshot_get);
 identity_command!(mistakes_get, mistake_get);
 create_command!(mistakes_create, mistake_create);
 patch_command!(mistakes_update, mistake_update);

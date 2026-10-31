@@ -7,12 +7,22 @@ pub const MIN_TEXT_WIDTH_MM:f64=90.0;
 pub const SOLUTION_TEXT_WIDTH_MM:f64=120.0;
 pub fn panel_grid_from_attrs(node:&crate::export_tree::Node)->Option<(u8,u8)>{let rows=node.attr("data-print-panel-rows")?.trim().parse::<i64>().ok()?;let columns=node.attr("data-print-panel-columns")?.trim().parse::<i64>().ok()?;if(1..=16).contains(&rows)&&(1..=16).contains(&columns){Some((rows as u8,columns as u8))}else{None}}
 pub fn figure_height_limit(role:&str,panels:Option<(u8,u8)>)->f64{if role=="composite"&&panels.is_some(){(55.0*panels.unwrap().0 as f64).min(235.0)}else if ["grid","composite","flowchart"].contains(&role){100.0}else{55.0}}
-pub fn default_width(kind:&str,role:&str,complexity:Option<&str>)->Result<f64,String>{let level=complexity.unwrap_or(if role=="grid"{"complex"}else{"standard"});let index=match level{"simple"=>0,"standard"=>1,"complex"=>2,_=>return Err("题图复杂程度无效".into())};Ok(if ["选择题","填空题"].contains(&kind){[30.,34.,38.][index]}else{[36.,40.,44.][index]})}
+pub fn default_width(kind:&str,role:&str,complexity:Option<&str>)->Result<f64,String>{
+    let level=complexity.unwrap_or(if role=="grid"{"complex"}else{"standard"});
+    let index=match level{"simple"=>0,"standard"=>1,"complex"=>2,_=>return Err("题图复杂程度无效".into())};
+    let short_question=["选择题","填空题"].contains(&kind);
+    let reference=if short_question{[30.,34.,38.][index]}else{[36.,40.,44.][index]};
+    // Only automatic defaults grow; explicit and inherited widths bypass this reference.
+    Ok(if role=="grid"{round_six(reference*if short_question{1.20}else{1.15})}else{reference})
+}
 fn round_six(value:f64)->f64 {format!("{value:.6}").parse().expect("finite fixed decimal")}
 pub fn resolve_print_size(pixels:(f64,f64),kind:&str,role:&str,complexity:Option<&str>,width_mm:Option<f64>,panels:Option<(u8,u8)>)->Result<(f64,f64),String>{
     let (w,h)=pixels;if ![w,h].iter().all(|v|v.is_finite()&&*v>0.){return Err("题图尺寸无效".into())}
     let reference=default_width(kind,role,complexity)?;
     let scale=if let Some(width)=width_mm{if !width.is_finite()||width<=0.{return Err("题图宽度无效".into())}width/w}else{let denominator=if role=="composite"&&panels.is_some(){let(rows,columns)=panels.unwrap();if rows==0||columns==0{return Err("题图尺寸无效".into())}(w/columns as f64).max(h/rows as f64)}else if ["composite","flowchart"].contains(&role){w.min(h)}else{w.max(h)};reference/denominator};
+    // Automatic flowcharts may use at most twice an ordinary figure's long
+    // edge. A confirmed manual width keeps precedence, within paper limits.
+    let scale=if role=="flowchart"&&width_mm.is_none(){scale.min(2.*reference/w.max(h))}else{scale};
     let scale=scale.min(175./w).min(figure_height_limit(role,panels)/h);Ok((round_six(w*scale),round_six(h*scale)))
 }
 pub fn graphic_option_columns(widths:&[f64],available_mm:f64)->usize{let width=widths.iter().copied().fold(0.,f64::max);[4,2,1].into_iter().find(|count|width+4.<=available_mm/ *count as f64).unwrap_or(1)}

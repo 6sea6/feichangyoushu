@@ -350,7 +350,7 @@ impl PrintFonts {
                     size.1,
                 )
             }
-            Math::Matrix { rows } => {
+            Math::Matrix { rows, .. } => {
                 let mut widths = vec![0.0_f64; rows.first()?.len()];
                 let mut height = 0.;
                 for row in rows {
@@ -367,9 +367,14 @@ impl PrintFonts {
                     height,
                 )
             }
-            Math::Bar { value, .. } => {
+            Math::Bar { value, .. } | Math::Accent { value, .. } => {
                 let size = self.measure_math(value, font)?;
                 (size.0, size.1 + font * 0.2)
+            }
+            Math::Limit {value,label,..} => {
+                let base=self.measure_math(value,font)?;
+                let annotation=self.measure_math(label,font*0.75)?;
+                (base.0.max(annotation.0),base.1+annotation.1+font*0.2)
             }
         })
     }

@@ -1,0 +1,46 @@
+{
+  "input": "D:\\实验\\1\\制作\\测试-20261030\\enhanced\\test6-p1-q6-region.png",
+  "output": "D:\\实验\\1\\制作\\测试-20261030\\final-figures\\test6-p1-q6.png",
+  "report": "D:\\实验\\1\\制作\\测试-20261030\\final-figures\\test6-p1-q6.processing.json",
+  "source_sha256": "230c7e4303678722add28e70e9bf69f447d7b8aa26e426b624a3f26232d5604e",
+  "protect_mask": null,
+  "protect_mask_sha256": null,
+  "cleanup": {
+    "width": 1356,
+    "height": 656,
+    "changed_pixels": 574526,
+    "protected_pixels": 189370
+  },
+  "original_size": [
+    1356,
+    656
+  ],
+  "final_size": [
+    1356,
+    656
+  ],
+  "content_box": [
+    5,
+    4,
+    1350,
+    651
+  ],
+  "crop_box": [
+    0,
+    0,
+    1356,
+    656
+  ],
+  "padding_pixels": 7,
+  "border_mode": "pure-white",
+  "trimmed_pixels": {
+    "left": 0,
+    "top": 0,
+    "right": 0,
+    "bottom": 0
+  },
+  "cropped": false,
+  "retained_crop_pixels_equal": true,
+  "needs_visual_review": true,
+  "output_sha256": "7dd798d70f5afebe8b6c50b1aaf031e7e0179d3f98e9601e391340ede5f32129"
+}

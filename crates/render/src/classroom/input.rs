@@ -2,11 +2,11 @@
 use super::*;
 use math_bank_core::{
     course_catalog::LegacyCatalog,
-    course_merge::compatibility_pages,
     export_input::ExportInput,
     export_tree::{Node, Tree},
 };
 #[cfg(test)]use serde_json::json;
+#[cfg(test)]use math_bank_core::course_merge::compatibility_pages;
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 fn invalid(message: impl std::fmt::Display) -> RenderError {
@@ -134,12 +134,11 @@ impl ClassroomDocument {
             let semantic = if let Some(layouts) = retained {
                 question["body_edited"] != true
                     && (question.get("pages").is_none()
-                        || question.get("pages")
-                            == Some(&compatibility_pages(layouts).map_err(invalid)?))
+                        || math_bank_core::course_merge::matches_compatibility_pages(&question["pages"],layouts).map_err(invalid)?)
             } else {
                 false
             };
-            let pages = if semantic {
+            let mut pages = if semantic {
                 let mut pages = vec![];
                 for (pi, page) in retained.unwrap().iter().enumerate() {
                     let mut figures = vec![];
@@ -246,7 +245,7 @@ impl ClassroomDocument {
                 source,
                 source_group: question["source_group"].as_str().unwrap_or("").into(),
                 content_version:question["content_version"].as_u64().unwrap_or(0),
-                pages,
+                pages: {for page in &mut pages {page.html=math_bank_core::answer_slots::normalize_html(&page.html).html;}pages},
                 answer_html: question["answer_html"].as_str().unwrap_or("").into(),
                 answer_reviewed: question["answer_reviewed"] == true,
                 classroom_layout: question

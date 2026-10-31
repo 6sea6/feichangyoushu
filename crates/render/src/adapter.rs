@@ -33,6 +33,7 @@ impl ExportDocument {
                 return Err(invalid("打印整理改变了题目身份或选择顺序"));
             }
             let kind = math_bank_core::export_input::question_type(question);
+            let context=|error:RenderError| RenderError::Invalid(format!("导出第{}题（原题号 {}，身份 {}）转换失败：{error}",index+1,source["number"].as_str().unwrap_or("未标注"),source["source_key"].as_str().unwrap_or("未知")));
             let mut body = vec![];
             if let Some(pages) = question.get("pages").and_then(Value::as_array) {
                 for page in pages {
@@ -48,7 +49,7 @@ impl ExportDocument {
                             175.,
                             TextFormatting::default(),
                             assets,
-                        )?);
+                        ).map_err(context)?);
                     }
                 }
             }
@@ -58,7 +59,7 @@ impl ExportDocument {
                     .and_then(Value::as_str)
                     .filter(|html| !html.is_empty())
                 {
-                    body = markup(html, &kind, 175., TextFormatting::default(), assets)?;
+                    body = markup(html, &kind, 175., TextFormatting::default(), assets).map_err(context)?;
                 } else {
                     body.push(Block::Paragraph {
                         content: vec![Inline::StyledText {
@@ -80,7 +81,7 @@ impl ExportDocument {
                 {
                     Some(html) => Some(ReviewedAnswer {
                         reviewed: true,
-                        blocks: markup(html, &kind, 175., Default::default(), assets)?,
+                        blocks: markup(html, &kind, 175., Default::default(), assets).map_err(context)?,
                     }),
                     None => None,
                 }
@@ -132,6 +133,13 @@ impl ExportDocument {
                 figure_group_start: question["_figure_batch_start"] == true,
                 figure_group_end: question["_figure_batch_end"] == true,
                 compact_spacing: false,
+                allow_neighbour_flow: !input.request.teacher && ["选择题","填空题"].contains(&kind.as_str())
+                    && question["pages"].as_array().is_some_and(|pages|pages.len()==1)
+                    && question["print_layout"]["figure_flow"].as_str().unwrap_or("auto")=="auto"
+                    && question["print_layout"]["layout"].as_str().unwrap_or("auto")=="auto"
+                    && question["answer_space"].as_f64().unwrap_or(0.)==0.
+                    && source.get("_print_source_answer_space").unwrap_or(&source["answer_space"]).as_f64().unwrap_or(0.)==0.,
+                flow_context: ["group","chapter","lesson","section"].iter().map(|key|source[*key].as_str().unwrap_or("")).collect::<Vec<_>>().join("\u{1f}"),
             });
         }
         let document = Self {
@@ -139,6 +147,7 @@ impl ExportDocument {
             generator_revision: revision.into(),
             teacher: input.request.teacher,
             questions: result,
+            short_flows: vec![],
         };
         document.validate()?;
         Ok(document)
@@ -166,6 +175,7 @@ fn markup(
     formatting: TextFormatting,
     assets: &mut Assets<'_>,
 ) -> Result<Vec<Block>> {
+    math_bank_core::course_validation::validate_table_captions(source).map_err(|error| invalid(&error.to_string()))?;
     let mut root = math_bank_core::export_tree::parse(source);
     math_bank_core::export_tree::normalize_sentence_periods(&mut root);
     children(&root.children, kind, width, formatting, assets)
@@ -255,13 +265,17 @@ fn visit(
         inline.push(Inline::Break);
         return Ok(());
     }
+    if node.has_class("answer-parentheses") {
+        let text=node.text();let parentheses=format!("{}{}",text.chars().next().unwrap_or('('),text.chars().last().unwrap_or(')'));
+        inline.push(Inline::AnswerSlot{width_mm:math_bank_core::answer_slots::width_mm(node).unwrap_or(math_bank_core::answer_slots::PAREN_WIDTH_MM),
+            fence_width_mm:number(node,"data-fence-width-mm")?.unwrap_or(2.5),parentheses:Some(parentheses),marker_width_mm:number(node,"data-marker-width-mm")?.unwrap_or(0.)});
+        return Ok(());
+    }
     if node.has_class("blank") || node.attr("data-math-role") == Some("blank") {
         let maximum = width.clamp(0.1, 175.);
-        inline.push(Inline::Blank {
-            width_mm: number(node, "data-blank-width-mm")?
-                .unwrap_or(16.)
-                .clamp(16.0_f64.min(maximum), maximum),
-        });
+        let width_mm=math_bank_core::answer_slots::width_mm(node).unwrap_or(16.).clamp(0.1,maximum);
+        let marker_width_mm=number(node,"data-marker-width-mm")?.unwrap_or(0.);
+        inline.push(if marker_width_mm>0.{Inline::AnswerSlot{width_mm,fence_width_mm:0.,parentheses:None,marker_width_mm}}else{Inline::Blank{width_mm}});
         return Ok(());
     }
     if node.has_class("fraction") {
@@ -286,6 +300,9 @@ fn visit(
             .ok_or_else(|| invalid("计算留白无效"))?;
         output.push(Block::AnswerSpace { lines });
         return Ok(());
+    }
+    if node.has_class("figure-anchor") {
+        return Err(invalid("题图插入标记尚未解析，请核对所属页的图形实例"));
     }
     if node.tag == "img" {
         flush(inline, output);
@@ -326,6 +343,28 @@ fn visit(
         });
         return Ok(());
     }
+    if node.has_class("print-table-row") {
+        flush(inline, output);
+        let columns = node.attr("data-print-table-widths-mm").ok_or_else(|| invalid("并排表格缺少列宽"))?
+            .split(',').map(|part| part.parse::<f64>().map_err(|_| invalid("并排表格列宽无效")))
+            .collect::<Result<Vec<_>>>()?;
+        let tables = node.children.iter().filter_map(Tree::element).collect::<Vec<_>>();
+        if columns.len()!=3 || tables.len()!=2 || tables.iter().any(|n| n.tag!="table")
+            || columns.iter().any(|v| !v.is_finite() || *v<=0.) {
+            return Err(invalid("并排表格结构无效"));
+        }
+        if columns.iter().sum::<f64>() > width+0.00001 {
+            // A later containing layout may reduce the available width. Stack
+            // naturally rather than shrink tables to retain the original choice.
+            output.extend(children(&node.children,kind,width,formatting,assets)?);
+        } else {
+            output.push(Block::Table{value:Table{
+                role:TableRole::DataRow,caption:None,columns_mm:columns.clone(),
+                rows:vec![vec![cell(vec![Block::Table{value:data_table(tables[0],kind,columns[0],formatting,assets)?}]),cell(vec![]),cell(vec![Block::Table{value:data_table(tables[1],kind,columns[2],formatting,assets)?}])]],
+            }});
+        }
+        return Ok(());
+    }
     if node.tag == "table" {
         flush(inline, output);
         output.push(Block::Table {
@@ -343,7 +382,7 @@ fn visit(
             output.push(Block::Table {
                 value: Table {
                     role: TableRole::Figures,
-                    columns_mm: vec![physical],
+                    caption: None, columns_mm: vec![physical],
                     rows: vec![vec![cell(content)]],
                 },
             });
@@ -360,7 +399,12 @@ fn visit(
     if node.has_class("print-figure-line") || node.has_class("shared-figure-row") {
         flush(inline, output);
         if let Some(table) = figure_row(node, kind, width, formatting, assets)? {
-            output.push(Block::Table { value: table });
+            if node.attr("data-print-align")==Some("left") {
+                // A narrow layout cell retains flow insertion and left alignment
+                // without changing the existing image/caption pagination unit.
+                let physical=(table.columns_mm.iter().sum::<f64>()+1.).min(width);
+                output.push(Block::Table{value:Table{role:TableRole::Layout,caption: None, columns_mm:vec![physical],rows:vec![vec![cell(vec![Block::Table{value:table}])]]}});
+            } else { output.push(Block::Table { value: table }); }
         }
         return Ok(());
     }
@@ -441,17 +485,32 @@ fn data_table(
     if columns == 0 || columns > 32 {
         return Err(invalid("表格列数无效"));
     }
-    let widths = vec![width / columns as f64; columns];
+    let widths = math_bank_core::print_rules::table_layout::widths(node,width)
+        .filter(|values|values.len()==columns).unwrap_or_else(||vec![width / columns as f64; columns]);
+    let caption = node.children.iter().filter_map(Tree::element).find(|child| child.tag == "caption")
+        .map(|node| {
+            let mut style = formatting;
+            style.size_pt = Some(9.);
+            let content = children(&node.children, kind, widths.iter().sum(), style, assets)?;
+            content.into_iter().map(|block| match block {
+                Block::Paragraph { content } => Ok(content),
+                _ => Err(invalid("表题caption只接受行内正文与公式")),
+            }).collect::<Result<Vec<_>>>().map(|parts| parts.into_iter().flatten().collect())
+        }).transpose()?;
     let mut rows = vec![];
+    let mut active=vec![0usize;columns];
     for row in source_rows {
         let mut cells = vec![];
+        let mut column=0usize;
         for cell in row
             .children
             .iter()
             .filter_map(Tree::element)
             .filter(|node| ["td", "th"].contains(&node.tag.as_str()))
         {
+            while column<columns&&active[column]>0{column+=1;}
             let column_span = span(cell, "colspan")?;
+            let row_span=span(cell,"rowspan")?;
             let mut style = formatting;
             if cell.tag == "th" {
                 style.bold = true;
@@ -460,19 +519,23 @@ fn data_table(
                 content: children(
                     &cell.children,
                     kind,
-                    width / columns as f64 * column_span as f64 - 2.,
+                    widths.get(column..column+column_span as usize).map(|v|v.iter().sum::<f64>()).unwrap_or(width / columns as f64 * column_span as f64) - 2.,
                     style,
                     assets,
                 )?,
                 column_span,
-                row_span: span(cell, "rowspan")?,
+                row_span,
                 header: cell.tag == "th",
             });
+            if column+column_span as usize<=columns{for value in &mut active[column..column+column_span as usize]{*value=row_span as usize;}}
+            column+=column_span as usize;
         }
+        for value in &mut active{*value=value.saturating_sub(1);}
         rows.push(cells);
     }
     Ok(Table {
         role: TableRole::Data,
+        caption,
         columns_mm: widths,
         rows,
     })
@@ -564,7 +627,7 @@ fn group_table(
     }
     Ok(Some(Table {
         role:if graphic_rows{TableRole::Figures}else{role},
-        columns_mm: widths,
+        caption: None, columns_mm: widths,
         rows,
     }))
 }
@@ -596,7 +659,7 @@ fn side_table(
     let Some(text) = text.filter(|_| !panels.is_empty()) else {
         return Ok(Some(Table {
             role: TableRole::Figures,
-            columns_mm: vec![width],
+            caption: None, columns_mm: vec![width],
             rows: vec![vec![cell(children(
                 &node.children,
                 kind,
@@ -613,7 +676,7 @@ fn side_table(
     }
     panel_width += figure_size::FIGURE_GAP_MM * panels.len().saturating_sub(1) as f64;
     let gap = figure_size::FIGURE_TEXT_GAP_MM;
-    let prose_width = width - panel_width - gap;
+    let prose_width = number(node,"data-print-text-width-mm")?.unwrap_or(width - panel_width - gap).min(width-panel_width-gap);
     if prose_width <= 0. {
         return Err(invalid("侧栏图组宽度超过可用纸面"));
     }
@@ -631,7 +694,7 @@ fn side_table(
     let figure_content = children(&nodes, kind, panel_width, formatting, assets)?;
     Ok(Some(Table {
         role: TableRole::Layout,
-        columns_mm: vec![prose_width, gap, panel_width],
+        caption: None, columns_mm: vec![prose_width, gap, panel_width],
         rows: vec![vec![cell(text_content), cell(vec![]), cell(figure_content)]],
     }))
 }
@@ -660,7 +723,7 @@ fn figure_row(
         return Err(invalid("题图共排宽度超过公共布局决定的列宽"));
     }
     let units=figures.iter().map(|figure|figure_size::figure_horizontal_units(figure)).collect::<Vec<_>>();
-    let available=if node.attr("data-print-align")==Some("right"){total}else{width};
+    let available=if matches!(node.attr("data-print-align"),Some("right"|"left")){total}else{width};
     let columns=if figures.len()>1{figure_size::spread_figure_columns_mm(&sizes,&units,available)}else{None};
     let (mut widths, mut row) = (vec![], vec![]);
     for (index, (figure, figure_width)) in figures.into_iter().zip(sizes).enumerate() {
@@ -680,7 +743,7 @@ fn figure_row(
     }
     Ok(Some(Table {
         role: TableRole::Figures,
-        columns_mm: widths,
+        caption: None, columns_mm: widths,
         rows: vec![row],
     }))
 }

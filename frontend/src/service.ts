@@ -6,7 +6,7 @@ type ServiceError = { code?: string; message?: string; details?: unknown };
 let workspaceEpoch = 0;
 export function workspaceGeneration(){return workspaceEpoch;}
 let sessionPromise: Promise<string> | undefined;
-const sessionCommands = new Set(['question_create','question_update','question_delete','baskets_get','baskets_create','baskets_update','baskets_delete','snapshot_create','snapshot_get','mistakes_get','mistakes_create','mistakes_update','mistakes_delete','mistake_review','package_apply','content_apply','backup_restore_apply']);
+const sessionCommands = new Set(['question_create','question_update','question_delete','baskets_get','baskets_create','baskets_update','baskets_delete','mistakes_get','mistakes_create','mistakes_update','mistakes_delete','mistake_review','package_apply','content_apply','backup_restore_apply']);
 export type QuestionChange = { ids?: number[] };
 export function onQuestionsChanged(listener: (change: QuestionChange)=>void) {
   const handler=(event:Event)=>listener((event as CustomEvent<QuestionChange>).detail);
@@ -219,12 +219,7 @@ async function desktopRequest<T>(path: string, init?: RequestInit): Promise<T> {
       return await invoke<T>('baskets_update', { id: recordId(basket[1]), patch: requestPatch(init) });
     }
     if (method === 'DELETE' && basket) return await invoke<T>('baskets_delete', { id: recordId(basket[1]) });
-    const basketSnapshot = /^\/baskets\/([0-9]+)\/snapshot$/.exec(url.pathname);
-    if (method === 'POST' && basketSnapshot) {
-      return await invoke<T>('snapshot_create', { id: recordId(basketSnapshot[1]) });
-    }
-    const snapshot = /^\/snapshots\/([0-9]+)$/.exec(url.pathname);
-    if (method === 'GET' && snapshot) return await invoke<T>('snapshot_get', { id: recordId(snapshot[1]) });
+
     if (method === 'GET' && url.pathname === '/mistakes') {
       return await invoke<T>('mistakes_list', { status: url.searchParams.get('status') || '' });
     }
@@ -304,23 +299,32 @@ export function backupRestorePreviewOpen<T>(): Promise<T | null> {
 export type ExportFormat = 'html' | 'docx' | 'pdf';
 export type ExportRequest = {
   source: { kind: 'catalog'; question_ids: number[] }
-    | { kind: 'basket'; basket_id: number; draft?: Record<string, unknown> }
-    | { kind: 'snapshot'; basket_id: number; snapshot_id: number };
+    | { kind: 'basket'; basket_id: number; draft?: Record<string, unknown> };
   format: ExportFormat;
   teacher?: boolean;
   title?: string;
   settings?: Record<string, unknown>;
 };
 export type ExportResult = SavedFile & { output_id:string;saved_path: string; questions: number; image_body_question_ids?: number[] };
-export function exportFile(request: ExportRequest): Promise<ExportResult | null> {
+export type ExportDownloadResult = ExportResult | { files:ExportResult[];questions:number };
+export function savedExportFiles(result:ExportDownloadResult):ExportResult[]{return 'files' in result?result.files:[result];}
+function announceExports(files:ExportResult[]){
+  if(typeof window.dispatchEvent==='function')for(const file of files)window.dispatchEvent(new CustomEvent('math-export-saved',{detail:file}));
+}
+export function exportFile(request: ExportRequest): Promise<ExportDownloadResult | null> {
   if (!['html', 'docx', 'pdf'].includes(request.format)) throw invalidInput('导出格式无效');
   if (request.source.kind === 'catalog') {
     if (!request.source.question_ids.length || request.source.question_ids.some(id => !Number.isSafeInteger(id) || id < 1)) throw invalidInput('请选择有效题目');
-  } else {
+  } else if (request.source.kind === 'basket') {
     recordId(String(request.source.basket_id));
-    if (request.source.kind === 'snapshot') recordId(String(request.source.snapshot_id));
+  } else {
+    throw invalidInput('不支持的导出来源，快照功能已移除');
   }
-  return nativeCommand<ExportResult|null>('export_start', { request }).then(result=>{if(result&&typeof window.dispatchEvent==='function')window.dispatchEvent(new CustomEvent('math-export-saved',{detail:result}));return result;}).catch(error=>{if(isCancelled(error))return null;throw error;});
+  return nativeCommand<ExportDownloadResult|null>('export_start', { request }).then(result=>{if(result)announceExports(savedExportFiles(result));return result;}).catch(error=>{
+    const partial=(error as ServiceError)?.details as {saved_files?:ExportResult[]}|undefined;
+    if(Array.isArray(partial?.saved_files))announceExports(partial.saved_files);
+    if(isCancelled(error))return null;throw error;
+  });
 }
 export function isCancelled(error:unknown){return(error as ServiceError)?.code==='cancelled';}
 export function openExport(outputId:string):Promise<void>{if(!/^[a-f0-9]{32}$/.test(outputId))throw invalidInput('成果标识无效');return nativeCommand('export_open',{outputId});}

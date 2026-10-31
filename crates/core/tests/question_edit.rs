@@ -23,6 +23,37 @@ fn normalize(record: &Value, changes: Value) -> Result<Value, CoreError> {
 }
 
 #[test]
+fn explicit_presentation_maintenance_preserves_review_while_normal_edits_invalidate_it() {
+    let directory=tempfile::tempdir().unwrap();
+    let workspace=Workspace::open(WorkspaceConfig::new(directory.path().join("isolated")).unwrap()).unwrap();
+    let mut record=original();record["transcription_status"]="original_text".into();
+    record["transcription"]=json!({"status":"original_text","verified":true,"proof":"保留原审核证据"});
+    let saved=workspace.question_insert(record).unwrap();let id=saved["id"].as_i64().unwrap();
+    let changes=json!({"pages":[{"id":"original-page","html":"<p>根据表1求解.</p><table><caption>表1</caption><tr><td>1</td></tr></table>"}]}).as_object().unwrap().clone();
+    let edited=workspace.question_update_preserving_review(id,1,changes).unwrap();
+    for key in ["reviewed","answer_reviewed","transcription_status","transcription"] {assert_eq!(edited[key],saved[key],"{key}");}
+    assert_eq!(edited["revision"],2);assert_eq!(edited["body_edited"],true);assert!(edited["plain_text"].as_str().unwrap().contains("表1"));
+    assert!(workspace.question_update_preserving_review(id,1,json!({"stem_html":"<p>过期版本</p>"}).as_object().unwrap().clone()).is_err());
+    let normal=workspace.question_update(id,2,json!({"stem_html":"<p>普通正文修改</p>"}).as_object().unwrap().clone()).unwrap();
+    assert_eq!(normal["reviewed"],false);assert_eq!(normal["answer_reviewed"],false);assert_eq!(normal["transcription_status"],"structured_candidate");
+}
+#[test]
+fn public_prose_edits_and_review_preserving_batches_share_normalization_and_rollback() {
+    let directory=tempfile::tempdir().unwrap();
+    let workspace=Workspace::open(WorkspaceConfig::new(directory.path().join("isolated")).unwrap()).unwrap();
+    let first=workspace.question_insert(original()).unwrap();
+    let mut second=original();second["source_key"]="independent:second".into();
+    let second=workspace.question_insert(second).unwrap();
+    let changes=json!({"pages":[{"id":"original-page","html":"<p class=\"transcribed-line\">完整条件中平</p><p class=\"transcribed-line\">移的取值范围是<span class=\"blank\">____</span>.</p>"}]}).as_object().unwrap().clone();
+    let patches=[QuestionPatch{id:first["id"].as_i64().unwrap(),expected_revision:1,changes:changes.clone()},QuestionPatch{id:second["id"].as_i64().unwrap(),expected_revision:99,changes:changes.clone()}];
+    assert!(workspace.questions_update_preserving_review(&patches).is_err());
+    assert_eq!(workspace.question_get(patches[0].id).unwrap(),first);
+    let mut valid=patches;valid[1].expected_revision=1;
+    let saved=workspace.questions_update_preserving_review(&valid).unwrap();
+    for q in saved{assert!(q["stem_html"].as_str().unwrap().contains("完整条件中平移的取值范围是"));assert_eq!(q["pages"][0]["html"].as_str().unwrap().matches("<p ").count(),1);assert_eq!(q["reviewed"],true);assert_eq!(q["source_pages"],first["source_pages"]);assert_eq!(q["future"],first["future"]);}
+}
+
+#[test]
 fn body_edit_sanitizes_active_content_and_preserves_editable_math_and_unknown_records() {
     let record = original();
     let updated = normalize(&record, json!({"stem_html":"<h2 onclick=\"bad()\">题目</h2><script>bad()</script><div class=\"fig-tools\"><button>删除</button></div><p style=\"color:red\">x<sup>2</sup> &amp; <math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mfrac><mi>x</mi><mn>2</mn></mfrac></math></p>"})).unwrap();

@@ -1,0 +1,491 @@
+{
+  "file": "D:\\实验\\1\\题库数据包\\七年级第二学期测试-7份175题-v3.zip",
+  "course": {
+    "id": "g7-tests-20261030",
+    "title": "七年级第二学期测试（7份）",
+    "revision": 1,
+    "catalog": {
+      "source": {
+        "id": "g7-tests-original",
+        "title": "原卷"
+      },
+      "paths": {
+        "test1-s1": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test1",
+            "title": "第14周周末作业",
+            "kind": "lesson"
+          },
+          {
+            "id": "test1-s1",
+            "title": "一、选择题",
+            "kind": "section"
+          }
+        ],
+        "test1-s2": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test1",
+            "title": "第14周周末作业",
+            "kind": "lesson"
+          },
+          {
+            "id": "test1-s2",
+            "title": "二、填空题",
+            "kind": "section"
+          }
+        ],
+        "test1-s3": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test1",
+            "title": "第14周周末作业",
+            "kind": "lesson"
+          },
+          {
+            "id": "test1-s3",
+            "title": "三、解答题",
+            "kind": "section"
+          }
+        ],
+        "test2-s1": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test2",
+            "title": "月考02试卷",
+            "kind": "lesson"
+          },
+          {
+            "id": "test2-s1",
+            "title": "一、选择题",
+            "kind": "section"
+          }
+        ],
+        "test2-s2": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test2",
+            "title": "月考02试卷",
+            "kind": "lesson"
+          },
+          {
+            "id": "test2-s2",
+            "title": "二、填空题",
+            "kind": "section"
+          }
+        ],
+        "test2-s3": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test2",
+            "title": "月考02试卷",
+            "kind": "lesson"
+          },
+          {
+            "id": "test2-s3",
+            "title": "三、解答题",
+            "kind": "section"
+          }
+        ],
+        "test3-s1": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test3",
+            "title": "初一年级数学学科集中作业",
+            "kind": "lesson"
+          },
+          {
+            "id": "test3-s1",
+            "title": "一、选择题",
+            "kind": "section"
+          }
+        ],
+        "test3-s2": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test3",
+            "title": "初一年级数学学科集中作业",
+            "kind": "lesson"
+          },
+          {
+            "id": "test3-s2",
+            "title": "二、填空题",
+            "kind": "section"
+          }
+        ],
+        "test3-s3": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test3",
+            "title": "初一年级数学学科集中作业",
+            "kind": "lesson"
+          },
+          {
+            "id": "test3-s3",
+            "title": "三、解答题",
+            "kind": "section"
+          }
+        ],
+        "test4-s1": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test4",
+            "title": "初一年级数学学科期末模拟集中练习",
+            "kind": "lesson"
+          },
+          {
+            "id": "test4-s1",
+            "title": "一、选择题",
+            "kind": "section"
+          }
+        ],
+        "test4-s2": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test4",
+            "title": "初一年级数学学科期末模拟集中练习",
+            "kind": "lesson"
+          },
+          {
+            "id": "test4-s2",
+            "title": "二、填空题",
+            "kind": "section"
+          }
+        ],
+        "test4-s3": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test4",
+            "title": "初一年级数学学科期末模拟集中练习",
+            "kind": "lesson"
+          },
+          {
+            "id": "test4-s3",
+            "title": "三、解答题",
+            "kind": "section"
+          }
+        ],
+        "test5-s1": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test5",
+            "title": "第1次月考",
+            "kind": "lesson"
+          },
+          {
+            "id": "test5-s1",
+            "title": "一、选择题",
+            "kind": "section"
+          }
+        ],
+        "test5-s2": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test5",
+            "title": "第1次月考",
+            "kind": "lesson"
+          },
+          {
+            "id": "test5-s2",
+            "title": "二、填空题",
+            "kind": "section"
+          }
+        ],
+        "test5-s3": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test5",
+            "title": "第1次月考",
+            "kind": "lesson"
+          },
+          {
+            "id": "test5-s3",
+            "title": "三、解答题",
+            "kind": "section"
+          }
+        ],
+        "test6-s1": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test6",
+            "title": "第8周周末作业 (1)",
+            "kind": "lesson"
+          },
+          {
+            "id": "test6-s1",
+            "title": "一、选择题",
+            "kind": "section"
+          }
+        ],
+        "test6-s2": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test6",
+            "title": "第8周周末作业 (1)",
+            "kind": "lesson"
+          },
+          {
+            "id": "test6-s2",
+            "title": "二、填空题",
+            "kind": "section"
+          }
+        ],
+        "test6-s3": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test6",
+            "title": "第8周周末作业 (1)",
+            "kind": "lesson"
+          },
+          {
+            "id": "test6-s3",
+            "title": "三、解答题",
+            "kind": "section"
+          }
+        ],
+        "test7-s1": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test7",
+            "title": "第10周周末作业",
+            "kind": "lesson"
+          },
+          {
+            "id": "test7-s1",
+            "title": "一、选择题",
+            "kind": "section"
+          }
+        ],
+        "test7-s2": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test7",
+            "title": "第10周周末作业",
+            "kind": "lesson"
+          },
+          {
+            "id": "test7-s2",
+            "title": "二、填空题",
+            "kind": "section"
+          }
+        ],
+        "test7-s3": [
+          {
+            "id": "math-tests",
+            "title": "测试",
+            "kind": "course"
+          },
+          {
+            "id": "g7-semester2-tests",
+            "title": "七年级第二学期",
+            "kind": "chapter"
+          },
+          {
+            "id": "test7",
+            "title": "第10周周末作业",
+            "kind": "lesson"
+          },
+          {
+            "id": "test7-s3",
+            "title": "三、解答题",
+            "kind": "section"
+          }
+        ]
+      }
+    },
+    "classroom": {
+      "figure_height": 360,
+      "figure_center_x": 1080,
+      "figure_top": 340,
+      "figure_right": 1514,
+      "figure_max_width": 1250,
+      "figure_text_gap": 18
+    }
+  },
+  "questions": 175,
+  "assets": 60,
+  "originals": 7,
+  "sha256": "5360cf06fe98a7edd25dc711dfc98ccda3cbdc2eb238dcd8fd361d4e4f0f6385",
+  "digest": "69c30944a6311f42f89d16fc203c33bcc94b323c67cfd3da30cdc1bd076d22c5"
+}

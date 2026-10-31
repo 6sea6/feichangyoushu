@@ -14,7 +14,7 @@ fn fixture(height:f64,caption:&str)->ExportDocument{
     picture.width_mm=20.;picture.height_mm=height;
     let mut last=doc.questions[0].clone();last.stable_id="another-identity".into();last.answer=None;last.answer_lines=0;
     let cell=|height:f64|{let mut image=picture.clone();image.width_mm=30.;image.height_mm=height;TableCell{content:vec![Block::Figure{value:image},Block::Caption{content:vec![Inline::Text{text:caption.into(),style:TextStyle::Normal}]}],column_span:1,row_span:1,header:false}};
-    last.blocks=vec![Block::Paragraph{content:vec![Inline::Text{text:"Given the diagram, calculate the result.".into(),style:TextStyle::Normal}]},Block::Table{value:Table{role:TableRole::Figures,columns_mm:vec![87.5,87.5],rows:vec![vec![cell(34.),cell(13.)]]}}];
+    last.blocks=vec![Block::Paragraph{content:vec![Inline::Text{text:"Given the diagram, calculate the result.".into(),style:TextStyle::Normal}]},Block::Table{value:Table{role:TableRole::Figures,caption: None, columns_mm:vec![87.5,87.5],rows:vec![vec![cell(34.),cell(13.)]]}}];
     doc.questions[0].answer=None;doc.questions[0].answer_lines=0;doc.questions[0].blocks=vec![Block::Figure{value:picture}];doc.questions.push(last);doc
 }
 fn sizes(doc:&ExportDocument)->Vec<(f64,f64,Vec<u8>)>{

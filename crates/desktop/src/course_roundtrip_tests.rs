@@ -340,9 +340,10 @@ fn native_course_zip_original_download_and_v1_backup_restore_preserve_every_publ
     let basket = workspace
         .basket_create(&json!({"name":"个人题篮","question_ids":[identity]}))
         .unwrap();
-    let snapshot = workspace
-        .basket_snapshot_create(basket["id"].as_i64().unwrap())
-        .unwrap();
+    // Historical data is a backup fixture, never created through a retired API.
+    let connection=Connection::open(source_config.database_path()).unwrap();
+    connection.execute("INSERT INTO snapshots(id,basket_id,payload) VALUES(77,?,?)",rusqlite::params![basket["id"].as_i64().unwrap(),json!({"basket_id":basket["id"],"questions":workspace.basket_questions(basket["id"].as_i64().unwrap()).unwrap(),"settings":basket["settings"]}).to_string()]).unwrap();
+    let snapshot=json!({"id":77});drop(connection);
     let mistake = workspace
         .mistake_create(&json!({"question_id":identity,"notes":"错题笔记"}))
         .unwrap();

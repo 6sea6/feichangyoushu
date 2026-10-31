@@ -40,7 +40,7 @@ fn remap(value: &mut Value, ids: &HashMap<String, String>) {
         }
         Value::Object(values) => {
             for (key,value) in values.iter_mut() {
-                if key=="id" {if let Some(next)=value.as_str().and_then(|id|ids.get(id)){*value=next.clone().into();}}
+                if key=="id"||key=="reuse_of" {if let Some(next)=value.as_str().and_then(|id|ids.get(id)){*value=next.clone().into();}}
                 else if key=="html" {if let Some(text)=value.as_str(){let mut text=text.to_owned();for (old,new) in ids {for quote in ['\"','\'']{text=text.replace(&format!("data-figure-id={quote}{old}{quote}"),&format!("data-figure-id={quote}{new}{quote}"));}}*value=text.into();}}
                 else {remap(value, ids);}
             }
@@ -94,7 +94,7 @@ fn print_hints(question:&Value,pages:&Value)->Result<Option<Value>,CoreError>{
     for figure in pages.as_array().into_iter().flatten().flat_map(|p|p["figures"].as_array().into_iter().flatten()){
         if let Some(hints)=figure["src"].as_str().and_then(|source|by_source.get(source)){
             if let Some(existing)=specs.iter_mut().find(|spec|spec["id"]==figure["id"]){
-                for (key,value) in hints.as_object().unwrap(){if existing.get(key).is_none(){existing[key]=value.clone();}}
+                if existing.get("reuse_of").is_none(){for (key,value) in hints.as_object().unwrap(){if existing.get(key).is_none(){existing[key]=value.clone();}}}
             }else{let mut spec=hints.clone();spec["id"]=figure["id"].clone();specs.push(spec);}
         }
     }
@@ -105,6 +105,17 @@ fn print_hints(question:&Value,pages:&Value)->Result<Option<Value>,CoreError>{
 #[cfg(test)]
 mod print_hint_tests{
     use super::*;
+    #[test]
+    fn materialized_reuse_retains_inheritance_and_remaps_both_instance_links(){
+        let question=json!({"pages":[{"html":"<div class=\"figure-group\"><img src=\"/assets/main.png\" data-print-role=\"diagram\" data-print-complexity=\"standard\"></div><div class=\"figure-group\"><img src=\"/assets/spare.png\" data-print-role=\"diagram\" data-print-complexity=\"standard\"></div>"}],"print_layout":{"figures":[{"id":"main"},{"id":"spare","reuse_of":"main","repeat":true,"label":"main"}]}});
+        let mut pages=json!([{"figures":[{"id":"main","src":"/assets/main.png"},{"id":"spare","src":"/assets/spare.png"}]}]);
+        let mut plan=print_hints(&question,&pages).unwrap().unwrap();
+        crate::course_validation::validate_print_layout(&plan,pages.as_array().unwrap()).unwrap();
+        let ids=HashMap::from([("main".to_owned(),"renamed-main".to_owned()),("spare".to_owned(),"renamed-spare".to_owned())]);
+        remap(&mut plan,&ids);remap(&mut pages,&ids);
+        assert_eq!(plan["figures"][1]["id"],"renamed-spare");assert_eq!(plan["figures"][1]["reuse_of"],"renamed-main");assert_eq!(plan["figures"][1]["label"],"main");
+        crate::course_validation::validate_print_layout(&plan,pages.as_array().unwrap()).unwrap();
+    }
     #[test]
     fn materialized_pages_keep_composite_roles_and_grid_without_changing_source(){
         let question=json!({"source_key":"independent:original","pages":[{"html":"<div class=\"figure-group\"><img src=\"/assets/example.png\" data-print-role=\"composite\" data-print-complexity=\"standard\" data-print-panel-rows=\"1\" data-print-panel-columns=\"2\"></div>"}]});
@@ -124,7 +135,7 @@ impl Workspace {
     ) -> Result<Value, CoreError> {
         self.library_export_with_pages(target,validator,&mut cancel,&mut |question| {
             let semantic=question.get("course_layout").and_then(Value::as_array).filter(|p|!p.is_empty());
-            if let Some(pages)=semantic {if question["body_edited"]!=true && question["pages"]==crate::course_merge::compatibility_pages(pages)? {return Ok(json!({"pages":pages}));}}
+            if let Some(pages)=semantic {if question["body_edited"]!=true && crate::course_merge::matches_compatibility_pages(&question["pages"],pages)? {return Ok(json!({"pages":pages}));}}
             let mut pages=question.get("pages").and_then(Value::as_array).cloned().unwrap_or_else(||vec![json!({"id":"body","html":question["stem_html"]})]);
             for (i,page) in pages.iter_mut().enumerate(){
                 let mut root=crate::export_tree::parse(page["html"].as_str().unwrap_or(""));

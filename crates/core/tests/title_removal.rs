@@ -36,7 +36,7 @@ fn existing_questions_and_frozen_records_are_cleaned_without_changing_other_name
     assert!(saved["package_pending"]["incoming"].get("title").is_none());
     assert_eq!(workspace.questions_list(&filter("titleOnlySentinel")).unwrap().total,0);
     assert_eq!(workspace.questions_list(&filter("原正文")).unwrap().total,1);
-    let snapshot=workspace.snapshot_get(1).unwrap();
+    let snapshot:Value=serde_json::from_str(&Connection::open(config.database_path()).unwrap().query_row::<String,_,_>("SELECT payload FROM snapshots WHERE id=1",[],|r|r.get(0)).unwrap()).unwrap();
     assert_eq!(snapshot["title"],"试卷名称保留"); assert!(snapshot["questions"][0].get("title").is_none());
     let connection=Connection::open(config.database_path()).unwrap();
     let payload:String=connection.query_row("SELECT payload FROM questions WHERE id=?",[id],|r|r.get(0)).unwrap();

@@ -1,0 +1,46 @@
+{
+  "input": "D:\\实验\\1\\制作\\测试-20261030\\enhanced\\test3-p1-i1.png",
+  "output": "D:\\实验\\1\\制作\\测试-20261030\\final-figures\\test3-p1-i1.png",
+  "report": "D:\\实验\\1\\制作\\测试-20261030\\final-figures\\test3-p1-i1.processing.json",
+  "source_sha256": "bd312d4ce0d20cf0af28db7e8810989aafbc5b9b804d28ce1b3db7184222f131",
+  "protect_mask": null,
+  "protect_mask_sha256": null,
+  "cleanup": {
+    "width": 1898,
+    "height": 829,
+    "changed_pixels": 1143562,
+    "protected_pixels": 161046
+  },
+  "original_size": [
+    1898,
+    829
+  ],
+  "final_size": [
+    1885,
+    698
+  ],
+  "content_box": [
+    13,
+    121,
+    1884,
+    805
+  ],
+  "crop_box": [
+    6,
+    114,
+    1891,
+    812
+  ],
+  "padding_pixels": 7,
+  "border_mode": "pure-white",
+  "trimmed_pixels": {
+    "left": 6,
+    "top": 114,
+    "right": 7,
+    "bottom": 17
+  },
+  "cropped": true,
+  "retained_crop_pixels_equal": true,
+  "needs_visual_review": true,
+  "output_sha256": "809788b345f472f2b3b517ae879239dbfdb205cbe9664eb2bdd5a8b09b91d717"
+}

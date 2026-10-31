@@ -1,0 +1,23 @@
+const assert=require('node:assert/strict');
+const ts=require('../../frontend/node_modules/typescript');
+const fs=require('node:fs');
+const path=require('node:path');
+const {createRequire}=require('node:module');
+const frontRequire=createRequire(path.resolve('frontend/package.json'));
+const js=ts.transpileModule(fs.readFileSync('frontend/src/service.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+const unit={exports:{}};new Function('exports','require','module',js)(unit.exports,frontRequire,unit);
+const {exportFile,savedExportFiles}=unit.exports;
+const files=[1,2].map(n=>({filename:`试卷${n}.docx`,output_id:String(n).repeat(32),saved_path:`D:/output/试卷${n}.docx`,questions:2,bytes:50}));
+let result;let reject;let events=[];
+globalThis.isTauri=true;
+globalThis.CustomEvent=class {constructor(type,init){this.type=type;this.detail=init.detail;}};
+globalThis.window={__TAURI_INTERNALS__:{invoke:async()=>{if(reject)throw reject;return result;}},dispatchEvent:event=>events.push(event)};
+const request={source:{kind:'catalog',question_ids:[1,2,3,4]},format:'docx'};
+(async()=>{
+ result={files,questions:4};const batch=await exportFile(request);assert.equal(savedExportFiles(batch).length,2);assert.deepEqual(events.map(e=>e.detail),files);
+ events=[];result=files[0];assert.deepEqual(savedExportFiles(await exportFile({...request,format:'html'})),[files[0]]);assert.equal(events.length,1);
+ events=[];result=null;assert.equal(await exportFile(request),null);assert.equal(events.length,0);
+ reject={code:'export_partial',message:'已保存1/2',details:{saved_files:[files[0]]}};await assert.rejects(exportFile(request),e=>e.code==='export_partial'&&e.message==='已保存1/2');assert.deepEqual(events.map(e=>e.detail),[files[0]]);
+ events=[];reject={code:'cancelled'};assert.equal(await exportFile(request),null);assert.equal(events.length,0);
+ console.log('PASS: separate outputs, single output, folder cancellation, partial failure and task cancellation');
+})().catch(e=>{console.error(e);process.exitCode=1;});

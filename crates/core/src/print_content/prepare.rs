@@ -81,98 +81,11 @@ fn compatibility(
     node.children = children;
     Ok(vec![tree])
 }
-fn image(node: &Node) -> Option<&Node> {
-    if node.tag == "img" {
-        Some(node)
-    } else {
-        node.children
-            .iter()
-            .filter_map(Tree::element)
-            .find_map(image)
-    }
-}
-fn retain_hints(pages: &mut [Node], question: &Value) {
-    let figures = question
-        .get("course_layout")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .flat_map(|page| {
-            page.get("figures")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-        })
-        .collect::<Vec<_>>();
-    let specs = question["print_layout"]
-        .get("figures")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    fn visit(node: &mut Node, figures: &[&Value], specs: &[Value]) {
-        if node.tag == "img" || node.has_class("figure-group") {
-            let src = image(node).and_then(|node| node.attr("src")).unwrap_or("");
-            let matches = figures
-                .iter()
-                .filter(|figure| figure["src"] == src)
-                .collect::<Vec<_>>();
-            let id = node.attr("data-figure-id").or_else(|| {
-                if matches.len() == 1 {
-                    matches[0]["id"].as_str()
-                } else {
-                    None
-                }
-            });
-            if let Some(id) = id {
-                if figures.iter().any(|figure| figure["id"] == id) {
-                    let spec = specs.iter().find(|spec| spec["id"] == id);
-                    let role = spec.and_then(|spec| spec["role"].as_str()).unwrap_or(
-                        if node.has_class("option-figure") {
-                            "option"
-                        } else {
-                            "diagram"
-                        },
-                    );
-                    if spec.is_some_and(|spec| spec.get("role").is_some())
-                        || !node.has_attr("data-print-role")
-                    {
-                        node.set_attr("data-print-role", role);
-                    }
-                    if let Some(spec) = spec {
-                        if !node.has_attr("data-print-width-mm") {
-                            if let Some(width) = spec["width_mm"].as_f64() {
-                                node.set_attr(
-                                    "data-print-width-mm",
-                                    figure_size::general_six(width),
-                                );
-                            }
-                        }
-                        if let Some(complexity) = spec["complexity"].as_str() {
-                            node.set_attr("data-print-complexity", complexity);
-                        }
-                        if let Some(grid) = spec.get("panel_grid") {
-                            for (key, attribute) in [
-                                ("rows", "data-print-panel-rows"),
-                                ("columns", "data-print-panel-columns"),
-                            ] {
-                                if let Some(value) = grid[key].as_u64() {
-                                    node.set_attr(attribute, value.to_string());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        for child in node.children.iter_mut().filter_map(Tree::element_mut) {
-            visit(child, figures, specs);
-        }
-    }
-    for page in pages {
-        visit(page, &figures, specs);
-    }
-}
 fn strip_number(root: &mut Node, question: &Value) {
+    if let Some(stage)=root.children.iter_mut().filter_map(Tree::element_mut).find(|node|node.has_class("print-reading-segment")) {
+        strip_number(stage,question);
+        return;
+    }
     let number = question
         .get("number")
         .filter(|value| !value.is_null())
@@ -305,6 +218,7 @@ pub fn prepare_print_questions_cancellable(questions:&[Value],settings:&Value,me
     if !settings.is_object() {
         return Err(invalid("打印设置须为对象"));
     }
+    let placeholder=crate::answer_slots::enabled(settings)?;
     let mut prepared = Vec::with_capacity(questions.len());
     let (mut converted, mut remaining) = (vec![], vec![]);
     let mut total = 0usize;
@@ -329,7 +243,8 @@ pub fn prepare_print_questions_cancellable(questions:&[Value],settings:&Value,me
             if total > 64 * 1024 * 1024 {
                 return Err(invalid("打印正文超过输入预算"));
             }
-            let root = crate::export_tree::parse(html);
+            let normalized=crate::answer_slots::normalize_html(html);
+            let root = crate::export_tree::parse(&normalized.html);
             let transformed = compatibility(root.into(), assets, &mut replaced)?
                 .pop()
                 .and_then(|tree| tree.element().cloned())
@@ -350,7 +265,9 @@ pub fn prepare_print_questions_cancellable(questions:&[Value],settings:&Value,me
             .iter()
             .map(|page| crate::export_tree::parse(page["html"].as_str().unwrap()))
             .collect::<Vec<_>>();
-        retain_hints(&mut trees, &question);
+        for tree in &mut trees {crate::answer_slots::prepare_tree(tree,placeholder,metrics);}
+        super::instance_hints::apply(&mut trees, &pages, &question)?;
+        super::figure_reuse::apply(&mut trees,&question)?;
         for (page, tree) in pages.iter_mut().zip(&trees) {
             page["html"] = tree.serialize().into();
         }
@@ -376,11 +293,14 @@ pub fn prepare_print_questions_cancellable(questions:&[Value],settings:&Value,me
             }
         }
         figure_size::size_figures(&mut trees, &kind, index + 1, metrics).map_err(invalid)?;
+        figure_flow::layout_anchored_figures(&mut trees,metrics).map_err(invalid)?;
+        for tree in &mut trees { crate::print_rules::table_layout::prepare(tree, metrics); }
         figure_flow::layout_question_figures(&mut trees, &question, index + 1, metrics)
             .map_err(invalid)?;
         figure_flow::layout_solution_text_priority(&mut trees, &question, index + 1, metrics)
             .map_err(invalid)?;
         figure_flow::normalize_side_panels(&mut trees);
+        for tree in &mut trees { crate::print_rules::table_layout::arrange(tree, metrics); }
         for tree in &mut trees {
             options(tree, metrics);
         }

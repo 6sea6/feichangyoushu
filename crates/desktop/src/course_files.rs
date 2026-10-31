@@ -118,6 +118,9 @@ impl math_bank_core::backup_restore::BackupBinaryValidator for NativeCourseValid
 }
 
 impl CourseBinaryValidator for NativeCourseValidator {
+    fn validate_formula_html(&self,source:&str)->Result<(),CoreError>{
+        math_bank_render::validate_formula_html(source).map(|_|()).map_err(invalid)
+    }
     fn validate_verified_asset(&self,path:&str,file:File)->Result<(),CoreError>{
         if !self.known(path){math_bank_render::inspect_course_asset(&asset_bytes(file)?,path).map_err(invalid)?;self.remember(path);}Ok(())
     }

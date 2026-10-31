@@ -1,6 +1,10 @@
 # Rust 课程制作命令
 
+多课时 `course preview` 与目录下载共用分组：HTML 为一个文件，Word/PDF 每课时各一份。多文件报告保存在 `exports.docx.files` / `exports.pdf.files`；仅单课时时仍返回原单文件报告。各份题目从1编号，题篮保留整份组卷行为。
+
 同一个 `feichang-math.exe` 提供桌面及 `course` CLI。所有输入、数据及输出路径使用绝对路径；不传 `--data-dir` 就不会导入用户题库。PDF 预览需要当前 Windows 桌面用户会话。
+
+`course preview` 默认不显示答题占位▲；加 `--answer-placeholder` 后，Word/PDF使用与目录、题篮相同的居中占位规则，HTML仍不添加。此开关不改写题目或已有数据包。
 
 ```powershell
 $courseApp = 'D:\实验\1\dev-runtime\feichang-math.exe'
@@ -14,7 +18,7 @@ $courseApp = 'D:\实验\1\dev-runtime\feichang-math.exe'
 
 旧命令 `python -m backend.course_package ...` 现在只转发新 EXE；可用 `MATH_BANK_DESKTOP_EXE` 指定绝对 EXE 路径。它不再调用 Python 导出器，也不用于证明最终程序依赖 Python。旧函数仍留作开发差异基准，普通桌面与 CLI 不调用它们。
 
-构建复用批准记录的当前候选，核对批准版本和选用字节；PNG/WEBP/SVG 保留原字节，静态 JPEG/GIF 转为 PNG 并核对尺寸、RGBA、ICC，动画拒绝。三格式预览与目录、题篮、快照调用同一导出服务。数学题句号统一使用英文 `.`，只修改导出文本副本。
+构建复用批准记录的当前候选，核对批准版本和选用字节；PNG/WEBP/SVG 保留原字节，静态 JPEG/GIF 转为 PNG 并核对尺寸、RGBA、ICC，动画拒绝。三格式预览与目录、题篮调用同一导出服务。数学题句号统一使用英文 `.`，只修改导出文本副本。
 
 当前实测样本为 `qa/rust-migration/personal-12`：Rust 构建、校验、独立导入 12 题、三格式预览已执行。最终安装、WPS 编辑及课堂保存重开状态以滚动进度记录为准，不能把 CLI 成功当作这些项目已通过。
 
@@ -27,3 +31,7 @@ $courseApp = 'D:\实验\1\dev-runtime\feichang-math.exe'
 ## v3 稳定身份与整库升级
 
 构建只发布 v3；所有题保存显式 source_key，pages 是当前正文与确认布局的唯一来源。旧版 ZIP 导入直接拒绝。`course import <ZIP> --data-dir <独立目录> --preview-only` 只生成对比报告，不应用导入。`course export-library --data-dir <目录> --output <ZIP>` 导出全库。用户明确授权并完成独立验收后，`course migrate <完整v3.zip> --data-dir <目录>` 备份并建立新基线，拒绝不能对应的题，保持个人数据与数字 ID；会采用迁移包的确认内容。详细字段见根目录数据包协议。
+
+## 连续正文与局部图带
+
+制作、导入和正文编辑共用明确视觉转录行的正规化规则；普通段落、人工课堂位置、材料及小问边界不猜合。Word/PDF由公共导出模型先利用现成空白，再按最少借位、上下平衡且奇数偏下的顺序规划局部图带，图带外恢复通栏；不新增数据包字段或用户设置。详细尺寸、边界及验收见[打印图片规则](../打印图片规则.md)。维护当前题库使用先扫描、独立副本验证、一致性备份和版本校验的服务，不因正文维护重建ZIP或递增课程版本。

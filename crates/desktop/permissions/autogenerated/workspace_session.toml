@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workspace-session"
+description = "Enables the workspace_session command without any pre-configured scope."
+commands.allow = ["workspace_session"]
+
+[[permission]]
+identifier = "deny-workspace-session"
+description = "Denies the workspace_session command without any pre-configured scope."
+commands.deny = ["workspace_session"]

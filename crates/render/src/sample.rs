@@ -96,6 +96,7 @@ pub fn prototype_document() -> ExportDocument {
         });
     }
     ExportDocument {
+        short_flows: vec![],
         title: "Rust 数学导出技术原型".into(),
         generator_revision: option_env!("MATH_BANK_BUILD_REVISION")
             .unwrap_or("prototype-unversioned")
@@ -104,7 +105,7 @@ pub fn prototype_document() -> ExportDocument {
         questions: vec![
             ExportQuestion {
                 stable_id: "prototype-complex".into(),
-                figure_group_start:false,figure_group_end:false,compact_spacing:false,
+                figure_group_start:false,figure_group_end:false,compact_spacing:false,allow_neighbour_flow:false,flow_context:String::new(),
                 original_number: "17".into(),
                 number_embedded:false,
                 kind: QuestionKind::Solution,
@@ -118,7 +119,7 @@ pub fn prototype_document() -> ExportDocument {
             },
             ExportQuestion {
                 stable_id: "prototype-multipage".into(),
-                figure_group_start:false,figure_group_end:false,compact_spacing:false,
+                figure_group_start:false,figure_group_end:false,compact_spacing:false,allow_neighbour_flow:false,flow_context:String::new(),
                 original_number: "18".into(),
                 number_embedded:false,
                 kind: QuestionKind::Solution,

@@ -114,3 +114,4 @@
 .window-close:active{background:#ab3030;color:#fff}
 @media(max-width:1000px){.app .window-topbar{padding-left:16px}}
 @media(max-width:600px){.app .window-topbar{padding-left:10px}.window-topbar>.window-breadcrumb{gap:7px}}
+.placeholder-setting{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}.placeholder-setting input[type=checkbox]{width:18px;height:18px;min-height:0;flex:0 0 auto;accent-color:var(--primary,#35785a)}.placeholder-setting:has(input:disabled){opacity:.55;cursor:default}

@@ -57,6 +57,10 @@ impl Task {
         self.critical.store(true, Ordering::SeqCst);
         self.stage("正在完成保存", 95);
     }
+    pub fn next_file(&self, stage:&str, progress:u8) {
+        self.critical.store(false,Ordering::SeqCst);
+        self.stage(stage,progress);
+    }
 }
 impl Tasks {
     pub fn new(workspace: Arc<Workspace>, app: tauri::AppHandle) -> Result<Self, CoreError> {

@@ -16,6 +16,7 @@ pub(crate) enum FileDialog {
     OriginalSave(String),
     BackupSave(String),
     ExportSave(String,math_bank_core::export_input::ExportFormat),
+    ExportFolder,
 }
 pub(crate) async fn choose(owner:usize,kind:FileDialog)->Result<Option<PathBuf>,crate::CommandError>{tauri::async_runtime::spawn_blocking(move||select(owner,kind)).await.map_err(|error|crate::CommandError{code:"task_failed".into(),message:error.to_string(),details:None})?.map_err(Into::into)}
 pub(crate) fn open_word(owner:usize,path:&std::path::Path)->Result<(),CoreError>{
@@ -34,13 +35,15 @@ fn failure(error: impl std::fmt::Display)->CoreError {
 pub(crate) fn select(owner:usize,kind:FileDialog)->Result<Option<PathBuf>,CoreError> {
     unsafe {CoInitializeEx(None,COINIT_APARTMENTTHREADED).ok().map_err(failure)?;}
     let _apartment=Apartment;
+    let folder=matches!(&kind,FileDialog::ExportFolder);
     let dialog:IFileDialog=unsafe {
         match kind {
-            FileDialog::CourseOpen | FileDialog::ContentOpen | FileDialog::BackupOpen => CoCreateInstance::<_,IFileOpenDialog>(&FileOpenDialog,None,CLSCTX_INPROC_SERVER).map_err(failure)?.cast().map_err(failure)?,
+            FileDialog::CourseOpen | FileDialog::ContentOpen | FileDialog::BackupOpen | FileDialog::ExportFolder => CoCreateInstance::<_,IFileOpenDialog>(&FileOpenDialog,None,CLSCTX_INPROC_SERVER).map_err(failure)?.cast().map_err(failure)?,
             _ => CoCreateInstance::<_,IFileSaveDialog>(&FileSaveDialog,None,CLSCTX_INPROC_SERVER).map_err(failure)?.cast().map_err(failure)?,
         }
     };
     let (title,label,pattern,extension,suggested,open)=match kind {
+        FileDialog::ExportFolder => (w!("选择分别保存文件的文件夹"),w!("文件夹"),w!("*"),w!(""),None,true),
         FileDialog::CourseOpen => (w!("选择离线课程 ZIP 数据包"),w!("课程 ZIP 数据包"),w!("*.zip"),w!("zip"),None,true),
         FileDialog::CourseSave(name) => (w!("导出全部题库"),w!("题库 ZIP 数据包"),w!("*.zip"),w!("zip"),Some(name),false),
         FileDialog::ContentOpen => (w!("选择题目填写结果"),w!("填写结果 JSON"),w!("*.json"),w!("json"),None,true),
@@ -54,10 +57,12 @@ pub(crate) fn select(owner:usize,kind:FileDialog)->Result<Option<PathBuf>,CoreEr
     };
     unsafe {
         dialog.SetTitle(title).map_err(failure)?;
-        dialog.SetFileTypes(&[COMDLG_FILTERSPEC{pszName:label,pszSpec:pattern}]).map_err(failure)?;
-        dialog.SetDefaultExtension(extension).map_err(failure)?;
+        if !folder {
+            dialog.SetFileTypes(&[COMDLG_FILTERSPEC{pszName:label,pszSpec:pattern}]).map_err(failure)?;
+            dialog.SetDefaultExtension(extension).map_err(failure)?;
+        }
         let options=FOS_FORCEFILESYSTEM|FOS_PATHMUSTEXIST|FOS_NOCHANGEDIR;
-        dialog.SetOptions(if open {options|FOS_FILEMUSTEXIST} else {options|FOS_OVERWRITEPROMPT}).map_err(failure)?;
+        dialog.SetOptions(if folder {options|windows::Win32::UI::Shell::FOS_PICKFOLDERS} else if open {options|FOS_FILEMUSTEXIST} else {options|FOS_OVERWRITEPROMPT}).map_err(failure)?;
         if let Some(name)=suggested {
             let name:Vec<_>=name.encode_utf16().chain([0]).collect();
             dialog.SetFileName(PCWSTR(name.as_ptr())).map_err(failure)?;

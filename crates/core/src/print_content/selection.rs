@@ -12,6 +12,7 @@ pub fn selected_print_pages(
     question: &Value,
     metrics: &impl PrintMetrics,
 ) -> Result<Vec<Value>, CoreError> {
+    super::figure_reuse::validate(question)?;
     let layouts = question
         .get("course_layout")
         .and_then(Value::as_array)
@@ -24,8 +25,7 @@ pub fn selected_print_pages(
     // Authored pages already contain their image instances. Figure declarations
     // supply print hints; appending them again would duplicate every diagram.
     if layouts.iter().any(|page|page["layout"]=="authored") {return Ok(current);}
-    let compatible = crate::course_merge::compatibility_pages(layouts)?;
-    if question["body_edited"] == true || question.get("pages") != Some(&compatible) {
+    if question["body_edited"] == true || !crate::course_merge::matches_compatibility_pages(&question["pages"],layouts)? {
         return Ok(current);
     }
     let empty = json!({});
@@ -65,9 +65,13 @@ pub fn selected_print_pages(
         .get("figures")
         .and_then(Value::as_array)
         .unwrap_or(&defaults);
+    let anchor_ids=layouts.iter().map(|page|crate::figure_anchors::references(&crate::export_tree::parse(page["html"].as_str().unwrap_or("")))).collect::<Result<Vec<_>,_>>()?.into_iter().flatten().collect::<HashSet<_>>();
+    let anchored_sources=lookup.iter().filter(|(id,_)|anchor_ids.contains(*id)).filter_map(|(_,f)|Some((f["src"].as_str()?,f["label"].as_str().unwrap_or("")))).collect::<HashSet<_>>();
     let mut seen = HashSet::new();
     let (mut pictures, mut options) = (Vec::new(), Vec::new());
     for spec in specs {
+        let effective=super::figure_reuse::effective_spec(question,spec);
+        let spec=&effective;
         let id = spec["id"]
             .as_str()
             .ok_or_else(|| CoreError::InvalidInput("打印题图身份无效".into()))?;
@@ -76,12 +80,15 @@ pub fn selected_print_pages(
             .find(|(known, _)| *known == id)
             .map(|(_, value)| *value)
             .ok_or_else(|| CoreError::InvalidInput("打印引用不存在的题图实例".into()))?;
-        let src = source["src"]
+        let image_source=spec["reuse_of"].as_str().and_then(|base|lookup.iter().find(|(known,_)|*known==base).map(|(_,value)|*value)).unwrap_or(source);
+        let src = image_source["src"]
             .as_str()
             .ok_or_else(|| CoreError::InvalidInput("题图素材引用无效".into()))?;
-        let label = source["label"].as_str().unwrap_or("");
-        let fresh = seen.insert((src, label));
-        if !fresh && spec["repeat"] != true {
+        let label = spec["label"].as_str().unwrap_or_else(||source["label"].as_str().unwrap_or(""));
+        let anchored=anchor_ids.contains(id);
+        if !anchored && anchored_sources.contains(&(src,label)) && spec["repeat"]!=true { continue; }
+        let fresh = seen.insert((src.to_owned(), label.to_owned()));
+        if !anchored && !fresh && spec["repeat"] != true {
             continue;
         }
         let option =
@@ -162,6 +169,39 @@ pub fn selected_print_pages(
         } else {
             pictures.push(group)
         }
+    }
+    if !anchor_ids.is_empty() {
+        let mut available=pictures;available.extend(options);
+        let mut stages=vec![];
+        for page in layouts {
+            crate::figure_anchors::validate_page(page)?;
+            let mut tree=crate::export_tree::parse(page["html"].as_str().unwrap_or(""));
+            let mut local=vec![];let mut retained=vec![];
+            for figure in available {
+                if page["figures"].as_array().is_some_and(|items|items.iter().any(|f|f["id"].as_str()==figure.attr("data-figure-id"))) { local.push(figure); } else { retained.push(figure); }
+            }
+            available=retained;
+            crate::figure_anchors::resolve(&mut tree,&mut local)?;
+            tree.children.extend(local.into_iter().map(Tree::from));
+            stages.push(json!({"id":page["id"],"html":tree.serialize()}));
+        }
+        return super::join_print_pages(&stages);
+    }
+    // Resolve each figure beside its source material before joining classroom
+    // continuations. Deduplication above already chose the first occurrence.
+    if layouts.len()>1 && plan["html"].is_null() && options.is_empty() && !["选择题","填空题"].contains(&kind.as_str()) {
+        let mut stages=vec![];
+        for page in layouts {
+            let mut tree=crate::export_tree::parse(page["html"].as_str().unwrap_or(""));
+            let mut retained=vec![];
+            for picture in pictures {
+                let belongs=page["figures"].as_array().is_some_and(|items|items.iter().any(|f|f["id"].as_str()==picture.attr("data-figure-id")));
+                if belongs { tree.children.push(picture.into()); } else { retained.push(picture); }
+            }
+            pictures=retained;
+            stages.push(json!({"id":page["id"],"html":tree.serialize()}));
+        }
+        return super::join_print_pages(&stages);
     }
     let body = if let Some(html) = plan["html"].as_str() {
         html.to_owned()

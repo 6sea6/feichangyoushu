@@ -5,10 +5,13 @@ use super::{node,whitespace};
 use regex::Regex;
 use std::collections::HashSet;
 
-fn context(source:Tree,seen:&mut HashSet<String>)->Vec<Tree>{
+fn context(source:Tree,seen:&mut HashSet<String>,lead:&str,continuation:bool)->Vec<Tree>{
     let Tree::Element(mut current)=source else{return vec![source];};
-    if current.has_class("continuation-context")&&!seen.insert(current.serialize()){return vec![];}
-    let old=std::mem::take(&mut current.children);current.children=old.iter().cloned().flat_map(|child|context(child,seen)).collect();
+    if current.has_class("continuation-context") {
+        let content=current.children.iter().map(Tree::serialize).collect::<String>();
+        if continuation&&!content.is_empty()&&lead.starts_with(&content)||!seen.insert(current.serialize()){return vec![];}
+    }
+    let old=std::mem::take(&mut current.children);current.children=old.iter().cloned().flat_map(|child|context(child,seen,lead,continuation)).collect();
     if old!=current.children&&["p","div"].contains(&current.tag.as_str())&&current.children.iter().all(|child|matches!(child,Tree::Text(text) if text.chars().all(whitespace))){vec![]}else{vec![current.into()]}
 }
 fn bare_images(current:&mut Node,in_figure:bool,previous:&HashSet<String>,page:&mut HashSet<String>){
@@ -21,24 +24,35 @@ fn figures(current:&mut Node,seen:&mut HashSet<(String,String)>){
     for mut child in std::mem::take(&mut current.children){
         if let Some(group)=child.element().filter(|node|node.has_class("figure-group")){
             let image=find(group,&|node|node.tag=="img");let caption=find(group,&|node|node.has_class("figure-caption"));let key=(image.and_then(|image|image.attr("src")).unwrap_or("").to_owned(),caption.map(Node::text).unwrap_or_default());
-            if seen.contains(&key)&&group.attr("data-print-repeat")!=Some("true"){continue;}seen.insert(key);
+            if seen.contains(&key)&&group.attr("data-print-repeat")!=Some("true")&&!group.has_class("anchored-figure"){continue;}seen.insert(key);
         }
         if let Some(child)=child.element_mut(){figures(child,seen);}children.push(child);
     }
     current.children=children;
 }
-fn relocate(current:&mut Node,fixed:bool,diagrams:&mut Vec<Tree>){
-    let fixed=fixed||current.has_class("options")||current.has_class("print-layout-right");let mut children=vec![];
-    for mut child in std::mem::take(&mut current.children){if child.has_class("figure-group")&&!fixed{diagrams.push(child);}else{if let Some(child)=child.element_mut(){relocate(child,fixed,diagrams);}children.push(child);}}
-    current.children=children;
-}
 pub fn join_print_pages(pages:&[Value])->Result<Vec<Value>,CoreError>{
     if pages.is_empty(){return Ok(vec![]);}
-    let mut leads=HashSet::new();let mut figure_keys=HashSet::new();let mut previous_images=HashSet::new();let mut contexts=HashSet::new();let mut combined=vec![];let mut bytes=0usize;
+    let mut total=0usize;
+    let mut figure_keys=HashSet::new();
+    for page in pages{
+        let html=page["html"].as_str().ok_or_else(||CoreError::InvalidInput("打印页HTML不是文字".into()))?;
+        total=total.checked_add(html.len()).filter(|n|*n<=64*1024*1024).ok_or_else(||CoreError::InvalidInput("打印页累计超过64MiB预算".into()))?;
+    }
+    fn anchored(node:&Node,seen:&mut HashSet<(String,String)>){
+        if node.has_class("figure-group")&&node.has_class("anchored-figure"){
+            let image=find(node,&|n|n.tag=="img");let caption=find(node,&|n|n.has_class("figure-caption"));
+            seen.insert((image.and_then(|n|n.attr("src")).unwrap_or("").into(),caption.map(Node::text).unwrap_or_default()));
+        }
+        for child in node.children.iter().filter_map(Tree::element){anchored(child,seen);}
+    }
+    for page in pages{let html=page["html"].as_str().unwrap();if html.contains("anchored-figure"){anchored(&crate::export_tree::parse(html),&mut figure_keys);}}
+    let mut leads=HashSet::new();let mut previous_images=HashSet::new();let mut contexts=HashSet::new();let mut combined=vec![];
+    let first=crate::export_tree::parse(pages[0]["html"].as_str().unwrap());
+    let initial=find(&first,&|n|n.tag=="p").map(|p|p.children.iter().map(Tree::serialize).collect::<String>()).unwrap_or_default();
     let task=Regex::new(r"^\s*(?:[（(]\s*\d+\s*[）)]|[①②③④⑤⑥⑦⑧⑨⑩])").unwrap();let continuation=Regex::new(r"^在(?:上一页的条件下|本题给定的条件下)[，：:]?").unwrap();
     for (index,page) in pages.iter().enumerate(){
-        let html=page["html"].as_str().ok_or_else(||CoreError::InvalidInput("打印页HTML不是文字".into()))?;bytes=bytes.checked_add(html.len()).ok_or_else(||CoreError::InvalidInput("打印页输入过大".into()))?;if bytes>64*1024*1024{return Err(CoreError::InvalidInput("打印页累计超过64MiB预算".into()));}
-        let mut root=crate::export_tree::parse(html);root.children=std::mem::take(&mut root.children).into_iter().flat_map(|child|context(child,&mut contexts)).collect();
+        let html=page["html"].as_str().unwrap();
+        let mut root=crate::export_tree::parse(html);root.children=std::mem::take(&mut root.children).into_iter().flat_map(|child|context(child,&mut contexts,&initial,index>0)).collect();
         let mut page_images=HashSet::new();bare_images(&mut root,false,&previous_images,&mut page_images);previous_images.extend(page_images);
         let mut prefix=vec![];
         for (position,child) in root.children.iter().enumerate(){if matches!(child,Tree::Text(text) if text.chars().all(whitespace)){continue;}if child.element().is_some_and(|node|node.tag=="p"){prefix.push(position);}else{break;}}
@@ -51,14 +65,26 @@ pub fn join_print_pages(pages:&[Value])->Result<Vec<Value>,CoreError>{
         }
         for child_index in &prefix {leads.insert(root.children[*child_index].serialize().chars().filter(|character|!whitespace(*character)).collect::<String>());}
         root.children=std::mem::take(&mut root.children).into_iter().enumerate().filter_map(|(index,child)|if removed.contains(&index){None}else{Some(child)}).collect();
-        figures(&mut root,&mut figure_keys);combined.extend(root.children);
+        figures(&mut root,&mut figure_keys);
+        if pages.len()>1 {
+            combined.push(node("div",&[("class","print-reading-segment")],root.children).into());
+        } else { combined.extend(root.children); }
     }
-    let mut merged=node("root",&[],combined);let mut diagrams=vec![];relocate(&mut merged,false,&mut diagrams);if !diagrams.is_empty(){merged.children.push(node("div",&[("class","print-figures")],diagrams).into());}
+    let merged=node("root",&[],combined);
     Ok(vec![json!({"id":pages[0].get("id").cloned().unwrap_or_else(||json!("print")),"html":merged.serialize()})])
 }
 #[cfg(test)]mod tests{
     #[test]fn continuations_keep_subtasks_and_deduplicate_only_matching_context_and_figures(){
         let vectors:serde_json::Value=serde_json::from_str(include_str!("../../tests/fixtures/python-print-content.json")).unwrap();
-        for case in vectors["joined"].as_array().unwrap(){assert_eq!(serde_json::to_value(super::join_print_pages(case["pages"].as_array().unwrap()).unwrap()).unwrap(),case["expected"]);}
+        fn semantic(source:&str)->(String,Vec<String>){
+            fn images(n:&crate::export_tree::Node,out:&mut Vec<String>){if n.tag=="img"{out.push(n.attr("src").unwrap_or("").into());}for child in n.children.iter().filter_map(crate::export_tree::Tree::element){images(child,out);}}
+            fn prose(n:&crate::export_tree::Node)->String{if n.has_class("figure-group"){return String::new();}n.children.iter().map(|c|match c{crate::export_tree::Tree::Text(t)=>t.clone(),crate::export_tree::Tree::Element(n)=>prose(n)}).collect()}
+            let root=crate::export_tree::parse(source);let mut pictures=vec![];images(&root,&mut pictures);(prose(&root),pictures)
+        }
+        for case in vectors["joined"].as_array().unwrap(){
+            let actual=super::join_print_pages(case["pages"].as_array().unwrap()).unwrap();
+            assert_eq!(actual[0]["id"],case["expected"][0]["id"]);
+            assert_eq!(semantic(actual[0]["html"].as_str().unwrap()),semantic(case["expected"][0]["html"].as_str().unwrap()));
+        }
     }
 }

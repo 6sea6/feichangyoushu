@@ -6,10 +6,10 @@
   "permissions": [
     "core:event:default", "core:window:allow-minimize", "core:window:allow-toggle-maximize",
     "core:window:allow-is-maximized", "core:window:allow-start-dragging", "core:window:allow-close",
-    "allow-app-info", "allow-questions-list", "allow-question-get", "allow-metadata-get",
+    "allow-app-info", "allow-workspace-session", "allow-questions-list", "allow-question-get", "allow-metadata-get",
     "allow-question-update", "allow-question-delete", "allow-recommendations-list", "allow-baskets-list",
     "allow-baskets-get", "allow-baskets-create", "allow-baskets-update", "allow-baskets-delete",
-    "allow-snapshot-create", "allow-snapshot-get", "allow-mistakes-list", "allow-mistakes-get",
+    "allow-mistakes-list", "allow-mistakes-get",
     "allow-mistakes-create", "allow-mistakes-update", "allow-mistakes-delete", "allow-mistake-review",
     "allow-package-preview", "allow-package-apply", "allow-package-cancel", "allow-catalog-get",
     "allow-backup-create", "allow-library-export", "allow-original-download", "allow-content-template-export", "allow-content-preview",

@@ -47,6 +47,7 @@ impl Arguments {
                 "--check-layout",
                 "--preview-only",
                 "--teacher",
+                "--answer-placeholder",
                 "--overwrite",
                 "--require-figure-complexity",
                 "--require-panel-grid",
@@ -123,7 +124,7 @@ impl Arguments {
         } else if command == "export-library" {
             vec!["--overwrite"]
         } else if command == "preview" {
-            vec!["--teacher", "--overwrite", "--check-layout"]
+            vec!["--teacher", "--answer-placeholder", "--overwrite", "--check-layout"]
         } else {
             vec![]
         };
@@ -213,7 +214,7 @@ pub(crate) fn run(
     context: tauri::Context<tauri::Wry>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if arguments.len()==1||arguments.iter().any(|argument|["--help","-h"].contains(&argument.as_str())){
-        println!("course build --manifest <absolute.json> --assets <absolute-approvals.json> --output <absolute.zip> [--revision 1] [--require-figure-complexity] [--require-panel-grid] [--require-layout-review <absolute-layout-report.json>] [--overwrite]\ncourse validate <absolute.zip>\ncourse import <absolute.zip> --data-dir <absolute-directory> [--use-incoming <source-keys>...] [--preview-only]\ncourse preview <absolute.zip> --output <absolute-directory> [--formats html docx pdf] [--teacher] [--check-layout] [--overwrite]\ncourse export-library --data-dir <absolute-directory> --output <absolute.zip> [--overwrite]\ncourse migrate <absolute-v3.zip> --data-dir <absolute-directory> (backs up and establishes the new baseline)\nAll commands accept --report <absolute.json>. PDF preview requires a Windows desktop user session.");return Ok(());
+        println!("course build --manifest <absolute.json> --assets <absolute-approvals.json> --output <absolute.zip> [--revision 1] [--require-figure-complexity] [--require-panel-grid] [--require-layout-review <absolute-layout-report.json>] [--overwrite]\ncourse validate <absolute.zip>\ncourse import <absolute.zip> --data-dir <absolute-directory> [--use-incoming <source-keys>...] [--preview-only]\ncourse preview <absolute.zip> --output <absolute-directory> [--formats html docx pdf] [--teacher] [--answer-placeholder] [--check-layout] [--overwrite]\ncourse export-library --data-dir <absolute-directory> --output <absolute.zip> [--overwrite]\ncourse migrate <absolute-v3.zip> --data-dir <absolute-directory> (backs up and establishes the new baseline)\nAll commands accept --report <absolute.json>. PDF preview requires a Windows desktop user session.");return Ok(());
     }
     let args = Arguments::parse(arguments)?;
     let validator = NativeCourseValidator::new(&resources.join("pdfium"))?;
@@ -351,14 +352,14 @@ pub(crate) fn run(
                         let result=(||->Result<Value,CoreError>{
                             let mut reports=serde_json::Map::new();let mut layout_passed=true;
                             for format in formats{
-                                let request=ExportRequest{source:ExportSource::Catalog{question_ids:ids.clone()},format:format.clone(),teacher:args.has("--teacher"),title:None,settings:None};
+                                let request=ExportRequest{source:ExportSource::Catalog{question_ids:ids.clone()},format:format.clone(),teacher:args.has("--teacher"),title:None,settings:Some(json!({"answer_placeholder":args.has("--answer-placeholder")}))};
                                 let input=workspace.export_input(&request)?;let target=output.join(&input.filename);
                                 let report=if format==ExportFormat::Html&&args.has("--check-layout") {
                                     let report=service.export_for_layout_review(&handle,workspace.config(),&input,&target,args.has("--overwrite"),&output)?;
                                     let path=output.join("layout-report.json");let mut checked:Value=serde_json::from_slice(&std::fs::read(&path)?)?;
                                     checked["manifest_digest"]=imported["digest"].clone();layout_passed=checked["passed"]==true;
                                     std::fs::write(&path,serde_json::to_vec_pretty(&checked)?)?;report
-                                } else {service.export(&handle,workspace.config(),&input,&target,args.has("--overwrite"),None)?};
+                                } else {let target=if input.download_files().len()>1{output.as_path()}else{target.as_path()};service.export_downloads(&handle,workspace.config(),&input,target,args.has("--overwrite"),None)?};
                                 reports.insert(format.extension().into(),report);
                             }
                             Ok(json!({"questions":ids.len(),"exports":reports,"layout_passed":layout_passed,"source_revision":env!("MATH_BANK_BUILD_REVISION")}))
@@ -425,5 +426,8 @@ mod tests {
             ])
             .is_ok()
         );
+        let with_marker=parse(&["course","preview",r"E:\synthetic.zip","--output",r"E:\independent","--answer-placeholder"]).unwrap();
+        assert!(with_marker.has("--answer-placeholder"));
+        assert!(parse(&["course","validate",r"E:\synthetic.zip","--answer-placeholder"]).is_err());
     }
 }

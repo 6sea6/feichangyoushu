@@ -16,7 +16,8 @@
   return {rect,obstacles,controls};
  }
  function candidate(width,height,left,top,minimumLeft,right,obstacles,gap){
-  const maxLeft=right-width;if(maxLeft<minimumLeft)return null;
+  if(right-width<minimumLeft-EPS)return null;
+  const maxLeft=Math.max(minimumLeft,right-width);
   const xs=[left,maxLeft,minimumLeft,...obstacles.flatMap(r=>[r.right+gap,r.left-gap-width])]
    .filter(x=>x>=minimumLeft-EPS&&x<=maxLeft+EPS).map(x=>Math.max(minimumLeft,Math.min(maxLeft,x)));
   const ys=[top,...obstacles.map(r=>r.bottom+gap)].filter(y=>y>=top-EPS&&y+height<=H-gap+EPS);
@@ -29,8 +30,21 @@
  function position(slide,reflow=false){
   const {rect,obstacles,controls}=geometry(slide),fixed=[...slide.querySelectorAll('.figure-group:not([data-auto-position])')].map(rect);
   const occupied=[...obstacles,...controls,...fixed];
+  const moved=g=>g.dataset.autoPositioned&&(!reflow||['Left','Top','Width'].some(key=>Math.abs(parseFloat(g.style[key.toLowerCase()])-Number(g.dataset['autoLast'+key]))>.1));
+  const remember=g=>{for(const key of ['Left','Top','Width']){g.dataset['base'+key]=g.style[key.toLowerCase()];g.dataset['autoLast'+key]=parseFloat(g.style[key.toLowerCase()]);}g.dataset.autoPositioned='1';occupied.push(rect(g));};
+  const options=[...slide.querySelectorAll('[data-auto-position="options-row"]')],row=[];
+  for(const g of options){if(moved(g))occupied.push(rect(g));else row.push(g);}
+  if(row.length){
+   // Keep image options in one row below the complete measured stem, without
+   // changing image sizes or explicit/manual placements.
+   const gap=Math.max(...row.map(g=>Number(g.dataset.textGap??18))),boxes=row.map(rect);
+   const left=Math.min(...boxes.map(r=>r.left)),right=Math.max(...boxes.map(r=>r.right));
+   const top=Math.max(...row.map(g=>Number(g.dataset.autoTop??285)),...obstacles.map(r=>r.bottom+gap));
+   const fitted=candidate(right-left,Math.max(...boxes.map(r=>r.bottom-r.top)),left,top,left,right,occupied,gap);
+   for(const g of row){if(fitted)g.style.top=fitted.top+'px';g.dataset.layoutOverflow=fitted?'0':'1';remember(g);}
+  }
   for(const g of slide.querySelectorAll('[data-auto-position="lower-right"]')){
-   if(g.dataset.autoPositioned&&(!reflow||['Left','Top','Width'].some(key=>Math.abs(parseFloat(g.style[key.toLowerCase()])-Number(g.dataset['autoLast'+key]))>.1))){occupied.push(rect(g));continue;}
+   if(moved(g)){occupied.push(rect(g));continue;}
    const style=getComputedStyle(g),padding=['paddingLeft','paddingRight','borderLeftWidth','borderRightWidth'].reduce((v,k)=>v+(parseFloat(style[k])||0),0);
    const original=Number(g.dataset.autoWidth)||g.offsetWidth,minimum=Number(g.dataset.autoMinScale??1),gap=Number(g.dataset.textGap??18);
    let fitted=null,ratio=1;
@@ -43,8 +57,7 @@
    }
    // Failure is machine-readable. The published HTML never shows layout warnings.
    g.dataset.autoScale=String(ratio);g.dataset.layoutOverflow=fitted?'0':'1';
-   for(const key of ['Left','Top','Width']){g.dataset['base'+key]=g.style[key.toLowerCase()];g.dataset['autoLast'+key]=parseFloat(g.style[key.toLowerCase()]);}
-   g.dataset.autoPositioned='1';occupied.push(rect(g));
+   remember(g);
   }
  }
  function inspect(slide){

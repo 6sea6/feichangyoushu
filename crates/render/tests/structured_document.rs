@@ -35,7 +35,7 @@ fn one_public_document_writes_editable_table_math_and_original_picture_bytes_for
     document.questions[0].blocks = vec![Block::Table {
         value: Table {
             role: TableRole::Data,
-            columns_mm: vec![80., 95.],
+            caption: None, columns_mm: vec![80., 95.],
             rows: vec![
                 vec![cell(vec![formula], 1, 2), cell(vec![image], 1, 1)],
                 vec![cell(vec![Block::AnswerSpace { lines: 2 }], 1, 1)],
@@ -72,17 +72,17 @@ fn invalid_table_spans_and_empty_columns_are_rejected_before_outputs() {
     for table in [
         Table {
             role: TableRole::Data,
-            columns_mm: vec![],
+            caption: None, columns_mm: vec![],
             rows: vec![vec![cell(vec![], 1, 1)]],
         },
         Table {
             role: TableRole::Options,
-            columns_mm: vec![100., 100.],
+            caption: None, columns_mm: vec![100., 100.],
             rows: vec![vec![cell(vec![], 2, 1)]],
         },
         Table {
             role: TableRole::Calculations,
-            columns_mm: vec![175.],
+            caption: None, columns_mm: vec![175.],
             rows: vec![vec![cell(vec![], 1, 2)]],
         },
     ] {
@@ -100,10 +100,10 @@ fn different_image_heights_share_a_row_area_and_captions_follow_that_area(){
     let base=document.questions[0].blocks.iter().find_map(|block|if let Block::Figure{value}=block{Some(value.clone())}else{None}).unwrap();
     let image=|height:f64,label:&str|{let mut figure=base.clone();figure.width_mm=30.;figure.height_mm=height;figure.alt=label.into();Block::Figure{value:figure}};
     let caption=|text:&str|Block::Caption{content:vec![Inline::Text{text:text.into(),style:TextStyle::Normal}]};
-    document.questions[0].blocks=vec![Block::Table{value:Table{role:TableRole::Figures,columns_mm:vec![50.,50.,75.],rows:vec![
+    document.questions[0].blocks=vec![Block::Table{value:Table{role:TableRole::Figures,caption: None, columns_mm:vec![50.,50.,75.],rows:vec![
         vec![cell(vec![image(20.,"short"),caption("甲")],1,1),cell(vec![image(34.,"tall"),caption("乙")],1,1),cell(vec![image(12.,"without-caption")],1,1)],
         vec![cell(vec![image(18.,"second-row"),caption("丙")],1,1),cell(vec![],1,1),cell(vec![image(10.,"renamed-instance"),caption("丁")],1,1)],
-    ]}},Block::Table{value:Table{role:TableRole::Data,columns_mm:vec![175.],rows:vec![vec![cell(vec![image(12.,"data-table")],1,1)]]}},image(34.,"standalone")];
+    ]}},Block::Table{value:Table{role:TableRole::Data,caption: None, columns_mm:vec![175.],rows:vec![vec![cell(vec![image(12.,"data-table")],1,1)]]}},image(34.,"standalone")];
     let before=document.clone();let html=print_html(&document).unwrap();
     let parsed=kuchikiki::parse_html().one(html).document_node;
     let figures=parsed.select("figure.row-figure").unwrap().collect::<Vec<_>>();

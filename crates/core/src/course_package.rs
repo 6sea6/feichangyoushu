@@ -11,6 +11,8 @@ use std::{
 };
 
 pub trait CourseBinaryValidator: Send + Sync {
+    /// Renderer-owned compatibility check, in addition to core HTML safety.
+    fn validate_formula_html(&self, _source: &str) -> Result<(), CoreError> { Ok(()) }
     fn validate_asset(&self, relative_path: &str, file: File) -> Result<(), CoreError>;
     fn validate_original(&self, relative_path: &str, file: File) -> Result<(), CoreError>;
     /// Called only after core checked the actual file bytes against their content address.
@@ -122,6 +124,11 @@ impl ValidatedCoursePackage {
             return Err(invalid("旧版课程数据包已停止导入，请使用新版 v3 数据包"));
         }
         course_validation::validate_manifest_structure(&manifest)?;
+        for question in manifest["questions"].as_array().unwrap() {
+            let check=|source:&str,part:&str| validator.validate_formula_html(source).map_err(|error|invalid(format!("题目 {}（原题号 {}）{part}的公式无法导出 Word：{error}",question["id"].as_str().unwrap_or(""),question["number"].as_str().unwrap_or(""))));
+            for page in question["pages"].as_array().unwrap() {check(page["html"].as_str().unwrap(),page["id"].as_str().unwrap_or("正文"))?;}
+            if let Some(body)=question["answer_html"].as_str(){check(body,"答案")?;}
+        }
         let declared: BTreeSet<_> = manifest["assets"]
             .as_array()
             .unwrap()

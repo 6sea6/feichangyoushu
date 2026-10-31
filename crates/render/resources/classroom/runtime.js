@@ -71,6 +71,10 @@ function resetFigures(){flushFigureMotions();activeSlide().querySelectorAll('.fi
 function migrateFigureLayout(g){
  const template=figureLayoutTemplates.get(g.dataset.figureId);
  if(g.dataset.original==='1'&&template&&g.dataset.layoutRevision!==template.dataset.layoutRevision){
+  // Upgrade untouched legacy option defaults, preserving saved user moves.
+  if(template.dataset.autoPosition==='options-row'&&!g.dataset.autoPosition&&['Left','Top','Width'].some(key=>{
+   const base=parseFloat(g.dataset['base'+key]);return !Number.isFinite(base)||Math.abs(parseFloat(g.style[key.toLowerCase()])-base)>.1;
+  }))return g;
   const replacement=template.cloneNode(true);g.replaceWith(replacement);return replacement;
  }
  return g;

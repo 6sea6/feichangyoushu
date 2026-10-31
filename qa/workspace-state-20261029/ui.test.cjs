@@ -137,6 +137,20 @@ const {chromium}=require(path.join(runtime,'playwright'));
    await p.evaluate(()=>window.__questions[999]={...window.__questions[1],id:999,stem_html:'<p>重试恢复的题目</p>'});await p.getByRole('button',{name:'重试题目 999',exact:true}).click();await p.waitForFunction(()=>document.querySelectorAll('.basket-question-preview').length===2);
    await p.evaluate(()=>window.__api('/questions/999',{method:'DELETE'}));await p.getByRole('button',{name:'重试题目 999',exact:true}).waitFor();await p.getByRole('button',{name:'移除题目',exact:true}).nth(1).click();assert.equal(await p.locator('.basket-item').count(),1);assert.equal(await p.locator('.basket-question-preview').count(),1);await p.close();
   });
+  await test('answer placeholder persists with drafts and format changes; snapshot controls are absent',async()=>{
+   const p=await open([1]);await p.evaluate(()=>window.__questions[1].stem_html='<p>填<span class="blank" data-blank-width-mm="16" data-blank-width-em="3.5"></span>.</p>');await nav(p,'组卷题篮').click();await p.locator('details.basket-settings').evaluate(el=>el.open=true);
+   assert.equal(await p.frameLocator('.basket-question-preview iframe').locator('.blank').evaluate(el=>el.style.minWidth),'3.5em');
+   const marker=p.getByLabel('添加答题占位符 ▲',{exact:true});assert.equal(await marker.isChecked(),false);
+   assert.equal(await p.getByRole('button',{name:'保存冻结快照',exact:true}).count(),0);assert.equal(await p.getByLabel('导出内容',{exact:true}).count(),0);
+   await marker.check();await dirty(p,true);await p.getByRole('button',{name:'保存题篮',exact:true}).click();await p.waitForFunction(()=>window.__baskets[2]?.settings.answer_placeholder===true);await dirty(p,false);
+   await p.getByLabel(/^文件格式/).selectOption('html');assert.equal(await marker.isDisabled(),true);assert.equal(await marker.isChecked(),true);
+   await p.getByLabel(/^文件格式/).selectOption('docx');assert.equal(await marker.isDisabled(),false);
+   await marker.uncheck();await p.getByLabel(/^已存题篮/).selectOption('1');await decide(p,'取消切换');assert.equal(await marker.isChecked(),false);await dirty(p,true);
+   await marker.check();await dirty(p,false);await p.getByLabel(/^已存题篮/).selectOption('1');await p.waitForFunction(()=>document.querySelector('.basket-first-row input').value==='已存试卷');assert.equal(await marker.isChecked(),false);
+   await p.getByLabel(/^已存题篮/).selectOption('2');await p.waitForFunction(()=>document.querySelector('.basket-first-row input').value!=='已存试卷');assert.equal(await marker.isChecked(),true);
+   assert.equal(await p.evaluate(()=>window.__calls.some(c=>c.command.startsWith('snapshot_'))),false);
+   await p.locator('details.basket-settings').screenshot({path:path.join(root,'qa/answer-placeholder-20261101/settings.png')});await p.close();
+  });
   assert.deepEqual(errors,[]);
  }finally{
   fs.writeFileSync(path.join(__dirname,'ui-proof.json'),JSON.stringify({scope:'Real React App and native service adapter with synthetic isolated IPC; no real workspace',actual_user_data_touched:false,results,errors},null,2));await browser.close();

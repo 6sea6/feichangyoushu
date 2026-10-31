@@ -135,6 +135,8 @@ export function continuousQuestionHtml(question: PreviewQuestion): string {
     });
     // Transcribed underscores already draw a line; use the blank's border once, at the same length.
     body.querySelectorAll<HTMLElement>('.blank').forEach(blank => {
+      const em=Number(blank.dataset.blankWidthEm);
+      if(Number.isFinite(em)&&em>0&&em<=200&&!blank.style.width&&!blank.style.minWidth)blank.style.minWidth=`${em}em`;
       const line = (blank.textContent || '').trim();
       if (/^[_＿]+$/.test(line)) {
         blank.style.minWidth = `${line.length}ch`;

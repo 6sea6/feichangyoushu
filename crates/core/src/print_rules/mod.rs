@@ -6,6 +6,7 @@ pub mod figure_size;
 pub mod figure_flow;
 pub mod short_figure_rows;
 pub mod answer_space;
+pub mod table_layout;
 
 pub const PT_MM:f64=25.4/72.0;
 pub const FONT_PT:f64=10.5;

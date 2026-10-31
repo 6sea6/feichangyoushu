@@ -24,6 +24,31 @@ fn setup() -> (tempfile::TempDir, Workspace, Vec<Value>) {
     }
     (directory, workspace, questions)
 }
+
+#[test]
+fn catalog_print_downloads_split_by_full_lesson_identity_without_changing_selection() {
+    let (_dir,workspace,questions)=setup();
+    let mut input=workspace.export_input(&request(ExportSource::Catalog{question_ids:questions.iter().map(|q|q["id"].as_i64().unwrap()).collect()})).unwrap();
+    let mut a=input.questions[0].clone();let mut b=a.clone();let mut c=a.clone();
+    a["id"]=1.into();b["id"]=2.into();c["id"]=3.into();
+    // Same lesson names/IDs below different parents must not merge.
+    a["catalog_path"][0]["id"]="parent-a".into();b["catalog_path"][0]["id"]="parent-b".into();c["catalog_path"][0]["id"]="parent-a".into();
+    c["catalog_path"][2]["id"]="other-section".into();
+    input.questions=vec![b,a,c];input.settings=json!({"answer_space":5,"space_mode":"auto"});input.request.teacher=true;
+    let before=input.questions.clone();
+    for format in [ExportFormat::Docx,ExportFormat::Pdf] {
+        input.request.format=format.clone();let files=input.download_files();assert_eq!(files.len(),2);
+        assert_eq!(files[0].questions.iter().map(|q|q["id"].as_i64().unwrap()).collect::<Vec<_>>(),[2]);
+        assert_eq!(files[1].questions.iter().map(|q|q["id"].as_i64().unwrap()).collect::<Vec<_>>(),[1,3]);
+        assert_eq!(files[1].title,"课时");assert!(files[1].filename.ends_with(format.extension()));
+        assert_eq!(files[1].settings,input.settings);assert!(files[1].request.teacher);
+        assert_eq!(input.questions,before);
+    }
+    input.request.format=ExportFormat::Html;assert_eq!(input.download_files().len(),1);
+    input.request.format=ExportFormat::Pdf;input.request.source=ExportSource::Basket{basket_id:1,draft:None};assert_eq!(input.download_files().len(),1);
+    input.request.source=ExportSource::Catalog{question_ids:vec![1]};input.questions=vec![before[0].clone()];assert_eq!(input.download_files()[0].title,input.title);
+    assert_eq!(before.len(),3);
+}
 #[test]
 fn catalog_preserves_explicit_order_deduplicates_and_uses_only_requested_settings() {
     let (_directory, workspace, questions) = setup();
@@ -50,13 +75,25 @@ fn catalog_preserves_explicit_order_deduplicates_and_uses_only_requested_setting
     assert_eq!(workspace.workspace_revision().unwrap(), revision);
 }
 #[test]
-fn basket_draft_and_snapshot_keep_their_own_order_scores_spaces_and_frozen_content() {
+fn automatic_basket_space_retains_original_constraints_without_changing_stored_content(){
+    let (_dir,workspace,questions)=setup();
+    let one=questions[0]["id"].as_i64().unwrap();
+    let two=workspace.question_insert(json!({"source_key":"independent:manual-space","stem_html":"<p>人工约束</p>","answer_space":2})).unwrap()["id"].as_i64().unwrap();
+    let before=[workspace.question_get(one).unwrap(),workspace.question_get(two).unwrap()];
+    let basket=workspace.basket_create(&json!({"name":"自动留白","question_ids":[one,two],"settings":{"space_mode":"auto","answer_space":3,"default_score":5}})).unwrap();
+    let selected=workspace.export_input(&request(ExportSource::Basket{basket_id:basket["id"].as_i64().unwrap(),draft:None})).unwrap();
+    assert_eq!(selected.questions[0]["answer_space"],3);
+    assert_eq!(selected.questions[0]["_print_source_answer_space"],Value::Null);
+    assert_eq!(selected.questions[1]["_print_source_answer_space"],2);
+    assert_eq!([workspace.question_get(one).unwrap(),workspace.question_get(two).unwrap()],before);
+}
+#[test]
+fn basket_draft_and_current_content_keep_order_scores_and_spaces() {
     let (_directory, workspace, questions) = setup();
     let one = questions[0]["id"].as_i64().unwrap();
     let two = questions[1]["id"].as_i64().unwrap();
     let basket=workspace.basket_create(&json!({"name":"已保存题篮","question_ids":[two,one],"items":[{"question_id":two,"score":6.5,"answer_space":0},{"question_id":one,"score":8,"answer_space":2}],"settings":{"space_mode":"manual","default_score":5,"answer_space":3}})).unwrap();
     let id = basket["id"].as_i64().unwrap();
-    let snapshot = workspace.basket_snapshot_create(id).unwrap();
     workspace
         .question_update(
             one,
@@ -77,17 +114,6 @@ fn basket_draft_and_snapshot_keep_their_own_order_scores_spaces_and_frozen_conte
     assert_eq!(current.questions[0]["score"], 6.5);
     assert_eq!(current.questions[1]["answer_space"], 2);
     assert_eq!(current.questions[1]["stem_html"], "<p>后来修改</p>");
-    let mut frozen_request = request(ExportSource::Snapshot {
-        basket_id: id,
-        snapshot_id: snapshot["id"].as_i64().unwrap(),
-    });
-    frozen_request.settings = Some(json!({"space_mode":"auto","answer_space":99}));
-    let frozen = workspace.export_input(&frozen_request).unwrap();
-    assert_eq!(
-        frozen.questions,
-        snapshot["questions"].as_array().unwrap().clone()
-    );
-    assert_eq!(frozen.settings, snapshot["settings"]);
     let draft=workspace.export_input(&request(ExportSource::Basket{basket_id:id,draft:Some(json!({"question_ids":[one,two],"settings":{"space_mode":"manual","answer_space":2,"default_score":7},"items":[{"question_id":one,"score":10,"answer_space":2},{"question_id":two,"score":11,"answer_space":0}]}))})).unwrap();
     assert_eq!(draft.questions[0]["id"], one);
     assert_eq!(draft.questions[0]["score"].as_f64(), Some(10.0));
@@ -95,14 +121,8 @@ fn basket_draft_and_snapshot_keep_their_own_order_scores_spaces_and_frozen_conte
         workspace.basket_get(id).unwrap()["question_ids"],
         json!([two, one])
     );
-    assert!(
-        workspace
-            .export_input(&request(ExportSource::Snapshot {
-                basket_id: id + 1,
-                snapshot_id: snapshot["id"].as_i64().unwrap()
-            }))
-            .is_err()
-    );
+    assert!(serde_json::from_value::<ExportRequest>(json!({"source":{"kind":"snapshot","basket_id":id,"snapshot_id":1},"format":"docx"})).is_err());
+    assert!(workspace.basket_get(id).unwrap().get("snapshots").is_none());
 }
 #[test]
 fn invalid_export_requests_do_not_mutate_records_and_filename_is_portable() {

@@ -3,7 +3,7 @@ use crate::learning;
 use crate::{CoreError, Workspace};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashSet,HashMap};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -32,10 +32,7 @@ pub enum ExportSource {
         #[serde(default)]
         draft: Option<Value>,
     },
-    Snapshot {
-        basket_id: i64,
-        snapshot_id: i64,
-    },
+
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,6 +55,32 @@ pub struct ExportInput {
     pub questions: Vec<Value>,
 }
 
+impl ExportInput {
+    /// Catalog HTML is one classroom; printed downloads are one file per
+    /// logical lesson. A composed basket always remains one paper.
+    pub fn download_files(&self)->Vec<Self> {
+        if self.request.format==ExportFormat::Html || !matches!(self.request.source,ExportSource::Catalog{..}) {return vec![self.clone()];}
+        let mut groups:Vec<Vec<Value>>=vec![];let mut positions=HashMap::new();
+        for q in &self.questions {
+            let path=q["catalog_path"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            let lesson=path.iter().position(|n|n["kind"]=="lesson");
+            let key=if let Some(index)=lesson {
+                json!(path[..=index].iter().map(|n|json!([n["kind"],n["id"]])).collect::<Vec<_>>()).to_string()
+            }else if q["source_lesson"].as_str().is_some_and(|s|!s.is_empty()) {
+                json!([q["course_id"],q["source_chapter"],q["source_lesson"]]).to_string()
+            }else {json!(path.iter().filter(|n|n["kind"]!="section"&&n["kind"]!="topic").map(|n|json!([n["kind"],n["id"]])).collect::<Vec<_>>()).to_string()};
+            let index=*positions.entry(key).or_insert_with(||{groups.push(vec![]);groups.len()-1});
+            groups[index].push(q.clone());
+        }
+        if groups.len()<2{return vec![self.clone()];}
+        groups.into_iter().map(|questions|{
+            let title=questions[0]["catalog_path"].as_array().and_then(|p|p.iter().find(|n|n["kind"]=="lesson")).and_then(|n|n["title"].as_str()).filter(|s|!s.trim().is_empty()).map(str::to_owned).unwrap_or_else(||catalog_title(&questions));
+            let mut request=self.request.clone();request.source=ExportSource::Catalog{question_ids:questions.iter().filter_map(|q|q["id"].as_i64()).collect()};request.title=Some(title.clone());
+            Self{filename:format!("{}.{}",download_stem(&title),request.format.extension()),request,title,settings:self.settings.clone(),questions}
+        }).collect()
+    }
+}
+
 impl Workspace {
     pub fn export_input(&self, request: &ExportRequest) -> Result<ExportInput, CoreError> {
         let invalid = |message: &str| CoreError::InvalidInput(message.into());
@@ -71,7 +94,7 @@ impl Workspace {
         let mut connection = self.connection()?;
         let transaction =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
-        let (questions, settings, default_title) = match &request.source {
+        let (questions, mut settings, default_title) = match &request.source {
             ExportSource::Catalog { question_ids } => {
                 if question_ids.is_empty() || question_ids.len() > 10_000 {
                     return Err(invalid("请选择1至10000道有效题目"));
@@ -112,41 +135,29 @@ impl Workspace {
                 if let Some(draft) = draft {
                     basket = learning::normalize_basket(&transaction, draft, Some(basket))?;
                 }
-                let questions = learning::frozen_questions(&transaction, &basket)?;
+                let mut questions = learning::frozen_questions(&transaction, &basket)?;
+                if basket["settings"]["space_mode"] != "manual" {
+                    for question in &mut questions {
+                        let original=learning::question_record(&transaction,question["id"].as_i64().ok_or_else(||invalid("题目缺少身份"))?)?;
+                        // Basket defaults apply to solution space. Keep original
+                        // short-question constraints available to print planning.
+                        question["_print_source_answer_space"]=original.get("answer_space").cloned().unwrap_or(Value::Null);
+                    }
+                }
                 (
                     questions,
                     basket.get("settings").cloned().unwrap_or_else(|| json!({})),
                     basket["name"].as_str().unwrap_or("练习").to_owned(),
                 )
             }
-            ExportSource::Snapshot {
-                basket_id,
-                snapshot_id,
-            } => {
-                positive(*basket_id)?;
-                positive(*snapshot_id)?;
-                let snapshot = learning::required_record(
-                    &transaction,
-                    "SELECT payload FROM snapshots WHERE id=?",
-                    *snapshot_id,
-                )?;
-                if snapshot["basket_id"].as_i64() != Some(*basket_id) {
-                    return Err(invalid("快照不属于当前题篮"));
-                }
-                let questions = snapshot["questions"]
-                    .as_array()
-                    .ok_or_else(|| invalid("快照缺少冻结题目"))?
-                    .clone();
-                (
-                    questions,
-                    snapshot
-                        .get("settings")
-                        .cloned()
-                        .unwrap_or_else(|| json!({})),
-                    snapshot["title"].as_str().unwrap_or("历史练习").to_owned(),
-                )
-            }
+
         };
+        if let Some(request_settings)=&request.settings {
+            if !request_settings.is_object(){return Err(invalid("导出设置必须为对象"));}
+            crate::answer_slots::enabled(request_settings)?;
+            if let Some(value)=request_settings.get("answer_placeholder"){settings["answer_placeholder"]=value.clone();}
+        }
+        crate::answer_slots::enabled(&settings)?;
         if questions.is_empty() || questions.len() > 10_000 {
             return Err(invalid("导出题目数量须为1至10000"));
         }

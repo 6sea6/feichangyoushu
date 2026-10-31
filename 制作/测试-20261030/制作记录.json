@@ -1,0 +1,35 @@
+{
+  "sources": 7,
+  "source_pages": 28,
+  "questions": 175,
+  "question_counts": [
+    25,
+    25,
+    25,
+    25,
+    25,
+    25,
+    25
+  ],
+  "stable_source_keys": 175,
+  "figures": 60,
+  "figure_self_checks_passed": 60,
+  "figure_user_approval": "全部图形通过",
+  "catalog_root": {
+    "id": "math-tests",
+    "title": "测试",
+    "kind": "course"
+  },
+  "originals_sha256": {
+    "第14周周末作业": "65868168e5cb1590ca60f6c5a70db9dceda36b632398dc148bdb2cd2c0b9d823",
+    "月考02试卷": "3cda0b17a053d89ffdddab8a4eec57e83a5d7a659f549cfbe33133f6966d70f3",
+    "初一年级数学学科集中作业": "aa3abc81ab031d422e3ac10d9f0ee79e54fd9c65d015d66eea4be19ad8405a38",
+    "初一年级数学学科期末模拟集中练习": "319881530d90b73a3c9ce25c3feb88639aeb13c4dc67bc09ed3bdb53fa1d32c2",
+    "第1次月考": "8bf4d9968fcbb8157e2d60bde57b47eaa9a6dabc2bc2e3fd60ad18a0f1a8296f",
+    "第8周周末作业 (1)": "cea7b6fdf9787f8f1af8ddb28a650562f5d75c6fa3d453cbcc69b1a2c8a301e0",
+    "第10周周末作业": "9ff7c244421e60fa16b629e19b8fae719e8cd62d2398f1b236cb81249a31bcdf"
+  },
+  "checks": "仅来源清点、正文字符、稳定身份、目录归属、素材引用和逐图核对；未执行导入、重复导入、备份恢复或三格式导出测试.",
+  "release": "已构建v3发布ZIP并通过course validate；按用户要求不执行导入及导出测试",
+  "package": "D:\\实验\\1\\题库数据包\\七年级第二学期测试-7份175题-v3.zip"
+}

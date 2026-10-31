@@ -335,8 +335,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             business_commands::baskets_create,
             business_commands::baskets_update,
             business_commands::baskets_delete,
-            business_commands::snapshot_create,
-            business_commands::snapshot_get,
             business_commands::mistakes_list,
             business_commands::mistakes_get,
             business_commands::mistakes_create,

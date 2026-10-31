@@ -8,6 +8,7 @@ pub mod latex;
 mod math;
 mod model;
 mod page_fit;
+#[path="flow_regions.rs"] mod short_flow;
 mod original_pdf;
 mod pdf;
 mod sample;
@@ -19,9 +20,9 @@ pub use course_assets::{CourseAssetExpectation, CourseAssetKind, ValidatedCourse
 pub use fonts::{ExportFonts, FontFace};
 pub use html::{print_html, print_html_with_fonts};
 pub use page_fit::fit_print_pages;
-pub use math::{Math, MathStyle, MathTokenKind, parse_mathml};
+pub use math::{Math, MathStyle, MathTokenKind, parse_mathml, validate_formula_html};
 pub use model::{
-    Block, ExportDocument, ExportQuestion, Figure, Inline, QuestionKind, ReviewedAnswer, TextStyle, Table, TableCell, TableRole,TextFormatting,TextScript,
+    Block, ExportDocument, ExportQuestion, Figure, Inline, QuestionKind, ReviewedAnswer, ShortQuestionFlow, TextStyle, Table, TableCell, TableRole,TextFormatting,TextScript,
 };
 pub use original_pdf::{PDFIUM_DLL_SHA256, PdfiumWorker, ValidatedOriginalPdf};
 pub use pdf::{
@@ -34,7 +35,7 @@ pub use svg::svg_to_png;
 pub enum RenderError {
     #[error("导出输入无效：{0}")]
     Invalid(String),
-    #[error("原型暂不支持：{0}")]
+    #[error("导出内容暂不支持：{0}")]
     Unsupported(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),

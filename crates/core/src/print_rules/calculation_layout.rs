@@ -28,7 +28,7 @@ pub fn normalize_numbered_exercises(root:&mut Node){
     root.children=result;
 }
 pub fn configure_calculations(pages:&mut[Node],lines:u32,metrics:&impl super::PrintMetrics)->bool{
- fn has_blank(node:&Node)->bool{node.has_class("blank")||node.children.iter().filter_map(Tree::element).any(has_blank)}
+ fn has_blank(node:&Node)->bool{node.has_class("blank")||node.has_class("answer-parentheses")||node.children.iter().filter_map(Tree::element).any(has_blank)}
  fn visit(node:&mut Node,lines:u32,metrics:&impl super::PrintMetrics,found:&mut bool){
   if node.has_class("calculation-items"){
    *found=true;for cell in node.children.iter_mut().filter_map(Tree::element_mut){cell.children.retain(|child|!child.has_class("calculation-space"));}

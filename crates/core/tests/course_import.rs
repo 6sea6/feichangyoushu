@@ -7,6 +7,42 @@ use tempfile::TempDir;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 struct StructuralTestValidator;
+#[test]
+fn imported_visual_lines_normalize_current_prose_and_retain_source_evidence(){
+    let mut source=manifest(1);
+    let html="<p class=\"transcribed-line\">条件中的平</p><p class=\"transcribed-line\">移满足要求.选择(▲)，填_____▲.</p><p class=\"transcribed-line\">(1)第一小问.</p><p class=\"transcribed-line\">(2)第二小问.</p>";
+    source["questions"][0]["pages"][0]["html"]=html.into();
+    let records=math_bank_core::course_merge::records(&source,"2026-10-30T00:00:00Z").unwrap();
+    assert!(records[0]["stem_html"].as_str().unwrap().contains("条件中的平移满足要求."));
+    assert_eq!(records[0]["pages"][0]["html"].as_str().unwrap().matches("<p ").count(),3);
+    assert_eq!(records[0]["source_pages"][0]["html"],format!("<div class=\"qtext\">{html}</div>"));
+    assert!(!records[0]["stem_html"].as_str().unwrap().contains('▲'));
+    assert!(records[0]["stem_html"].as_str().unwrap().contains("answer-parentheses"));
+}
+
+#[test]
+fn package_checks_renderer_compatibility_before_import_for_all_formula_sources() {
+    struct RejectFormula;
+    impl CourseBinaryValidator for RejectFormula {
+        fn validate_asset(&self,_:&str,_:File)->Result<(),CoreError>{Ok(())}
+        fn validate_original(&self,_:&str,_:File)->Result<(),CoreError>{Ok(())}
+        fn validate_formula_html(&self,source:&str)->Result<(),CoreError>{
+            if source.contains("拒绝公式"){Err(CoreError::InvalidInput("公式能力不匹配".into()))}else{Ok(())}
+        }
+    }
+    let temp=TempDir::new().unwrap();
+    for part in ["page","answer"] {
+        let mut doc=manifest(1);
+        match part {
+            "page"=>doc["questions"][1]["pages"][0]["html"]=json!("<p>拒绝公式</p>"),
+            _=>doc["questions"][1]["answer_html"]=json!("<p>拒绝公式</p>"),
+        }
+        let path=write_zip(temp.path(),&format!("{part}.zip"),&doc,&[]);
+        let mut file=AbsoluteFile::open(path).unwrap();
+        let error=match math_bank_core::course_package::ValidatedCoursePackage::open(&mut file,temp.path(),&RejectFormula,||false){Ok(_)=>panic!("unsupported formula accepted"),Err(e)=>e.to_string()};
+        assert!(error.contains("q2")&&error.contains("12")&&error.contains("公式能力不匹配"),"{error}");
+    }
+}
 
 impl CourseBinaryValidator for StructuralTestValidator {
     fn validate_asset(&self, _: &str, mut file: File) -> Result<(), CoreError> {

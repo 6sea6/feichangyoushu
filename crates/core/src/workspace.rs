@@ -32,6 +32,8 @@ pub enum CoreError {
     CourseVersionConflict(String),
     #[error("操作已取消")]
     Cancelled,
+    #[error("{message}")]
+    PartialExport { message:String, saved_files:Vec<Value> },
     #[error("该工作区已由另一个程序实例打开")]
     WorkspaceInUse,
     #[error("{message}")]
@@ -59,6 +61,7 @@ impl CoreError {
             Self::NotFound(_) => "not_found",
             Self::RevisionConflict { .. } | Self::CourseVersionConflict(_) | Self::ContentConflict { .. } => "version_conflict",
             Self::Cancelled => "cancelled",
+            Self::PartialExport {..} => "export_partial",
             Self::WorkspaceInUse => "workspace_in_use",
             Self::WorkspaceSessionChanged => "workspace_session_changed",
             Self::LockUnavailable
@@ -71,6 +74,7 @@ impl CoreError {
 
     pub fn details(&self) -> Option<Value> {
         match self {
+            Self::PartialExport {saved_files,..} => Some(serde_json::json!({"saved_files":saved_files})),
             Self::ContentValidation {errors,..} | Self::ContentConflict {errors,..} => Some(json!({"errors":errors})),
             Self::RevisionConflict {
                 id,
@@ -507,6 +511,9 @@ impl Workspace {
 
     pub fn question_insert(&self, mut record: Value) -> Result<Value, CoreError> {
         crate::question_record::strip_title(&mut record);
+        let original_stem=record["stem_html"].clone();
+        crate::answer_slots::normalize_body(&mut record);
+        if original_stem!=record["stem_html"] {record["plain_text"]=crate::course_validation::search_text(record["stem_html"].as_str().unwrap_or(""))?.into();}
         if let Some(object) = record.as_object_mut() {
             object.remove("id");
             object.entry("revision").or_insert(json!(1));
@@ -558,7 +565,23 @@ impl Workspace {
     }
 
     pub fn questions_update(&self, patches: &[QuestionPatch]) -> Result<Vec<Value>, CoreError> {
-        self.questions_update_checked(patches, None, None)
+        self.questions_update_checked(patches, None, None, false, false)
+    }
+
+    /// Explicit maintenance for verified presentation-only changes. Normal UI
+    /// edits still invalidate review metadata; callers must verify content fidelity.
+    pub fn question_update_preserving_review(&self, identity:i64, expected_revision:i64, changes:Map<String,Value>) -> Result<Value, CoreError> {
+        let patches=[QuestionPatch{id:identity,expected_revision,changes}];
+        Ok(self.questions_update_checked(&patches,None,None,true,false)?.remove(0))
+    }
+    pub fn questions_update_preserving_review(&self, patches:&[QuestionPatch]) -> Result<Vec<Value>,CoreError> {
+        self.questions_update_checked(patches,None,None,true,false)
+    }
+
+    /// Presentation maintenance only: derive every byte from the existing body.
+    /// Preserve source selection, review metadata, evidence and classroom geometry.
+    pub fn questions_clean_answer_slots(&self,patches:&[QuestionPatch])->Result<Vec<Value>,CoreError>{
+        self.questions_update_checked(patches,None,None,true,true)
     }
 
     pub fn question_update_with_asset_validator(
@@ -569,15 +592,15 @@ impl Workspace {
         validator: &dyn crate::question_edit::EditedAssetValidator,
     ) -> Result<Value, CoreError> {
         let patches = [QuestionPatch { id: identity, expected_revision, changes }];
-        Ok(self.questions_update_checked(&patches,Some(validator),None)?.remove(0))
+        Ok(self.questions_update_checked(&patches,Some(validator),None,false,false)?.remove(0))
     }
 
     pub fn question_update_with_renderers(&self,identity:i64,expected_revision:i64,changes:Map<String,Value>,validator:&dyn crate::question_edit::EditedAssetValidator,renderer:&dyn crate::question_edit::FormulaRenderer)->Result<Value,CoreError> {
         let patches=[QuestionPatch{id:identity,expected_revision,changes}];
-        Ok(self.questions_update_checked(&patches,Some(validator),Some(renderer))?.remove(0))
+        Ok(self.questions_update_checked(&patches,Some(validator),Some(renderer),false,false)?.remove(0))
     }
 
-    fn questions_update_checked(&self, patches: &[QuestionPatch], validator: Option<&dyn crate::question_edit::EditedAssetValidator>, renderer:Option<&dyn crate::question_edit::FormulaRenderer>) -> Result<Vec<Value>, CoreError> {
+    fn questions_update_checked(&self, patches: &[QuestionPatch], validator: Option<&dyn crate::question_edit::EditedAssetValidator>, renderer:Option<&dyn crate::question_edit::FormulaRenderer>, preserve_review:bool,slot_cleanup:bool) -> Result<Vec<Value>, CoreError> {
         let mut connection = self.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut publications=Vec::<crate::course_publication::Publication>::new();
@@ -627,10 +650,24 @@ impl Workspace {
                 }
                 changes
             } else {patch.changes.clone()};
-            record=match renderer {
+            let review=if preserve_review { Some(["reviewed","answer_reviewed","transcription_status","transcription"].map(|key|(key,record.get(key).cloned()))) } else { None };
+            record=if slot_cleanup {
+                let mut cleaned=record.clone();crate::answer_slots::normalize_body(&mut cleaned);
+                if changes.len()!=1||changes.get("pages")!=cleaned.get("pages") {
+                    return Err(CoreError::InvalidInput("占位清理只能保存公共规则生成的正文页".into()));
+                }
+                let mut plain=crate::course_validation::search_text(cleaned["stem_html"].as_str().unwrap_or(""))?;
+                if let Some(ocr)=cleaned["ocr_text"].as_str().filter(|s|!s.is_empty()){plain.push(' ');plain.push_str(ocr);}
+                cleaned["plain_text"]=plain.into();cleaned
+            }else{match renderer {
                 Some(renderer)=>crate::question_edit::normalize_question_edit_with_renderer(&record,&changes,&self.config.assets_path(),renderer)?,
                 None=>crate::question_edit::normalize_question_edit(&record,&changes,&self.config.assets_path())?,
-            };
+            }};
+            if let Some(review)=review {
+                for (key,value) in review {
+                    match value { Some(value)=>{record[key]=value;},None=>{record.as_object_mut().unwrap().remove(key);} }
+                }
+            }
             if let Some(validator) = validator {
                 crate::question_edit::validate_question_edit_assets(&record,&self.config.assets_path(),validator)?;
             }

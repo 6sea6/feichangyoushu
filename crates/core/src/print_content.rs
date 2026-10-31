@@ -8,6 +8,9 @@ use regex::Regex;
 #[path="print_content/join.rs"]mod join;
 pub use join::join_print_pages;
 #[path="print_content/selection.rs"]mod selection;
+#[path="print_content/figure_reuse.rs"]mod figure_reuse;
+#[path="print_content/instance_hints.rs"]mod instance_hints;
+pub(crate) use figure_reuse::effective_spec as effective_figure_spec;
 pub use selection::selected_print_pages;
 #[path="print_content/prepare.rs"]mod prepare;
 #[path="print_content/source_number.rs"]mod source_number;
@@ -40,6 +43,7 @@ fn first_paragraph(root:&mut Node)->Option<&mut Node>{if root.tag=="p"{return So
 fn cut_text(root:&mut Node,remaining:&mut usize){for child in &mut root.children{match child{Tree::Text(text)=>{let remove=(*remaining).min(text.chars().count());*text=text.chars().skip(remove).collect();*remaining-=remove;},Tree::Element(node)=>cut_text(node,remaining)}}}
 pub fn normalize_print_html(markup:&str,score:Option<&Value>)->Result<String,CoreError>{
     if markup.len()>16*1024*1024{return Err(CoreError::InvalidInput("打印正文超过输入预算".into()));}
+    let normalized=crate::prose::normalize_html(markup);let markup=normalized.html.as_str();
     let mut root=crate::export_tree::parse(markup);crate::export_tree::normalize_sentence_periods(&mut root);root.children=std::mem::take(&mut root.children).into_iter().flat_map(|child|clean(child,false)).collect();
     page_references::normalize(&mut root);
     crate::print_rules::calculation_layout::normalize_numbered_exercises(&mut root);

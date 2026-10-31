@@ -7,6 +7,28 @@ pub struct ExportDocument {
     pub generator_revision: String,
     pub teacher: bool,
     pub questions: Vec<ExportQuestion>,
+    /// Physical print groups only; saved question content remains independent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub short_flows: Vec<ShortQuestionFlow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShortQuestionFlow {
+    pub first: usize,
+    pub count: usize,
+    pub table: Table,
+    #[serde(default)]
+    pub prefix: Vec<Block>,
+    #[serde(default)]
+    pub suffix: Vec<Block>,
+    #[serde(default)]
+    pub owner_offset: usize,
+    #[serde(default)]
+    pub borrowed_above: usize,
+    #[serde(default)]
+    pub borrowed_below: usize,
+    #[serde(default)]
+    pub existing_space: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,6 +49,10 @@ pub struct ExportQuestion {
     /// Export-only decision; never serialized into course or saved content.
     #[serde(skip)]
     pub compact_spacing: bool,
+    #[serde(default)]
+    pub allow_neighbour_flow: bool,
+    #[serde(default)]
+    pub flow_context: String,
 }
 
 impl ExportQuestion {
@@ -71,6 +97,8 @@ pub struct ReviewedAnswer {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Block {
+    /// Export-only fragment. Height is a minimum, never a clipping rectangle.
+    FlowBox { content: Vec<Block>, height_mm: f64, gap_before_mm: f64 },
     Paragraph { content: Vec<Inline> },
     Caption { content: Vec<Inline> },
     Formula { value: Math },
@@ -84,15 +112,21 @@ pub enum Block {
 #[serde(rename_all = "snake_case")]
 pub enum TableRole {
     Data,
+    DataRow,
     Options,
     Calculations,
     Figures,
     Layout,
+    ShortFlow,
+    QuestionStack,
+    FlowGrid,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Table {
     pub role: TableRole,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<Vec<Inline>>,
     pub columns_mm: Vec<f64>,
     pub rows: Vec<Vec<TableCell>>,
 }
@@ -196,6 +230,12 @@ pub enum Inline {
     Blank {
         width_mm: f64,
     },
+    AnswerSlot {
+        width_mm: f64,
+        fence_width_mm: f64,
+        parentheses: Option<String>,
+        marker_width_mm: f64,
+    },
     Formula {
         value: Math,
     },
@@ -244,6 +284,18 @@ impl ExportDocument {
         }
         validate_text(&self.title)?;
         validate_text(&self.generator_revision)?;
+        let mut previous_end=0;
+        for flow in &self.short_flows {
+            if self.teacher || flow.first<previous_end || flow.count==0 || flow.owner_offset>=flow.count
+                || flow.first.checked_add(flow.count).is_none_or(|end|end>self.questions.len())
+                || !matches!(flow.table.role,TableRole::ShortFlow|TableRole::FlowGrid)
+                || self.questions[flow.first..flow.first+flow.count].iter().any(|q|q.kind==QuestionKind::Solution||!q.allow_neighbour_flow||q.starts_new_page()||q.figure_group_start||q.figure_group_end) {
+                return Err(RenderError::Invalid("相邻短题共排范围无效".into()));
+            }
+            validate_blocks(&[Block::Table{value:flow.table.clone()}])?;
+            validate_blocks(&flow.prefix)?;validate_blocks(&flow.suffix)?;
+            previous_end=flow.first+flow.count;
+        }
         let mut grouped = false;
         for question in &self.questions {
             if question.figure_group_start {
@@ -302,6 +354,12 @@ fn validate_blocks_at(blocks: &[Block], depth: usize) -> Result<()> {
     }
     for block in blocks {
         match block {
+            Block::FlowBox{content,height_mm,gap_before_mm}=>{
+                if !height_mm.is_finite()||*height_mm<=0.||*height_mm>265.||!gap_before_mm.is_finite()||!(0. ..=10.).contains(gap_before_mm) {
+                    return Err(RenderError::Invalid("打印正文片段高度无效".into()));
+                }
+                validate_blocks_at(content,depth+1)?;
+            }
             Block::Paragraph { content } | Block::Caption { content } => {
                 for inline in content {
                     match inline {
@@ -318,6 +376,14 @@ fn validate_blocks_at(blocks: &[Block], depth: usize) -> Result<()> {
                         Inline::Blank { width_mm } => {
                             if !width_mm.is_finite() || *width_mm <= 0. || *width_mm > 175. {
                                 return Err(RenderError::Invalid("填空宽度无效".into()));
+                            }
+                        }
+                        Inline::AnswerSlot{width_mm,fence_width_mm,parentheses,marker_width_mm}=>{
+                            if !width_mm.is_finite()||*width_mm<=0.||*width_mm>175.
+                                ||!fence_width_mm.is_finite()||*fence_width_mm<0.||width_mm+fence_width_mm>175.
+                                ||!marker_width_mm.is_finite()||*marker_width_mm<0.||marker_width_mm>width_mm
+                                ||parentheses.as_deref().is_some_and(|s|!["()","（）"].contains(&s)) {
+                                return Err(RenderError::Invalid("答题空位尺寸或括号无效".into()));
                             }
                         }
                         Inline::Formula { value } => value.validate(0)?,
@@ -351,6 +417,9 @@ fn validate_blocks_at(blocks: &[Block], depth: usize) -> Result<()> {
             }
             Block::Table { value } => {
                 value.grid()?;
+                if let Some(content) = &value.caption {
+                    validate_blocks_at(&[Block::Paragraph { content: content.clone() }], depth + 1)?;
+                }
                 for row in &value.rows {
                     for cell in row {
                         validate_blocks_at(&cell.content, depth + 1)?;

@@ -303,6 +303,12 @@ impl Builder<'_> {
                 })
                 .sum::<f64>();
             let style = output.attr("style").unwrap_or("");
+            if let Some(em)=node.attr("data-blank-width-em").and_then(|s|s.parse::<f64>().ok()).filter(|n|n.is_finite()&&*n>0.&&*n<=200.) {
+                if !style.to_ascii_lowercase().split(';').any(|s|s.trim_start().starts_with("width:")||s.trim_start().starts_with("min-width:")) {
+                    output.set_attr("style",format!("{style};min-width:{em}em"));
+                }
+            }
+            let style = output.attr("style").unwrap_or("");
             if blank_line
                 && width > 0.
                 && !style
@@ -337,7 +343,7 @@ impl Builder<'_> {
             return Err(invalid("课堂正文超过输入预算"));
         }
         self.safe(
-            &math_bank_core::export_tree::parse(source).into(),
+            &math_bank_core::export_tree::parse(&math_bank_core::answer_slots::normalize_html(source).html).into(),
             allow_layout,
             false,
         )?
@@ -443,6 +449,7 @@ impl Builder<'_> {
         };
         let automatic =
             !["right", "options"].contains(&layout) && count <= 4 && figure.placement.is_none();
+        let automatic_options = layout == "options" && figure.placement.is_none();
         if let Some(placement) = &figure.placement {
             x = placement.x;
             y = placement.y;
@@ -456,6 +463,8 @@ impl Builder<'_> {
         }
         let revision = if !figure.layout_revision.is_empty() {
             figure.layout_revision.clone()
+        } else if automatic_options {
+            "options-row-v1".into()
         } else if automatic {
             let mut parts = vec![];
             for (name, value) in &settings {
@@ -527,6 +536,8 @@ impl Builder<'_> {
                     "1"
                 }
             )
+        } else if automatic_options {
+            format!(" data-auto-position=\"options-row\" data-auto-top=\"285\" data-text-gap=\"{}\"",settings[5].1)
         } else {
             String::new()
         };

@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap,HashSet},
     io::Cursor,
     path::{Path, PathBuf},
     rc::Rc,
@@ -250,7 +250,7 @@ mod restore_print_tests {
             let mut middle=last.clone();middle.stable_id="group-middle".into();middle.blocks=vec![paragraph("Given the diagram, calculate the result.")];
             let mut extra=last.clone();extra.stable_id="group-additional".into();extra.blocks=vec![paragraph("Use the stated lengths and angles.")];
             last.figure_group_end=true;
-            last.blocks=vec![Block::Table{value:Table{role:TableRole::Figures,columns_mm:vec![87.5,87.5],rows:vec![vec![cell(34.),cell(13.)]]}}];
+            last.blocks=vec![Block::Table{value:Table{role:TableRole::Figures,caption:None,columns_mm:vec![87.5,87.5],rows:vec![vec![cell(34.),cell(13.)]]}}];
             doc.questions[0].blocks=vec![Block::Figure{value:image}];doc.questions.extend([first,middle,extra,last]);
             let report=math_bank_render::fit_print_pages(&mut doc,&metrics);
             let Some(adjustment)=report["adjustments"].as_array().and_then(|items|items.first())else{continue;};
@@ -286,6 +286,81 @@ mod restore_print_tests {
         std::fs::write(root.join("native-raw.docx"),math_bank_render::docx_bytes_with_fonts(&document,&fonts.fonts).unwrap()).unwrap();
         std::fs::write(root.join("native-raw-print.html"),math_bank_render::print_html_with_fonts(&document,&fonts.fonts).unwrap()).unwrap();
     }
+
+    #[test]
+    #[ignore="requires explicit independent QA snapshots; does not open user workspace"]
+    fn inspect_table_layout_snapshots(){
+        let root=PathBuf::from(std::env::var_os("MATH_BANK_TABLE_QA_ROOT").expect("explicit QA directory"));
+        let approved=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../qa").canonicalize().unwrap();
+        assert!(root.is_absolute()&&root.canonicalize().unwrap().starts_with(approved));
+        let cases:Vec<Value>=serde_json::from_slice(&std::fs::read(root.join("cases.json")).unwrap()).unwrap();
+        for case in cases {
+            let name=case["name"].as_str().unwrap();assert!(name.chars().all(|c|c.is_ascii_alphanumeric()||c=='-'));
+            let output=root.join("accepted");std::fs::create_dir_all(&output).unwrap();
+            let target=output.join(format!("{name}.docx"));assert!(!target.exists(),"QA output must be new");
+            let resolved=case["workspace"].as_str().map(|path|{
+                let path=PathBuf::from(path);assert!(path.is_absolute()&&path.canonicalize().unwrap().starts_with(root.canonicalize().unwrap()));
+                let workspace=Workspace::open(math_bank_core::WorkspaceConfig::new(path).unwrap()).unwrap();
+                workspace.export_input(&serde_json::from_value(case["request"].clone()).unwrap()).unwrap()
+            });
+            let questions=resolved.as_ref().map(|i|i.questions.clone()).unwrap_or_else(||case["questions"].as_array().unwrap().clone());let before=questions.clone();
+            let settings=resolved.as_ref().map(|i|i.settings.clone()).unwrap_or_else(||json!({"space_mode":"auto","answer_space":3}));
+            let mut fonts=PrintFonts::new(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts")).unwrap();
+            for q in &questions {fonts.check_html(q["stem_html"].as_str().unwrap_or("")).unwrap();}
+            let assets=Assets{root:root.join("assets"),fonts:fonts.svg_fonts(),cache:RefCell::new(HashMap::new())};
+            let metrics=Metrics{assets:&assets,fonts:&fonts};
+            let mut prepared=math_bank_core::print_content::prepare_print_questions(&questions,&settings,&metrics,&mut|source|assets.read(source).map(|a|a.bytes.clone())).unwrap();
+            math_bank_core::print_rules::short_figure_rows::arrange_figure_rows(&mut prepared.questions,false).unwrap();
+            let input=resolved.unwrap_or_else(||ExportInput{request:ExportRequest{source:math_bank_core::export_input::ExportSource::Catalog{question_ids:questions.iter().map(|q|q["id"].as_i64().unwrap()).collect()},format:ExportFormat::Docx,teacher:false,title:None,settings:None},title:case["title"].as_str().unwrap().into(),filename:format!("{name}.docx"),settings,questions});
+            let mut document=ExportDocument::from_prepared(&input,&prepared.questions,"table-qa",&mut|source|assets.png(source).map_err(|e|math_bank_render::RenderError::Invalid(e.to_string()))).unwrap();
+            if case["fit_pages"]==true {
+                let report=math_bank_render::fit_print_pages(&mut document,&metrics);
+                std::fs::write(output.join(format!("{name}-fit.json")),serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+            }
+            assert_eq!(input.questions,before);
+            std::fs::write(&target,math_bank_render::docx_bytes_with_fonts(&document,&fonts.fonts).unwrap()).unwrap();
+            std::fs::write(output.join(format!("{name}-model.json")),serde_json::to_vec_pretty(&document).unwrap()).unwrap();
+            std::fs::write(output.join(format!("{name}-print.html")),math_bank_render::print_html_with_fonts(&document,&fonts.fonts).unwrap()).unwrap();
+        }
+    }
+    #[test]
+    #[ignore="explicit independent export requests; hidden native rendering only"]
+    fn inspect_workspace_export_requests(){
+        let root=PathBuf::from(std::env::var_os("MATH_BANK_EXPORT_QA_ROOT").expect("explicit QA directory"));
+        let approved=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../qa").canonicalize().unwrap();
+        assert!(root.is_absolute()&&root.canonicalize().unwrap().starts_with(approved));
+        let cases:Vec<Value>=serde_json::from_slice(&std::fs::read(root.join("requests.json")).unwrap()).unwrap();
+        let resources=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
+        let service=Arc::new(ExportService::new(&resources,&root.join("service-cache"),&root.join("service-webview")).unwrap());
+        let completed=Arc::new(std::sync::atomic::AtomicBool::new(false));let completion=completed.clone();
+        let output=root.join("service-exports");std::fs::create_dir(&output).unwrap();
+        let exit=tauri::Builder::default().any_thread()
+            .register_uri_scheme_protocol("math-print",|context,request|crate::export_service::print_response(context.app_handle(),context.webview_label(),&request))
+            .setup(move|app|{
+                app.manage(service.clone());let handle=app.handle().clone();
+                std::thread::spawn(move||{
+                    let result=(||->Result<Value,CoreError>{
+                        let mut reports=vec![];
+                        for case in cases{
+                            let name=case["name"].as_str().unwrap();assert!(name.chars().all(|c|c.is_ascii_alphanumeric()||c=='-'));
+                            let path=PathBuf::from(case["workspace"].as_str().unwrap());assert!(path.is_absolute()&&path.canonicalize().unwrap().starts_with(root.canonicalize().unwrap()));
+                            let workspace=Workspace::open(WorkspaceConfig::new(path)?)?;
+                            let request:ExportRequest=serde_json::from_value(case["request"].clone()).map_err(invalid)?;
+                            let input=workspace.export_input(&request)?;
+                            let target=output.join(format!("{name}.{}",input.request.format.extension()));
+                            reports.push(service.export_downloads(&handle,workspace.config(),&input,&target,false,None)?);
+                        }
+                        Ok(json!({"exports":reports,"visible_windows_created":false}))
+                    })();
+                    let success=result.is_ok();let report=result.unwrap_or_else(|e|json!({"error":e.to_string()}));
+                    let written=std::fs::write(output.join("report.json"),serde_json::to_vec_pretty(&report).unwrap()).is_ok();
+                    completion.store(success&&written,std::sync::atomic::Ordering::SeqCst);handle.exit(if success&&written{0}else{1});
+                });Ok(())
+            }).build(crate::application_context()).unwrap().run_return(|_,event|{
+                if let tauri::RunEvent::ExitRequested{code:None,api,..}=event{api.prevent_exit();}
+            });
+        assert_eq!(exit,0);assert!(completed.load(std::sync::atomic::Ordering::SeqCst));
+    }
 }
 #[derive(Clone)]
 struct OutputFile {
@@ -301,7 +376,7 @@ impl ExportService {
         workspace.library_export_with_pages(target,validator,&mut cancel,&mut|question|{
             if question["content_version"]==3 && question["body_edited"]!=true {
                 if let Some(pages)=question["course_layout"].as_array().filter(|p|!p.is_empty()) {
-                    if question["pages"]==math_bank_core::course_merge::compatibility_pages(pages)? {
+                      if math_bank_core::course_merge::matches_compatibility_pages(&question["pages"],pages)? {
                         return Ok(json!({"number":question["number"],"pages":pages}));
                     }
                 }
@@ -338,6 +413,26 @@ impl ExportService {
         task: Option<&crate::tasks::Task>,
     ) -> Result<Value, CoreError> {
         self.export_inner(app,config,input,target,replace,task,None)
+    }
+    /// `target` is a folder for a multi-lesson printed download, otherwise a file.
+    pub(crate) fn export_downloads(&self,app:&tauri::AppHandle,config:&WorkspaceConfig,input:&ExportInput,target:&Path,replace:bool,task:Option<&crate::tasks::Task>)->Result<Value,CoreError>{
+        let files=input.download_files();
+        if files.len()==1 {return self.export(app,config,&files[0],target,replace,task);}
+        if !target.is_dir(){return Err(invalid("分别保存需要选择已有文件夹"));}
+        let mut saved=vec![];let mut used=HashSet::new();
+        for (index,file) in files.iter().enumerate(){
+            let result=(||{
+                if let Some(task)=task {task.next_file(&format!("导出 {}/{}：{}",index+1,files.len(),file.filename),(index*90/files.len()) as u8);task.checkpoint()?;}
+                let path=download_target(target,&file.filename,replace,&mut used);
+                self.export(app,config,file,&path,replace,task)
+            })();
+            match result {
+                Ok(report)=>saved.push(report),
+                Err(error) if saved.is_empty()=>return Err(error),
+                Err(error)=>return Err(CoreError::PartialExport{message:format!("已保存 {} / {} 个文件；其余导出未完成：{error}",saved.len(),files.len()),saved_files:saved}),
+            }
+        }
+        Ok(json!({"files":saved,"questions":input.questions.len(),"source_revision":env!("MATH_BANK_BUILD_REVISION")}))
     }
     pub fn export_for_layout_review(&self,app:&tauri::AppHandle,config:&WorkspaceConfig,input:&ExportInput,target:&Path,replace:bool,diagnostics:&Path)->Result<Value,CoreError>{
         self.export_inner(app,config,input,target,replace,None,Some(diagnostics))
@@ -384,6 +479,7 @@ impl ExportService {
             .map_err(invalid)?
             .into_bytes()
         } else {
+            if math_bank_core::answer_slots::enabled(&input.settings)? {fonts.check_html("<p>▲</p>")?;}
             for question in &input.questions {
                 for field in ["stem_html", "answer_html"] {
                     if field != "answer_html"
@@ -811,7 +907,7 @@ pub(crate) async fn export_start(
         let input = workspace.export_input(&request)?;
         let Some(target) = file_dialogs::select(
             owner,
-            FileDialog::ExportSave(input.filename.clone(), request.format.clone()),
+            if input.download_files().len()>1 {FileDialog::ExportFolder}else{FileDialog::ExportSave(input.filename.clone(), request.format.clone())},
         )?
         else {
             return Ok::<_, CoreError>(None);
@@ -826,8 +922,34 @@ pub(crate) async fn export_start(
     };
     tasks
         .run("export", request_record, move |task| {
-            service.export(&app, workspace.config(), &input, &target, true, Some(&task))
+            let replace=input.download_files().len()==1;
+            service.export_downloads(&app, workspace.config(), &input, &target, replace, Some(&task))
         })
         .await
         .map(Some)
+}
+
+fn download_target(directory:&Path,filename:&str,replace:bool,used:&mut HashSet<PathBuf>)->PathBuf{
+    let name=Path::new(filename);let stem=name.file_stem().unwrap().to_string_lossy();let extension=name.extension().unwrap().to_string_lossy();
+    let mut index=1;
+    loop {
+        let candidate=directory.join(if index==1{filename.to_owned()}else{format!("{stem}（{index}）.{extension}")});
+        // Case-insensitive collisions must also be distinct on Windows.
+        let key=PathBuf::from(candidate.to_string_lossy().to_lowercase());
+        if !used.contains(&key)&&(replace||!candidate.exists()){used.insert(key);return candidate;}
+        index+=1;
+    }
+}
+
+#[cfg(test)]
+mod batch_download_tests {
+    use super::*;
+    #[test]
+    fn batch_download_names_do_not_overwrite_or_merge_same_titles(){
+        let dir=tempfile::tempdir().unwrap();std::fs::write(dir.path().join("试卷.docx"),b"existing").unwrap();
+        let mut used=HashSet::new();let one=download_target(dir.path(),"试卷.docx",false,&mut used);let two=download_target(dir.path(),"试卷.docx",false,&mut used);
+        assert_eq!(one.file_name().unwrap(),"试卷（2）.docx");assert_eq!(two.file_name().unwrap(),"试卷（3）.docx");
+        assert_eq!(std::fs::read(dir.path().join("试卷.docx")).unwrap(),b"existing");
+        let a=download_target(dir.path(),"Paper.pdf",false,&mut used);let b=download_target(dir.path(),"paper.pdf",false,&mut used);assert_ne!(a.to_string_lossy().to_lowercase(),b.to_string_lossy().to_lowercase());
+    }
 }
