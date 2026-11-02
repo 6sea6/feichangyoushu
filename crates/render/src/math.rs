@@ -190,7 +190,7 @@ impl Math {
                 };
                 let mut attributes=vec![(
                         "mathvariant",
-                        if *style == MathStyle::Italic && text!="∥" {
+                        if *style == MathStyle::Italic && !crate::fonts::upright_text_symbol(text) {
                             "italic"
                         } else {
                             "normal"
@@ -314,7 +314,7 @@ impl Math {
                     "m:sty",
                     &[(
                         "m:val",
-                        if *style == MathStyle::Italic && text!="∥" {
+                        if *style == MathStyle::Italic && !crate::fonts::upright_text_symbol(&text) {
                             "i"
                         } else {
                             "p"

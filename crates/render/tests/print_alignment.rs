@@ -76,3 +76,29 @@ fn bottom_solution_rows_pack_right_while_short_question_rows_keep_equal_slots(){
         assert!(xml(&document).contains("<w:jc w:val=\"right\""));assert_eq!(input.questions,before);
     }}
 }
+#[test]
+fn table_figure_pairs_grow_only_automatic_pictures_and_center_both_outputs(){
+    use math_bank_core::{export_tree::Node,print_rules::PrintMetrics,print_content::prepare_print_questions};
+    struct Metrics{known:bool}
+    impl PrintMetrics for Metrics{
+        fn text_width_pt(&self,text:&str,font:f64)->Option<f64>{Some(text.chars().count()as f64*font)}
+        fn text_height_pt(&self,_:&str,font:f64)->Option<f64>{Some(font*1.2)}
+        fn math_size_pt(&self,_:&Node,font:f64)->Option<(f64,f64)>{Some((font,font))}
+        fn image_size_px(&self,_:&str)->Option<(f64,f64)>{self.known.then_some((200.,100.))}
+    }
+    fn figures(blocks:&[Block],out:&mut Vec<(f64,f64)>){for b in blocks{match b{Block::Figure{value}=>out.push((value.width_mm,value.height_mm)),Block::Table{value}=>for c in value.rows.iter().flatten(){figures(&c.content,out)},_=>{}}}}
+    let picture=png(200,100);
+    for identity in ["first","renamed"]{for(rows,manual,known,role)in [(6,false,true,"diagram"),(30,false,true,"diagram"),(6,true,true,"diagram"),(6,false,false,"diagram"),(30,false,true,"flowchart")]{
+        let table=format!("<table><tr><th>组别</th><th>频数</th></tr>{}</table>","<tr><td>一</td><td>20</td></tr>".repeat(rows));
+        let width=if manual{" data-print-width-mm=\"30\""}else{""};
+        let source=format!("<p>根据统计表和图回答问题.</p>{table}<div class=\"figure-group\" data-print-role=\"{role}\"{width}><img src=\"/assets/{identity}\"></div><p>(1)求样本容量.</p>");
+        let input=input(source,"解答题");let before=input.questions.clone();
+        let prepared=prepare_print_questions(&input.questions,&input.settings,&Metrics{known},&mut |_|panic!("no source panels")).unwrap();
+        let document=ExportDocument::from_prepared(&input,&prepared.questions,"pair-test",&mut |_|Ok(picture.clone())).unwrap();
+        let html=math_bank_render::print_html(&document).unwrap();assert_eq!(html.contains("table-layout table-table-figure"),known);
+        let mut sizes=vec![];figures(&document.questions[0].blocks,&mut sizes);assert_eq!(sizes.len(),1);
+        if manual{assert_eq!(sizes[0],(30.,15.));}else if !known{assert_eq!(sizes[0],(40.,20.));}else if role=="flowchart"{assert_eq!(sizes[0],(80.,40.));}else{assert!(sizes[0].1>20.&&sizes[0].1<=55.00001);assert!(sizes[0].0<=175.);if rows==30{assert!((sizes[0].1-55.).abs()<1e-4);}}
+        if known{assert!(xml(&document).matches("<w:vAlign w:val=\"center\"/>").count()>=3);}
+        assert_eq!(input.questions,before);
+    }}
+}

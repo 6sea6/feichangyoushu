@@ -13,6 +13,7 @@ pub mod print_rules;
 pub mod print_content;
 pub mod prose;
 pub mod answer_slots;
+pub mod choice_text;
 mod catalog;
 pub mod classroom_catalog;
 pub mod course_catalog;

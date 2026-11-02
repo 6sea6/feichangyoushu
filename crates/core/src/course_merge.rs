@@ -341,6 +341,7 @@ pub(crate) fn records_from_validated(manifest: &Value, created_at: &str) -> Resu
                         question["pages"]=pages.into();
                     }
                     crate::answer_slots::normalize_body(&mut question);
+                    crate::choice_text::repair_record(&mut question);
                     question["plain_text"]=search_text(question["stem_html"].as_str().unwrap())?.into();
                     for (field, kind) in [
                         ("group", "course"),

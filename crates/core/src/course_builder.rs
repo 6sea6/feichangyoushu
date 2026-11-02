@@ -306,6 +306,10 @@ pub fn build(
                             q["print_layout"]["html"] = body(html)?.into();
                         }
                     }
+                    if q["question_type"]=="选择题" || q.get("question_type").is_none()&&section["title"]=="选择题" {
+                        for page in q["pages"].as_array_mut().unwrap(){if let Some(source)=page["html"].as_str(){let(html,moved)=crate::choice_text::repair_source(source);if moved{page["html"]=html.into();}}}
+                        if let Some(source)=q["print_layout"]["html"].as_str(){let(html,moved)=crate::choice_text::repair_source(source);if moved{q["print_layout"]["html"]=html.into();}}
+                    }
                     let all = q["pages"]
                         .as_array()
                         .unwrap()

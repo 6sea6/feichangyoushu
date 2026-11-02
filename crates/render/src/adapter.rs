@@ -148,6 +148,8 @@ impl ExportDocument {
             teacher: input.request.teacher,
             questions: result,
             short_flows: vec![],
+            auto_figures: questions.iter().enumerate().filter_map(|(i,q)|q["_print_auto_figure_units"].as_u64().map(|units|crate::AutoFigure{question:i,horizontal_units:units as usize})).collect(),
+            figure_choices_done:false,
         };
         document.validate()?;
         Ok(document)
@@ -268,14 +270,14 @@ fn visit(
     if node.has_class("answer-parentheses") {
         let text=node.text();let parentheses=format!("{}{}",text.chars().next().unwrap_or('('),text.chars().last().unwrap_or(')'));
         inline.push(Inline::AnswerSlot{width_mm:math_bank_core::answer_slots::width_mm(node).unwrap_or(math_bank_core::answer_slots::PAREN_WIDTH_MM),
-            fence_width_mm:number(node,"data-fence-width-mm")?.unwrap_or(2.5),parentheses:Some(parentheses),marker_width_mm:number(node,"data-marker-width-mm")?.unwrap_or(0.)});
+            fence_width_mm:number(node,"data-fence-width-mm")?.unwrap_or(2.5),parentheses:Some(parentheses),marker_width_mm:number(node,"data-marker-width-mm")?.unwrap_or(0.),right_align:node.has_class("choice-answer-right").then(Default::default)});
         return Ok(());
     }
     if node.has_class("blank") || node.attr("data-math-role") == Some("blank") {
         let maximum = width.clamp(0.1, 175.);
         let width_mm=math_bank_core::answer_slots::width_mm(node).unwrap_or(16.).clamp(0.1,maximum);
         let marker_width_mm=number(node,"data-marker-width-mm")?.unwrap_or(0.);
-        inline.push(if marker_width_mm>0.{Inline::AnswerSlot{width_mm,fence_width_mm:0.,parentheses:None,marker_width_mm}}else{Inline::Blank{width_mm}});
+        inline.push(if marker_width_mm>0.{Inline::AnswerSlot{width_mm,fence_width_mm:0.,parentheses:None,marker_width_mm,right_align:None}}else{Inline::Blank{width_mm}});
         return Ok(());
     }
     if node.has_class("fraction") {

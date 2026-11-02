@@ -3,6 +3,10 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::collections::BTreeMap;
 
+pub(crate) fn upright_text_symbol(text:&str)->bool{
+    !text.is_empty()&&text.chars().all(|c|c=='∥'||('①'..='⑳').contains(&c))
+}
+
 struct FontAsset {
     family: &'static str,
     file: &'static str,
@@ -155,7 +159,10 @@ impl ExportFonts {
         let mut groups:BTreeMap<&str,(&FontFace,Vec<char>)>=BTreeMap::new();
         for(character,face)in &self.glyph_fallbacks{groups.entry(face.family).or_insert_with(||(face,vec![])).1.push(*character);}
         let mut css=String::new();for(_, (face,characters))in groups{if let Some(bytes)=&face.data{let mime=if bytes.starts_with(b"OTTO"){"font/otf"}else{"font/ttf"};css.push_str(&format!("@font-face{{font-family:'MathBankGlyphFallback';src:url(data:{mime};base64,{});unicode-range:{};font-display:block;}}",STANDARD.encode(bytes),characters.iter().map(|character|format!("U+{:X}",*character as u32)).collect::<Vec<_>>().join(",")));}}
-        if !self.glyph_fallbacks.is_empty(){css.push_str(&format!("body{{font-family:'MathBankGlyphFallback','{}','{}',serif;}}math{{font-family:'MathBankGlyphFallback','{}',math;}}",self.latin.family,self.chinese.family,self.math.family));}css
+        // The same circled-number family is selected for prose and MathML.
+        // Use a unicode face alias so native MathML retains editable tokens.
+        let source=if let Some(bytes)=&self.chinese.data{let mime=if bytes.starts_with(b"OTTO"){"font/otf"}else{"font/ttf"};format!("url(data:{mime};base64,{})",STANDARD.encode(bytes))}else{format!("local('{}')",self.chinese.family)};
+        css.push_str(&format!("@font-face{{font-family:'MathBankNumberLabels';src:{source};unicode-range:U+2460-2473;font-display:block;}}body{{font-family:'MathBankGlyphFallback','MathBankNumberLabels','{}','{}',serif;}}math{{font-family:'MathBankGlyphFallback','MathBankNumberLabels','{}',math;}}",self.latin.family,self.chinese.family,self.math.family));css
     }
 
     pub fn validate(&self) -> Result<()> {

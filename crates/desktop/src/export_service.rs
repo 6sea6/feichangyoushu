@@ -279,7 +279,7 @@ mod restore_print_tests {
         let metrics=Metrics{assets:&assets,fonts:&fonts};
         let settings=json!({"space_mode":"auto","answer_space":3});
         let mut prepared=math_bank_core::print_content::prepare_print_questions(&questions,&settings,&metrics,&mut|source|assets.read(source).map(|a|a.bytes.clone())).unwrap();
-        math_bank_core::print_rules::short_figure_rows::arrange_figure_rows(&mut prepared.questions,false).unwrap();
+        math_bank_core::print_rules::short_figure_rows::defer_auto_figure_rows(&mut prepared.questions,&questions,false).unwrap();
         std::fs::write(root.join("prepared.json"),serde_json::to_vec_pretty(&prepared.questions).unwrap()).unwrap();
         let input=ExportInput{request:ExportRequest{source:math_bank_core::export_input::ExportSource::Catalog{question_ids:vec![1]},format:ExportFormat::Docx,teacher:false,title:None,settings:None},title:"第2周周末作业".into(),filename:"第2周周末作业.docx".into(),settings,questions};
         let document=ExportDocument::from_prepared(&input,&prepared.questions,"restore-print",&mut|source|assets.png(source).map_err(|e|math_bank_render::RenderError::Invalid(e.to_string()))).unwrap();
@@ -310,11 +310,12 @@ mod restore_print_tests {
             let assets=Assets{root:root.join("assets"),fonts:fonts.svg_fonts(),cache:RefCell::new(HashMap::new())};
             let metrics=Metrics{assets:&assets,fonts:&fonts};
             let mut prepared=math_bank_core::print_content::prepare_print_questions(&questions,&settings,&metrics,&mut|source|assets.read(source).map(|a|a.bytes.clone())).unwrap();
-            math_bank_core::print_rules::short_figure_rows::arrange_figure_rows(&mut prepared.questions,false).unwrap();
+            math_bank_core::print_rules::short_figure_rows::defer_auto_figure_rows(&mut prepared.questions,&questions,false).unwrap();
             let input=resolved.unwrap_or_else(||ExportInput{request:ExportRequest{source:math_bank_core::export_input::ExportSource::Catalog{question_ids:questions.iter().map(|q|q["id"].as_i64().unwrap()).collect()},format:ExportFormat::Docx,teacher:false,title:None,settings:None},title:case["title"].as_str().unwrap().into(),filename:format!("{name}.docx"),settings,questions});
             let mut document=ExportDocument::from_prepared(&input,&prepared.questions,"table-qa",&mut|source|assets.png(source).map_err(|e|math_bank_render::RenderError::Invalid(e.to_string()))).unwrap();
             if case["fit_pages"]==true {
-                let report=math_bank_render::fit_print_pages(&mut document,&metrics);
+                let cached=CachedMetrics::new(Metrics{assets:&assets,fonts:&fonts},8192,2*1024*1024);
+                let report=math_bank_render::fit_print_pages(&mut document,&cached);
                 std::fs::write(output.join(format!("{name}-fit.json")),serde_json::to_vec_pretty(&report).unwrap()).unwrap();
             }
             assert_eq!(input.questions,before);
@@ -322,6 +323,33 @@ mod restore_print_tests {
             std::fs::write(output.join(format!("{name}-model.json")),serde_json::to_vec_pretty(&document).unwrap()).unwrap();
             std::fs::write(output.join(format!("{name}-print.html")),math_bank_render::print_html_with_fonts(&document,&fonts.fonts).unwrap()).unwrap();
         }
+    }
+    #[test]
+    #[ignore="creates explicitly requested independent layout QA questions only"]
+    fn prepare_figure_choice_boundary_fixture(){
+        let root=PathBuf::from(std::env::var_os("MATH_BANK_TABLE_QA_ROOT").unwrap());
+        let approved=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../qa").canonicalize().unwrap();
+        assert!(root.is_absolute()&&root.canonicalize().unwrap().starts_with(approved));
+        assert!(!root.join("boundary-fixture.json").exists());
+        let workspace=Workspace::open(WorkspaceConfig::new(root.join("workspace")).unwrap()).unwrap();
+        let mut ids=vec![];
+        let cases=[("shared",vec![30.,30.],vec![1,1]),("individual",vec![10.,10.],vec![60,60]),("mixed",vec![20.,20.,50.],vec![1,1,100]),("four",vec![20.;4],vec![1;4])];
+        for(case,heights,lengths)in cases{
+            let marker_html=format!("<p>候选比较验收：{case}，保持原图尺寸。</p>");
+            let marker=workspace.question_insert(json!({"source_key":format!("synthetic:figure-choices:{case}:heading"),"question_type":"填空题","stem_html":marker_html,"pages":[{"id":format!("heading-{case}"),"html":marker_html}],"difficulty":3,"knowledge":[],"methods":[],"answer_html":"","notes":"","reviewed":false,"answer_reviewed":false})).unwrap();
+            ids.push(marker["id"].clone());
+            for(index,(height,length))in heights.iter().zip(lengths).enumerate(){
+                let svg=format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"{}\" viewBox=\"0 0 400 {}\"><rect width=\"400\" height=\"100%\" fill=\"white\"/><path d=\"M 30 30 L 370 30 L 200 {} Z\" fill=\"none\" stroke=\"black\" stroke-width=\"3\"/></svg>",height*400./34.,height*400./34.,height*400./34.-30.);
+                let name=format!("{}.svg",hex::encode(Sha256::digest(svg.as_bytes())));
+                for path in [workspace.config().assets_path(),root.join("assets")]{std::fs::write(path.join(&name),svg.as_bytes()).unwrap();}
+                let fid=format!("{case}-{index}");let src=format!("/assets/{name}");
+                let (kind,options)=if case=="mixed" {("填空题","")}else{("选择题","<div class=\"options\"><div>A.1</div><div>B.2</div><div>C.3</div><div>D.4</div></div>")};
+                let html=format!("<p>{}</p>{options}<div class=\"figure-group\" data-figure-id=\"{fid}\"><img src=\"{src}\"></div>","完整条件".repeat(length));
+                let q=workspace.question_insert(json!({"source_key":format!("synthetic:figure-choices:{case}:{index}"),"question_type":kind,"group":"独立验收","chapter":"候选比较","lesson":"图组联合选型","section":case,"body_edited":true,"stem_html":html,"pages":[{"id":fid,"html":html}],"print_layout":{"figures":[{"id":fid,"role":"diagram","complexity":"standard","width_mm":34}]},"difficulty":3,"knowledge":[],"methods":[],"answer_html":"","notes":"","reviewed":false,"answer_reviewed":false})).unwrap();
+                ids.push(q["id"].clone());
+            }
+        }
+        std::fs::write(root.join("boundary-fixture.json"),serde_json::to_vec_pretty(&json!({"question_ids":ids})).unwrap()).unwrap();
     }
     #[test]
     #[ignore="explicit independent export requests; hidden native rendering only"]
@@ -345,7 +373,13 @@ mod restore_print_tests {
                             let name=case["name"].as_str().unwrap();assert!(name.chars().all(|c|c.is_ascii_alphanumeric()||c=='-'));
                             let path=PathBuf::from(case["workspace"].as_str().unwrap());assert!(path.is_absolute()&&path.canonicalize().unwrap().starts_with(root.canonicalize().unwrap()));
                             let workspace=Workspace::open(WorkspaceConfig::new(path)?)?;
-                            let request:ExportRequest=serde_json::from_value(case["request"].clone()).map_err(invalid)?;
+                            let mut request_value=case["request"].clone();
+                            if let Some(ids)=case.get("basket_question_ids") {
+                                let settings=case.get("basket_settings").cloned().unwrap_or_else(||json!({"space_mode":"auto","answer_space":3}));
+                                let basket=workspace.basket_create(&json!({"name":"独立图表验收","question_ids":ids,"settings":settings}))?;
+                                request_value["source"]=json!({"kind":"basket","basket_id":basket["id"]});
+                            }
+                            let request:ExportRequest=serde_json::from_value(request_value).map_err(invalid)?;
                             let input=workspace.export_input(&request)?;
                             let target=output.join(format!("{name}.{}",input.request.format.extension()));
                             reports.push(service.export_downloads(&handle,workspace.config(),&input,&target,false,None)?);
@@ -538,8 +572,9 @@ impl ExportService {
                 )?;
             }
             report = prepared.report;
-            math_bank_core::print_rules::short_figure_rows::arrange_figure_rows(
+            math_bank_core::print_rules::short_figure_rows::defer_auto_figure_rows(
                 &mut prepared.questions,
+                &input.questions,
                 input.request.teacher,
             )?;
             let mut document = ExportDocument::from_prepared(

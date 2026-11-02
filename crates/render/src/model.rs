@@ -10,7 +10,15 @@ pub struct ExportDocument {
     /// Physical print groups only; saved question content remains independent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub short_flows: Vec<ShortQuestionFlow>,
+    /// Deferred automatic choices; absent in old render models and saved packages.
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub auto_figures: Vec<AutoFigure>,
+    #[serde(default)]
+    pub figure_choices_done: bool,
 }
+
+#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
+pub struct AutoFigure{pub question:usize,pub horizontal_units:usize}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ShortQuestionFlow {
@@ -97,7 +105,8 @@ pub struct ReviewedAnswer {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Block {
-    /// Export-only fragment. Height is a minimum, never a clipping rectangle.
+    /// Export-only fragment. Nonempty height guides planning, while readers
+    /// lay out its content naturally; empty fragments reserve explicit space.
     FlowBox { content: Vec<Block>, height_mm: f64, gap_before_mm: f64 },
     Paragraph { content: Vec<Inline> },
     Caption { content: Vec<Inline> },
@@ -144,6 +153,12 @@ pub(crate) enum GridCell<'table> {
     Continuation { column_span: usize },
 }
 impl Table {
+    pub(crate) fn table_figure_pair(&self)->bool{
+        self.role==TableRole::Layout && self.rows.len()==1 && self.rows[0].len()==3
+            && matches!(self.rows[0][0].content.as_slice(),[Block::Table{value}] if value.role==TableRole::Data)
+            && self.rows[0][1].content.is_empty()
+            && matches!(self.rows[0][2].content.as_slice(),[Block::Table{value}] if value.role==TableRole::Figures)
+    }
     pub(crate) fn figure_row_height_mm<'a>(&self,cells:impl Iterator<Item=&'a [Block]>)->Option<f64>{
         if self.role!=TableRole::Figures{return None;}
         cells.flat_map(|content|content.iter()).filter_map(|block|if let Block::Figure{value}=block{Some(value.height_mm)}else{None}).reduce(f64::max).filter(|height|*height>0.)
@@ -235,10 +250,27 @@ pub enum Inline {
         fence_width_mm: f64,
         parentheses: Option<String>,
         marker_width_mm: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        right_align: Option<AnswerAlignment>,
     },
     Formula {
         value: Math,
     },
+}
+
+/// Export-only terminal choice field. Width and fence glyphs stay independent.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AnswerAlignment {
+    pub inset_mm: f64,
+    /// Measurement estimate, not an explicit break in either output engine.
+    pub new_line: bool,
+}
+impl Default for AnswerAlignment {
+    fn default()->Self{Self{inset_mm:10.5*25.4/72.*2.,new_line:false}}
+}
+impl AnswerAlignment {
+    /// Fits this line without the normal inset: follow prose without a tab.
+    pub(crate) fn follows_text(self)->bool{self.inset_mm==0.}
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -284,6 +316,12 @@ impl ExportDocument {
         }
         validate_text(&self.title)?;
         validate_text(&self.generator_revision)?;
+        let mut previous=None;
+        for candidate in &self.auto_figures{
+            if self.teacher||candidate.question>=self.questions.len()||candidate.horizontal_units==0||previous.is_some_and(|i|i>=candidate.question)
+                ||!self.questions[candidate.question].allow_neighbour_flow||self.questions[candidate.question].kind==QuestionKind::Solution||self.questions[candidate.question].starts_new_page(){return Err(RenderError::Invalid("自动图组候选无效".into()));}
+            previous=Some(candidate.question);
+        }
         let mut previous_end=0;
         for flow in &self.short_flows {
             if self.teacher || flow.first<previous_end || flow.count==0 || flow.owner_offset>=flow.count
@@ -378,12 +416,15 @@ fn validate_blocks_at(blocks: &[Block], depth: usize) -> Result<()> {
                                 return Err(RenderError::Invalid("填空宽度无效".into()));
                             }
                         }
-                        Inline::AnswerSlot{width_mm,fence_width_mm,parentheses,marker_width_mm}=>{
+                        Inline::AnswerSlot{width_mm,fence_width_mm,parentheses,marker_width_mm,right_align}=>{
                             if !width_mm.is_finite()||*width_mm<=0.||*width_mm>175.
                                 ||!fence_width_mm.is_finite()||*fence_width_mm<0.||width_mm+fence_width_mm>175.
                                 ||!marker_width_mm.is_finite()||*marker_width_mm<0.||marker_width_mm>width_mm
                                 ||parentheses.as_deref().is_some_and(|s|!["()","（）"].contains(&s)) {
                                 return Err(RenderError::Invalid("答题空位尺寸或括号无效".into()));
+                            }
+                            if right_align.is_some_and(|a|parentheses.is_none()||!a.inset_mm.is_finite()||!(0. ..=AnswerAlignment::default().inset_mm).contains(&a.inset_mm)){
+                                return Err(RenderError::Invalid("答题括号右对齐参数无效".into()));
                             }
                         }
                         Inline::Formula { value } => value.validate(0)?,

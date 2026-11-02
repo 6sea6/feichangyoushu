@@ -13,7 +13,7 @@ pub fn default_width(kind:&str,role:&str,complexity:Option<&str>)->Result<f64,St
     let short_question=["选择题","填空题"].contains(&kind);
     let reference=if short_question{[30.,34.,38.][index]}else{[36.,40.,44.][index]};
     // Only automatic defaults grow; explicit and inherited widths bypass this reference.
-    Ok(if role=="grid"{round_six(reference*if short_question{1.20}else{1.15})}else{reference})
+    Ok(if role=="grid"{round_six(reference*if short_question{1.25}else{1.15})}else{reference})
 }
 fn round_six(value:f64)->f64 {format!("{value:.6}").parse().expect("finite fixed decimal")}
 pub fn resolve_print_size(pixels:(f64,f64),kind:&str,role:&str,complexity:Option<&str>,width_mm:Option<f64>,panels:Option<(u8,u8)>)->Result<(f64,f64),String>{
@@ -26,11 +26,64 @@ pub fn resolve_print_size(pixels:(f64,f64),kind:&str,role:&str,complexity:Option
     let scale=scale.min(175./w).min(figure_height_limit(role,panels)/h);Ok((round_six(w*scale),round_six(h*scale)))
 }
 pub fn graphic_option_columns(widths:&[f64],available_mm:f64)->usize{let width=widths.iter().copied().fold(0.,f64::max);[4,2,1].into_iter().find(|count|width+4.<=available_mm/ *count as f64).unwrap_or(1)}
+fn first_image(node:&crate::export_tree::Node)->Option<&crate::export_tree::Node>{
+    use crate::export_tree::Tree;
+    if node.tag=="img"{Some(node)}else{node.children.iter().filter_map(Tree::element).find_map(first_image)}
+}
+pub(crate) fn set_figure_width(node:&mut crate::export_tree::Node,width:f64){
+    use crate::export_tree::Tree;
+    if node.tag=="img"||node.has_class("figure-group"){node.set_attr("data-print-width-mm",general_six(width));}
+    for child in node.children.iter_mut().filter_map(Tree::element_mut){set_figure_width(child,width);}
+}
+/// Record automatic widths before defaults become explicit numbers. Picture
+/// options share a pixel reference; complexity remains an authored property.
+pub(crate) fn prepare_auto_sizes(pages:&mut[crate::export_tree::Node],kind:&str,metrics:&impl super::PrintMetrics)->Result<(),String>{
+    use crate::export_tree::{Node,Tree};
+    fn reused(node:&Node,ids:&mut std::collections::HashSet<String>){
+        if let Some(base)=node.attr("data-print-reuse-of"){ids.insert(base.into());if let Some(id)=node.attr("data-figure-id"){ids.insert(id.into());}}
+        for child in node.children.iter().filter_map(Tree::element){reused(child,ids);}
+    }
+    fn mark(node:&mut Node,inherited:Option<bool>,fixed:&std::collections::HashSet<String>){
+        if node.has_class("source-panel"){return;}
+        let mut inherited=inherited;
+        if node.tag=="img"||node.has_class("figure-group"){
+            // A source and its explicit reuses keep one size across stages;
+            // a local option/table context must not magnify only one instance.
+            let automatic=inherited.unwrap_or_else(||node.attr("data-print-auto-width")==Some("true")||!node.has_attr("data-print-width-mm")&&first_image(node).is_none_or(|image|!image.has_attr("data-print-width-mm")))
+                && !node.attr("data-figure-id").is_some_and(|id|fixed.contains(id));
+            if automatic{node.set_attr("data-print-auto-width","true");}else{node.attrs.retain(|(key,_)|key!="data-print-auto-width");}
+            inherited=Some(automatic);
+        }
+        for child in node.children.iter_mut().filter_map(Tree::element_mut){mark(child,inherited,fixed);}
+    }
+    fn visit(node:&mut Node,kind:&str,metrics:&impl super::PrintMetrics)->Result<(),String>{
+        for child in node.children.iter_mut().filter_map(Tree::element_mut){visit(child,kind,metrics)?;}
+        if !node.has_class("graphic-options")||node.has_class("shared-figure-row"){return Ok(());}
+        let candidates=node.children.iter().enumerate().filter_map(|(i,c)|{
+            let group=c.element()?;if group.attr("data-print-auto-width")!=Some("true"){return None;}
+            let image=first_image(group)?;let (w,h)=metrics.image_size_px(image.attr("src")?)?;
+            (w.is_finite()&&h.is_finite()&&w>0.&&h>0.).then_some((i,w,h))
+        }).collect::<Vec<_>>();
+        // Unknown or independently confirmed geometry keeps its own size.
+        if candidates.len()<2{return Ok(());}
+        let reference=candidates.iter().map(|(_,w,h)|w.max(*h)).fold(0.,f64::max);
+        for(i,w,h)in candidates{
+            let group=node.children[i].element_mut().unwrap();let image=first_image(group).unwrap();
+            let level=image.attr("data-print-complexity").or_else(||group.attr("data-print-complexity"));
+            let nominal=default_width(kind,"option",level)?;
+            let width=resolve_print_size((w,h),kind,"option",level,Some(w*nominal/reference),None)?.0;
+            set_figure_width(group,width);
+        }
+        Ok(())
+    }
+    let mut fixed=std::collections::HashSet::new();for page in pages.iter(){reused(page,&mut fixed);}
+    for page in pages{mark(page,None,&fixed);visit(page,kind,metrics)?;}Ok(())
+}
 pub fn figure_size_from_source(source:&str,kind:&str,role:&str,complexity:Option<&str>,width_mm:Option<f64>,panels:Option<(u8,u8)>,metrics:&impl super::PrintMetrics)->Result<(f64,Option<f64>),String>{
  if let Some(pixels)=metrics.image_size_px(source){let(width,height)=resolve_print_size(pixels,kind,role,complexity,width_mm,panels)?;Ok((width,Some(height)))}else{let width=match width_mm{Some(width)=>width,None=>default_width(kind,role,complexity.filter(|value|!value.is_empty()))?};Ok((width,None))}
 }
 pub fn figure_rows_mm(sizes:&[(f64,f64)],available_mm:f64)->Result<Vec<Vec<(f64,f64)>>,String>{let mut rows=Vec::new();let mut row=Vec::new();let mut width=0.;for &size in sizes{if size.0>available_mm{return Err("image wider than column".into())}if !row.is_empty()&&(row.len()==4||width+FIGURE_GAP_MM+size.0>available_mm+1e-9){rows.push(std::mem::take(&mut row));width=0.;}width+=if row.is_empty(){size.0}else{FIGURE_GAP_MM+size.0};row.push(size);}if !row.is_empty(){rows.push(row)}Ok(rows)}
-/// A composite retains its pixels and occupies one equal slot per annotated column.
+/// A composite retains its pixels and contributes one logical unit per annotated column.
 pub fn figure_horizontal_units(node:&crate::export_tree::Node)->usize{
     use crate::export_tree::{Node,Tree};
     fn image(node:&Node)->Option<&Node>{if node.tag=="img"{Some(node)}else{node.children.iter().filter_map(Tree::element).find_map(image)}}
@@ -40,13 +93,34 @@ pub fn figure_horizontal_units(node:&crate::export_tree::Node)->usize{
         panel_grid_from_attrs(image).or_else(||panel_grid_from_attrs(node)).map_or(1,|(_,columns)|columns as usize)
     }else{1}
 }
-/// Equal logical columns with fixed gutters; None means the original sizes need another row.
+/// Logical columns are preferred proportions, with actual image widths as
+/// lower bounds. Spare space in a wide composite's slot can accommodate a
+/// neighbour without resizing either picture or discarding a feasible row.
+/// Equalise the two end slots' spare width so the actual picture group, as
+/// well as each picture within its slot, is centred in the available row.
 pub fn spread_figure_columns_mm(widths:&[f64],units:&[usize],available_mm:f64)->Option<Vec<f64>>{
     if widths.is_empty()||widths.len()!=units.len()||!available_mm.is_finite()||available_mm<=0.
-        ||units.iter().any(|unit|*unit==0||*unit>16){return None;}
-    let pitch=(available_mm+FIGURE_GAP_MM)/units.iter().sum::<usize>() as f64;
-    let columns:Vec<_>=units.iter().map(|unit|pitch* *unit as f64-FIGURE_GAP_MM).collect();
-    widths.iter().zip(&columns).all(|(image,column)|image.is_finite()&&*image>0.&&*column+1e-6>=*image).then_some(columns)
+        ||units.iter().any(|unit|*unit==0||*unit>16)
+        ||widths.iter().any(|width|!width.is_finite()||*width<=0.){return None;}
+    let total=available_mm+FIGURE_GAP_MM;
+    let minimum=widths.iter().sum::<f64>()+FIGURE_GAP_MM*widths.len() as f64;
+    if minimum>total+1e-6{return None;}
+    let mut columns=vec![0.;widths.len()];
+    let mut active=vec![true;widths.len()];let mut remaining=total;
+    loop{
+        let weight=units.iter().zip(&active).filter(|(_,active)|**active).map(|(unit,_)|*unit).sum::<usize>();
+        if weight==0{break;}
+        let pitch=remaining/weight as f64;
+        let constrained=(0..widths.len()).filter(|i|active[*i]&&pitch*units[*i] as f64-FIGURE_GAP_MM<widths[*i]).collect::<Vec<_>>();
+        if constrained.is_empty(){for i in 0..widths.len(){if active[i]{columns[i]=pitch*units[i] as f64-FIGURE_GAP_MM;}}break;}
+        for i in constrained{columns[i]=widths[i];active[i]=false;remaining-=widths[i]+FIGURE_GAP_MM;}
+    }
+    if columns.len()>1{
+        let last=columns.len()-1;
+        let spare=((columns[0]-widths[0])+(columns[last]-widths[last]))/2.;
+        columns[0]=widths[0]+spare;columns[last]=widths[last]+spare;
+    }
+    Some(columns)
 }
 pub fn spread_figure_rows_mm(sizes:&[(f64,f64)],units:&[usize],available_mm:f64)->Result<Vec<Vec<(f64,f64)>>,String>{
     if sizes.len()!=units.len(){return Err("题图行列标记无效".into());}
@@ -69,7 +143,7 @@ pub fn spread_figure_rows_mm(sizes:&[(f64,f64)],units:&[usize],available_mm:f64)
         let node=crate::export_tree::parse("<div class=\"figure-group\"><img data-print-role=\"composite\" data-print-panel-rows=\"1\" data-print-panel-columns=\"2\"></div>");
         let group=node.children[0].element().unwrap();assert_eq!(figure_horizontal_units(group),2);
         let columns=spread_figure_columns_mm(&[34.,34.,68.],&[1,1,2],175.).unwrap();
-        assert_eq!(columns,vec![40.75,40.75,85.5]);
+        assert_eq!(columns,vec![46.125,40.75,80.125]);
         assert_eq!(columns.iter().sum::<f64>()+2.*FIGURE_GAP_MM,175.);
         for role in ["flowchart","option","diagram"]{
             let node=crate::export_tree::parse(&group.serialize().replace("composite",role));
@@ -78,14 +152,72 @@ pub fn spread_figure_rows_mm(sizes:&[(f64,f64)],units:&[usize],available_mm:f64)
         let node=crate::export_tree::parse("<img data-print-role=\"composite\" width=\"800\" height=\"100\">");
         assert_eq!(figure_horizontal_units(node.children[0].element().unwrap()),1);
     }
-    #[test]fn equal_slots_preserve_four_figure_limit_and_reflow_wide_images(){
+    #[test]fn bounded_slots_preserve_four_figure_limit_and_reflow_only_when_needed(){
         let sizes=[(40.,30.);5];let before=sizes;
         assert_eq!(spread_figure_rows_mm(&sizes,&[1;5],175.).unwrap().iter().map(Vec::len).collect::<Vec<_>>(),vec![4,1]);
         assert_eq!(sizes,before);
-        assert!(spread_figure_columns_mm(&[80.,40.,40.],&[1,1,1],175.).is_none());
+        assert_eq!(spread_figure_columns_mm(&[80.,40.,40.],&[1,1,1],175.).unwrap(),vec![81.75,43.5,41.75]);
         let sizes=[(80.,40.),(40.,30.),(40.,20.)];
-        assert_eq!(spread_figure_rows_mm(&sizes,&[1,1,1],175.).unwrap(),vec![sizes[..2].to_vec(),sizes[2..].to_vec()]);
+        assert_eq!(spread_figure_rows_mm(&sizes,&[1,1,1],175.).unwrap(),vec![sizes.to_vec()]);
+        assert_eq!(spread_figure_rows_mm(&[(80.,40.),(44.,30.),(44.,20.)],&[1,1,1],175.).unwrap().iter().map(Vec::len).collect::<Vec<_>>(),vec![2,1]);
         assert!(spread_figure_rows_mm(&[(176.,20.)],&[1],175.).is_err());
+    }
+    #[test]fn actual_widths_take_precedence_over_logical_slot_weights(){
+        for(widths,units)in [(vec![86.,47.5],vec![3,1]),(vec![47.5,86.],vec![1,3]),(vec![10.,80.,30.,40.],vec![1,2,1,1])]{
+            let before=widths.clone();let columns=spread_figure_columns_mm(&widths,&units,175.).unwrap();
+            assert!(widths.iter().zip(&columns).all(|(w,c)|*c+1e-6>=*w));
+            assert!((columns.iter().sum::<f64>()+FIGURE_GAP_MM*(columns.len()-1)as f64-175.).abs()<1e-6);
+            assert_eq!(widths,before);
+        }
+        assert_eq!(spread_figure_columns_mm(&[86.,47.5],&[3,1],175.).unwrap(),vec![104.75,66.25]);
+        assert!(spread_figure_columns_mm(&[90.,82.],&[3,1],175.).is_none());
+        assert!(spread_figure_columns_mm(&[f64::NAN],&[1],175.).is_none());
+        assert!(spread_figure_columns_mm(&[40.],&[0],175.).is_none());
+    }
+    #[test]fn complete_picture_rows_have_equal_outer_space_without_resizing(){
+        for(widths,units)in [(vec![86.,47.5],vec![3,1]),(vec![47.5,86.],vec![1,3]),(vec![34.,34.,68.],vec![1,1,2]),(vec![10.,80.,30.,40.],vec![1,2,1,1]),(vec![40.;4],vec![1;4])]{
+            for available in [175.,widths.iter().sum::<f64>()+FIGURE_GAP_MM*(widths.len()-1)as f64]{
+                let before=widths.clone();let columns=spread_figure_columns_mm(&widths,&units,available).unwrap();
+                let last=widths.len()-1;
+                let left=(columns[0]-widths[0])/2.;let right=(columns[last]-widths[last])/2.;
+                assert!((left-right).abs()<1e-8);
+                assert!(columns.iter().zip(&widths).all(|(c,w)|*c+1e-8>=*w));
+                assert!((columns.iter().sum::<f64>()+FIGURE_GAP_MM*last as f64-available).abs()<1e-8);
+                let reversed=spread_figure_columns_mm(&widths.iter().rev().copied().collect::<Vec<_>>(),&units.iter().rev().copied().collect::<Vec<_>>(),available).unwrap();
+                assert!(columns.iter().zip(reversed.iter().rev()).all(|(a,b)|(a-b).abs()<1e-8));
+                assert_eq!(widths,before);
+            }
+        }
+    }
+}
+#[cfg(test)]mod option_group_tests{
+    use super::*;
+    use crate::export_tree::{Node,Tree};
+    fn images(node:&Node)->Vec<&Node>{if node.tag=="img"{vec![node]}else{node.children.iter().filter_map(Tree::element).flat_map(images).collect()}}
+    #[test]fn automatic_option_groups_share_reference_and_complexity_magnification(){
+        let metrics=crate::print_rules::answer_space::tests::Metrics;
+        let mut pages=vec![crate::export_tree::parse("<div class=\"graphic-options\"><div class=\"figure-group option-figure\" data-print-complexity=\"simple\"><img src=\"/assets/wide\"></div><div class=\"figure-group option-figure\" data-print-complexity=\"standard\"><img src=\"/assets/tall\"></div><div class=\"figure-group option-figure\" data-print-complexity=\"complex\"><img src=\"/assets/square\"></div></div>")];
+        prepare_auto_sizes(&mut pages,"选择题",&metrics).unwrap();size_figures(&mut pages,"选择题",17,&metrics).unwrap();
+        for(image,(pixels,nominal))in images(&pages[0]).into_iter().zip([(200.,30.),(100.,34.),(100.,38.)]){
+            let width=image.attr("data-print-width-mm").unwrap().parse::<f64>().unwrap();
+            assert!((width/pixels/nominal-1./300.).abs()<1e-7);
+        }
+        let before=pages.clone();prepare_auto_sizes(&mut pages,"选择题",&metrics).unwrap();size_figures(&mut pages,"选择题",17,&metrics).unwrap();assert_eq!(pages,before);
+    }
+    #[test]fn confirmed_widths_and_unknown_geometry_remain_independent(){
+        let metrics=crate::print_rules::answer_space::tests::Metrics;
+        let mut pages=vec![crate::export_tree::parse("<div class=\"graphic-options\"><div class=\"figure-group option-figure\" data-print-width-mm=\"60\"><img src=\"/assets/wide\"></div><div class=\"figure-group option-figure\"><img src=\"/assets/wide\"></div><div class=\"figure-group option-figure\"><img src=\"/assets/square\"></div><div class=\"figure-group option-figure\"><img src=\"/assets/unknown\"></div></div>")];
+        prepare_auto_sizes(&mut pages,"选择题",&metrics).unwrap();size_figures(&mut pages,"选择题",999,&metrics).unwrap();
+        let widths=images(&pages[0]).iter().map(|n|n.attr("data-print-width-mm").unwrap().parse::<f64>().unwrap()).collect::<Vec<_>>();
+        assert_eq!(widths,vec![60.,34.,17.,34.]);
+        assert_eq!(pages[0].children[0].element().unwrap().attr("data-print-columns"),Some("2"));
+    }
+    #[test]fn reuses_keep_their_source_size_across_different_option_contexts(){
+        let metrics=crate::print_rules::answer_space::tests::Metrics;
+        let mut pages=vec![crate::export_tree::parse("<div class=\"graphic-options\"><div class=\"figure-group option-figure\" data-figure-id=\"base\"><img src=\"/assets/wide\"></div><div class=\"figure-group option-figure\"><img src=\"/assets/tall\"></div></div><div class=\"graphic-options\"><div class=\"figure-group option-figure\" data-figure-id=\"copy\" data-print-reuse-of=\"base\"><img src=\"/assets/wide\"></div><div class=\"figure-group option-figure\"><img src=\"/assets/square\"></div></div>")];
+        prepare_auto_sizes(&mut pages,"选择题",&metrics).unwrap();size_figures(&mut pages,"选择题",37,&metrics).unwrap();
+        let all=images(&pages[0]);assert_eq!(all[0].attr("data-print-width-mm"),Some("34"));assert_eq!(all[0].attr("data-print-width-mm"),all[2].attr("data-print-width-mm"));
+        assert!(!all[0].has_attr("data-print-auto-width")&&!all[2].has_attr("data-print-auto-width"));
     }
 }
 pub fn figure_caption(label:&str,kind:&str,number:usize)->String{use std::sync::OnceLock;static PREFIX:OnceLock<regex::Regex>=OnceLock::new();let label=PREFIX.get_or_init(||regex::Regex::new(r"^第\s*\d+\s*题(?:\s*[·・]\s*)?").unwrap()).replace(label.trim(),"").trim().to_owned();if ["选择题","填空题"].contains(&kind){format!("第{number}题{}",if label.is_empty(){String::new()}else{format!(" · {label}")})}else{label}}

@@ -1,0 +1,11 @@
+const {chromium}=require('C:/Users/MSI-NB/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const fs=require('fs'),{pathToFileURL}=require('url');
+(async()=>{const b=await chromium.launch({channel:'msedge',headless:true});const p=await b.newPage({viewport:{width:794,height:1123}});
+await p.goto(pathToFileURL(__dirname+'/accepted/paper-print.html').href);await p.waitForFunction(()=>window.__MATH_BANK_PRINT_READY__);
+const inspect=()=>p.locator('.answer-right').evaluateAll(slots=>slots.map(slot=>({text:slot.closest('p').textContent.slice(0,36),p:slot.closest('p').getBoundingClientRect().toJSON(),slot:slot.getBoundingClientRect().toJSON(),transform:slot.style.transform,font:getComputedStyle(slot.closest('p')).fontSize,placement:slot.dataset.answerPlacement})));
+const result={screen:await inspect()};await p.pdf({path:__dirname+'/screen-applied.pdf',preferCSSPageSize:true,printBackground:true});
+await p.emulateMedia({media:'print'});result.printOld=await inspect();
+await p.locator('.answer-right').evaluateAll(xs=>xs.forEach(s=>s.style.transform='none'));result.printNatural=await inspect();
+await p.locator('.answer-right').evaluateAll(xs=>xs.forEach(slot=>{const p=slot.closest('p'),s=slot.getBoundingClientRect(),r=p.getBoundingClientRect(),gap=2*parseFloat(getComputedStyle(p).fontSize),room=r.right-s.right;slot.style.transform=`translateX(${room>=gap?room-gap:0}px)`}));
+result.printRecalculated=await inspect();await p.pdf({path:__dirname+'/print-recalculated.pdf',preferCSSPageSize:true,printBackground:true});
+fs.writeFileSync(__dirname+'/probe.json',JSON.stringify(result,null,2));console.log(JSON.stringify(Object.fromEntries(Object.entries(result).map(([k,v])=>[k,v.filter(x=>x.text.includes('秦兵马俑'))])),null,2));await b.close()})();

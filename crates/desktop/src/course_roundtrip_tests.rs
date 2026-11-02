@@ -78,10 +78,10 @@ fn fixture() -> (Value, BTreeMap<String, Vec<u8>>, Vec<u8>) {
     let original = format!("originals/{}.pdf", hex::encode(Sha256::digest(&pdf)));
     binaries.insert(original.clone(), pdf.clone());
     let manifest = json!({
-        "format":"math-bank-course","version":2,
+        "format":"math-bank-course","version":3,
         "course":{"id":"native-roundtrip","title":"原生素材往返合成课程","revision":1},
         "chapters":[{"id":"chapter","title":"章","lessons":[{"id":"lesson","title":"课","sections":[{"id":"section","title":"解答题","question_ids":["question"]}]}]}],
-        "questions":[{"id":"question","title":"保留可编辑正文","number":"原题号A","pages":[{"id":"page","html":"<p>求 <math xmlns=\"http://www.w3.org/1998/Math/MathML\"><msup><mi>x</mi><mn>2</mn></msup></math> 的值。</p>","figures":figures}],"answer_html":"<p>合成答案</p>","knowledge":["整式"],"difficulty":3}],
+        "questions":[{"id":"question","source_key":"course:native-roundtrip:question","number":"原题号A","pages":[{"id":"page","html":"<p>求 <math xmlns=\"http://www.w3.org/1998/Math/MathML\"><msup><mi>x</mi><mn>2</mn></msup></math> 的值。</p>","figures":figures}],"answer_html":"<p>合成答案</p>","knowledge":["整式"],"difficulty":3}],
         "assets":assets,"originals":[{"id":"original","title":"原始PDF","file":original,"lesson_ids":["lesson"]}],
     });
     (manifest, binaries, pdf)
@@ -192,7 +192,7 @@ fn native_course_zip_original_download_and_v1_backup_restore_preserve_every_publ
     std::fs::create_dir(&staging).unwrap();
     let imports = CourseImports::new(staging).unwrap();
     let (manifest, binaries, pdf) = fixture();
-    let course_zip = temporary.path().join("course-v2.zip");
+    let course_zip = temporary.path().join("course-v3.zip");
     write_package(&course_zip, &manifest, &binaries);
     let input_before = std::fs::read(&course_zip).unwrap();
     let preview = imports

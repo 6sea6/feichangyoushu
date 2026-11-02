@@ -71,28 +71,34 @@ pub fn docx_bytes_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> 
     }
     let mut figures = Vec::new();
     let numbered_bodies=crate::short_flow::groups(document);
+    let mut previous_table=false;
     for (index, _, body) in &numbered_bodies {
         let question=&document.questions[*index];
+        xml.leading_gap_mm=crate::short_flow::joins_after_flow(document,*index).then_some(0.);
         xml.compact_spacing=question.compact_spacing;
         if question.starts_new_page() {
             blocks(&mut xml, &[Block::PageBreak], &mut figures)?;
+            previous_table=false;
         }
+        if previous_table && body.first().is_some_and(emits_table){table_separator(&mut xml)?;}
         xml.keep_with_next = false;
         xml.end_figure_group = false;
         blocks_with_leading(&mut xml, body, &mut figures, true,None,false)?;
         xml.keep_with_next = false;
         xml.end_figure_group = false;
+        previous_table=ends_in_table(body);
         if document.teacher {
             if let Some(answer) = question.answer.as_ref().filter(|answer| answer.reviewed) {
                 paragraph(&mut xml, "参考答案", Some("QuestionHeading"))?;
                 blocks(&mut xml, &answer.blocks, &mut figures)?;
+                previous_table=ends_in_table(&answer.blocks);
             }
         }
     }
     if let Some(last)=document.questions.last(){
         let tail=if document.teacher{last.answer.as_ref().filter(|answer|answer.reviewed).map(|answer|answer.blocks.as_slice()).unwrap_or(&last.blocks)}else{numbered_bodies.last().map(|(_,_,body)|body.as_slice()).unwrap_or(&last.blocks)};
         let answer_space=!document.teacher&&last.kind==QuestionKind::Solution&&last.answer_lines>0;
-        if !answer_space&&matches!(tail.last(),Some(Block::Table{..})){
+        if !answer_space&&ends_in_table(tail){
             // Word requires a final paragraph after a table. An implicit Normal
             // paragraph can move the last image row or create an empty page.
             empty_picture_spacer(&mut xml,false)?;
@@ -183,12 +189,21 @@ fn blocks_with_leading<'a>(
     let ending = xml.end_figure_group;
     xml.end_figure_group = false;
     for (index, block) in content.iter().enumerate() {
+        if index>0 && ends_in_table(&content[..index]) && emits_table(block){table_separator(xml)?;}
         xml.keep_with_next = inherited_keep && !(ending && index + 1 == content.len());
         let tail=keep_tail && index+1==content.len();
-        // Opening spacing is independent of pagination. Only structural
-        // option/calculation headings need an opening paragraph chain.
+        // Ordinary text options are emitted as flowing paragraphs, not a
+        // nested Word table. Inside a side-layout cell, chaining a multi-line
+        // stem to all those options can push an otherwise fitting row away.
+        // Real option/calculation tables retain their structural protection.
+        let opening_keep=keep_leading && index==0 && match content.get(index+1){
+            Some(Block::Table{value}) if value.role==crate::TableRole::Options=>xml.table_depth==0||!plain_text_options(value),
+            Some(Block::Table{value}) if value.role==crate::TableRole::Calculations=>true,
+            Some(Block::Formula{..})=>true,
+            _=>false,
+        };
         let keep_next = xml.keep_with_next || tail
-            || keep_leading && index == 0 && matches!(content.get(index+1),Some(Block::Table{value:crate::Table{role:crate::TableRole::Options|crate::TableRole::Calculations,..}}|Block::Formula{..}))
+            || opening_keep
             || matches!(content.get(index+1),Some(Block::AnswerSpace{lines}) if *lines>0)
             || matches!(content.get(index+1),Some(Block::Figure{..}|Block::Table{value:crate::Table{role:crate::TableRole::Figures|crate::TableRole::Layout|crate::TableRole::DataRow,..}}));
         let before_figure=matches!(content.get(index+1),Some(Block::Figure{..}))||matches!(content.get(index+1),Some(Block::Table{value}) if matches!(value.role,crate::TableRole::Figures|crate::TableRole::Layout|crate::TableRole::DataRow));
@@ -209,8 +224,14 @@ fn blocks_with_leading<'a>(
             Block::Paragraph { content } | Block::Caption { content } => {
                 xml.start("w:p", &[])?;
                 let leading=keep_leading&&index==0;
-                if xml.flow_geometry.is_some() || keep_next || matches!(block, Block::Caption { .. }) || leading || before_figure || xml.compact_spacing || xml.data_cell {
+                let right_answer=content.last().and_then(|i|if let Inline::AnswerSlot{right_align,..}=i{right_align.filter(|p|!p.follows_text())}else{None});
+                if right_answer.is_some() || xml.flow_geometry.is_some() || keep_next || matches!(block, Block::Caption { .. }) || leading || before_figure || xml.compact_spacing || xml.data_cell {
                     xml.start("w:pPr", &[])?;
+                    if let Some(position)=right_answer{
+                        xml.start("w:tabs",&[])?;
+                        xml.empty("w:tab",&[("w:val","right"),("w:pos",&mm_twips((xml.content_width_mm-position.inset_mm).max(0.)))])?;
+                        xml.end("w:tabs")?;
+                    }
                     if keep_next && !xml.atomic_cell {
                         xml.empty("w:keepNext", &[])?;
                     }
@@ -222,7 +243,7 @@ fn blocks_with_leading<'a>(
                         xml.empty("w:spacing",&[("w:before","0"),("w:after","0"),("w:line","240"),("w:lineRule","auto")])?;
                     } else if leading||before_figure||matches!(block,Block::Caption{..})||xml.compact_spacing {
                         let spacing=crate::page_fit::Spacing::new(xml.compact_spacing);
-                        xml.empty("w:spacing",&[("w:before",&mm_twips(if leading{spacing.leading_pt*25.4/72.}else{0.})),("w:after",&mm_twips(if matches!(block,Block::Caption{..})&&row_height.is_some(){spacing.figure_after}else if before_figure||matches!(block,Block::Caption{..}){0.}else{spacing.after_pt*25.4/72.}))])?;
+                        xml.empty("w:spacing",&[("w:before",&mm_twips(if leading{xml.leading_gap_mm.unwrap_or(spacing.leading_pt*25.4/72.)}else{0.})),("w:after",&mm_twips(if matches!(block,Block::Caption{..})&&row_height.is_some(){if xml.flow_grid{0.}else{spacing.figure_after}}else if before_figure||matches!(block,Block::Caption{..}){0.}else{spacing.after_pt*25.4/72.}))])?;
                     }
                     if matches!(block, Block::Caption { .. }) {
                         xml.empty("w:jc", &[("w:val", "center")])?;
@@ -310,6 +331,8 @@ fn table<'table>(
     let rows = value.grid()?;
     if value.role==crate::TableRole::Options && text_options(xml,value,before_figure)? {return Ok(());}
     let nested=xml.table_depth>0;
+    let inherited_flow_grid=xml.flow_grid;
+    xml.flow_grid|=value.role==crate::TableRole::FlowGrid;
     xml.table_depth+=1;
     // Round cumulative boundaries once: table, grid, and merged cells must use
     // identical integer widths, rather than independently rounded millimeters.
@@ -382,10 +405,8 @@ fn table<'table>(
         if value.role!=crate::TableRole::Layout {
             xml.start("w:trPr", &[])?;
             xml.empty("w:cantSplit", &[])?;
-            if value.role==crate::TableRole::FlowGrid {
-                let height=value.rows[row_index].iter().flat_map(|c|&c.content).filter_map(|b|if let Block::FlowBox{height_mm,gap_before_mm,..}=b{Some(height_mm+gap_before_mm)}else{None}).fold(0f64,f64::max);
-                if height>0. {xml.empty("w:trHeight",&[("w:val",&mm_twips(height)),("w:hRule","atLeast")])?;}
-            }
+            // Flow estimates select the picture band; natural text/OMML sets
+            // each row's actual height. Empty FlowBoxes still reserve spacers.
             if row_index<header_count{xml.empty("w:tblHeader",&[])?;}
             xml.end("w:trPr")?;
         }
@@ -405,7 +426,7 @@ fn table<'table>(
             if span > 1 {
                 xml.empty("w:gridSpan", &[("w:val", &span.to_string())])?;
             }
-            xml.empty("w:vAlign", &[("w:val", "top")])?;
+            xml.empty("w:vAlign", &[("w:val", if value.table_figure_pair(){"center"}else{"top"})])?;
             match slot {
                 GridCell::Start(cell) => {
                     if cell.row_span > 1 {
@@ -426,7 +447,7 @@ fn table<'table>(
                     xml.data_cell=inherited_data_cell;
                     xml.content_width_mm=inherited_width;
                     if cell.content.is_empty()
-                        || matches!(cell.content.last(),Some(Block::Table { value }) if value.caption.is_none())
+                        || ends_in_table(&cell.content)
                         || matches!(cell.content.last(),Some(Block::AnswerSpace { lines: 0 }))
                     {
                         empty_picture_spacer(xml,false)?;
@@ -445,6 +466,7 @@ fn table<'table>(
     }
     xml.end("w:tbl")?;
     xml.table_depth-=1;
+    xml.flow_grid=inherited_flow_grid;
     if let Some(content) = &value.caption {
         xml.start("w:p", &[])?;
         xml.start("w:pPr", &[])?;
@@ -474,6 +496,25 @@ fn paired_figure_rows<'a>(xml:&mut Xml,row:&[crate::model::GridCell<'a>],table:&
     let grid=table_grid_twips(&table.columns_mm);
     let captions=row.iter().any(|slot|matches!(slot,GridCell::Start(cell) if matches!(cell.content.as_slice(),[_,Block::Caption{..}])));
     let inherited=xml.keep_with_next;
+    let atomic= captions && xml.table_depth>1;
+    if atomic {
+        // WPS may split nested picture/caption rows despite keepNext. A single
+        // enclosing cantSplit row protects the pair, retaining shared centering.
+        xml.start("w:tr",&[])?;xml.start("w:trPr",&[])?;xml.empty("w:cantSplit",&[])?;xml.end("w:trPr")?;
+        xml.start("w:tc",&[])?;xml.start("w:tcPr",&[])?;
+        let total=grid.iter().sum::<i64>().to_string();
+        xml.empty("w:tcW",&[("w:w",&total),("w:type","dxa")])?;
+        if grid.len()>1{xml.empty("w:gridSpan",&[("w:val",&grid.len().to_string())])?;}
+        xml.end("w:tcPr")?;
+        xml.start("w:tbl",&[])?;xml.start("w:tblPr",&[])?;
+        xml.empty("w:tblW",&[("w:w",&total),("w:type","dxa")])?;
+        xml.empty("w:tblLayout",&[("w:type","fixed")])?;
+        xml.start("w:tblCellMar",&[])?;
+        for edge in ["top","left","bottom","right"]{xml.empty(&format!("w:{edge}"),&[("w:w","0"),("w:type","dxa")])?;}
+        xml.end("w:tblCellMar")?;xml.end("w:tblPr")?;xml.start("w:tblGrid",&[])?;
+        for width in &grid{xml.empty("w:gridCol",&[("w:w",&width.to_string())])?;}
+        xml.end("w:tblGrid")?;
+    }
     for caption_row in [false,true].into_iter().take(if captions{2}else{1}){
         xml.start("w:tr",&[])?;xml.start("w:trPr",&[])?;xml.empty("w:cantSplit",&[])?;xml.end("w:trPr")?;
         let mut column=0;
@@ -496,6 +537,7 @@ fn paired_figure_rows<'a>(xml:&mut Xml,row:&[crate::model::GridCell<'a>],table:&
         }
         xml.end("w:tr")?;
     }
+    if atomic {xml.end("w:tbl")?;empty_picture_spacer(xml,false)?;xml.end("w:tc")?;xml.end("w:tr")?;}
     xml.keep_with_next=inherited;
     Ok(true)
 }
@@ -503,13 +545,33 @@ fn paired_figure_rows<'a>(xml:&mut Xml,row:&[crate::model::GridCell<'a>],table:&
 fn empty_picture_spacer(xml:&mut Xml,keep:bool)->Result<()>{
     xml.start("w:p",&[])?;xml.start("w:pPr",&[])?;
     if keep && !xml.atomic_cell{xml.empty("w:keepNext",&[])?;}
-    xml.empty("w:spacing",&[("w:before","0"),("w:after","0"),("w:line","20"),("w:lineRule","exact")])?;
+    xml.empty("w:spacing",&[("w:before","0"),("w:after","0"),("w:line",if xml.flow_grid{"1"}else{"20"}),("w:lineRule","exact")])?;
     xml.start("w:rPr",&[])?;xml.empty("w:sz",&[("w:val","2")])?;xml.empty("w:szCs",&[("w:val","2")])?;xml.end("w:rPr")?;
     xml.end("w:pPr")?;xml.end("w:p")?;Ok(())
 }
 
+fn emits_table(block:&Block)->bool{
+    matches!(block,Block::Table{value} if value.role!=crate::TableRole::Options||!plain_text_options(value))
+}
+fn ends_in_table(body:&[Block])->bool{
+    body.last().is_some_and(|block|emits_table(block)&&matches!(block,Block::Table{value} if value.caption.is_none()))
+}
+// ISO/IEC 29500: consecutive same-style tbl elements with no intervening p
+// form ONE table. Keep independent model tables independent in Word/WPS.
+// One twip is only 0.018mm; do not add a normal-height blank paragraph.
+fn table_separator(xml:&mut Xml)->Result<()>{
+    xml.start("w:p",&[])?;xml.start("w:pPr",&[])?;
+    xml.empty("w:keepNext",&[("w:val","0")])?;
+    xml.empty("w:spacing",&[("w:before","0"),("w:after","0"),("w:line","1"),("w:lineRule","exact")])?;
+    xml.start("w:rPr",&[])?;xml.empty("w:sz",&[("w:val","2")])?;xml.empty("w:szCs",&[("w:val","2")])?;xml.end("w:rPr")?;
+    xml.end("w:pPr")?;xml.end("w:p")?;Ok(())
+}
+
+fn plain_text_options(table:&crate::Table)->bool{
+    table.rows.iter().flatten().all(|cell|cell.column_span==1&&cell.row_span==1&&cell.content.len()<=1&&cell.content.iter().all(|block|matches!(block,Block::Paragraph{..}|Block::Formula{..})))
+}
 fn text_options(xml:&mut Xml,table:&crate::Table,before_figure:bool)->Result<bool>{
-    if !table.rows.iter().flatten().all(|cell|cell.column_span==1&&cell.row_span==1&&cell.content.len()<=1&&cell.content.iter().all(|block|matches!(block,Block::Paragraph{..}|Block::Formula{..}))){return Ok(false);}
+    if !plain_text_options(table){return Ok(false);}
     for (row_index,row) in table.rows.iter().enumerate() {
         xml.start("w:p",&[])?;xml.start("w:pPr",&[])?;xml.start("w:tabs",&[])?;
         let mut width=0.;for value in table.columns_mm.iter().take(table.columns_mm.len().saturating_sub(1)){width+=value;xml.empty("w:tab",&[("w:val","left"),("w:pos",&mm_twips(width))])?;}
@@ -557,8 +619,21 @@ for inline in content {
             xml.end("w:t")?;
             xml.end("w:r")?;
         }
-        Inline::AnswerSlot{width_mm,parentheses,marker_width_mm,..}=>{
-            if let Some(fences)=parentheses{text_run(xml,&fences.chars().next().unwrap().to_string(),TextStyle::Normal)?;}
+        Inline::AnswerSlot{width_mm,parentheses,marker_width_mm,right_align,..}=>{
+            if right_align.is_some_and(|p|!p.follows_text()){
+                xml.start("w:r",&[])?;
+                // Tight fields receive no tab: they follow the final prose.
+                // Never turn a wrap estimate into a hard break.
+                xml.empty("w:tab",&[])?;xml.end("w:r")?;
+            }
+            // Parenthesis line-breaking rules and the existing NBSP run keep
+            // this unit together. WPS can assign advance to U+2060, so do not
+            // insert invisible joiners around fixed-width spaces.
+            let fence=|xml:&mut Xml,character:char|{
+                if right_align.is_some(){let family=xml.latin_font;formatted_font_run(xml,&character.to_string(),Default::default(),Some(family))}
+                else{text_run(xml,&character.to_string(),TextStyle::Normal)}
+            };
+            if let Some(fences)=parentheses{fence(xml,fences.chars().next().unwrap())?;}
             let underline=parentheses.is_none();
             if *marker_width_mm>0. {
                 let side=(width_mm-marker_width_mm)/2.;
@@ -566,7 +641,7 @@ for inline in content {
                 formatted_run(xml,"▲",crate::TextFormatting{underline,..Default::default()})?;
                 slot_space(xml,side,underline)?;
             }else{slot_space(xml,*width_mm,underline)?;}
-            if let Some(fences)=parentheses{text_run(xml,&fences.chars().last().unwrap().to_string(),TextStyle::Normal)?;}
+            if let Some(fences)=parentheses{fence(xml,fences.chars().last().unwrap())?;}
         }
         Inline::Break => {
             xml.start("w:r", &[])?;
@@ -612,7 +687,7 @@ fn slot_space(xml:&mut Xml,width:f64,underline:bool)->Result<()> {
 
 fn formatted_run(xml: &mut Xml, text: &str, formatting: crate::TextFormatting) -> Result<()> {
     for (text, family) in xml.font_runs(text) {
-        let mut formatting=formatting;if text=="∥"{formatting.italic=false;}
+        let mut formatting=formatting;if crate::fonts::upright_text_symbol(&text){formatting.italic=false;}
         formatted_font_run(xml, &text, formatting, family)?;
     }
     Ok(())

@@ -12,7 +12,7 @@ pub(super) fn arrange(source: &mut Node, question: &Value, number: usize, metric
     loose(source, false, &kind)?;
     let mut figures = vec![]; collect(source, false, &mut figures);
     if figures.is_empty() { return Ok(()); }
-    let Some(sizes) = sizes(&figures, metrics) else { return Ok(()); };
+    let Some(mut sizes) = sizes(&figures, metrics) else { return Ok(()); };
     detach(source, &figures, &["print-layout-right", "print-layout-side", "print-layout-wrap", "print-text", "print-figures", "print-figure-line"]);
     let hints = &question["print_layout"];
     let force_bottom = matches!(hints["layout"].as_str(), Some("bottom" | "text")) || hints["figure_flow"] == "row";
@@ -27,9 +27,19 @@ pub(super) fn arrange(source: &mut Node, question: &Value, number: usize, metric
         let (index, table) = tables[0];
         if let Some(widths) = super::super::table_layout::widths(table, 175.) {
             let table_width = widths.iter().sum::<f64>()+1.;
-            if table_width + panel_width + FIGURE_TEXT_GAP_MM <= 175.
-                && super::super::table_layout::height_mm(table, table_width, metrics).is_some() {
-                let chart = panel(figures, &[sizes], panel_width, true, None);
+            if let Some(table_height)=super::super::table_layout::height_mm(table, table_width, metrics)
+                .filter(|_|table_width + panel_width + FIGURE_TEXT_GAP_MM <= 175.) {
+                let mut figures=figures;
+                let available=175.-table_width-FIGURE_TEXT_GAP_MM;
+                if figures[0].attr("data-print-auto-width")==Some("true") {
+                    let role=figures[0].attr("data-print-role").unwrap_or("diagram");
+                    let maximum=super::super::figure_size::figure_height_limit(role,super::super::figure_size::panel_grid_from_attrs(&figures[0]));
+                    let long_limit=if role=="flowchart"{2.*super::super::figure_size::default_width(&kind,role,figures[0].attr("data-print-complexity"))?}else{f64::INFINITY};
+                    let scale=(table_height/sizes[0].1).min(available/sizes[0].0).min(maximum/sizes[0].1).min(long_limit/sizes[0].0.max(sizes[0].1)).max(1.);
+                    sizes[0].0*=scale;sizes[0].1*=scale;
+                    super::super::figure_size::set_figure_width(&mut figures[0],sizes[0].0);
+                }
+                let chart = panel(figures, &[sizes.clone()], sizes[0].0, true, None);
                 let mut paired = wrapper("print-layout-side", vec![wrapper("print-text", vec![source.children[index].clone()]).into(), chart.into()]);
                 paired.set_attr("data-print-side", "table");
                 paired.set_attr("data-print-text-width-mm", general_six(table_width));

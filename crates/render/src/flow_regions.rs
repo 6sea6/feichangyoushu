@@ -19,8 +19,10 @@ fn cell(content: Vec<Block>) -> TableCell {
     }
 }
 fn side(body: &[Block]) -> Option<&Table> {
-    match body {
-        [Block::Table { value }]
+    let (last,head)=body.split_last()?;
+    if !head.iter().all(|b|matches!(b,Block::Paragraph{..}|Block::Formula{..})){return None;}
+    match last {
+        Block::Table { value }
             if value.role == TableRole::Layout
                 && value.columns_mm.len() == 3
                 && value.rows.len() == 1
@@ -61,7 +63,7 @@ pub(crate) fn picture_height(body: &[Block]) -> Option<f64> {
         _ => None,
     })
 }
-fn heading(content: &[Inline]) -> bool {
+pub(crate) fn heading(content: &[Inline]) -> bool {
     let text = content
         .iter()
         .filter_map(|i| match i {
@@ -201,6 +203,18 @@ fn atom(inline: Inline, metrics: &impl PrintMetrics) -> Option<Atom> {
         height: height.max(base),
     })
 }
+/// Last naturally filled line before a terminal field, using the same atoms as
+/// local figure bands. No extra right margin is reserved while wrapping prose.
+pub(crate) fn last_line_width(content:&[Inline],width:f64,metrics:&impl PrintMetrics)->Option<f64>{
+    let source=atoms(content,metrics)?;let(mut start,mut used)=(0,0.);
+    while start<source.len(){
+        let(end,_)=line_at_width(&source,start,width)?;
+        used=source[start..end].iter().map(|a|a.width).sum();
+        if matches!(source[end-1].inline,Inline::Break){used=0.;}
+        start=end;
+    }
+    Some(used)
+}
 fn atoms(content: &[Inline], metrics: &impl PrintMetrics) -> Option<Vec<Atom>> {
     let mut result = vec![];
     for inline in content {
@@ -252,7 +266,7 @@ fn inlines(source: &[Atom]) -> Vec<Inline> {
     }
     result
 }
-fn resize_options(value: &Table, width: f64, metrics: &impl PrintMetrics) -> Option<Table> {
+pub(crate) fn resize_options(value: &Table, width: f64, metrics: &impl PrintMetrics) -> Option<Table> {
     if value.role != TableRole::Options || value.caption.is_some() {
         return None;
     }
@@ -309,10 +323,11 @@ fn pieces(
     for i in first..end {
         let numbered = document.questions[i].numbered_body_blocks(i + 1);
         let blocks = if i == owner {
-            &side(&numbered)?.rows[0][0].content
-        } else {
-            &numbered
-        };
+            let table=side(&numbered)?;
+            let mut blocks=numbered[..numbered.len()-1].to_vec();
+            blocks.extend(table.rows[0][0].content.clone());
+            blocks
+        } else { numbered };
         if blocks.is_empty() {
             return None;
         }
@@ -352,7 +367,7 @@ fn closes(inline: &Inline) -> bool {
 fn opens(inline: &Inline) -> bool {
     matches!(inline,Inline::Text{text,..}|Inline::StyledText{text,..} if text.chars().last().is_some_and(|c|"（([【《".contains(c)))
 }
-fn line(source: &[Atom], start: usize, width: f64) -> Option<(usize, f64)> {
+fn line_at_width(source: &[Atom], start: usize, width: f64) -> Option<(usize, f64)> {
     let mut end = start;
     let mut used = 0.;
     let mut height = 0f64;
@@ -362,17 +377,17 @@ fn line(source: &[Atom], start: usize, width: f64) -> Option<(usize, f64)> {
             end += 1;
             break;
         }
-        if a.width > width - INK_GUARD {
+        if a.width > width {
             return None;
         }
-        if end > start && used + a.width > width - INK_GUARD {
+        if end > start && used + a.width > width {
             break;
         }
         used += a.width;
         height = height.max(a.height);
         end += 1;
     }
-    if end < source.len()
+    while end < source.len()
         && end > start + 1
         && (closes(&source[end].inline) || opens(&source[end - 1].inline))
     {
@@ -383,6 +398,9 @@ fn line(source: &[Atom], start: usize, width: f64) -> Option<(usize, f64)> {
             .fold(0f64, f64::max);
     }
     (end > start && height > 0.).then_some((end, height))
+}
+fn line(source:&[Atom],start:usize,width:f64)->Option<(usize,f64)>{
+    line_at_width(source,start,width-INK_GUARD)
 }
 fn layout(
     pieces: &[Piece],
@@ -487,7 +505,7 @@ fn better(a: &Candidate, b: &Candidate) -> bool {
         .then_with(|| a.distance.total_cmp(&b.distance))
         .is_lt()
 }
-fn candidate(
+pub(crate) fn candidate(
     document: &ExportDocument,
     owner: usize,
     first: usize,
@@ -736,10 +754,50 @@ pub(crate) fn arrange(document: &mut ExportDocument, metrics: &impl PrintMetrics
         }
     }
 }
-pub(crate) fn body(flow: &ShortQuestionFlow) -> Vec<Block> {
+pub(crate) fn picture_tail(flow:&ShortQuestionFlow)->bool {
+    flow.table.role==TableRole::FlowGrid && flow.suffix.is_empty() && flow.table.rows.len()>1
+        && flow.table.rows.last().is_some_and(|row|row.first().is_some_and(|cell|
+            matches!(cell.content.as_slice(),[Block::FlowBox{content,..}] if content.is_empty())))
+}
+/// Two independent picture panels opposite a two-question text stack. This is
+/// an atomic candidate already checked against the joint whole-paper budget,
+/// rather than a local single-picture borrowing band.
+pub(crate) fn adjacent_pair(flow:&ShortQuestionFlow)->bool {
+    flow.count==2 && flow.table.role==TableRole::ShortFlow
+        && flow.prefix.is_empty() && flow.suffix.is_empty()
+        && matches!(flow.table.rows.as_slice(),[row] if row.len()==3
+            && matches!(row[0].content.as_slice(),[Block::Table{value}] if value.role==TableRole::QuestionStack&&value.rows.len()==2)
+            && row[1].content.is_empty() && row[2].content.len()==2
+            && row[2].content.iter().all(|b|matches!(b,Block::Table{value} if value.role==TableRole::Figures)))
+}
+pub(crate) fn can_follow_flow(document:&ExportDocument,flow:&ShortQuestionFlow)->bool {
+    if document.teacher || flow.table.role!=TableRole::FlowGrid || !flow.suffix.is_empty(){return false;}
+    let Some(next)=document.questions.get(flow.first+flow.count)else{return false;};
+    let owner=&document.questions[flow.first+flow.owner_offset];
+    next.kind!=QuestionKind::Solution && next.kind==owner.kind && next.flow_context==owner.flow_context
+        && next.allow_neighbour_flow && next.answer_lines==0 && !next.starts_new_page()
+        && !next.blocks.is_empty() && !matches!(next.blocks.first(),Some(Block::Paragraph{content})if heading(content))
+        && next.blocks.iter().all(|b|match b{
+            Block::Paragraph{..}|Block::Formula{..}=>true,
+            Block::Table{value}=>value.role==TableRole::Options&&value.caption.is_none(),_=>false})
+}
+pub(crate) fn joins_after_flow(document:&ExportDocument,index:usize)->bool {
+    !document.short_flows.iter().any(|f|f.first==index)
+        && document.short_flows.iter().any(|f|f.first+f.count==index&&can_follow_flow(document,f))
+}
+pub(crate) fn body(flow: &ShortQuestionFlow,trim_tail:bool) -> Vec<Block> {
     let mut result = flow.prefix.clone();
+    let mut table=flow.table.clone();
+    if trim_tail && picture_tail(flow){
+        // The spanning picture already supplies the actual minimum height.
+        // Its conservative planning tail must not become an extra blank row.
+        table.rows.pop();let count=table.rows.len();
+        for(index,row)in table.rows.iter_mut().enumerate(){for cell in row{
+            cell.row_span=cell.row_span.min((count-index)as u16);
+        }}
+    }
     result.push(Block::Table {
-        value: flow.table.clone(),
+        value: table,
     });
     result.extend(flow.suffix.clone());
     result
@@ -749,7 +807,7 @@ pub(crate) fn groups(document: &ExportDocument) -> Vec<(usize, usize, Vec<Block>
     let mut first = 0;
     while first < document.questions.len() {
         if let Some(flow) = document.short_flows.iter().find(|f| f.first == first) {
-            result.push((first, first + flow.count, body(flow)));
+            result.push((first, first + flow.count, body(flow,can_follow_flow(document,flow))));
             first += flow.count;
         } else {
             let q = &document.questions[first];

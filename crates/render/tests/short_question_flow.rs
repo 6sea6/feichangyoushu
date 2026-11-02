@@ -111,6 +111,38 @@ fn fixture(owner: usize, choice: bool) -> ExportDocument {
     doc
 }
 #[test]
+fn full_width_prompt_and_options_side_figure_can_use_neighbour_space(){
+    let mut doc=fixture(0,true);
+    let neighbour=doc.questions[1].clone();doc.questions.extend([neighbour.clone(),neighbour]);
+    let Block::Table{value}=&mut doc.questions[0].blocks[0]else{panic!()};
+    let opening=value.rows[0][0].content.remove(0);
+    doc.questions[0].blocks.insert(0,opening);
+    let before=doc.questions.clone();
+    fit_print_pages(&mut doc,&Metrics(true));
+    assert_eq!(doc.questions,before);
+    assert_eq!(doc.short_flows.len(),1,"A full-width prompt must not exclude an options-side picture from local flow");
+    assert!(doc.short_flows[0].count>=2);
+    let html=math_bank_render::print_html(&doc).unwrap();
+    assert_eq!(html.matches("已知图中的条件").count(),4);
+    let mut renamed=doc.clone();renamed.short_flows.clear();
+    for q in &mut renamed.questions{q.stable_id="different".into();q.original_number="999".into();}
+    fit_print_pages(&mut renamed,&Metrics(true));assert_eq!(renamed.short_flows,doc.short_flows);
+}
+#[test]
+fn nonempty_flow_rows_use_natural_height_and_empty_spacers_remain_explicit(){
+    use std::io::Read;
+    let mut doc=geometry_fixture(32.,1,false,false);fit_print_pages(&mut doc,&Metrics(true));
+    assert_eq!(doc.short_flows.len(),1);
+    let flow=&mut doc.short_flows[0];
+    for row in &mut flow.table.rows{for cell in row{for b in &mut cell.content{if let Block::FlowBox{content,height_mm,..}=b{if !content.is_empty(){*height_mm*=4.;}}}}}
+    flow.prefix.insert(0,Block::FlowBox{content:vec![],height_mm:3.,gap_before_mm:0.});
+    let bytes=math_bank_render::docx_bytes(&doc).unwrap();let mut zip=zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut xml=String::new();zip.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+    assert!(!xml.contains("w:trHeight"),"Measured formula heights must not stretch Word rows");
+    assert!(xml.contains("w:line=\"170\" w:lineRule=\"exact\""));
+    let html=math_bank_render::print_html(&doc).unwrap();assert!(!html.contains("<tr style=\"height:"));assert!(html.contains("min-height:3mm"));
+}
+#[test]
 fn neighbouring_text_fills_both_sides_of_an_owner_without_changing_questions() {
     for owner in [0, 1] {
         for choice in [false, true] {
@@ -238,6 +270,30 @@ fn actual_geometry_uses_one_to_five_neighbours_and_falls_back_at_a_boundary() {
         let flow = &doc.short_flows[0];
         assert_eq!((flow.borrowed_above, flow.borrowed_below), expected);
         assert_eq!(doc.questions, before);
+    }
+}
+#[test]
+fn joint_selection_preserves_borrowing_preference_or_uses_fewer_neighbours() {
+    for (height, length, at_start, above_free, expected) in [
+        (16., 1, false, true, (0, 1)),
+        (16., 1, false, false, (1, 1)),
+        (32., 1, false, false, (1, 2)),
+        (48., 1, false, false, (2, 2)),
+        (56., 1, false, false, (2, 3)),
+        (32., 23, true, false, (0, 2)),
+    ] {
+        let mut doc = geometry_fixture(height, length, at_start, above_free);
+        let owner = if at_start { 0 } else { 4 };
+        doc.auto_figures.push(math_bank_render::AutoFigure { question: owner, horizontal_units: 1 });
+        let report = fit_print_pages(&mut doc, &Metrics(true));
+        assert_eq!(report["figure_layout"]["status"], "selected", "{report}");
+        assert_eq!(doc.short_flows.len(), 1, "{report}");
+        let flow = &doc.short_flows[0];
+        // Searching bounded subranges can expose a valid plan using fewer actual
+        // neighbours than the old full-range search. Preserve the preference.
+        let rank = |(a,b): (usize,usize)| (a+b,a.abs_diff(b),a);
+        assert!(rank((flow.borrowed_above,flow.borrowed_below)) <= rank(expected), "{report}");
+        if !at_start { assert!(flow.borrowed_above.abs_diff(flow.borrowed_below)<=1 && flow.borrowed_below>=flow.borrowed_above); }
     }
 }
 #[test]

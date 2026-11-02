@@ -82,6 +82,31 @@ mod tests{
     fn normalized_layout(markup:&str,preserve:bool,manual:&std::collections::HashSet<String>)->String {
         let doc=kuchikiki::parse_html().one(markup).document_node;
         for node in doc.descendants(){if let Some(element)=node.as_element(){let mut attrs=element.attributes.borrow_mut();attrs.remove("data-question-id");attrs.remove("data-source-page-id");}}
+        // Empty blanks now use min-width. Compare the same declared length,
+        // retaining every other style and all nonempty blank content.
+        for blank in doc.select(".blank").unwrap(){
+            if !blank.text_contents().trim().is_empty(){continue;}
+            let mut attrs=blank.attributes.borrow_mut();
+            if let Some(style)=attrs.get("style").map(str::to_owned){
+                let declarations=style.split(';').map(str::trim).filter(|s|!s.is_empty()).collect::<Vec<_>>();
+                if let [declaration]=declarations.as_slice(){if let Some((key,value))=declaration.split_once(':'){
+                    if ["width","min-width"].contains(&key.trim()){attrs.insert("style",format!("min-width:{}",value.trim()));}
+                }}
+            }
+        }
+        // The options-row runtime contract adds metadata without changing the
+        // retained coordinates. Check it explicitly, then compare the complete
+        // legacy geometry, labels, editable body and asset references as before.
+        for group in doc.select(".figure-group.option-figure").unwrap(){
+            let mut attrs=group.attributes.borrow_mut();
+            if attrs.get("data-auto-position")==Some("options-row"){
+                assert!(!manual.contains(attrs.get("data-figure-id").unwrap_or("")));
+                assert_eq!(attrs.get("data-layout-revision"),Some("options-row-v1"));
+                assert_eq!(attrs.get("data-auto-top"),Some("285"));
+                assert!(attrs.get("data-text-gap").and_then(|v|v.parse::<f64>().ok()).is_some_and(|v|v.is_finite()&&v>=0.));
+                for key in ["data-auto-position","data-auto-top","data-layout-revision","data-text-gap"]{attrs.remove(key);}
+            }
+        }
         if !preserve {for group in doc.select(".figure-group:not(.option-figure)").unwrap(){let mut attrs=group.attributes.borrow_mut();if !manual.contains(attrs.get("data-figure-id").unwrap_or("")){attrs.map.retain(|key,_|{let key=key.local.as_ref();key!="style"&&key!="data-layout-revision"&&!key.starts_with("data-auto-")});}}}
         normalized(&doc.to_string())
     }

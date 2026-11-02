@@ -689,6 +689,7 @@ fn normalize_edit(existing:&Value,changes:&Map<String,Value>,assets:&Path,render
     } else if changes.contains_key("stem_html") && record["stem_html"] != original_stem {
         record["pages"] = json!([{"id":record["source_key"],"html":record["stem_html"]}]);
     }
+    crate::choice_text::repair_record(&mut record);
     if record["stem_html"] != original_stem || record.get("pages") != existing.get("pages") {
         record["body_edited"] = true.into();
     }

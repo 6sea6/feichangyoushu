@@ -3,6 +3,7 @@
 use crate::{Block,ExportDocument,ExportQuestion,Inline,TableRole};
 use math_bank_core::{export_tree,print_rules::{PrintMetrics,PT_MM}};
 use serde_json::{Value,json};
+#[path="figure_choices.rs"] mod figure_choices;
 
 const PAGE_HEIGHT:f64=297.-16.5-15.5;
 // Reader rounding and inline-picture baselines need a small residual allowance;
@@ -205,8 +206,12 @@ fn group(questions:&[ExportQuestion],first:usize,compact:bool,scale:f64,teacher:
 fn layout_group(document:&ExportDocument,start:usize,end:usize,compact:bool,scale:f64,metrics:&impl PrintMetrics,conservative:bool)->Option<Vec<Unit>>{
     if let Some(flow)=document.short_flows.iter().find(|f|f.first==start&&f.first+f.count==end){
         let spacing=Spacing::new(compact);let mut result=if flow.table.role==TableRole::FlowGrid{vec![]}else{vec![Unit::space(spacing.leading_pt*PT_MM)]};
-        result.extend(blocks(&crate::short_flow::body(flow),175.,spacing,1.,metrics,conservative)?);Some(result)
-    }else{group(&document.questions[start..end],start,compact,scale,document.teacher,metrics,conservative)}
+        result.extend(blocks(&crate::short_flow::body(flow,crate::short_flow::can_follow_flow(document,flow)),175.,spacing,1.,metrics,conservative)?);Some(result)
+    }else{
+        let mut units=group(&document.questions[start..end],start,compact,scale,document.teacher,metrics,conservative)?;
+        if crate::short_flow::joins_after_flow(document,start)&&let Some(unit)=units.first_mut().filter(|u|u.space){unit.height=0.;}
+        Some(units)
+    }
 }
 fn scale_figures(blocks:&mut [Block],scale:f64){for block in blocks{match block{
     Block::Figure{value}=>{value.width_mm*=scale;value.height_mm*=scale;},
@@ -217,7 +222,8 @@ fn scale_figures(blocks:&mut [Block],scale:f64){for block in blocks{match block{
 pub fn fit_print_pages(document:&mut ExportDocument,metrics:&impl PrintMetrics)->Value{
     let mut report=json!({"adjustments":[],"unknown_groups":0,"uncertain_groups":0,"estimated_geometry":true});
     if document.questions.iter().any(|question|question.compact_spacing){return report;}
-    crate::short_flow::arrange(document,metrics);
+    if let Some(selection)=figure_choices::select(document,metrics){report["figure_layout"]=selection;}
+    if !document.figure_choices_done{crate::short_flow::arrange(document,metrics);}
     let mut cursor=Cursor{page:1,used:0.,space:0.,known:true};
     let mut upper=cursor;
     let title=vec![Inline::Text{text:document.title.clone(),style:crate::TextStyle::Normal}];
@@ -237,11 +243,15 @@ pub fn fit_print_pages(document:&mut ExportDocument,metrics:&impl PrintMetrics)-
         let mut end=start+1;
         if let Some(flow)=document.short_flows.iter().find(|f|f.first==start){
             end=start+flow.count;
-            // Do not create a page-tail hole to fill a hole inside a question.
+            // Preserve the original local-band guard. A jointly selected atomic
+            // pair already passed both whole-paper page limits; its natural
+            // current-page fit must not be undone solely by upper leading.
+            let adjacent_pair=crate::short_flow::adjacent_pair(flow);
             let fits=[(cursor,false),(upper,true)].into_iter().all(|(position,conservative)|{
                 let mut trial=position;
                 position.known && layout_group(document,start,end,false,1.,metrics,conservative)
-                    .and_then(|units|trial.advance(&units)).is_some() && trial.page==position.page
+                    .and_then(|units|trial.advance(&units)).is_some()
+                    && (trial.page==position.page || conservative&&adjacent_pair)
             });
             if !fits{document.short_flows.retain(|f|f.first!=start);end=start+1;}
         }else if document.questions[start].figure_group_start{
@@ -278,6 +288,7 @@ pub fn fit_print_pages(document:&mut ExportDocument,metrics:&impl PrintMetrics)-
         if upper_baseline.is_none(){upper.known=false;}
         start=end;
     }
+    crate::answer_alignment::plan(document,metrics);
     report["short_question_flows"]=document.short_flows.iter().map(|f|json!({"first_question":f.first+1,"last_question":f.first+f.count})).collect::<Vec<_>>().into();
     report
 }

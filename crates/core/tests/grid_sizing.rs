@@ -24,8 +24,8 @@ fn close(a: f64, b: f64) {
 #[test]
 fn grid_defaults_scale_both_axes_and_unknown_size_fallback_once() {
     for (kind, references) in [
-        ("选择题", [36., 40.8, 45.6]),
-        ("填空题", [36., 40.8, 45.6]),
+        ("选择题", [37.5, 42.5, 47.5]),
+        ("填空题", [37.5, 42.5, 47.5]),
         ("解答题", [41.4, 46., 50.6]),
     ] {
         for (level, reference) in ["simple", "standard", "complex"].into_iter().zip(references) {
@@ -80,7 +80,7 @@ fn all_body_paths_reuse_and_repeated_measurement_preserve_one_scale() {
             let found = groups(&tree);
             assert_eq!(found.len(), 2, "{prefix}/{mode}");
             for figure in found {
-                assert_eq!(figure.attr("data-print-width-mm"), Some("45.6"), "{prefix}/{mode}");
+                assert_eq!(figure.attr("data-print-width-mm"), Some("47.5"), "{prefix}/{mode}");
                 assert!(figure.serialize().contains(&format!("/assets/{prefix}-main.png")));
             }
             let before = groups(&tree).iter().map(|figure| figure.attr("data-print-width-mm").map(str::to_owned)).collect::<Vec<_>>();

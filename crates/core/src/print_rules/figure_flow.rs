@@ -65,9 +65,16 @@ pub fn layout_anchored_figures(pages:&mut [Node],metrics:&impl PrintMetrics)->Re
     fn flush(pending:&mut Vec<Node>,output:&mut Vec<Tree>,metrics:&impl PrintMetrics)->Result<(),String>{
         if pending.is_empty(){return Ok(());}
         let figures=std::mem::take(pending);
-        let Some(sizes)=sizes(&figures,metrics) else {output.extend(figures.into_iter().map(Tree::from));return Ok(());};
-        let rows=figure_rows_mm(&sizes,175.)?;
-        let mut group=panel(figures,&rows,175.,false,None);
+        let mut group=if let Some(sizes)=sizes(&figures,metrics) {
+            let rows=figure_rows_mm(&sizes,175.)?;
+            panel(figures,&rows,175.,false,None)
+        } else {
+            // Missing geometry must not erase a material insertion's alignment.
+            // Keep one figure per line rather than guessing a shared row width.
+            wrapper("print-figures",figures.into_iter().map(|figure| {
+                wrapper("print-figure-line",vec![figure.into()]).into()
+            }).collect())
+        };
         group.set_attr("class",format!("{} anchored-figure-panel",group.attr("class").unwrap_or("")));
         for line in group.children.iter_mut().filter_map(Tree::element_mut).filter(|n|n.has_class("print-figure-line")){line.set_attr("data-print-align","left");}
         output.push(group.into());Ok(())

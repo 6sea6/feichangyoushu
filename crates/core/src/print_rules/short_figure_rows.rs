@@ -84,7 +84,7 @@ fn write(question: &mut Value, tree: &Node) {
     question["pages"] = json!([{"id":"print","html":html}]);
     question["stem_html"] = html.into();
 }
-fn flush(pending: &mut Vec<Candidate>, questions: &mut [Value]) {
+fn flush(pending: &mut Vec<Candidate>, questions: &mut [Value],offset:usize) {
     if pending.is_empty() {
         return;
     }
@@ -133,7 +133,7 @@ fn flush(pending: &mut Vec<Candidate>, questions: &mut [Value]) {
                 let existing = caption
                     .map(|index| figure.children[index].text())
                     .unwrap_or_default();
-                let prefix = format!("第{}题", candidate.index + 1);
+                let prefix = format!("第{}题", candidate.index + offset + 1);
                 let label = if existing.starts_with(&prefix) {
                     existing
                 } else {
@@ -175,6 +175,9 @@ fn flush(pending: &mut Vec<Candidate>, questions: &mut [Value]) {
 /// Shared row planning uses at most four nearby export positions. The DP keeps
 /// only a cost and next boundary, avoiding quadratic copies of complete tails.
 pub fn arrange_figure_rows(questions: &mut [Value], teacher: bool) -> Result<(), CoreError> {
+    arrange_figure_rows_at(questions,teacher,0)
+}
+fn arrange_figure_rows_at(questions: &mut [Value], teacher: bool,offset:usize) -> Result<(), CoreError> {
     if teacher {
         return Ok(());
     }
@@ -244,16 +247,16 @@ pub fn arrange_figure_rows(questions: &mut [Value], teacher: bool) -> Result<(),
             candidates.push(candidate.clone());
         }
         if ["question-right", "options-right"].contains(&mode.as_str()) {
-            flush(&mut pending, questions);
+            flush(&mut pending, questions,offset);
             continue;
         }
         if let Some(candidate) = candidate {
             pending.push(candidate);
         } else if !images.is_empty() || !short {
-            flush(&mut pending, questions);
+            flush(&mut pending, questions,offset);
         }
     }
-    flush(&mut pending, questions);
+    flush(&mut pending, questions,offset);
     for candidate in candidates {
         let question = &mut questions[candidate.index];
         if question["_figure_batch"] == true
@@ -296,6 +299,42 @@ pub fn arrange_figure_rows(questions: &mut [Value], teacher: bool) -> Result<(),
         }
         write(question, &tree);
     }
+    Ok(())
+}
+
+/// Keep automatic pictures owned by their questions until the measured model
+/// chooses a layout. Existing batch flags describe the compatibility baseline.
+pub fn defer_auto_figure_rows(questions:&mut [Value],sources:&[Value],teacher:bool)->Result<(),CoreError>{
+    if questions.len()!=sources.len(){return Err(CoreError::InvalidInput("图组候选与来源题数不一致".into()));}
+    let originals=questions.to_vec();
+    // Never let the legacy grouping baseline cross a source/section boundary.
+    let context=|q:&Value| format!("{}\u{1f}{}",crate::export_input::question_type(q),["group","chapter","lesson","section"].iter().map(|k|q[*k].as_str().unwrap_or("")).collect::<Vec<_>>().join("\u{1f}"));
+    let hard=|q:&Value|q["pages"].as_array().is_some_and(|pages|pages.iter().any(|p|p["html"].as_str().is_some_and(|h|h.contains("page-break")||h.contains("<table")||h.contains("anchored-figure"))));
+    let mut start=0;
+    while start<questions.len(){let mut end=start+1;while end<questions.len()&&context(&sources[end])==context(&sources[start])&&!hard(&originals[end])&&!hard(&originals[end-1]){end+=1;}arrange_figure_rows_at(&mut questions[start..end],teacher,start)?;start=end;}
+    if teacher{return Ok(());}
+    let mut eligible=originals.iter().zip(sources).map(|(q,source)|{
+        let mut figures=vec![];let mut images=vec![];let mut unsafe_image=false;
+        let tree=crate::export_tree::parse(q["stem_html"].as_str().unwrap_or(""));
+        inspect(&tree,false,&mut figures,&mut images,&mut unsafe_image);
+        let short=["选择题","填空题"].contains(&crate::export_input::question_type(q).as_str());
+        let automatic=q["print_layout"]["layout"].as_str().unwrap_or("auto")=="auto"&&q["print_layout"]["figure_flow"].as_str().unwrap_or("auto")=="auto";
+        let source_space=source.get("_print_source_answer_space").unwrap_or(&source["answer_space"]).as_f64().unwrap_or(0.);
+        (short&&automatic&&!hard(q)&&!unsafe_image&&figures.len()==1&&images.len()==1&&q["pages"].as_array().is_some_and(|p|p.len()==1)&&q["answer_space"].as_f64().unwrap_or(0.)==0.&&source_space==0.).then(||figure_horizontal_units(&figures[0]))
+    }).collect::<Vec<_>>();
+    let mut group=None;
+    for i in 0..questions.len(){
+        if questions[i]["_figure_batch_start"]==true{group=Some(i);}
+        if questions[i]["_figure_batch_end"]==true&&let Some(first)=group.take(){
+            let valid=(first..=i).filter(|j|questions[*j]["_figure_batch"]==true).all(|j|eligible[j].is_some());
+            if !valid{for e in &mut eligible[first..=i]{*e=None;}}
+        }
+    }
+    for(i,units)in eligible.into_iter().enumerate(){if let Some(units)=units{
+        let mut single=originals[i].clone();arrange_figure_rows_at(std::slice::from_mut(&mut single),false,i)?;
+        for flag in ["_figure_batch","_figure_batch_start","_figure_batch_end"]{if let Some(v)=questions[i].get(flag){single[flag]=v.clone();}}
+        single["_print_auto_figure_units"]=units.into();questions[i]=single;
+    }}
     Ok(())
 }
 #[cfg(test)]mod tests{

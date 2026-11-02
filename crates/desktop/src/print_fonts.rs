@@ -22,6 +22,7 @@ fn wide(text: &str) -> Vec<u16> {
 fn chinese(character: char) -> bool {
     matches!(character as u32,0x2e80..=0x9fff|0xf900..=0xfaff|0xff00..=0xffef|0x20000..=0x323af)
 }
+fn circled_number(character:char)->bool { ('①'..='⑳').contains(&character) }
 #[derive(Clone)]
 struct Face {
     family: &'static str,
@@ -117,17 +118,21 @@ impl PrintFonts {
     pub fn check_text(&mut self, text: &str, math: bool) -> Result<(), CoreError> {
         for character in text.chars().filter(|character| !character.is_whitespace()) {
             if self.fonts.glyph_fallbacks.contains_key(&character){continue;}
-            let index = if character=='∥'{0}else if math {
+            let circled=circled_number(character);
+            let index = if character=='∥'||circled{0}else if math {
                 2
             } else if chinese(character) {
                 0
             } else {
                 1
             };
-            if covers(&self.primary[index], character) {
+            // A numbered family must use one face, even when a math face has
+            // only some of its members. Otherwise ①② and ③④⑤ get different circles.
+            let covers_family=|face:&Face|!circled||('①'..='⑳').all(|c|covers(face,c));
+            if covers(&self.primary[index], character) && covers_family(&self.primary[index]) {
                 continue;
             }
-            let order = if character=='∥'{[0,1,2]}else if math {
+            let order = if character=='∥'||circled{[0,1,2]}else if math {
                 [2, 1, 0]
             } else if chinese(character) {
                 [0, 1, 2]
@@ -138,7 +143,7 @@ impl PrintFonts {
                 .into_iter()
                 .find_map(|index| {
                     let (face, data) = &self.fallback[index];
-                    if covers(face, character) {
+                    if covers(face, character) && covers_family(face) {
                         Some(data.clone())
                     } else {
                         None
@@ -186,7 +191,7 @@ impl PrintFonts {
                 return face;
             }
         }
-        &self.primary[if character=='∥'{0}else if math {
+        &self.primary[if character=='∥'||circled_number(character){0}else if math {
             2
         } else if chinese(character) {
             0
@@ -393,6 +398,19 @@ impl<T> TransposeOption<T> for Option<Option<T>> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn circled_number_family_uses_one_face_for_prose_and_math_in_any_order(){
+        let root=std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts");
+        for partial in [false,true]{
+            let mut fonts=super::PrintFonts::new(&root).unwrap();
+            if partial{fonts.primary[0]=fonts.fallback[2].0.clone();}
+            let labels=('①'..='⑳').rev().collect::<String>();
+            fonts.check_text(&labels,true).unwrap();fonts.check_text(&labels,false).unwrap();
+            let expected=fonts.selected('①',true).family;
+            for c in '①'..='⑳'{for math in [false,true]{assert_eq!(fonts.selected(c,math).family,expected);}}
+            fonts.fonts.validate().unwrap();
+        }
+    }
     #[test]
     fn page_fit_uses_real_vertical_font_metrics() {
         let root=std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts");

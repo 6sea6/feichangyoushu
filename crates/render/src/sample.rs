@@ -96,6 +96,7 @@ pub fn prototype_document() -> ExportDocument {
         });
     }
     ExportDocument {
+        auto_figures:vec![],figure_choices_done:false,
         short_flows: vec![],
         title: "Rust 数学导出技术原型".into(),
         generator_revision: option_env!("MATH_BANK_BUILD_REVISION")

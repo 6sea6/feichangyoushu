@@ -265,7 +265,6 @@ pub fn prepare_print_questions_cancellable(questions:&[Value],settings:&Value,me
             .iter()
             .map(|page| crate::export_tree::parse(page["html"].as_str().unwrap()))
             .collect::<Vec<_>>();
-        for tree in &mut trees {crate::answer_slots::prepare_tree(tree,placeholder,metrics);}
         super::instance_hints::apply(&mut trees, &pages, &question)?;
         super::figure_reuse::apply(&mut trees,&question)?;
         for (page, tree) in pages.iter_mut().zip(&trees) {
@@ -286,12 +285,16 @@ pub fn prepare_print_questions_cancellable(questions:&[Value],settings:&Value,me
             if let Some(embedded)=super::source_number::prepare(first,&original,index+1,question["score"].as_f64(),metrics,assets)?{question["_print_number_embedded"]=embedded.into();}
         }
         let kind = crate::export_input::question_type(&question);
+        if kind=="选择题" {for tree in &mut trees {crate::choice_text::normalize_print(tree);}}
+        // Measure the final print glyphs, including canonical choice fences.
+        for tree in &mut trees {crate::answer_slots::prepare_tree(tree,placeholder,metrics);}
         let short = ["选择题", "填空题"].contains(&kind.as_str());
         if short {
             for tree in &mut trees {
                 release_right(tree);
             }
         }
+        figure_size::prepare_auto_sizes(&mut trees, &kind, metrics).map_err(invalid)?;
         figure_size::size_figures(&mut trees, &kind, index + 1, metrics).map_err(invalid)?;
         figure_flow::layout_anchored_figures(&mut trees,metrics).map_err(invalid)?;
         for tree in &mut trees { crate::print_rules::table_layout::prepare(tree, metrics); }

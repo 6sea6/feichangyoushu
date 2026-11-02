@@ -18,3 +18,17 @@ fn vector_body_number_is_not_prefixed_a_second_time_in_either_print_writer(){
     let xml=document_xml(docx_bytes(&doc).unwrap());assert!(!xml.contains("1. （8分）"));assert_eq!(xml.matches("<w:drawing>").count(),1);
     doc.questions[0].number_embedded=false;assert!(print_html(&doc).unwrap().contains("1. （8分）"));
 }
+#[test]
+fn circled_labels_keep_one_face_and_stay_upright_without_changing_variables(){
+    let mut doc=prototype_document();doc.questions.truncate(1);
+    let math=parse_mathml("<math mathvariant=\"italic\"><mi>①</mi><mi>x</mi><mn>②</mn></math>").unwrap();
+    let formula=math.to_mathml().unwrap();assert!(formula.contains("<mi mathvariant=\"normal\">①</mi>"));assert!(formula.contains("<mi mathvariant=\"italic\">x</mi>"));
+    doc.questions[0].blocks=vec![Block::Paragraph{content:vec![Inline::Text{text:"①②x".into(),style:TextStyle::Variable},Inline::Formula{value:math}]}];
+    let html=print_html(&doc).unwrap();assert!(html.contains("font-style:normal\">①</span>"));
+    let xml=document_xml(docx_bytes(&doc).unwrap());
+    for label in ["①","②"]{
+        let end=xml.find(&format!("<m:t xml:space=\"preserve\">{label}</m:t>")).unwrap();let start=xml[..end].rfind("<m:r>").unwrap();
+        assert!(xml[start..end].contains("<m:sty m:val=\"p\"/>"));assert!(xml[start..end].contains("w:ascii=\"宋体\""));
+    }
+    assert!(xml.contains("<m:sty m:val=\"i\"/>"));assert!(xml.contains("<w:i w:val=\"0\"/>"));
+}

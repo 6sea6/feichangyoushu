@@ -6,6 +6,8 @@ use std::io;
 
 pub(crate) struct Xml {
     pub flow_geometry: Option<(f64,f64)>,
+    pub flow_grid: bool,
+    pub leading_gap_mm: Option<f64>,
     writer: Writer<Vec<u8>>,
     pub chinese_font: &'static str,
     pub latin_font: &'static str,
@@ -25,6 +27,8 @@ impl Xml {
     pub fn fragment() -> Self {
         Self {
             flow_geometry: None,
+            flow_grid: false,
+            leading_gap_mm: None,
             writer: Writer::new(Vec::new()),
             chinese_font: "宋体",
             latin_font: "Times New Roman",
@@ -56,7 +60,7 @@ impl Xml {
         Ok(value)
     }
 
-    pub fn font_runs(&self,text:&str)->Vec<(String,Option<&'static str>)>{let mut runs:Vec<(String,Option<&'static str>)>=vec![];for character in text.chars(){let family=if character=='∥'{Some(self.chinese_font)}else{self.glyph_fallbacks.get(&character).copied()};if let Some((text,_))=runs.last_mut().filter(|(_,previous)|*previous==family){text.push(character);}else{runs.push((character.to_string(),family));}}runs}
+    pub fn font_runs(&self,text:&str)->Vec<(String,Option<&'static str>)>{let mut runs:Vec<(String,Option<&'static str>)>=vec![];for character in text.chars(){let family=if character=='∥'{Some(self.chinese_font)}else{self.glyph_fallbacks.get(&character).copied().or_else(||('①'..='⑳').contains(&character).then_some(self.chinese_font))};if let Some((text,_))=runs.last_mut().filter(|(_,previous)|*previous==family){text.push(character);}else{runs.push((character.to_string(),family));}}runs}
 
     pub fn start(&mut self, name: &str, attributes: &[(&str, &str)]) -> io::Result<()> {
         let mut element = BytesStart::new(name);

@@ -139,6 +139,7 @@ pub fn selected_print_pages(
             ],
             vec![],
         );
+        if spec["width_mm"].is_null() { group.set_attr("data-print-auto-width", "true"); }
         if let Some(complexity) = spec["complexity"].as_str() {
             group.set_attr("data-print-complexity", complexity)
         }

@@ -513,6 +513,7 @@ impl Workspace {
         crate::question_record::strip_title(&mut record);
         let original_stem=record["stem_html"].clone();
         crate::answer_slots::normalize_body(&mut record);
+        crate::choice_text::repair_record(&mut record);
         if original_stem!=record["stem_html"] {record["plain_text"]=crate::course_validation::search_text(record["stem_html"].as_str().unwrap_or(""))?.into();}
         if let Some(object) = record.as_object_mut() {
             object.remove("id");
@@ -565,23 +566,26 @@ impl Workspace {
     }
 
     pub fn questions_update(&self, patches: &[QuestionPatch]) -> Result<Vec<Value>, CoreError> {
-        self.questions_update_checked(patches, None, None, false, false)
+        self.questions_update_checked(patches, None, None, false, None)
     }
 
     /// Explicit maintenance for verified presentation-only changes. Normal UI
     /// edits still invalidate review metadata; callers must verify content fidelity.
     pub fn question_update_preserving_review(&self, identity:i64, expected_revision:i64, changes:Map<String,Value>) -> Result<Value, CoreError> {
         let patches=[QuestionPatch{id:identity,expected_revision,changes}];
-        Ok(self.questions_update_checked(&patches,None,None,true,false)?.remove(0))
+        Ok(self.questions_update_checked(&patches,None,None,true,None)?.remove(0))
     }
     pub fn questions_update_preserving_review(&self, patches:&[QuestionPatch]) -> Result<Vec<Value>,CoreError> {
-        self.questions_update_checked(patches,None,None,true,false)
+        self.questions_update_checked(patches,None,None,true,None)
     }
 
     /// Presentation maintenance only: derive every byte from the existing body.
     /// Preserve source selection, review metadata, evidence and classroom geometry.
     pub fn questions_clean_answer_slots(&self,patches:&[QuestionPatch])->Result<Vec<Value>,CoreError>{
-        self.questions_update_checked(patches,None,None,true,true)
+        self.questions_update_checked(patches,None,None,true,Some(crate::answer_slots::normalize_body))
+    }
+    pub fn questions_repair_choice_answers(&self,patches:&[QuestionPatch])->Result<Vec<Value>,CoreError>{
+        self.questions_update_checked(patches,None,None,true,Some(crate::choice_text::repair_record))
     }
 
     pub fn question_update_with_asset_validator(
@@ -592,15 +596,15 @@ impl Workspace {
         validator: &dyn crate::question_edit::EditedAssetValidator,
     ) -> Result<Value, CoreError> {
         let patches = [QuestionPatch { id: identity, expected_revision, changes }];
-        Ok(self.questions_update_checked(&patches,Some(validator),None,false,false)?.remove(0))
+        Ok(self.questions_update_checked(&patches,Some(validator),None,false,None)?.remove(0))
     }
 
     pub fn question_update_with_renderers(&self,identity:i64,expected_revision:i64,changes:Map<String,Value>,validator:&dyn crate::question_edit::EditedAssetValidator,renderer:&dyn crate::question_edit::FormulaRenderer)->Result<Value,CoreError> {
         let patches=[QuestionPatch{id:identity,expected_revision,changes}];
-        Ok(self.questions_update_checked(&patches,Some(validator),Some(renderer),false,false)?.remove(0))
+        Ok(self.questions_update_checked(&patches,Some(validator),Some(renderer),false,None)?.remove(0))
     }
 
-    fn questions_update_checked(&self, patches: &[QuestionPatch], validator: Option<&dyn crate::question_edit::EditedAssetValidator>, renderer:Option<&dyn crate::question_edit::FormulaRenderer>, preserve_review:bool,slot_cleanup:bool) -> Result<Vec<Value>, CoreError> {
+    fn questions_update_checked(&self, patches: &[QuestionPatch], validator: Option<&dyn crate::question_edit::EditedAssetValidator>, renderer:Option<&dyn crate::question_edit::FormulaRenderer>, preserve_review:bool,maintenance:Option<fn(&mut Value)>) -> Result<Vec<Value>, CoreError> {
         let mut connection = self.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut publications=Vec::<crate::course_publication::Publication>::new();
@@ -651,10 +655,10 @@ impl Workspace {
                 changes
             } else {patch.changes.clone()};
             let review=if preserve_review { Some(["reviewed","answer_reviewed","transcription_status","transcription"].map(|key|(key,record.get(key).cloned()))) } else { None };
-            record=if slot_cleanup {
-                let mut cleaned=record.clone();crate::answer_slots::normalize_body(&mut cleaned);
+            record=if let Some(normalize)=maintenance {
+                let mut cleaned=record.clone();normalize(&mut cleaned);
                 if changes.len()!=1||changes.get("pages")!=cleaned.get("pages") {
-                    return Err(CoreError::InvalidInput("占位清理只能保存公共规则生成的正文页".into()));
+                    return Err(CoreError::InvalidInput("正文维护只能保存公共规则生成的正文页".into()));
                 }
                 let mut plain=crate::course_validation::search_text(cleaned["stem_html"].as_str().unwrap_or(""))?;
                 if let Some(ocr)=cleaned["ocr_text"].as_str().filter(|s|!s.is_empty()){plain.push(' ');plain.push_str(ocr);}
