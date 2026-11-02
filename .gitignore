@@ -13,6 +13,7 @@ dev-runtime/
 /output/
 /成果/
 /题库数据包/
+/制作/
 /frontend/dist/
 /crates/desktop/gen/
 *.tsbuildinfo
@@ -47,6 +48,18 @@ dev-runtime/
 !/qa/**/*.rs
 !/qa/**/*.sh
 !/qa/**/*.md
+
+# Re-exclude runtime copies and historical snapshots after the source allowlist.
+/qa/**/ui-runtime/
+/qa/**/native-app/
+/qa/**/node_modules/
+/qa/**/webview/
+/qa/**/EBWebView/
+/qa/**/service-webview/
+/qa/**/service-cache/
+/qa/**/watchdog/
+/qa/**/docs-before/
+/qa/**/*-before.rs
 
 # Microsoft offline installer is hash-pinned and fetched by migration/fetch-webview2.ps1
 /migration/vendor/webview2/MicrosoftEdgeWebView2RuntimeInstallerX64.exe
