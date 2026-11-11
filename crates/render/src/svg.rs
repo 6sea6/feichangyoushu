@@ -2,7 +2,7 @@ use crate::{RenderError, Result};
 use quick_xml::{Reader, events::Event};
 use resvg::{tiny_skia, usvg};
 
-pub fn svg_to_png(source: &[u8], fonts: &[Vec<u8>]) -> Result<Vec<u8>> {
+fn parsed_tree(source: &[u8], fonts: &[Vec<u8>]) -> Result<usvg::Tree> {
     if source.len() > 16 * 1024 * 1024 {
         return Err(RenderError::Invalid("SVG超过16MiB".into()));
     }
@@ -72,6 +72,18 @@ pub fn svg_to_png(source: &[u8], fonts: &[Vec<u8>]) -> Result<Vec<u8>> {
     {
         return Err(RenderError::Invalid("SVG渲染尺寸超限".into()));
     }
+    Ok(tree)
+}
+
+/// Standalone, validated SVG with text converted to outlines. No scripts,
+/// external resources or viewer-installed fonts enter the PDF print path.
+pub fn svg_to_vector(source:&[u8],fonts:&[Vec<u8>])->Result<Vec<u8>>{
+    Ok(parsed_tree(source,fonts)?.to_string(&usvg::WriteOptions::default()).into_bytes())
+}
+
+pub fn svg_to_png(source: &[u8], fonts: &[Vec<u8>]) -> Result<Vec<u8>> {
+    let tree=parsed_tree(source,fonts)?;
+    let size=tree.size().to_int_size();
     let mut pixmap = tiny_skia::Pixmap::new(size.width(), size.height())
         .ok_or_else(|| RenderError::Invalid("SVG画布无法分配".into()))?;
     resvg::render(

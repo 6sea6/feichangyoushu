@@ -20,6 +20,11 @@ pub struct ExportDocument {
 #[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
 pub struct AutoFigure{pub question:usize,pub horizontal_units:usize}
 
+/// Export-only eligibility, independent from borrowing neighbouring prose.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum TailPolicy { #[default] Protected, SpacingOnly, AutoFigures }
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ShortQuestionFlow {
     pub first: usize,
@@ -54,13 +59,29 @@ pub struct ExportQuestion {
     pub figure_group_start: bool,
     #[serde(default)]
     pub figure_group_end: bool,
+    /// Output-only same-page contract for a measured short shared figure row.
+    #[serde(default)]
+    pub keep_figure_group: bool,
+    /// Export-only: omit decorative caption-after spacing at a proven page end.
+    #[serde(default)]
+    pub trim_figure_tail: bool,
     /// Export-only decision; never serialized into course or saved content.
     #[serde(skip)]
     pub compact_spacing: bool,
     #[serde(default)]
+    pub spacing_reduction: u8,
+    /// Short-question line spacing selected by an export page-fit trial.
+    #[serde(default)]
+    pub tight_line_spacing: bool,
+    #[serde(default)]
     pub allow_neighbour_flow: bool,
     #[serde(default)]
+    pub tail_policy: TailPolicy,
+    #[serde(default)]
     pub flow_context: String,
+    /// Measured export-only heading/first-subquestion relationship.
+    #[serde(default)]
+    pub keep_short_intro: bool,
 }
 
 impl ExportQuestion {
@@ -131,6 +152,12 @@ pub enum TableRole {
     FlowGrid,
 }
 
+pub(crate) fn picture_choice_panel(blocks: &[Block]) -> bool {
+    matches!(blocks.split_last(), Some((Block::Table { value }, stem))
+        if value.is_picture_options() && value.rows.len() == 1 && !stem.is_empty()
+            && stem.iter().all(|block| matches!(block, Block::Paragraph { .. })))
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Table {
     pub role: TableRole,
@@ -153,6 +180,24 @@ pub(crate) enum GridCell<'table> {
     Continuation { column_span: usize },
 }
 impl Table {
+    pub(crate) fn is_text_options(&self) -> bool {
+        self.role == TableRole::Options && self.rows.iter().flatten().all(|cell| {
+            cell.column_span == 1 && cell.row_span == 1 && cell.content.len() <= 1
+                && cell.content.iter().all(|block| matches!(block, Block::Paragraph { .. } | Block::Formula { .. }))
+        })
+    }
+
+    pub(crate) fn is_picture_options(&self) -> bool {
+        self.role == TableRole::Options && self.caption.is_none()
+            && self.rows.iter().flatten().any(|cell| matches!(cell.content.first(), Some(Block::Figure { .. })))
+            && self.rows.iter().flatten().all(|cell| matches!(cell.content.as_slice(),
+                [] | [Block::Figure { .. }] | [Block::Figure { .. }, Block::Caption { .. }]))
+    }
+
+    pub(crate) fn uses_figure_rows(&self) -> bool {
+        self.role == TableRole::Figures || self.is_picture_options()
+    }
+
     pub(crate) fn table_figure_pair(&self)->bool{
         self.role==TableRole::Layout && self.rows.len()==1 && self.rows[0].len()==3
             && matches!(self.rows[0][0].content.as_slice(),[Block::Table{value}] if value.role==TableRole::Data)
@@ -160,7 +205,7 @@ impl Table {
             && matches!(self.rows[0][2].content.as_slice(),[Block::Table{value}] if value.role==TableRole::Figures)
     }
     pub(crate) fn figure_row_height_mm<'a>(&self,cells:impl Iterator<Item=&'a [Block]>)->Option<f64>{
-        if self.role!=TableRole::Figures{return None;}
+        if !self.uses_figure_rows(){return None;}
         cells.flat_map(|content|content.iter()).filter_map(|block|if let Block::Figure{value}=block{Some(value.height_mm)}else{None}).reduce(f64::max).filter(|height|*height>0.)
     }
     pub(crate) fn grid(&self) -> Result<Vec<Vec<GridCell<'_>>>> {
@@ -264,13 +309,17 @@ pub struct AnswerAlignment {
     pub inset_mm: f64,
     /// Measurement estimate, not an explicit break in either output engine.
     pub new_line: bool,
+    /// A shared local text column can anchor at its edge even with zero inset.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub shared_column: bool,
 }
+fn is_false(value:&bool)->bool{!*value}
 impl Default for AnswerAlignment {
-    fn default()->Self{Self{inset_mm:10.5*25.4/72.*2.,new_line:false}}
+    fn default()->Self{Self{inset_mm:10.5*25.4/72.*2.,new_line:false,shared_column:false}}
 }
 impl AnswerAlignment {
     /// Fits this line without the normal inset: follow prose without a tab.
-    pub(crate) fn follows_text(self)->bool{self.inset_mm==0.}
+    pub(crate) fn follows_text(self)->bool{self.inset_mm==0.&&!self.shared_column}
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -348,6 +397,8 @@ impl ExportDocument {
                 }
                 grouped = false;
             }
+            if question.spacing_reduction>20{return Err(RenderError::Invalid("整页间距压缩不得超过20%".into()));}
+            if question.trim_figure_tail&&(self.teacher||question.kind==QuestionKind::Solution||question.answer_lines>0||question.tail_policy!=TailPolicy::AutoFigures||!question.figure_group_end||!matches!(question.blocks.last(),Some(Block::Table{value})if value.role==TableRole::Figures&&value.caption.is_none())){return Err(RenderError::Invalid("仅自动短题页末共用图行可省略图注尾距".into()));}
             if question.answer_lines > 30
                 || question
                     .score

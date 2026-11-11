@@ -2,6 +2,20 @@ use math_bank_core::{answer_slots as slots,Workspace,WorkspaceConfig,QuestionPat
 use serde_json::{json,Value};
 
 #[test]
+fn normalized_answer_widths_remain_valid_course_body() {
+    for source in [
+        "<p>填<span class=\"blank\" style=\"width:23mm\">_______</span>.</p>",
+        "<p>填<span class=\"blank\" style=\"width:4em\">________</span>.</p>",
+        "<p>请选择(▲).</p>",
+    ] {
+        let normalized=slots::normalize_html(source).html;
+        math_bank_core::course_validation::validate_body_html(&normalized).unwrap();
+        assert_eq!(slots::normalize_html(&normalized).html,normalized);
+    }
+    assert!(math_bank_core::course_validation::validate_body_html("<p onclick=\"run()\">题干</p>").is_err());
+}
+
+#[test]
 fn semantic_spaces_cross_inline_wrappers_and_keep_mathematics() {
     for identity in ["first","renamed"] {
         let source=format!("<p id=\"{identity}\">△ABC，f()，点(1,2)，(1)条件<math><mi>x</mi><mo>_</mo><mi>n</mi></math>，选<math><mo>(</mo></math><b>▲</b><math><mo>)</mo></math>，填<span class=\"blank\" style=\"width:23mm\">_______</span><i>▲</i>，再填_____▲.</p>");

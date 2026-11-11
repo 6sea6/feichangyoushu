@@ -13,6 +13,7 @@ mod file_dialogs;
 mod font_probe;
 mod print_fonts;
 mod export_service;
+mod export_progress;
 mod course_cli;
 mod tasks;
 mod lifecycle;

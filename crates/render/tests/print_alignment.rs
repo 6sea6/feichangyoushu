@@ -15,6 +15,52 @@ fn xml(document:&ExportDocument)->String{
     let mut text=String::new();zip.by_name("word/document.xml").unwrap().read_to_string(&mut text).unwrap();text
 }
 #[test]
+fn word_default_style_uses_measured_cjk_letter_and_digit_spacing() {
+    let input = input("<p>点A在边BC上，AB=12厘米。</p>".into(), "填空题");
+    let document = ExportDocument::from_prepared(&input, &input.questions, "spacing-test", &mut |_| unreachable!()).unwrap();
+    let mut zip = zip::ZipArchive::new(Cursor::new(math_bank_render::docx_bytes(&document).unwrap())).unwrap();
+    let mut styles = String::new();
+    zip.by_name("word/styles.xml").unwrap().read_to_string(&mut styles).unwrap();
+    let normal = styles.split("w:styleId=\"Normal\"").nth(1).unwrap().split("</w:style>").next().unwrap();
+    assert!(normal.contains("<w:autoSpaceDE w:val=\"0\"/>"));
+    assert!(normal.contains("<w:autoSpaceDN w:val=\"0\"/>"));
+}
+#[test]
+fn single_short_question_picture_keeps_a_centered_row_and_explicit_alignment() {
+    fn figure_table(blocks:&[Block])->Option<&math_bank_render::Table>{
+        for block in blocks {if let Block::Table{value}=block{
+            if value.role==TableRole::Figures{return Some(value);}
+            for cell in value.rows.iter().flatten(){if let Some(found)=figure_table(&cell.content){return Some(found);}}
+        }}None
+    }
+    fn collect(blocks:&[Block],out:&mut Vec<(f64,f64,Vec<u8>)>){for block in blocks{match block{
+        Block::Figure{value}=>out.push((value.width_mm,value.height_mm,value.png.clone())),
+        Block::Table{value}=>for cell in value.rows.iter().flatten(){collect(&cell.content,out)},
+        _=>{}
+    }}}
+    let picture=png(300,90);
+    for kind in ["选择题","填空题","解答题"] {for align in [None,Some("left"),Some("right")] {for identity in ["source","renamed"] {for wrapped in [false,true] {
+        let attr=align.map_or(String::new(),|a|format!(" data-print-align=\"{a}\""));
+        let group=format!("<div class=\"figure-group\"{} data-print-width-mm=\"102\"><img src=\"/assets/{identity}\" data-print-width-mm=\"102\"><p class=\"figure-caption\">图①②③</p></div>",if wrapped{""}else{&attr});
+        let html=format!("<p>Complete the argument.</p>{}",if wrapped{format!("<div class=\"print-figure-line\"{attr}>{group}</div>")}else{group});
+        let input=input(html,kind);let before=input.questions.clone();
+        let document=ExportDocument::from_prepared(&input,&input.questions,"alignment-test",&mut |_|Ok(picture.clone())).unwrap();
+        let table=figure_table(&document.questions[0].blocks).unwrap();
+        let expected=if kind!="解答题"&&align.is_none(){175.}else{102.};
+        assert_eq!(table.columns_mm.iter().sum::<f64>(),expected);
+        let mut sizes=vec![];collect(&document.questions[0].blocks,&mut sizes);assert_eq!(sizes.len(),1);
+        assert_eq!(sizes[0].0,102.);assert!((sizes[0].1-30.6).abs()<1e-6);assert_eq!(sizes[0].2,picture);
+        let xml=xml(&document);assert!(xml.contains("<w:jc w:val=\"center\"/>"));
+        assert!(math_bank_render::print_html(&document).unwrap().contains(&format!("class=\"print-table table-figures\" style=\"width:{expected}mm\"")));
+        assert_eq!(input.questions,before);
+    }}}}
+    for class in ["source-panel","option-figure","anchored-figure"]{
+        let source=input(format!("<p>Keep the declared relationship.</p><div class=\"figure-group {class}\" data-print-width-mm=\"102\"><img src=\"/assets/protected\" data-print-width-mm=\"102\"><p class=\"figure-caption\">图</p></div>"),"选择题");
+        let document=ExportDocument::from_prepared(&source,&source.questions,"alignment-test",&mut |_|Ok(picture.clone())).unwrap();
+        assert_eq!(figure_table(&document.questions[0].blocks).unwrap().columns_mm,vec![102.]);
+    }
+}
+#[test]
 fn graphic_options_share_centered_picture_areas_without_changing_sizes_or_labels(){
     let pictures=[png(200,100),png(200,150),png(150,200),png(200,200)];
     let widths=[34.,34.,25.5,34.];let heights=[17.,25.5,34.,34.];
@@ -25,15 +71,18 @@ fn graphic_options_share_centered_picture_areas_without_changing_sizes_or_labels
         let before=input.questions.clone();
         let document=ExportDocument::from_prepared(&input,&input.questions,"alignment-test",&mut |source|Ok(pictures[source.chars().last().unwrap().to_digit(10).unwrap()as usize].clone())).unwrap();
         let table=document.questions[0].blocks.iter().find_map(|b|if let Block::Table{value}=b{Some(value)}else{None}).unwrap();
-        assert_eq!(table.role,TableRole::Figures,"Pure graphic options need a shared picture area, rather than four independent nested tables");
+        assert_eq!(table.role,TableRole::Options,"Picture options retain their relation to the prompt");
         assert_eq!(table.columns_mm,vec![175./columns as f64;columns]);
         let figures=table.rows.iter().flatten().flat_map(|cell|&cell.content).filter_map(|b|if let Block::Figure{value}=b{Some(value)}else{None}).collect::<Vec<_>>();
         assert_eq!(figures.len(),4);
         for (i,figure) in figures.iter().enumerate(){assert_eq!(figure.width_mm,widths[i]);assert_eq!(figure.height_mm,heights[i]);assert_eq!(figure.png,pictures[i]);}
         let html=math_bank_render::print_html(&document).unwrap();
+        assert!(html.contains("table-figures table-picture-options"));
         assert_eq!(html.matches("class=\"row-figure\"").count(),4);
         if columns==2{assert_eq!(html.matches("style=\"height:25.5mm\"").count(),2);}
         let xml=xml(&document);assert_eq!(xml.matches("<w:tbl>").count(),1);assert_eq!(xml.matches("<w:tr>").count(),8/columns);
+        let stem=xml.split("<w:tbl>").next().unwrap();
+        assert!(stem.contains("<w:keepNext/>")&&stem.contains("<w:keepLines/>"));
         let rows=xml.split("<w:tr>").skip(1).map(|row|row.split("</w:tr>").next().unwrap()).collect::<Vec<_>>();
         for pair in rows.chunks(2){assert!(pair[0].contains("<w:drawing>")&&pair[0].contains("<w:vAlign w:val=\"center\""));assert!(!pair[1].contains("<w:drawing>"));assert!(!pair[1].contains("<w:keepNext/>"));}
         assert_eq!(input.questions,before);
@@ -53,7 +102,7 @@ fn bottom_solution_rows_pack_right_while_short_question_rows_keep_equal_slots(){
         fn image_size_px(&self,_:&str)->Option<(f64,f64)>{Some((200.,100.))}
     }
     let picture=png(200,100);let widths=[30.,34.,36.,38.,44.];
-    for (kind,count) in [("解答题",1),("解答题",3),("综合题",5),("选择题",3)]{for identity in ["original","renamed"]{
+    for (kind,count) in [("解答题",1),("解答题",3),("综合题",5),("选择题",1),("填空题",1),("选择题",3)]{for identity in ["original","renamed"]{
         let cells=(0..count).map(|i|format!("<div class=\"figure-group\"><img src=\"/assets/{identity}-{i}\" data-print-width-mm=\"{}\"><p class=\"figure-caption\">图{}</p></div>",widths[i],i+1)).collect::<String>();
         let mut input=input(format!("<p>Use the given conditions.</p>{cells}"),kind);
         input.questions[0]["source_key"]=format!("alignment:{identity}").into();
@@ -69,7 +118,7 @@ fn bottom_solution_rows_pack_right_while_short_question_rows_keep_equal_slots(){
             let figures=table.rows.iter().flatten().flat_map(|cell|&cell.content).filter_map(|b|if let Block::Figure{value}=b{Some(value)}else{None}).collect::<Vec<_>>();
             total_figures+=figures.len();for figure in &figures{assert_eq!(figure.png,picture);}
             let natural=figures.iter().map(|f|f.width_mm).sum::<f64>()+4.*figures.len().saturating_sub(1)as f64;
-            let expected=if kind=="选择题"{175.}else{natural};
+            let expected=if ["选择题","填空题"].contains(&kind){175.}else{natural};
             assert!((table.columns_mm.iter().sum::<f64>()-expected).abs()<1e-5,"Bottom solution diagrams use their actual group width; short-question diagrams retain distributed columns");
         }
         assert_eq!(total_figures,count);let html=math_bank_render::print_html(&document).unwrap();assert!(html.contains("margin-left:auto; margin-right:0"));

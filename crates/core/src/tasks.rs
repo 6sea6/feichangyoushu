@@ -45,6 +45,9 @@ impl Workspace {
         can_cancel: bool,
         error: Option<Value>,
     ) -> Result<Value, CoreError> {
+        self.task_update_with_export_progress(task_id,status,stage,progress,can_cancel,error,None)
+    }
+    pub fn task_update_with_export_progress(&self,task_id:&str,status:&str,stage:&str,progress:u8,can_cancel:bool,error:Option<Value>,export_progress:Option<Value>)->Result<Value,CoreError>{
         if stage.chars().count() > 200
             || progress > 100
             || !["queued", "running", "succeeded", "failed", "cancelled"].contains(&status)
@@ -71,6 +74,7 @@ impl Workspace {
         record["progress"] = progress.into();
         record["can_cancel"] = (can_cancel && ["queued", "running"].contains(&status)).into();
         record["updated_at"] = now()?.into();
+        if let Some(detail)=export_progress{record["export_progress"]=detail;}
         if let Some(error) = error {
             record["error"] = error;
         }
@@ -169,6 +173,17 @@ impl Workspace {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn export_counts_persist_across_stage_updates_failures_and_reload(){
+        let dir=tempfile::tempdir().unwrap();let config=crate::WorkspaceConfig::new(dir.path().join("isolated")).unwrap();
+        let workspace=crate::Workspace::open(config.clone()).unwrap();let task=workspace.task_create("export",serde_json::json!({"format":"pdf"})).unwrap();let id=task["task_id"].as_str().unwrap();
+        let detail=serde_json::json!({"format":"pdf","completed_files":1,"total_files":3,"current_file":2,"filename":"二.pdf","items_done":4,"items_total":8});
+        workspace.task_update_with_export_progress(id,"running","分页",50,true,None,Some(detail.clone())).unwrap();
+        workspace.task_update(id,"running","写入",60,false,None).unwrap();
+        drop(workspace);let workspace=crate::Workspace::open(config).unwrap();assert_eq!(workspace.active_tasks_list().unwrap()[0]["export_progress"],detail);
+        let failed=workspace.task_update(id,"failed","后续文件失败",60,false,None).unwrap();assert_eq!(failed["export_progress"]["completed_files"],1);
+        let retry=workspace.task_create("export",serde_json::json!({"format":"pdf"})).unwrap();assert!(retry.get("export_progress").is_none());
+    }
     #[test]
     fn desktop_task_entrypoints_are_registered_and_complete(){
         // Derive the task types from their callers so new desktop operations

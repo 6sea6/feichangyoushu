@@ -128,6 +128,22 @@ fn formula_roles_entities_arity_and_unsupported_content() {
 }
 
 #[test]
+fn latex_operator_forms_are_editable_and_safe_in_both_outputs() {
+    let generated = math_bank_render::latex::converter::convert(
+        r"\left(\frac{x+1}{x-1}\right)^2", "inline",
+    ).unwrap();
+    assert!(generated.contains("form=\"prefix\""));
+    assert!(generated.contains("form=\"postfix\""));
+    assert_eq!(math_bank_render::validate_formula_html(&generated).unwrap(), 1);
+
+    let math = parse_mathml(r#"<math><mo form="PREFIX">−</mo><mi>x</mi><mo form="infix">+</mo><mi>y</mi><mo form="postfix">!</mo></math>"#).unwrap();
+    let html = math.to_mathml().unwrap();
+    for form in ["prefix", "infix", "postfix"] { assert!(html.contains(&format!("form=\"{form}\""))); }
+    assert!(parse_mathml(r#"<math><mo form="unknown">+</mo></math>"#).is_err());
+    assert!(parse_mathml(r#"<math><mi form="prefix">x</mi></math>"#).is_err());
+}
+
+#[test]
 fn student_teacher_answers_manual_space_and_identity_independence() {
     let mut document = prototype_document();
     let before = docx_bytes(&document).unwrap();
@@ -147,13 +163,13 @@ fn student_teacher_answers_manual_space_and_identity_independence() {
     document.questions[0].answer.as_mut().unwrap().reviewed = true;
     let teacher = print_html(&document).unwrap();
     assert!(teacher.contains("未审核答案不得输出"));
-    assert!(!teacher.contains("height:11mm"));
+    assert!(!teacher.contains("<div class=\"answer-space\">"));
     document.teacher = false;
     document.questions[0].kind = QuestionKind::Choice;
-    assert!(!print_html(&document).unwrap().contains("height:11mm"));
+    assert!(!print_html(&document).unwrap().contains("<div class=\"answer-space\">"));
     document.questions[0].kind = QuestionKind::Solution;
     document.questions[0].answer_lines = 0;
-    assert!(!print_html(&document).unwrap().contains("height:11mm"));
+    assert!(!print_html(&document).unwrap().contains("<div class=\"answer-space\">"));
 }
 
 #[test]

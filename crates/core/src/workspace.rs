@@ -152,6 +152,9 @@ pub struct Workspace {
     pub(crate) catalog_cache: Mutex<Option<(i64, Value)>>,
 }
 
+#[derive(Clone,Copy)]
+enum Maintenance { Pages(fn(&mut Value,&Map<String,Value>)->Result<(),CoreError>), FigureCaptions, ClassroomPagination }
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct QuestionPatch {
     pub id: i64,
@@ -579,13 +582,26 @@ impl Workspace {
         self.questions_update_checked(patches,None,None,true,None)
     }
 
+    pub fn question_repaginate_classroom(&self, patch: QuestionPatch) -> Result<Value, CoreError> {
+        Ok(self.questions_update_checked(&[patch], None, None, true, Some(Maintenance::ClassroomPagination))?.remove(0))
+    }
+
     /// Presentation maintenance only: derive every byte from the existing body.
     /// Preserve source selection, review metadata, evidence and classroom geometry.
     pub fn questions_clean_answer_slots(&self,patches:&[QuestionPatch])->Result<Vec<Value>,CoreError>{
-        self.questions_update_checked(patches,None,None,true,Some(crate::answer_slots::normalize_body))
+        self.questions_update_checked(patches,None,None,true,Some(Maintenance::Pages(|q,_|{crate::answer_slots::normalize_body(q);Ok(())})))
     }
     pub fn questions_repair_choice_answers(&self,patches:&[QuestionPatch])->Result<Vec<Value>,CoreError>{
-        self.questions_update_checked(patches,None,None,true,Some(crate::choice_text::repair_record))
+        self.questions_update_checked(patches,None,None,true,Some(Maintenance::Pages(|q,_|{crate::choice_text::repair_record(q);Ok(())})))
+    }
+    /// Class-only verified continuation annotations, with normal atomic version
+    /// checks and projection updates while retaining classroom and review data.
+    pub fn questions_annotate_print_context(&self,patches:&[QuestionPatch])->Result<Vec<Value>,CoreError>{
+        self.questions_update_checked(patches,None,None,true,Some(Maintenance::Pages(crate::print_content::annotations::apply)))
+    }
+    /// Source-verified caption-only repair, retaining authored geometry/review.
+    pub fn questions_repair_figure_captions(&self,patches:&[QuestionPatch])->Result<Vec<Value>,CoreError>{
+        self.questions_update_checked(patches,None,None,true,Some(Maintenance::FigureCaptions))
     }
 
     pub fn question_update_with_asset_validator(
@@ -604,7 +620,7 @@ impl Workspace {
         Ok(self.questions_update_checked(&patches,Some(validator),Some(renderer),false,None)?.remove(0))
     }
 
-    fn questions_update_checked(&self, patches: &[QuestionPatch], validator: Option<&dyn crate::question_edit::EditedAssetValidator>, renderer:Option<&dyn crate::question_edit::FormulaRenderer>, preserve_review:bool,maintenance:Option<fn(&mut Value)>) -> Result<Vec<Value>, CoreError> {
+    fn questions_update_checked(&self, patches: &[QuestionPatch], validator: Option<&dyn crate::question_edit::EditedAssetValidator>, renderer:Option<&dyn crate::question_edit::FormulaRenderer>, preserve_review:bool,maintenance:Option<Maintenance>) -> Result<Vec<Value>, CoreError> {
         let mut connection = self.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut publications=Vec::<crate::course_publication::Publication>::new();
@@ -656,8 +672,13 @@ impl Workspace {
             } else {patch.changes.clone()};
             let review=if preserve_review { Some(["reviewed","answer_reviewed","transcription_status","transcription"].map(|key|(key,record.get(key).cloned()))) } else { None };
             record=if let Some(normalize)=maintenance {
-                let mut cleaned=record.clone();normalize(&mut cleaned);
-                if changes.len()!=1||changes.get("pages")!=cleaned.get("pages") {
+                let mut cleaned=record.clone();
+                match normalize {
+                    Maintenance::Pages(f) => f(&mut cleaned,&changes)?,
+                    Maintenance::FigureCaptions => crate::print_content::figure_captions::apply(&mut cleaned,&changes)?,
+                    Maintenance::ClassroomPagination => crate::question_edit::repaginate_classroom(&mut cleaned,&changes,&self.config.assets_path())?,
+                }
+                if matches!(normalize,Maintenance::Pages(_)) && (changes.len()!=1||changes.get("pages")!=cleaned.get("pages")) {
                     return Err(CoreError::InvalidInput("正文维护只能保存公共规则生成的正文页".into()));
                 }
                 let mut plain=crate::course_validation::search_text(cleaned["stem_html"].as_str().unwrap_or(""))?;

@@ -305,14 +305,15 @@ export type ExportRequest = {
   title?: string;
   settings?: Record<string, unknown>;
 };
-export type ExportResult = SavedFile & { output_id:string;saved_path: string; questions: number; image_body_question_ids?: number[] };
+export type ExportResult = SavedFile & { output_id:string;saved_path: string; questions: number; image_body_question_ids?: number[]; layout_review_pages?: number[] };
 export type ExportDownloadResult = ExportResult | { files:ExportResult[];questions:number };
 export function savedExportFiles(result:ExportDownloadResult):ExportResult[]{return 'files' in result?result.files:[result];}
 function announceExports(files:ExportResult[]){
   if(typeof window.dispatchEvent==='function')for(const file of files)window.dispatchEvent(new CustomEvent('math-export-saved',{detail:file}));
 }
 export function exportFile(request: ExportRequest): Promise<ExportDownloadResult | null> {
-  if (!['html', 'docx', 'pdf'].includes(request.format)) throw invalidInput('导出格式无效');
+  // The backend accepts the former PDF value for retrying saved tasks.
+  if (!['html', 'docx', 'pdf', 'native_pdf'].includes(request.format)) throw invalidInput('导出格式无效');
   if (request.source.kind === 'catalog') {
     if (!request.source.question_ids.length || request.source.question_ids.some(id => !Number.isSafeInteger(id) || id < 1)) throw invalidInput('请选择有效题目');
   } else if (request.source.kind === 'basket') {
@@ -329,7 +330,8 @@ export function exportFile(request: ExportRequest): Promise<ExportDownloadResult
 export function isCancelled(error:unknown){return(error as ServiceError)?.code==='cancelled';}
 export function openExport(outputId:string):Promise<void>{if(!/^[a-f0-9]{32}$/.test(outputId))throw invalidInput('成果标识无效');return nativeCommand('export_open',{outputId});}
 
-export type DesktopTask={id:number;task_id:string;kind:string;request:unknown;status:'queued'|'running'|'succeeded'|'failed'|'cancelled';stage:string;progress:number;can_cancel:boolean;error?:ServiceError};
+export type ExportTaskProgress={format:'docx'|'pdf'|'html';completed_files:number;total_files:number;current_file:number;filename:string;items_done:number;items_total:number};
+export type DesktopTask={id:number;task_id:string;kind:string;request:unknown;status:'queued'|'running'|'succeeded'|'failed'|'cancelled';stage:string;progress:number;can_cancel:boolean;error?:ServiceError;export_progress?:ExportTaskProgress};
 // Active snapshot only; this session's failures are retained from task-progress events.
 export function tasksList():Promise<DesktopTask[]>{return nativeCommand('tasks_list');}
 export function taskCancel(id:string):Promise<void>{if(!/^[a-f0-9]{32}$/.test(id))throw invalidInput('任务编号无效');return nativeCommand('task_cancel',{id});}

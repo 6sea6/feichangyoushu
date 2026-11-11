@@ -19,6 +19,33 @@ pub enum MathTokenKind {
     Text,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OperatorForm {
+    Prefix,
+    Infix,
+    Postfix,
+}
+
+impl OperatorForm {
+    fn parse(value: &str) -> Result<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "prefix" => Ok(Self::Prefix),
+            "infix" => Ok(Self::Infix),
+            "postfix" => Ok(Self::Postfix),
+            _ => Err(RenderError::Invalid(format!("MathML 运算符 form 无效：{value}"))),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Prefix => "prefix",
+            Self::Infix => "infix",
+            Self::Postfix => "postfix",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Math {
@@ -29,6 +56,8 @@ pub enum Math {
         text: String,
         style: MathStyle,
         role: MathTokenKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        form: Option<OperatorForm>,
     },
     Fraction {
         numerator: Box<Math>,
@@ -78,6 +107,7 @@ impl Math {
             text: text.into(),
             style: MathStyle::Italic,
             role: MathTokenKind::Identifier,
+            form: None,
         }
     }
     pub fn upright(text: impl Into<String>) -> Self {
@@ -85,6 +115,7 @@ impl Math {
             text: text.into(),
             style: MathStyle::Upright,
             role: MathTokenKind::Text,
+            form: None,
         }
     }
 
@@ -93,7 +124,12 @@ impl Math {
             return Err(RenderError::Invalid("公式嵌套超过64层".into()));
         }
         match self {
-            Self::Token { text, .. } => validate_text(text)?,
+            Self::Token { text, role, form, .. } => {
+                validate_text(text)?;
+                if form.is_some() && *role != MathTokenKind::Operator {
+                    return Err(RenderError::Invalid("MathML form 仅适用于运算符".into()));
+                }
+            }
             Self::Row { children } | Self::Fenced { children, .. } => {
                 if children.len() > 4096 {
                     return Err(RenderError::Invalid("公式子项过多".into()));
@@ -181,7 +217,7 @@ impl Math {
 
     fn write_mathml(&self, xml: &mut Xml) -> Result<()> {
         match self {
-            Self::Token { text, style, role } => {
+            Self::Token { text, style, role, form } => {
                 let name = match role {
                     MathTokenKind::Identifier => "mi",
                     MathTokenKind::Number => "mn",
@@ -197,6 +233,7 @@ impl Math {
                         },
                     )];
                 if text=="∥"{attributes.push(("class","parallel-symbol"));}
+                if let Some(form) = form { attributes.push(("form", form.as_str())); }
                 xml.start(name,&attributes)?;
                 xml.text(text)?;
                 xml.end(name)?;
@@ -528,6 +565,14 @@ pub fn parse_mathml(source: &str) -> Result<Math> {
                     let value = attribute
                         .decode_and_unescape_value(reader.decoder())?
                         .into_owned();
+                    if key == "form" {
+                        if tag != "mo" {
+                            return Err(RenderError::Invalid("MathML form 仅适用于 mo 运算符".into()));
+                        }
+                        OperatorForm::parse(&value)?;
+                        attributes.insert(key, value);
+                        continue;
+                    }
                     if key.starts_with("xmlns")
                         || matches!(
                             key.as_str(),
@@ -653,6 +698,7 @@ fn convert(node: &ParsedNode, inherited: Option<MathStyle>) -> Result<Math> {
                     MathStyle::Upright
                 }),
                 role,
+                form: node.attributes.get("form").map(|value| OperatorForm::parse(value)).transpose()?,
             })
         }
         "math" | "mrow" | "mstyle" | "mtd" | "semantics" | "mpadded" => {

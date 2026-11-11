@@ -1,0 +1,904 @@
+//! Page-wide automatic picture trials. Every candidate starts from a checkpoint.
+use super::*;
+
+struct View{pages:usize,questions:Vec<[usize;3]>,body_clearance:Vec<f64>,pictures:Vec<usize>,blank:Vec<(usize,f64,bool)>}
+struct InlineMetrics<'a>(&'a dyn PrintMetrics);
+impl PrintMetrics for InlineMetrics<'_> {
+    fn text_width_pt(&self, text: &str, font: f64) -> Option<f64> { self.0.text_width_pt(text, font) }
+    fn styled_text_width_pt(&self, text: &str, font: f64, bold: bool, italic: bool) -> Option<f64> {
+        self.0.styled_text_width_pt(text, font, bold, italic)
+    }
+    fn text_height_pt(&self, text: &str, font: f64) -> Option<f64> { self.0.text_height_pt(text, font) }
+    fn text_height_with_baseline_pt(&self, text: &str, font: f64) -> Option<f64> {
+        self.0.text_height_with_baseline_pt(text, font)
+    }
+    fn math_size_pt(&self, node: &export_tree::Node, font: f64) -> Option<(f64, f64)> { self.0.math_size_pt(node, font) }
+    fn office_math_size_pt(&self, node: &export_tree::Node, font: f64) -> Option<(f64, f64)> {
+        self.0.office_inline_math_size_pt(node, font)
+    }
+    fn image_size_px(&self, source: &str) -> Option<(f64, f64)> { self.0.image_size_px(source) }
+}
+pub(super) fn audit(d:&ExportDocument,m:&impl PrintMetrics)->Value{
+    let metrics = InlineMetrics(m);
+    let m = &metrics;
+    let profiles=[true,false].map(|office|view(d,m,office,SAFE_BOTTOM).map(|v|json!({
+        "profile":if office{"wps-font-budget"}else{"pdf-css-budget"},"estimated_pages":v.pages,
+        "question_pages":v.questions,"picture_pages":v.pictures,
+        "nonfinal_page_tails":v.blank.iter().map(|(page,blank,short)|json!({"page":page,"blank_mm":blank,"short_question_tail":short,"review":*short&&*blank>5.})).collect::<Vec<_>>()
+    })));
+    json!({"estimated_geometry":true,"actual_render_verified":false,"profiles":profiles})
+}
+fn view(d:&ExportDocument,m:&impl PrintMetrics,office:bool,bottom:f64)->Option<View>{
+    let mut c=initial(d,m)?[usize::from(!office)];
+    let mut v=View{pages:c.page,questions:vec![[0;3];d.questions.len()],body_clearance:vec![0.;d.questions.len()],pictures:vec![],blank:vec![]};
+    let mut last_short=false;
+    let mut trailing_after = 0.;
+    let fragments=entries(d).into_iter().flat_map(|e|if d.questions[e.first].keep_figure_group||d.short_flows.iter().any(|f|f.first==e.first){vec![e]}else{(e.first..e.end).map(|first|Entry{first,end:first+1}).collect()}).collect::<Vec<_>>();
+    for e in fragments{
+        let start=c;let mut body=c;let mut first=None;
+        for u in units_with_tail(d,e,office,m,false)?{body.advance_with_bottom(&[u],bottom)?;if !u.space&&!u.page_break{first.get_or_insert(body.page);}}
+        for u in units(d,e,office,m)?{
+            let before=c;v.pictures.extend(c.advance_with_bottom(&[u],bottom)?);
+            if c.page>before.page&&!u.page_break{v.blank.push((before.page,(PAGE_HEIGHT-bottom-before.used+trailing_after).max(0.),last_short));}
+            if !u.space&&!u.page_break{last_short=d.questions[e.end-1].kind!=crate::QuestionKind::Solution&&d.questions[e.end-1].answer_lines==0;trailing_after=0.;}
+        }
+        for index in e.first..e.end {
+            v.questions[index]=[first.unwrap_or(start.page),body.page,c.page];
+            v.body_clearance[index]=PAGE_HEIGHT-body.used;
+        }
+        let last = &d.questions[e.end - 1];
+        if office && !last.trim_figure_tail && !d.short_flows.iter().any(|flow| flow.first == e.first)
+            && matches!(last.blocks.last(), Some(Block::Table { value }) if value.uses_figure_rows()) {
+            // A caption's paragraph-after occupies its Word table cell. It
+            // still counts as visible page-tail white space below the text.
+            trailing_after = Spacing::reduced(last.spacing_reduction, office).figure_after;
+        }
+    }
+    v.pages=c.page;Some(v)
+}
+fn retains(a:&View,b:&View)->bool{
+    a.pages<=b.pages&&a.questions.len()==b.questions.len()&&a.questions.iter().zip(&b.questions).all(|(a,b)|(0..3).all(|i|a[i]<=b[i]))
+        &&a.pictures.len()==b.pictures.len()&&a.pictures.iter().zip(&b.pictures).all(|(a,b)|a<=b)
+}
+fn shared_group_guard(a:&View,b:&View,e:Entry)->bool {
+    a.pages<=b.pages&&a.pictures.len()==b.pictures.len()&&a.pictures.iter().zip(&b.pictures).all(|(a,b)|a<=b)
+        &&a.questions.len()==b.questions.len()&&a.questions.iter().zip(&b.questions).enumerate().all(|(i,(a,q))|if (e.first..e.end).contains(&i){
+            // A stray stem can join its existing image page; neither the image
+            // nor any outside content may move to a later page.
+            a[0]==a[1]&&a[1]<=b.questions[e.end-1][1]
+        }else{(0..3).all(|j|a[j]<=q[j])})
+}
+pub(super) fn keep_shared_groups(d:&mut ExportDocument,m:&impl PrintMetrics,office:bool)->Value {
+    let mut groups=vec![];let mut rejected=vec![];
+    if d.teacher{return json!({"groups":groups});}
+    for e in entries(d) {
+        let first=&d.questions[e.first];
+        if !(2..=4).contains(&(e.end-e.first))||!first.figure_group_start||first.keep_figure_group||!d.questions[e.end-1].figure_group_end
+            ||d.short_flows.iter().any(|f|f.first<e.end&&f.first+f.count>e.first)
+            ||d.questions[e.first..e.end].iter().any(|q|q.kind==crate::QuestionKind::Solution||q.kind!=first.kind||q.flow_context!=first.flow_context||q.tail_policy!=crate::TailPolicy::AutoFigures||q.answer_lines>0||q.starts_new_page()){continue;}
+        if d.questions[e.first..e.end-1].iter().any(|q|figures(&q.blocks)>0)||figures(&d.questions[e.end-1].blocks)<2{continue;}
+        let before=[SAFE_BOTTOM,PHYSICAL_BOTTOM].map(|b|view(d,m,office,b));
+        if before.iter().any(Option::is_none){continue;}
+        d.questions[e.first].keep_figure_group=true;
+        let after=[SAFE_BOTTOM,PHYSICAL_BOTTOM].map(|b|view(d,m,office,b));
+        if after.iter().zip(&before).all(|(a,b)|a.as_ref().zip(b.as_ref()).is_some_and(|(a,b)|shared_group_guard(a,b,e))){groups.push(json!({"first_question":e.first+1,"last_question":e.end}));}
+        else{
+            rejected.push(json!({"first_question":e.first+1,"last_question":e.end,"profiles":after.iter().zip(&before).map(|(a,b)|a.as_ref().zip(b.as_ref()).map(|(a,b)|json!({"pages_before":b.pages,"pages_after":a.pages,"later_pictures":a.pictures.iter().zip(&b.pictures).enumerate().filter_map(|(i,(a,b))|(a>b).then_some(i+1)).collect::<Vec<_>>(),"later_outside_questions":a.questions.iter().zip(&b.questions).enumerate().filter_map(|(i,(a,b))|(!(e.first..e.end).contains(&i)&&(0..3).any(|j|a[j]>b[j])).then_some(i+1)).collect::<Vec<_>>()}))).collect::<Vec<_>>() }));
+            d.questions[e.first].keep_figure_group=false;
+        }
+    }
+    json!({"profile":if office{"word"}else{"pdf"},"groups":groups,"rejected":rejected})
+}
+fn reading_guard(a:&View,b:&View,owners:&[Option<usize>])->bool{
+    retains(a,b)&&owners.len()==a.pictures.len()&&owners.iter().enumerate().all(|(i,owner)|owner.is_none_or(|owner|
+        a.pictures[i].saturating_sub(a.questions[owner][0])<=b.pictures[i].saturating_sub(b.questions[owner][0])))
+}
+fn tail_cost(view: &View) -> f64 {
+    view.blank.iter().filter(|(_, _, short)| *short)
+        .map(|(_, gap, _)| (gap - PAGE_TAIL_TARGET_MM).max(0.).powi(2)).sum()
+}
+#[cfg(test)]
+#[test]
+fn solution_tail_space_does_not_outweigh_a_short_question_page() {
+    let pages = |first, second| View {
+        pages: 3, questions: Vec::new(), body_clearance: Vec::new(), pictures: Vec::new(),
+        blank: vec![(1, first, true), (2, second, false)],
+    };
+    assert!(tail_cost(&pages(4.7, 36.22)) < tail_cost(&pages(6.59, 17.29)));
+    assert_eq!(tail_cost(&pages(4.7, 36.22)), tail_cost(&pages(4.7, 17.29)));
+}
+fn has_text_columns(blocks: &[Block]) -> bool {
+    blocks.iter().any(|block| matches!(block, Block::Table { value }
+        if value.role == TableRole::Layout || value.rows.iter().flatten().any(|cell| has_text_columns(&cell.content))))
+}
+fn physical<'a>(d:&'a ExportDocument)->Vec<&'a crate::Figure>{
+    let mut out=vec![];for e in entries(d){if let Some(f)=d.short_flows.iter().find(|f|f.first==e.first){
+        collect_pictures(&f.prefix,&mut out);for c in f.table.rows.iter().flatten(){collect_pictures(&c.content,&mut out);}collect_pictures(&f.suffix,&mut out);
+    }else{for q in &d.questions[e.first..e.end]{collect_pictures(&q.blocks,&mut out);}}}out
+}
+fn same_images(a:&ExportDocument,b:&ExportDocument)->bool{let(a,b)=(physical(a),physical(b));a.len()==b.len()&&a.iter().zip(b).all(|(a,b)|a.png==b.png)}
+fn can_adjust(d:&ExportDocument,e:Entry,automatic:&HashSet<usize>)->bool{
+    can_adjust_content(d,e,automatic,false)
+}
+fn can_adjust_content(d:&ExportDocument,e:Entry,automatic:&HashSet<usize>,allow_compacted:bool)->bool{
+    !d.teacher&&d.questions[e.first..e.end].iter().all(|q|q.kind!=crate::QuestionKind::Solution&&q.tail_policy!=crate::TailPolicy::Protected&&q.answer_lines==0&&(allow_compacted||q.spacing_reduction==0&&!q.compact_spacing)&&!q.starts_new_page()&&safe_blocks(&q.blocks)&&!visible_heading(&q.blocks))
+    &&d.short_flows.iter().filter(|f|f.first<e.end&&f.first+f.count>e.first).all(|f|
+        f.first>=e.first&&f.first+f.count<=e.end&&(physical_count(f)==0||automatic.contains(&(f.first+f.owner_offset))&&physical_count(f)==1))
+}
+fn physical_count(f:&crate::ShortQuestionFlow)->usize{let mut p=vec![];collect_pictures(&f.prefix,&mut p);for c in f.table.rows.iter().flatten(){collect_pictures(&c.content,&mut p);}collect_pictures(&f.suffix,&mut p);p.len()}
+fn picture_scales(d:&mut ExportDocument,first:usize,end:usize,scales:&[u8],automatic:&HashSet<usize>){
+    for i in first..end{if automatic.contains(&i){scale_figures(&mut d.questions[i].blocks,f64::from(scales[i])/100.);}}
+}
+fn resize_columns(bs:&mut [Block],m:&impl PrintMetrics)->Option<()>{
+    for b in bs{if let Block::Table{value}=b{
+        if value.role==TableRole::Layout&&value.columns_mm.len()==3&&value.rows.len()==1&&value.rows[0].len()==3&&value.rows[0][1].content.is_empty(){
+            let mut p=vec![];collect_pictures(&value.rows[0][2].content,&mut p);
+            if p.len()==1{let width=p[0].width_mm;let left=value.columns_mm.iter().sum::<f64>()-value.columns_mm[1]-width;
+                let options_only=value.rows[0][0].content.iter().all(|b|matches!(b,Block::Table{value}if value.role==TableRole::Options));
+                if !options_only&&(left<90.||width>80.){return None;}
+                value.columns_mm[0]=left;value.columns_mm[2]=width;
+                for b in &mut value.rows[0][0].content{if let Block::Table{value}=b{if value.role==TableRole::Options{*value=crate::short_flow::resize_options(value,left,m)?;}}}
+                for b in &mut value.rows[0][2].content{if let Block::Table{value}=b{if value.role==TableRole::Figures&&value.columns_mm.len()==1{value.columns_mm[0]=width;}}}
+            }
+        }
+        for cell in value.rows.iter_mut().flatten(){resize_columns(&mut cell.content,m)?;}
+    }}Some(())
+}
+fn rebuild(d:&mut ExportDocument,source:&ExportDocument,first:usize,end:usize,m:&impl PrintMetrics)->Option<()>{
+    let fs=source.short_flows.iter().filter(|f|f.first<end&&f.first+f.count>first).cloned().collect::<Vec<_>>();
+    d.short_flows.retain(|f|f.first>=end||f.first+f.count<=first);
+    for f in fs{
+        if physical_count(&f)==0{d.short_flows.push(f);continue;}
+        let next=if physical_count(&f)>1{super::super::figure_choices::rebuild_pair(d,&f,m)?}else{crate::short_flow::candidate_including(d,f.first+f.owner_offset,f.first,f.first+f.count,f.first+f.count,m)?};
+        if next.first<f.first||next.first+next.count>f.first+f.count{return None;}
+        d.short_flows.push(next);
+    }
+    d.short_flows.sort_by_key(|f|f.first);Some(())
+}
+fn trial(source:&ExportDocument,first:usize,end:usize,scales:&[u8],gaps:&[u8],automatic:&HashSet<usize>,m:&impl PrintMetrics)->Option<ExportDocument>{
+    let mut d=source.clone();picture_scales(&mut d,first,end,scales,automatic);
+    for i in first..end{if automatic.contains(&i){resize_columns(&mut d.questions[i].blocks,m)?;}}
+    for i in first..end{if !source.short_flows.iter().any(|f|f.first<=i&&i<f.first+f.count){d.questions[i].spacing_reduction=gaps[i];}}
+    rebuild(&mut d,source,first,end,m)?;same_images(source,&d).then_some(d)
+}
+fn snapshots(d:&ExportDocument,m:&impl PrintMetrics)->Option<Vec<View>>{[SAFE_BOTTOM,PHYSICAL_BOTTOM].into_iter().flat_map(|bottom|[true,false].into_iter().map(move|office|(bottom,office))).map(|(bottom,office)|view(d,m,office,bottom)).collect()}
+fn guarded(d:&ExportDocument,m:&impl PrintMetrics,before:&[View],target:usize,_goal:[usize;2],owners:&[Option<usize>])->bool{
+    snapshots(d,m).is_some_and(|after|after.iter().zip(before).all(|(a,b)|reading_guard(a,b,owners))
+        &&after.iter().zip(before).any(|(a,b)|a.pictures.iter().zip(&b.pictures).any(|(a,b)|a<b)||a.questions[..=target].iter().zip(&b.questions).any(|(a,b)|a[1]<b[1])))
+}
+fn alternative(source:&ExportDocument,original:&ExportDocument,first:usize,end:usize,m:&impl PrintMetrics,automatic:&HashSet<usize>)->Option<ExportDocument>{
+    let mut d=source.clone();d.questions[first..end].clone_from_slice(&original.questions[first..end]);
+    d.short_flows.retain(|f|f.first>=end||f.first+f.count<=first);
+    d.auto_figures=original.auto_figures.iter().filter(|a|a.question>=first&&a.question<end).cloned().collect();
+    if d.auto_figures.is_empty(){return None;}
+    for (offset,q)in d.questions[first..end].iter_mut().enumerate(){q.figure_group_start=false;q.figure_group_end=false;q.spacing_reduction=20;if automatic.contains(&(first+offset)){scale_figures(&mut q.blocks,0.9);resize_columns(&mut q.blocks,m)?;}}
+    d.figure_choices_done=false;super::super::figure_choices::select_scope(&mut d,m,first,end)?;
+    // Outside the window is immutable, including previously successful fits.
+    d.questions[..first].clone_from_slice(&source.questions[..first]);d.questions[end..].clone_from_slice(&source.questions[end..]);
+    same_images(source,&d).then_some(d)
+}
+pub(super) fn recover(d:&mut ExportDocument,m:&impl PrintMetrics,automatic:&HashSet<usize>,original:Option<&ExportDocument>,progress:&mut dyn FnMut(usize,usize))->Value{
+    let mut changes=vec![];let mut rejected=vec![];
+    if d.teacher{return json!({"adjustments":changes});}
+    // Preserve the existing scope: free short-question diagrams have a stem
+    // relationship; long solution/material sequences still paginate naturally.
+    let owners=original.unwrap_or(d).questions.iter().enumerate().flat_map(|(i,q)|{let mut p=vec![];collect_pictures(&q.blocks,&mut p);std::iter::repeat_n((automatic.contains(&i)&&q.kind!=crate::QuestionKind::Solution).then_some(i),p.len())}).collect::<Vec<_>>();
+    for round in 0..2{
+        let mut changed=false;let mut at=0;
+        while at<entries(d).len(){
+            let es=entries(d);let e=es[at];progress(e.first,d.questions.len());
+            let Some(mut c)=initial(d,m)else{break;};let mut history=vec![];
+            for part in &es[..=at]{let Some(r)=page_entry_with_bottom(d,*part,c,m,PHYSICAL_BOTTOM)else{return json!({"adjustments":changes,"reason":"unknown-geometry"});};c=r.end;history.push(r);}
+            let r=history[at];
+            if !can_adjust(d,e,automatic)||!(0..2).any(|mode|r.body_end[mode].page>r.before[mode].page&&r.before[mode].used>0.){at+=1;continue;}
+            let allowed=es.iter().map(|e|can_adjust(d,*e,automatic)).collect::<Vec<_>>();
+            let begin=page_begin(d,&es,&history,&allowed,at,true);let first=es[begin].first;
+            let Some(before)=snapshots(d,m)else{break;};let mut source=d.clone();let goal=r.before.map(|c|c.page);
+            let mut scales=vec![100;d.questions.len()];let mut gaps=vec![0;d.questions.len()];gaps[first..e.end].fill(20);
+            let mut accepted=None;
+            let mut reselected=false;
+            for scale in (90..100).rev(){
+                scales[first..e.end].fill(scale);
+                let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,m)else{continue;};
+                if guarded(&candidate,m,&before,e.end-1,goal,&owners){accepted=Some(candidate);break;}
+            }
+            if accepted.is_none(){
+                if let Some(candidate)=original.and_then(|o|alternative(&source,o,first,e.end,m,automatic)).filter(|c|guarded(c,m,&before,e.end-1,goal,&owners)){
+                    // Preserve the cap-seeded physical layout unless a complete
+                    // original-size reconstruction is proven equally safe.
+                    let mut natural=candidate.clone();
+                    let restored=restore_picture_sizes(&source.questions[first..e.end],&mut natural.questions[first..e.end])
+                        &&natural.questions[first..e.end].iter_mut().enumerate().all(|(offset,q)|!automatic.contains(&(first+offset))||resize_columns(&mut q.blocks,m).is_some())
+                        &&rebuild(&mut natural,&candidate,first,e.end,m).is_some();
+                    let retry=restored.then(||trial(&natural,first,e.end,&scales,&gaps,automatic,m)).flatten().filter(|c|guarded(c,m,&before,e.end-1,goal,&owners));
+                    if let Some(retry)=retry{source=natural;accepted=Some(retry);reselected=true;}
+                    else{
+                        *d=candidate;
+                        changes.push(json!({"round":round+1,"first_question":first+1,"last_question":e.end,"layout_reselected":true,"spacing_reduction_percent":20,"picture_scale_floor_percent":90,"natural_reconstruction":"unavailable"}));changed=true;at+=1;continue;
+                    }
+                }
+                if accepted.is_none(){rejected.push(json!({"first_question":first+1,"last_question":e.end,"reason":"joint-caps-cannot-recover"}));at+=1;continue;}
+            }
+            // Restore whole image rows/automatic bands before decorative gaps.
+            for part in &es[begin..=at]{
+                let old=scales[part.first..part.end].to_vec();
+                for scale in (old.iter().copied().min().unwrap_or(100)..=100).rev(){
+                    scales[part.first..part.end].fill(scale);
+                    if let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,m).filter(|c|guarded(c,m,&before,e.end-1,goal,&owners)){accepted=Some(candidate);break;}
+                    scales[part.first..part.end].clone_from_slice(&old);
+                }
+            }
+            for part in &es[begin..=at]{for gap in 0..=20{
+                let old=gaps[part.first..part.end].to_vec();gaps[part.first..part.end].fill(gap);
+                if let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,m).filter(|c|guarded(c,m,&before,e.end-1,goal,&owners)){accepted=Some(candidate);break;}
+                gaps[part.first..part.end].clone_from_slice(&old);
+            }}
+            *d=accepted.unwrap();changes.push(json!({"round":round+1,"first_question":first+1,"last_question":e.end,"layout_reselected":reselected,"picture_scale_percent":scales[first..e.end],"spacing_reduction_percent":gaps[first..e.end]}));changed=true;at+=1;
+        }
+        if !changed{break;}
+    }
+    json!({"adjustments":changes,"rejected":rejected})
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn image_growth_can_use_spare_row_width_but_cannot_overflow_the_container(){
+        let d=crate::prototype_document();
+        let image=d.questions[0].blocks.iter().find_map(|b|if let Block::Figure{value}=b{Some(value.clone())}else{None}).unwrap();
+        let mut cells=vec![];
+        for width in [85.,40.]{let mut p=image.clone();p.width_mm=width;p.height_mm=30.;cells.push(crate::TableCell{content:vec![Block::Figure{value:p}],column_span:1,row_span:1,header:false});}
+        let mut body=vec![Block::Table{value:crate::Table{role:TableRole::Figures,caption:None,columns_mm:vec![87.5;2],rows:vec![cells]}}];
+        assert!(grow_blocks(&mut body,1.15,175.));
+        let Block::Table{value}=&body[0]else{panic!()};
+        assert!((value.columns_mm.iter().sum::<f64>()-175.).abs()<1e-6);
+        for(c,w)in value.rows[0].iter().zip(&value.columns_mm){let Block::Figure{value:p}=&c.content[0]else{panic!()};assert!(p.width_mm<=*w);assert_eq!(p.png,image.png);}
+        assert!(!grow_blocks(&mut body,2.,175.));
+    }
+    #[test]
+    fn a_split_shared_stem_may_join_its_image_without_delaying_other_content(){
+        let before=View{pages:3,questions:vec![[1,1,1],[1,1,1],[2,2,2],[3,3,3]],body_clearance:vec![],pictures:vec![2,2,3],blank:vec![]};
+        let mut after=View{pages:3,questions:vec![[1,1,1],[2,2,2],[2,2,2],[3,3,3]],body_clearance:vec![],pictures:vec![2,2,3],blank:vec![]};
+        let e=Entry{first:1,end:3};assert!(shared_group_guard(&after,&before,e));
+        after.questions[3]=[4,4,4];assert!(!shared_group_guard(&after,&before,e));after.questions[3]=[3,3,3];
+        after.pictures[1]=3;assert!(!shared_group_guard(&after,&before,e));
+    }
+    #[test]
+    fn moving_only_a_stem_earlier_cannot_create_a_new_picture_separation(){
+        let before=View{pages:2,questions:vec![[2,2,2]],body_clearance:vec![],pictures:vec![2],blank:vec![]};
+        let mut after=View{pages:2,questions:vec![[1,1,1]],body_clearance:vec![],pictures:vec![2],blank:vec![]};
+        assert!(!reading_guard(&after,&before,&[Some(0)]));assert!(reading_guard(&after,&before,&[None]),"Do not bind an entire long protected sequence to its later picture");after.pictures[0]=1;assert!(reading_guard(&after,&before,&[Some(0)]));
+    }
+}
+
+fn grow_blocks(bs:&mut [Block],factor:f64,width:f64)->bool{
+    for b in bs{match b{
+        Block::Figure{value}=>{if value.width_mm*factor>width+1e-6||value.height_mm*factor>55f64.max(value.height_mm)+1e-6{return false;}value.width_mm*=factor;value.height_mm*=factor;},
+        Block::Table{value}=>{
+            if value.role==TableRole::Layout&&value.rows.len()==1&&value.rows[0].len()==3&&value.columns_mm.len()==3&&value.rows[0][1].content.is_empty(){
+                let mut pictures=vec![];collect_pictures(&value.rows[0][2].content,&mut pictures);
+                if pictures.len()==1{let right=pictures[0].width_mm*factor;let left=value.columns_mm.iter().sum::<f64>()-value.columns_mm[1]-right;
+                    if left<90.||right>80.{return false;}value.columns_mm[0]=left;value.columns_mm[2]=right;
+                }
+            }
+            if value.role==TableRole::Figures&&value.rows.len()==1&&value.rows[0].len()==value.columns_mm.len()&&value.rows[0].iter().all(|c|c.column_span==1&&c.row_span==1){
+                let mut required=Vec::new();
+                for (c,old)in value.rows[0].iter().zip(&value.columns_mm){let mut pictures=vec![];collect_pictures(&c.content,&mut pictures);required.push(if pictures.is_empty(){*old}else{pictures.iter().map(|p|p.width_mm*factor).fold(0f64,f64::max)});}
+                let used=required.iter().sum::<f64>();let available=value.columns_mm.iter().sum::<f64>().max(used).min(width);
+                if used>available+1e-6{return false;}
+                let cells=value.rows[0].iter().filter(|c|!c.content.is_empty()).count();
+                for(i,c)in value.rows[0].iter().enumerate(){value.columns_mm[i]=required[i]+if c.content.is_empty()||cells==0{0.}else{(available-used)/cells as f64};}
+            }
+            for row in &mut value.rows{let mut column=0;for c in row{
+            let end=column+c.column_span as usize;let w=value.columns_mm.get(column..end).map(|cs|cs.iter().sum()).unwrap_or(width);column=end;if !grow_blocks(&mut c.content,factor,w){return false;}
+        }}},_=>{}
+    }}true
+}
+#[derive(Clone, Copy)]
+pub(super) enum TailAlternatives {
+    All,
+    #[cfg(test)]
+    Rows,
+    #[cfg(test)]
+    Existing,
+}
+impl TailAlternatives {
+    fn rows(self) -> bool {
+        match self {
+            Self::All => true,
+            #[cfg(test)]
+            Self::Rows => true,
+            #[cfg(test)]
+            Self::Existing => false,
+        }
+    }
+    fn existing(self) -> bool {
+        match self {
+            Self::All => true,
+            #[cfg(test)]
+            Self::Rows => false,
+            #[cfg(test)]
+            Self::Existing => true,
+        }
+    }
+}
+
+struct TailChoice {
+    document: ExportDocument,
+    entry: Entry,
+    row: bool,
+    percent: u8,
+    blank: f64,
+    complete: usize,
+    largest_growth: f64,
+    total_growth: f64,
+}
+impl TailChoice {
+    fn preferred_to(&self, other: &Self) -> bool {
+        if self.complete != other.complete {
+            return self.complete > other.complete;
+        }
+        let reaches_target = self.blank <= PAGE_TAIL_TARGET_MM;
+        let other_reaches_target = other.blank <= PAGE_TAIL_TARGET_MM;
+        if reaches_target != other_reaches_target {
+            return reaches_target;
+        }
+        if !reaches_target && (self.blank - other.blank).abs() > 0.01 {
+            return self.blank < other.blank;
+        }
+        (self.largest_growth, self.total_growth, self.blank)
+            < (other.largest_growth, other.total_growth, other.blank)
+    }
+}
+
+fn complete_on_page(view: &View, page: usize) -> usize {
+    view.questions.iter().take_while(|question| question[1] <= page).count()
+}
+
+#[cfg(test)]
+#[test]
+fn tail_choice_keeps_more_content_then_uses_the_smallest_growth_that_meets_the_target() {
+    let choice = |complete, blank, growth| TailChoice {
+        document: crate::prototype_document(),
+        entry: Entry { first: 0, end: 1 },
+        row: false,
+        percent: 100,
+        blank,
+        complete,
+        largest_growth: growth,
+        total_growth: growth,
+    };
+    assert!(choice(9, 10., 0.).preferred_to(&choice(8, 1., 0.15)));
+    assert!(choice(8, 4.8, 0.).preferred_to(&choice(8, 0.8, 0.15)));
+    assert!(choice(8, 4.8, 0.03).preferred_to(&choice(8, 1.2, 0.10)));
+    assert!(choice(8, 4.8, 0.03).preferred_to(&choice(8, 5.2, 0.)));
+}
+
+pub(super) fn balance_tail(
+    document: &mut ExportDocument,
+    original: &ExportDocument,
+    metrics: &impl PrintMetrics,
+    office: bool,
+    alternatives: TailAlternatives,
+) -> Value {
+    let guarded_metrics = metrics;
+    let inline_metrics = InlineMetrics(metrics);
+    let metrics = &inline_metrics;
+    let mut adjustments = Vec::new();
+    let Some(initial) = view(document, metrics, office, PHYSICAL_BOTTOM) else {
+        return json!({"adjustments":adjustments,"reason":"unknown-geometry"});
+    };
+    let automatic = original.auto_figures.iter().map(|figure| figure.question).collect::<HashSet<_>>();
+    let reference = physical(original);
+    let owners = original.questions.iter().enumerate().flat_map(|(i, q)| {
+        std::iter::repeat_n(automatic.contains(&i).then_some(i), picture_count(&q.blocks))
+    }).collect::<Vec<_>>();
+    let pages = initial.blank.iter().filter(|(_, gap, short)| *short && *gap > PAGE_TAIL_TARGET_MM)
+        .map(|(page, _, _)| *page).collect::<Vec<_>>();
+    for page in pages {
+        let Some(before) = view(document, metrics, office, PHYSICAL_BOTTOM) else { break; };
+        let Some(safe) = view(document, metrics, office, SAFE_BOTTOM) else { break; };
+        let Some(conservative) = [SAFE_BOTTOM, PHYSICAL_BOTTOM].into_iter()
+            .map(|bottom| view(document, guarded_metrics, office, bottom)).collect::<Option<Vec<_>>>() else { break; };
+        let Some((_, gap, true)) = before.blank.iter().find(|(p, _, _)| *p == page) else { continue; };
+        if *gap <= PAGE_TAIL_TARGET_MM { continue; }
+        let Some(old_holes) = holes(document, office, metrics) else { continue; };
+        let current = physical(document);
+        let old_complete = complete_on_page(&before, page);
+        let mut best: Option<TailChoice> = None;
+        let mut consider = |candidate: ExportDocument, entry: Entry, row: bool, percent: u8| {
+            let Some(after) = view(&candidate, metrics, office, PHYSICAL_BOTTOM) else { return; };
+            let complete = complete_on_page(&after, page);
+            let trim = candidate.questions[entry.end - 1].trim_figure_tail;
+            let terminal = after.questions[entry.end..].iter().all(|question| question[0] > page);
+            let blank = after.blank.iter().find(|(p, _, _)| *p == page).map_or(0., |(_, gap, _)| *gap);
+            if (complete == old_complete && blank + PHYSICAL_BOTTOM >= *gap)
+                || after.questions[entry.first..entry.end].iter().any(|question| question[0] != page || question[1] != page)
+                || !reading_guard(&after, &before, &owners)
+                || trim && (!terminal || after.pages <= page)
+            {
+                return;
+            }
+            let proposed = physical(&candidate);
+            if proposed.len() != reference.len() || proposed.len() != current.len() { return; }
+            let mut largest_growth = 0.0_f64;
+            let mut total_growth = 0.;
+            let cap = f64::from(MAX_AUTO_PICTURE_SCALE) / 100.;
+            for ((base, old), new) in reference.iter().zip(&current).zip(proposed) {
+                if base.png != new.png || new.width_mm > base.width_mm * cap + 1e-6
+                    || new.height_mm > base.height_mm * cap + 1e-6
+                {
+                    return;
+                }
+                let growth = (new.height_mm / old.height_mm - 1.).max(0.);
+                largest_growth = largest_growth.max(growth);
+                total_growth += growth;
+            }
+            let choice = TailChoice { document: candidate, entry, row, percent, blank, complete, largest_growth, total_growth };
+            if best.as_ref().is_some_and(|old| !choice.preferred_to(old)) { return; }
+            let Some(after_safe) = view(&choice.document, metrics, office, SAFE_BOTTOM) else { return; };
+            let reflows_prose = row || choice.document.questions[entry.first..entry.end].iter().any(|q| has_text_columns(&q.blocks));
+            if reflows_prose && ![SAFE_BOTTOM, PHYSICAL_BOTTOM].into_iter().zip(&conservative).all(|(bottom, before)|
+                view(&choice.document, guarded_metrics, office, bottom).is_some_and(|after| reading_guard(&after, before, &owners))) {
+                return;
+            }
+            let Some(new_holes) = holes(&choice.document, office, metrics) else { return; };
+            let extra_holes = (new_holes - old_holes).max(0.);
+            if !reading_guard(&after_safe, &safe, &owners)
+                || trim && (after_safe.pages <= page || after_safe.questions[entry.end..].iter().any(|question| question[0] <= page))
+                || tail_cost(&after_safe) + extra_holes.powi(2) > tail_cost(&safe) + 0.01
+            {
+                return;
+            }
+            best = Some(choice);
+        };
+        if alternatives.rows() {
+            for first in 0..document.questions.len() {
+                for count in 2..=4 {
+                    let end = first + count;
+                    if end > document.questions.len() || before.questions[first][0] != page
+                        || before.questions[first..end].iter().any(|question| question[1] > page + 1)
+                    {
+                        continue;
+                    }
+                    let Some((row, cap)) = super::super::figure_choices::page_row_candidate(document, original, first, end, metrics) else { continue; };
+                    let can_trim = office && before.questions[end..].iter().all(|question| question[0] > page);
+                    for trim in [false, true] {
+                        if trim && !can_trim { continue; }
+                        for percent in 90..=cap {
+                            let mut candidate = row.clone();
+                            candidate.questions[end - 1].trim_figure_tail = trim;
+                            if !grow_blocks(&mut candidate.questions[end - 1].blocks, f64::from(percent) / 100., 175.) { break; }
+                            consider(candidate, Entry { first, end }, true, percent);
+                        }
+                    }
+                }
+            }
+        }
+        if alternatives.existing() {
+            let mut adjustable = Vec::new();
+            for entry in entries(document) {
+                if before.questions[entry.first][0] != page || before.questions[entry.end - 1][1] != page
+                    || !can_adjust_content(document, entry, &automatic, true)
+                    || document.short_flows.iter().any(|flow| flow.first < entry.end && flow.first + flow.count > entry.first)
+                    || !(entry.first..entry.end).any(|i| automatic.contains(&i) && figures(&document.questions[i].blocks) > 0)
+                {
+                    continue;
+                }
+                adjustable.push(entry);
+                for percent in 101..=MAX_AUTO_PICTURE_SCALE {
+                    let mut candidate = document.clone();
+                    let mut fits = true;
+                    for i in entry.first..entry.end {
+                        if automatic.contains(&i) {
+                            fits &= grow_blocks(&mut candidate.questions[i].blocks, f64::from(percent) / 100., 175.);
+                        }
+                        fits &= resize_columns(&mut candidate.questions[i].blocks, metrics).is_some();
+                    }
+                    if fits { consider(candidate, entry, false, percent); }
+                }
+            }
+            // One row may reach its reference cap while another still has
+            // room. Compare a joint candidate from the same checkpoint.
+            if adjustable.len() > 1 {
+                let span = Entry { first: adjustable[0].first, end: adjustable.last().unwrap().end };
+                for percent in 101..=MAX_AUTO_PICTURE_SCALE {
+                    let mut candidate = document.clone();
+                    let mut fits = true;
+                    for entry in &adjustable {
+                        for index in entry.first..entry.end {
+                            if automatic.contains(&index) {
+                                fits &= grow_blocks(&mut candidate.questions[index].blocks, f64::from(percent) / 100., 175.);
+                            }
+                            fits &= resize_columns(&mut candidate.questions[index].blocks, metrics).is_some();
+                        }
+                    }
+                    if fits { consider(candidate, span, false, percent); }
+                }
+            }
+        }
+        if let Some(choice) = best {
+            let TailChoice { document: chosen, entry, row, percent, blank, complete, largest_growth, .. } = choice;
+            *document = chosen;
+            adjustments.push(json!({"page":page,"first_question":entry.first+1,"last_question":entry.end,
+                "layout":if row {"shared-row"}else{"existing"},"picture_scale_percent":percent,
+                "largest_growth_percent":largest_growth*100.,"blank_before_mm":gap,"remaining_blank_mm":blank,
+                "complete_before":old_complete,"complete_after":complete,
+                "trimmed_caption_after":document.questions[entry.end-1].trim_figure_tail}));
+        }
+    }
+    json!({"profile":if office{"word"}else{"pdf"},"target_blank_mm":PAGE_TAIL_TARGET_MM,"adjustments":adjustments})
+}
+fn holes(d:&ExportDocument,office:bool,m:&impl PrintMetrics)->Option<f64>{
+    entries(d).iter().map(|e|if let Some(f)=d.short_flows.iter().find(|f|f.first==e.first){super::super::figure_choices::text_void(&crate::short_flow::body(f,false),office,m)}else{d.questions[e.first..e.end].iter().map(|q|super::super::figure_choices::text_void(&q.blocks,office,m)).sum()}).sum()
+}
+
+/// Revisit the first unfinished reading unit in the selected output before
+/// considering a later question or growing pictures already on the page.
+pub(super) fn recover_output_tail(
+    document: &mut ExportDocument,
+    original: &ExportDocument,
+    metrics: &impl PrintMetrics,
+    office: bool,
+) -> Value {
+    let inline_metrics = InlineMetrics(metrics);
+    let metrics = &inline_metrics;
+    let mut attempts = Vec::new();
+    if document.teacher {
+        return json!(attempts);
+    }
+    // A recovered unit needs a small margin beyond the normal 1mm reserve.
+    // A marginal fit in the looser model is not proof of an actual page fit.
+    let recovery_bottom = SAFE_BOTTOM + if office { 2. } else { 4. } * PT_MM;
+    let automatic = original.auto_figures.iter().map(|figure| figure.question).collect::<HashSet<_>>();
+    let owners = original.questions.iter().enumerate().flat_map(|(index, question)| {
+        std::iter::repeat_n(automatic.contains(&index).then_some(index), picture_count(&question.blocks))
+    }).collect::<Vec<_>>();
+    let Some(initial) = view(document, metrics, office, SAFE_BOTTOM) else {
+        return json!(attempts);
+    };
+    let mut last_recovered_page = None;
+    for (page, retry) in (1..initial.pages).flat_map(|page| [(page, false), (page, true)]) {
+        if retry && last_recovered_page != Some(page) { continue; }
+        // A repair changes the next page's capacity. Recompute its boundary,
+        // and use the ordinary budget to find failures so an already fitting
+        // unit does not become an artificial target for more compression.
+        let Some(before) = view(document, metrics, office, SAFE_BOTTOM) else { break; };
+        let Some((_, gap, short)) = before.blank.iter().find(|(number, _, _)| *number == page) else { continue; };
+        let entries = entries(document);
+        let boundary = entries.iter().position(|entry| before.questions[entry.first][0] > page);
+        let split = if *short && *gap > PAGE_TAIL_TARGET_MM {
+            entries.iter().copied().find(|entry| before.questions[entry.first][0] == page
+                && before.questions[entry.end - 1][1] == page + 1)
+        } else { None };
+        let (target, marginal) = match (split, boundary) {
+            (Some(entry), _) => (entry, false),
+            (None, Some(index)) if *short && *gap > PAGE_TAIL_TARGET_MM
+                && before.questions[entries[index].first][0] == page + 1 => (entries[index], false),
+            (None, Some(index)) if !office && !short && *gap <= PAGE_TAIL_TARGET_MM && index >= 2
+                && last_recovered_page == Some(page - 1) => {
+                // Immediately after a repair, a first solution panel may be
+                // predicted to fit by less than a line. Recheck the changed
+                // short-to-solution boundary before accepting that result.
+                let panel = entries[index - 1];
+                let previous = entries[index - 2];
+                if document.questions[panel.first].kind != crate::QuestionKind::Solution
+                    || before.questions[panel.first] != [page; 3]
+                    || document.questions[previous.end - 1].kind == crate::QuestionKind::Solution
+                    || before.questions[previous.end - 1][1] != page
+                {
+                    continue;
+                }
+                (panel, true)
+            }
+            _ => continue,
+        };
+        // Mixed MathML and CJK may occupy one more line than the glyph-width
+        // estimate. At an affected boundary require room for that line too.
+        let candidate_bottom = recovery_bottom + if marginal { 10.5 * 1.2 * PT_MM } else { 0. };
+        let question = &document.questions[target.first];
+        let solution = question.kind == crate::QuestionKind::Solution;
+        let finish = if split.is_some() { target.end } else { target.first + 1 };
+        let resize_target = !solution && automatic.contains(&target.first)
+            && (split.is_none() || target.end == target.first + 1 && question.tail_policy == crate::TailPolicy::AutoFigures);
+        let source = if split.is_some() {
+            if !can_adjust_content(document, target, &automatic, true) { continue; }
+            document.clone()
+        } else if resize_target {
+            let Some(candidate) = super::super::figure_choices::page_side_candidate(document, original, target.first, target.end, metrics) else { continue; };
+            candidate
+        } else {
+            // Text-only short questions and ordinary solution bodies can also
+            // use this space. Their appended working lines can continue.
+            if target.end != target.first + 1 || question.tail_policy == crate::TailPolicy::Protected
+                || question.starts_new_page() || !safe_blocks(&question.blocks) || visible_heading(&question.blocks)
+                || (!solution && figures(&question.blocks) != 0 && !crate::model::picture_choice_panel(question.body_blocks()))
+            {
+                continue;
+            }
+            document.clone()
+        };
+        // Reopening the incoming owner need not turn every remaining owner
+        // into an independent side layout on the following page.
+        let source = if split.is_none() && resize_target && target.end - target.first >= 3 {
+            super::super::figure_choices::page_row_candidate(&source, original, target.first + 1, target.end, metrics)
+                .map_or(source, |(candidate, _)| candidate)
+        } else { source };
+        if !same_images(document, &source) {
+            continue;
+        }
+        let mut target_reference = Vec::new();
+        if split.is_some() && resize_target {
+            collect_pictures(&original.questions[target.first].blocks, &mut target_reference);
+        }
+        let Some(physical) = view(document, metrics, office, PHYSICAL_BOTTOM) else { continue; };
+        let prefix = entries.iter().copied().filter(|entry| {
+            entry.end <= target.first && before.questions[entry.first][0] == page
+                && before.questions[entry.end - 1][2] == page
+                && can_adjust_content(document, *entry, &automatic, true)
+                && !document.short_flows.iter().any(|flow| flow.first == entry.first)
+        }).collect::<Vec<_>>();
+        let verify = |candidate: &ExportDocument| -> Option<f64> {
+            let after = view(candidate, metrics, office, SAFE_BOTTOM)?;
+            // Apply the extra reserve to this target's page only. Re-running
+            // earlier pages with it can undo a successful preceding repair
+            // and give this page a different set of questions.
+            if after.questions[target.first..finish].iter().any(|q| q[..2] != [page; 2])
+                || after.body_clearance[finish - 1] < candidate_bottom
+                || !reading_guard(&after, &before, &owners)
+            {
+                return None;
+            }
+            let physical_after = view(candidate, metrics, office, PHYSICAL_BOTTOM)?;
+            if !reading_guard(&physical_after, &physical, &owners) {
+                return None;
+            }
+            let restores_separation = owners.iter().enumerate().any(|(index, owner)| owner.is_some_and(|owner|
+                after.pictures[index].saturating_sub(after.questions[owner][0])
+                    < before.pictures[index].saturating_sub(before.questions[owner][0])));
+            if after.pages == before.pages && !restores_separation && tail_cost(&after) > tail_cost(&before) + 0.01 {
+                return None;
+            }
+            let remaining = after.blank.iter().find(|(number, _, _)| *number == page).map_or(0., |(_, gap, _)| *gap);
+            let improved = if marginal { remaining > *gap } else { remaining < *gap };
+            improved.then_some(remaining)
+        };
+        let make_trial = |source: &ExportDocument, scale: u8, reduction: u8, tight: bool| -> Option<(ExportDocument, f64)> {
+            let mut candidate = source.clone();
+            for index in prefix.iter().flat_map(|entry| entry.first..entry.end).chain(target.first..finish) {
+                let question = &mut candidate.questions[index];
+                question.spacing_reduction = question.spacing_reduction.max(reduction);
+                if tight && question.kind != crate::QuestionKind::Solution {
+                    question.tight_line_spacing = true;
+                }
+            }
+            if resize_target {
+                let body = &mut candidate.questions[target.first].blocks;
+                scale_figures(body, f64::from(scale) / 100.);
+                resize_columns(body, metrics)?;
+                if scale < 100 && !target_reference.is_empty() {
+                    let mut pictures = Vec::new();
+                    collect_pictures(body, &mut pictures);
+                    if pictures.len() != target_reference.len() || pictures.iter().zip(&target_reference).any(|(picture, reference)| {
+                        picture.png != reference.png || picture.width_mm + 1e-6 < reference.width_mm * 0.9
+                            || picture.height_mm + 1e-6 < reference.height_mm * 0.9
+                    }) {
+                        return None;
+                    }
+                }
+            }
+            let remaining = verify(&candidate)?;
+            Some((candidate, remaining))
+        };
+        let search = |source: &ExportDocument, tight| {
+            for scale in ((if resize_target { 90 } else { 100 })..=100).rev() {
+                let Some((candidate, gap)) = make_trial(source, scale, 20, tight) else { continue; };
+                return (0..20).find_map(|reduction| {
+                    make_trial(source, scale, reduction, tight).map(|(trial, gap)| (trial, scale, reduction, gap))
+                }).or(Some((candidate, scale, 20, gap)));
+            }
+            None
+        };
+        let mut reopened = None;
+        let mut prefix_scale = None;
+        let mut tight_lines = false;
+        let side_alternatives = || {
+            if !resize_target { return Vec::new(); }
+            if split.is_none() {
+                if target.end - target.first < 3 { return Vec::new(); }
+                return super::super::figure_choices::page_side_candidate(
+                    document, original, target.first, target.end, metrics)
+                    .filter(|candidate| same_images(document, candidate))
+                    .into_iter().collect();
+            }
+            use super::super::figure_choices::{page_options_side_candidate, page_side_candidate};
+            [page_side_candidate, page_options_side_candidate].into_iter()
+                .filter_map(|build| build(document, original, target.first, target.end, metrics))
+                .filter(|candidate| same_images(document, candidate)).collect::<Vec<_>>()
+        };
+        let mut sides = None;
+        let selected = search(&source, false).or_else(|| {
+            let candidates = sides.get_or_insert_with(side_alternatives);
+            candidates.iter().find_map(|draft| search(draft, false))
+        }).or_else(|| {
+            for entry in prefix.iter().rev().filter(|entry| entry.end > entry.first + 1) {
+                let Some(alternative) = super::super::figure_choices::page_side_candidate(&source, original, entry.first, entry.end, metrics) else { continue; };
+                if same_images(document, &alternative) {
+                    if let Some(trial) = search(&alternative, false) {
+                        reopened = Some([entry.first + 1, entry.end]);
+                        return Some(trial);
+                    }
+                }
+            }
+            None
+        }).or_else(|| {
+            if marginal { return None; }
+            // These are complete automatic entries wholly on the receiving
+            // page. Scale their reference pictures together with the incoming
+            // unit before considering tighter ordinary body lines.
+            let with_prefix_scale = |scale| {
+                let mut draft = source.clone();
+                let mut changed = false;
+                for entry in &prefix {
+                    if !(entry.first..entry.end).any(|index| automatic.contains(&index))
+                        || (entry.first..entry.end).any(|index| !automatic.contains(&index)
+                            && figures(&original.questions[index].blocks)>0) { continue; }
+                    let mut questions = draft.questions[entry.first..entry.end].to_vec();
+                    if !restore_picture_sizes(&original.questions[entry.first..entry.end], &mut questions) { continue; }
+                    for question in &mut questions {
+                        scale_figures(&mut question.blocks, f64::from(scale) / 100.);
+                    }
+                    if questions.iter_mut().any(|question| resize_columns(&mut question.blocks, metrics).is_none()) { continue; }
+                    draft.questions[entry.first..entry.end].clone_from_slice(&questions);
+                    changed = true;
+                }
+                changed.then_some(draft)
+            };
+            let smallest = with_prefix_scale(90);
+            for tight in [false, true] {
+                if tight {
+                    if let Some(trial) = search(&source, true) {
+                        tight_lines = true;
+                        return Some(trial);
+                    }
+                    if let Some(trial) = sides.get_or_insert_with(side_alternatives).iter().find_map(|draft| search(draft, true)) {
+                        tight_lines = true;
+                        return Some(trial);
+                    }
+                }
+                let Some(mut trial) = smallest.as_ref().and_then(|draft| search(draft, tight)) else { continue; };
+                let mut selected_scale = 90;
+                // Restore the earlier images as far as the accepted placement
+                // permits, then restore ordinary spacing with that geometry.
+                for percent in (91..=100).rev() {
+                    let Some(draft) = with_prefix_scale(percent) else { continue; };
+                    if make_trial(&draft, trial.1, 20, tight).is_some() {
+                        if let Some(restored) = search(&draft, tight) {
+                            trial = restored;
+                            selected_scale = percent;
+                            break;
+                        }
+                    }
+                }
+                prefix_scale = Some(selected_scale);
+                tight_lines = tight;
+                return Some(trial);
+            }
+            None
+        });
+        if let Some((mut candidate, scale, reduction, mut remaining)) = selected {
+            let mut restored_lines = Vec::new();
+            if tight_lines {
+                // A successful trial only establishes a safe compact limit.
+                // Restore complete units to their normal line spacing before
+                // the decorative pass considers enlarging any diagram.
+                let target_body = Entry { first: target.first, end: finish };
+                for entry in std::iter::once(target_body).chain(prefix.iter().rev().copied()) {
+                    let changed = (entry.first..entry.end).filter(|&index| {
+                        candidate.questions[index].tight_line_spacing && !document.questions[index].tight_line_spacing
+                    }).collect::<Vec<_>>();
+                    if changed.is_empty() { continue; }
+                    for &index in &changed { candidate.questions[index].tight_line_spacing = false; }
+                    if let Some(gap) = verify(&candidate) {
+                        remaining = gap;
+                        restored_lines.push([entry.first + 1, entry.end]);
+                    } else {
+                        for index in changed { candidate.questions[index].tight_line_spacing = true; }
+                    }
+                }
+                if remaining > PAGE_TAIL_TARGET_MM {
+                    for entry in std::iter::once(target_body).chain(prefix.iter().rev().copied()) {
+                        let saved = candidate.questions[entry.first..entry.end].iter()
+                            .map(|question| question.spacing_reduction).collect::<Vec<_>>();
+                        for reduction in [0, 5, 10, 15] {
+                            for (offset, old) in saved.iter().copied().enumerate() {
+                                let index = entry.first + offset;
+                                candidate.questions[index].spacing_reduction =
+                                    old.min(reduction.max(original.questions[index].spacing_reduction));
+                            }
+                            if let Some(gap) = verify(&candidate) {
+                                remaining = gap;
+                                break;
+                            }
+                            for (question, old) in candidate.questions[entry.first..entry.end].iter_mut().zip(&saved) {
+                                question.spacing_reduction = *old;
+                            }
+                        }
+                    }
+                }
+            }
+            *document = candidate;
+            let continuation = recover_following_solutions(document, original, metrics, office);
+            last_recovered_page = Some(page);
+            attempts.push(json!({"page":page,"question":target.first+1,"reopened_through":target.end,
+                "status":"recovered","before_mm":gap,"remaining_mm":remaining,"scale_percent":scale,
+                "spacing_reduction_percent":reduction,"prefix_scale_percent":prefix_scale,
+                "tight_line_spacing":tight_lines,"restored_line_spacing":restored_lines,
+                "reopened_on_current_page":reopened,"marginal_fit":marginal,"following_solution_recovery":continuation}));
+        } else {
+            attempts.push(json!({"page":page,"question":target.first+1,"reopened_through":target.end,
+                "status":"bounded-trial-rejected","before_mm":gap,"marginal_fit":marginal}));
+        }
+    }
+    json!(attempts)
+}
+
+pub(super) fn recover_following_solutions(document: &mut ExportDocument, original: &ExportDocument, metrics: &impl PrintMetrics, office: bool) -> Value {
+    let automatic = document.questions.iter().enumerate()
+        .filter_map(|(index, q)| (q.tail_policy == crate::TailPolicy::AutoFigures).then_some(index)).collect();
+    let mut changes = Vec::new();
+    if document.teacher { return json!(changes); }
+    let pending = document.questions.iter().enumerate().filter_map(|(index, q)| {
+        (q.kind == crate::QuestionKind::Solution && q.tail_policy == crate::TailPolicy::AutoFigures
+            && q.answer_lines == 0 && q.spacing_reduction == 0 && !q.compact_spacing && !q.starts_new_page()
+            && safe_blocks(&q.blocks) && !visible_heading(&q.blocks) && figures(&q.blocks) > 0).then_some(index)
+    }).collect::<Vec<_>>();
+    for target in pending {
+        // Earlier recovery can move later questions to a different page or
+        // already finish them. Guard each trial against the latest commit.
+        let Some(before) = view(document, metrics, office, SAFE_BOTTOM) else { break; };
+        let Some(physical) = view(document, metrics, office, PHYSICAL_BOTTOM) else { break; };
+        if document.questions[target].spacing_reduction != 0
+            || before.questions[target][0] >= before.questions[target][1] { continue; }
+        let page = before.questions[target][0];
+        for tight in [false, true] {
+            let mut candidate = document.clone();
+            if tight {
+                for entry in entries(document).into_iter().rev().filter(|entry| entry.end <= target) {
+                    if before.questions[entry.first][0] != page || before.questions[entry.end - 1][2] != page
+                        || !eligible(document, entry, true)
+                        || !spacing_context(&document.questions[entry.end - 1], &document.questions[target]) {
+                        break;
+                    }
+                    for question in &mut candidate.questions[entry.first..entry.end] {
+                        if question.kind != crate::QuestionKind::Solution { question.tight_line_spacing = true; }
+                    }
+                }
+            }
+            let report = super::combine_with_progress(&mut candidate, metrics, &automatic, &mut |_, _| {});
+            // The combined supplement uses its one-point rounding reserve.
+            // Finish with the normal output budget, restoring the target from
+            // its immutable reference before each absolute 100%..90% trial.
+            let mut accepted = None;
+            for scale in (90..=100).rev() {
+                let mut trial = candidate.clone();
+                if !restore_picture_sizes(&original.questions[target..target+1], &mut trial.questions[target..target+1]) { break; }
+                scale_figures(&mut trial.questions[target].blocks, f64::from(scale) / 100.);
+                if resize_columns(&mut trial.questions[target].blocks, metrics).is_none() { continue; }
+                let Some(after) = view(&trial, metrics, office, SAFE_BOTTOM) else { continue; };
+                let Some(after_physical) = view(&trial, metrics, office, PHYSICAL_BOTTOM) else { continue; };
+                if after.questions[target][..2] == [page; 2] && retains(&after, &before)
+                    && retains(&after_physical, &physical) && same_images(document, &trial) {
+                    accepted = Some((trial, scale));
+                    break;
+                }
+            }
+            let Some((candidate, scale)) = accepted else { continue; };
+            *document = candidate;
+            changes.push(json!({"question":target+1,"page":page,"short_line_spacing":tight,"picture_scale_percent":scale,"combined":report}));
+            break;
+        }
+    }
+    json!(changes)
+}

@@ -64,7 +64,7 @@ fn one_public_document_writes_editable_table_math_and_original_picture_bytes_for
     assert!(html.contains("rowspan=\"2\""));
     assert!(html.contains("<math"));
     assert!(html.contains("data:image/png;base64,"));
-    assert!(html.contains("height:11mm"));
+    assert_eq!(html.matches("<div class=\"answer-line\"></div>").count(),4);
 }
 
 #[test]

@@ -7,8 +7,10 @@ mod html;
 pub mod latex;
 mod math;
 mod model;
+mod layout_engine;
 mod page_fit;
 mod answer_alignment;
+mod solution_intro;
 #[path="flow_regions.rs"] mod short_flow;
 mod original_pdf;
 mod pdf;
@@ -19,18 +21,19 @@ mod xml;
 pub use docx::{docx_bytes, docx_bytes_with_fonts, write_docx, write_docx_with_fonts};
 pub use course_assets::{CourseAssetExpectation, CourseAssetKind, ValidatedCourseAsset, validate_course_asset, validate_workspace_asset,prepare_course_asset,inspect_course_asset};
 pub use fonts::{ExportFonts, FontFace};
-pub use html::{print_html, print_html_with_fonts};
-pub use page_fit::fit_print_pages;
-pub use math::{Math, MathStyle, MathTokenKind, parse_mathml, validate_formula_html};
+pub use html::{print_html, print_html_with_fonts, print_html_with_vectors};
+pub use page_fit::{fit_print_pages,fit_print_pages_for_output,fit_print_pages_for_output_with_progress,LayoutProgress};
+pub use layout_engine::{LayoutEngine, LAYOUT_ENGINE_REVISION};
+pub use math::{Math, MathStyle, MathTokenKind, OperatorForm, parse_mathml, validate_formula_html};
 pub use model::{
-    AnswerAlignment, AutoFigure, Block, ExportDocument, ExportQuestion, Figure, Inline, QuestionKind, ReviewedAnswer, ShortQuestionFlow, TextStyle, Table, TableCell, TableRole,TextFormatting,TextScript,
+    AnswerAlignment, AutoFigure, Block, ExportDocument, ExportQuestion, Figure, Inline, QuestionKind, ReviewedAnswer, ShortQuestionFlow, TailPolicy, TextStyle, Table, TableCell, TableRole,TextFormatting,TextScript,
 };
 pub use original_pdf::{PDFIUM_DLL_SHA256, PdfiumWorker, ValidatedOriginalPdf};
 pub use pdf::{
     KNOWN_SKIA_SRGB_SHA256, PdfPostprocessReport, add_page_numbers, add_page_numbers_with_report,
 };
 pub use sample::{prototype_document, prototype_print_html};
-pub use svg::svg_to_png;
+pub use svg::{svg_to_png,svg_to_vector};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {

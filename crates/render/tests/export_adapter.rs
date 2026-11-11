@@ -259,7 +259,9 @@ fn common_preparation_keeps_physical_prose_and_figure_columns_in_the_document() 
             }
         })
         .unwrap();
-    assert_eq!(table.columns_mm, vec![85.5, 4., 85.5]);
+    assert_eq!(table.columns_mm.iter().sum::<f64>(),175.);
+    assert_eq!(table.columns_mm[1],4.);
+    assert!(((table.columns_mm[0]-30.)-(table.columns_mm[2]-44.)).abs()<1e-9,"The physical group must have equal outer canvas margins");
 }
 
 #[test]
@@ -274,7 +276,9 @@ fn rows_distribute_logical_subfigure_slots_and_center_original_images_in_both_fo
         let before=input.questions.clone();
         let document=ExportDocument::from_prepared(&input,&input.questions,"spread-test",&mut |src|Ok(if src.ends_with("composite"){composite.clone()}else{ordinary.clone()})).unwrap();
         let table=document.questions[0].blocks.iter().find_map(|b|if let Block::Table{value}=b{Some(value)}else{None}).unwrap();
-        assert_eq!(table.columns_mm,vec![40.75,4.,40.75,4.,85.5]);
+        assert_eq!(table.columns_mm.iter().sum::<f64>(),175.);
+        assert_eq!((table.columns_mm[1],table.columns_mm[3]),(4.,4.));
+        assert!(((table.columns_mm[0]-34.)-(table.columns_mm[4]-68.)).abs()<1e-9,"Logical weighting must still center the complete physical group");
         let figures=table.rows[0].iter().flat_map(|c|&c.content).filter_map(|b|if let Block::Figure{value}=b{Some(value)}else{None}).collect::<Vec<_>>();
         assert_eq!(figures.iter().map(|f|f.width_mm).collect::<Vec<_>>(),vec![34.,34.,68.]);
         assert_eq!(figures[0].png,ordinary);assert_eq!(figures[2].png,composite);

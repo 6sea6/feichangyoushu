@@ -1,11 +1,19 @@
 use crate::{Block, ExportDocument, ExportFonts, Inline, QuestionKind, Result, TextStyle};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use std::collections::BTreeMap;
+use sha2::{Digest,Sha256};
 
 pub fn print_html(document: &ExportDocument) -> Result<String> {
     print_html_with_fonts(document, &ExportFonts::default())
 }
 
 pub fn print_html_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> Result<String> {
+    print_html_with_vectors(document,fonts,&BTreeMap::new())
+}
+
+/// Vector assets are keyed by the existing PNG fallback hash, so the shared
+/// layout model and editable Word output keep precisely the same geometry.
+pub fn print_html_with_vectors(document:&ExportDocument,fonts:&ExportFonts,vectors:&BTreeMap<String,Vec<u8>>)->Result<String>{
     document.validate()?;
     fonts.validate()?;
     let mut html = format!(
@@ -14,16 +22,26 @@ pub fn print_html_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> 
 * {{ box-sizing:border-box; }} body {{ margin:0; width:175mm; color:#000; font-family:"Times New Roman","SimSun",serif; font-size:10.5pt; line-height:1.2; }}
 h1 {{ font-size:16pt; text-align:center; margin:0 0 5mm; }} p {{ margin:0 0 2mm; orphans:2; widows:2; }}
 .question > .heading + p:has(+ table) {{ break-after:avoid; }}
-.question p:has(+figure),.question p:has(+.table-figures),.question p:has(+.table-layout),.question p:has(+.table-data-row) {{ break-after:avoid; }}
+.question p:has(+figure),.question p:has(+.table-layout),.question p:has(+.table-data-row) {{ break-after:avoid; }}
 .figure-batch {{ break-inside:auto; }}
+.figure-batch-same-page {{ break-inside:avoid; overflow:clip; }}
+.question.trim-figure-tail>.table-figures:last-child,.question.trim-figure-tail>.table-figures:last-child .figure-caption {{ margin-bottom:0; }}
 .print-table.table-figures {{ margin-left:auto; margin-right:0; }} .table-figures figure {{ text-align:center; }} .figure-caption {{ text-align:center; font-size:9pt; }} figure:has(+ .figure-caption) {{ break-after:avoid; }}
 .student {{ margin-bottom:5mm; }} .question {{ margin-bottom:3mm; }} .heading {{ break-after:avoid; }} .flow-short p {{ break-after:auto; orphans:1; widows:1; }} math {{ font-family:"Cambria Math",math; font-size:10.5pt; }}
-.flow-short>p:first-child {{ orphans:2; }}
+.question.flow-short>p:first-child {{ break-after:auto; orphans:2; }}
+.question.picture-choice-panel {{ break-inside:avoid; }}
+.question p:has(+.table-picture-options) {{ break-inside:avoid; break-after:avoid; }}
+.question.flow-short>p>.fill-stop {{ white-space:nowrap; }}
+.question.flow-short>p>.fill-stop>.fill-stop-mark {{ margin-inline-end:-.5mm; }}
+.question.tight-print-body p:not(.figure-caption) {{ line-height:1; }}
 .display-math {{ margin:2mm 0; }} figure {{ margin:1mm 0 2mm; text-align:right; break-inside:avoid; }} img {{ max-width:175mm; height:auto; }}
-.variable {{ font-style:italic; }} .unit {{ font-style:normal; }} .page-break {{ break-before:page; }} .answer-space,.answer-tail {{ break-inside:avoid; }} .question>p:first-child {{ break-after:avoid; }}
-.print-table {{ border-collapse:collapse; table-layout:fixed; margin:1mm 0 2mm; }} .print-table td,.print-table th {{ vertical-align:top; padding:1mm; }} .table-data td,.table-data th {{ background:#fff;color:#000; }} .table-caption {{ caption-side:bottom;text-align:center;font-size:9pt;line-height:1.2;padding:1mm 0 0;break-before:avoid;color:#000;background:#fff; }} .table-data thead {{ break-after:avoid; }} .table-data tr {{ break-inside:avoid; }} .table-data td,.table-data th {{ border:.5pt solid #000; }} .table-options td,.table-calculations td {{ padding:0 2mm; }} .table-figures>tbody>tr>td,.table-layout>tbody>tr>td,.table-data-row>tbody>tr>td {{ padding:0; }} .table-data-row {{ break-inside:avoid; }} .table-data-row .table-data {{ margin:0; }} .table-data:has(>caption)>tbody>tr:last-child {{ break-after:avoid; }} .print-table figure {{ margin:0; }} .print-table p:last-child {{ margin-bottom:0; }} .table-options tr,.table-calculations tr,.table-figures tr {{ break-inside:avoid; }}
+.variable {{ font-style:italic; }} .unit {{ font-style:normal; }} .page-break {{ break-before:page; }} .answer-line {{ height:5.5mm; break-inside:avoid; }}
+/* Bind only a real following unit inside this question. A terminal lone
+   paragraph must not propagate break-after:avoid into the next question. */
+.question>p:first-child:has(+.table-options),.question>p:first-child:has(+.table-calculations),.question>p:first-child:has(+.display-math),.question.keep-short-intro>p:first-child,.question.keep-short-intro>.table-layout:first-child>tbody>tr:first-child>td:first-child>p:first-child {{ break-after:avoid; }}
+.print-table {{ border-collapse:collapse; table-layout:fixed; margin:1mm 0 2mm; }} .print-table td,.print-table th {{ vertical-align:top; padding:1mm; }} .table-data td,.table-data th {{ background:#fff;color:#000; }} .table-caption {{ caption-side:bottom;text-align:center;font-size:9pt;line-height:1.2;padding:1mm 0 0;break-before:avoid;color:#000;background:#fff; }} .table-data thead {{ break-after:avoid; }} .table-data tr {{ break-inside:avoid; }} .table-data td,.table-data th {{ border:.5pt solid #000; }} .table-options td {{ padding:0 2mm; }} .table-calculations td {{ padding:0; }} .table-figures>tbody>tr>td,.table-layout>tbody>tr>td,.table-data-row>tbody>tr>td {{ padding:0; }} .table-data-row {{ break-inside:avoid; }} .table-data-row .table-data {{ margin:0; }} .table-data:has(>caption)>tbody>tr:last-child {{ break-after:avoid; }} .print-table figure {{ margin:0; }} .print-table p:last-child {{ margin-bottom:0; }} .table-options tr,.table-calculations tr,.table-figures tr {{ break-inside:avoid; }}
 .print-table figure.row-figure {{ display:flex; align-items:center; justify-content:center; margin:1mm 0 2mm; }} .print-table figure.row-figure:has(+ .figure-caption) {{ margin-bottom:1mm; }} .row-figure img {{ display:block; flex:none; }}
-.table-short-flow {{ break-inside:avoid; }} .table-short-flow>tbody>tr>td,.table-question-stack>tbody>tr>td {{ padding:0; }} .table-question-stack {{ margin:0; }} .table-question-stack>tbody>tr+tr>td {{ padding-top:8pt; }} .compact-print .table-question-stack>tbody>tr+tr>td {{ padding-top:4pt; }}
+.table-short-flow {{ break-inside:avoid; }} .table-short-flow>tbody>tr>td,.table-question-stack>tbody>tr>td {{ padding:0; }} .table-question-stack {{ margin:0; }} .table-question-stack>tbody>tr+tr>td {{ padding-top:8pt; }} .compact-print .table-question-stack>tbody>tr+tr>td {{ padding-top:var(--tail-leading,6.4pt); }}
 /* Sequential atomic panels share one image band; do not stack table margins
    and figure leading on top of the band's explicit inter-panel spacing. */
 .table-short-flow>tbody>tr>td:has(>.table-figures+.table-figures)>.table-figures {{ margin:0; }}
@@ -31,6 +49,8 @@ h1 {{ font-size:16pt; text-align:center; margin:0 0 5mm; }} p {{ margin:0 0 2mm;
 .table-short-flow>tbody>tr>td:has(>.table-figures+.table-figures)>.table-figures>tbody>tr>td>figure.row-figure {{ margin-top:0; }}
 .table-flow-grid {{ break-inside:avoid;margin:0; }} .table-flow-grid>tbody>tr>td {{ padding:0; }} .flow-box {{ margin:0;break-inside:avoid; }} .flow-box>p {{ margin:0;line-height:1.2;orphans:1;widows:1; }} .flow-box>.table-options {{ margin:0; }} .flow-box .table-options p {{ margin:0; }}
 .question.flow-tail-join {{ margin-bottom:0; }}
+.table-layout>tbody>tr>td>.table-figures+.table-figures {{ margin-top:var(--tail-before,1mm); }}
+.table-layout>tbody>tr>td>.table-figures:has(+.figure-caption) {{ margin-bottom:var(--tail-gap,1mm); }}
 .table-table-figure>tbody>tr>td {{ vertical-align:middle; }}
 </style></head><body><h1>{}</h1>"#,
         escape(&document.generator_revision),
@@ -65,8 +85,10 @@ h1 {{ font-size:16pt; text-align:center; margin:0 0 5mm; }} p {{ margin:0 0 2mm;
     font_css.push_str(&format!(".answer-right>.answer-fence{{font-family:'{}',serif;font-size:10.5pt;font-weight:normal;font-style:normal;}}",fonts.latin.family));
     font_css.push_str(&format!(".parallel-symbol{{font-family:'{}',serif!important;font-style:normal!important;}}",fonts.chinese.family));
     html.push_str(&format!("<style>{font_css}</style>"));
-    let tight=crate::page_fit::Spacing::new(true);
-    html.push_str(&format!("<style>.question.before-compact-print{{margin-bottom:{}pt}}.compact-print p{{margin-bottom:{}pt}}.compact-print p:has(+.table-figures),.compact-print p:has(+figure){{margin-bottom:0}}.compact-print figure,.compact-print .print-table figure.row-figure{{margin:{}mm 0 {}mm}}.compact-print figure:has(+.figure-caption),.compact-print .print-table figure.row-figure:has(+.figure-caption){{margin-bottom:{}mm}}.compact-print .table-figures{{margin-top:0;margin-bottom:{}mm}}</style>",tight.leading_pt,tight.after_pt,tight.figure_before,tight.figure_after,tight.caption_gap,tight.figure_after));
+    // Table containers do not earn another picture/paragraph gap. Their cells
+    // already emit the shared model's leading and caption spacing; nested frame
+    // margins otherwise accumulate while the planner only measures one panel.
+    html.push_str("<style>.question{margin-bottom:8pt}.question p:has(+.table-figures),.question p:has(+figure),.question p:has(+.table-layout),.question p:has(+.table-data-row){margin-bottom:0}.print-table{margin-top:0;margin-bottom:0}.print-table figure.row-figure{margin-bottom:0}.print-table figure.row-figure:has(+.figure-caption){margin-bottom:1mm}.table-figures{margin-bottom:2mm}.table-figures>tbody>tr+tr>td{padding-top:2mm}.table-layout .table-figures,.table-flow-grid .table-figures{margin:0}.question.before-compact-print{margin-bottom:var(--tail-next-leading,6.4pt)}.compact-print p{margin-bottom:var(--tail-paragraph,1.6mm)}.compact-print p:has(+.table-figures),.compact-print p:has(+figure){margin-bottom:0}.compact-print figure{margin:var(--tail-before,.8mm) 0 var(--tail-after,1.6mm)}.compact-print .print-table figure.row-figure{margin:var(--tail-before,.8mm) 0 0}.compact-print figure:has(+.figure-caption),.compact-print .print-table figure.row-figure:has(+.figure-caption){margin-bottom:var(--tail-gap,.8mm)}.compact-print .table-figures{margin-top:0;margin-bottom:var(--tail-after,1.6mm)}.compact-print .table-figures>tbody>tr+tr>td{padding-top:var(--tail-after,1.6mm)}.compact-print .table-layout .table-figures,.compact-print .table-flow-grid .table-figures{margin:0}</style>");
     if !font_licenses.is_empty() {
         html.push_str(&format!(
             "<template id=\"font-licenses\">{}</template>",
@@ -79,17 +101,24 @@ h1 {{ font-size:16pt; text-align:center; margin:0 0 5mm; }} p {{ margin:0 0 2mm;
     for (index, end, body) in crate::short_flow::groups(document) {
         let question=&document.questions[index];
         if question.figure_group_start {
-            html.push_str("<div class=\"figure-batch\">");
+            html.push_str(if question.keep_figure_group{"<div class=\"figure-batch figure-batch-same-page\">"}else{"<div class=\"figure-batch\">"});
         }
         if question.starts_new_page() {
             html.push_str("<div class=\"page-break\"></div>");
         }
-        html.push_str(&format!("<section class=\"question{}{}{}{}\">",if question.kind==QuestionKind::Solution{""}else{" flow-short"},if question.compact_spacing{" compact-print"}else{""},if document.questions.get(index+1).is_some_and(|next|next.compact_spacing){" before-compact-print"}else{""},if crate::short_flow::joins_after_flow(document,end){" flow-tail-join"}else{""}));
-        blocks(&mut html, &body)?;
+        let next = document.questions.get(end);
+        html.push_str(&format!("<section class=\"question{}{}{}{}{}{}{}{}\">",if question.kind==QuestionKind::Solution{""}else{" flow-short"},if question.compact_spacing||question.spacing_reduction>0{" compact-print"}else{""},if next.is_some_and(|next|next.compact_spacing||next.spacing_reduction>0){" before-compact-print"}else{""},if crate::short_flow::joins_after_flow(document,end){" flow-tail-join"}else{""},if question.trim_figure_tail{" trim-figure-tail"}else{""},if question.keep_short_intro{" keep-short-intro"}else{""},if question.tight_line_spacing{" tight-print-body"}else{""},if crate::model::picture_choice_panel(&body){" picture-choice-panel"}else{""}));
+        let reduction=question.spacing_reduction.max(if question.compact_spacing{20}else{0});
+        let next=next.map_or(0,|q|q.spacing_reduction.max(if q.compact_spacing{20}else{0}));
+        if reduction>0||next>0{
+            let k=1.-f64::from(reduction)/100.;let lead=8.*k;let next_lead=8.*(1.-f64::from(next)/100.);
+            let at=html.rfind('>').unwrap();html.insert_str(at,&format!(" style=\"--tail-leading:{lead}pt;--tail-next-leading:{next_lead}pt;--tail-paragraph:{}mm;--tail-before:{k}mm;--tail-gap:{k}mm;--tail-after:{}mm\"",2.*k,2.*k));
+        }
+        blocks(&mut html, &body,vectors)?;
         if document.teacher {
             if let Some(answer) = question.answer.as_ref().filter(|answer| answer.reviewed) {
                 html.push_str("<p class=\"heading\">参考答案</p>");
-                blocks(&mut html, &answer.blocks)?;
+                blocks(&mut html, &answer.blocks,vectors)?;
             }
         }
         html.push_str("</section>");
@@ -102,11 +131,18 @@ h1 {{ font-size:16pt; text-align:center; margin:0 0 5mm; }} p {{ margin:0 0 2mm;
 // field itself. Screen pixel offsets can drift when print reflows MathML.
 // Keep the natural box for wrapping, baseline and paragraph height. Its visible
 // copy uses the paragraph's right edge but retains the inline static position.
-for(const slot of document.querySelectorAll('.answer-right')){
+const answerSlots=Array.from(document.querySelectorAll('.answer-right')),sharedColumns=new Map(),sharedInsets=new Map();
+for(const slot of answerSlots){if(slot.dataset.sharedColumn!=='1')continue;const table=slot.closest('table.table-flow-grid,table.table-question-stack');if(!table)continue;if(!sharedColumns.has(table))sharedColumns.set(table,[]);sharedColumns.get(table).push(slot);}
+for(const slots of sharedColumns.values()){
+if(slots.length<2)continue;let inset=Infinity,valid=true;
+for(const slot of slots){const p=slot.closest('p');if(!p){valid=false;break;}const room=p.getBoundingClientRect().right-slot.getBoundingClientRect().right;if(room<-.02){valid=false;break;}inset=Math.min(inset,Math.max(0,room),Number(slot.dataset.sharedInsetMm)*96/25.4);}
+if(valid&&Number.isFinite(inset))for(const slot of slots)sharedInsets.set(slot,inset);
+}
+for(const slot of answerSlots){
 const p=slot.closest('p');if(!p)continue;const field=slot.getBoundingClientRect(),line=p.getBoundingClientRect(),preferred=2*parseFloat(getComputedStyle(p).fontSize);
-const room=Math.max(0,line.right-field.right),aligned=room+0.02>=preferred;
+const inset=sharedInsets.get(slot)??preferred,room=Math.max(0,line.right-field.right),aligned=sharedInsets.has(slot)||room+0.02>=preferred;
 if(aligned){
-const printed=slot.cloneNode(true);printed.style.position='absolute';printed.style.right=`${preferred}px`;printed.style.visibility='visible';
+const printed=slot.cloneNode(true);printed.style.position='absolute';printed.style.right=`${inset}px`;printed.style.visibility='visible';
 p.style.position='relative';slot.style.visibility='hidden';slot.prepend(printed);
 }
 slot.dataset.answerPlacement=aligned?'right':'inline';
@@ -114,33 +150,33 @@ slot.dataset.answerPlacement=aligned?'right':'inline';
     Ok(html)
 }
 
-fn blocks(html: &mut String, content: &[Block]) -> Result<()> {
-    blocks_in_figure_row(html,content,None)
+fn blocks(html: &mut String, content: &[Block],vectors:&BTreeMap<String,Vec<u8>>) -> Result<()> {
+    blocks_in_figure_row(html,content,None,vectors)
 }
 
-fn blocks_in_figure_row(html:&mut String,content:&[Block],row_height:Option<f64>)->Result<()> {
-    let tail=content.len().checked_sub(2).filter(|_|matches!(content.last(),Some(Block::AnswerSpace{lines}) if *lines>0));
-    for (index,block) in content.iter().enumerate() {
-        if tail==Some(index){html.push_str("<div class=\"answer-tail\">");}
+fn blocks_in_figure_row(html:&mut String,content:&[Block],row_height:Option<f64>,vectors:&BTreeMap<String,Vec<u8>>)->Result<()> {
+    for block in content {
         match block {
             Block::FlowBox{content,height_mm,gap_before_mm}=>{
                 let minimum=if content.is_empty(){format!("min-height:{}mm;",height_mm+gap_before_mm)}else{String::new()};
                 html.push_str(&format!("<div class=\"flow-box\" style=\"{minimum}padding-top:{gap_before_mm}mm\">"));
-                blocks(html,content)?;html.push_str("</div>");
+                blocks(html,content,vectors)?;html.push_str("</div>");
             }
             Block::Paragraph { content }|Block::Caption{content} => {
-                html.push_str(if matches!(block,Block::Caption{..}){"<p class=\"figure-caption\">"}else{"<p>"});
+                html.push_str(if matches!(block,Block::Caption{..}){"<p class=\"figure-caption\">"}else if crate::solution_intro::section_heading(content){"<p class=\"heading\">"}else{"<p>"});
                 inlines(html, content)?;
                 html.push_str("</p>");
             }
             Block::Formula { value } => { html.push_str("<div class=\"display-math\">"); html.push_str(&value.to_mathml()?); html.push_str("</div>"); }
             Block::Figure { value } => {
                 let row=row_height.map(|height|format!(" class=\"row-figure\" style=\"height:{height}mm\"")).unwrap_or_default();
-                html.push_str(&format!("<figure{row}><img alt=\"{}\" src=\"data:image/png;base64,{}\" style=\"width:{}mm;height:{}mm\"></figure>", escape(&value.alt), STANDARD.encode(&value.png), value.width_mm, value.height_mm));
+                let vector=if vectors.is_empty(){None}else{vectors.get(&hex::encode(Sha256::digest(&value.png)))};
+                let (mime,bytes)=vector.map_or(("image/png",value.png.as_slice()),|svg|("image/svg+xml",svg.as_slice()));
+                html.push_str(&format!("<figure{row}><img alt=\"{}\" src=\"data:{mime};base64,{}\" style=\"width:{}mm;height:{}mm\"></figure>", escape(&value.alt), STANDARD.encode(bytes), value.width_mm, value.height_mm));
             },
             Block::PageBreak => html.push_str("<div class=\"page-break\"></div>"),
             Block::Table{value}=>{
-                let role=match value.role{crate::TableRole::Data=>"data",crate::TableRole::DataRow=>"data-row",crate::TableRole::Options=>"options",crate::TableRole::Calculations=>"calculations",crate::TableRole::Figures=>"figures",crate::TableRole::Layout=>"layout",crate::TableRole::ShortFlow=>"short-flow",crate::TableRole::QuestionStack=>"question-stack",crate::TableRole::FlowGrid=>"flow-grid"};
+                let role=match value.role{crate::TableRole::Data=>"data",crate::TableRole::DataRow=>"data-row",crate::TableRole::Options if value.is_picture_options()=>"figures table-picture-options",crate::TableRole::Options=>"options",crate::TableRole::Calculations=>"calculations",crate::TableRole::Figures=>"figures",crate::TableRole::Layout=>"layout",crate::TableRole::ShortFlow=>"short-flow",crate::TableRole::QuestionStack=>"question-stack",crate::TableRole::FlowGrid=>"flow-grid"};
                 let paired=if value.table_figure_pair(){" table-table-figure"}else{""};
                 html.push_str(&format!("<table class=\"print-table table-{role}{paired}\" style=\"width:{}mm\">",value.columns_mm.iter().sum::<f64>()));
                 if let Some(content) = &value.caption {
@@ -154,14 +190,17 @@ fn blocks_in_figure_row(html:&mut String,content:&[Block],row_height:Option<f64>
                 for (row_index,row) in value.rows.iter().enumerate(){
                     if headers>0&&row_index==headers{html.push_str("</thead><tbody>");}
                     let row_height=value.figure_row_height_mm(row.iter().map(|cell|cell.content.as_slice()));
-                    html.push_str("<tr>");for cell in row{let tag=if cell.header{"th"}else{"td"};html.push_str(&format!("<{tag} colspan=\"{}\" rowspan=\"{}\">",cell.column_span,cell.row_span));blocks_in_figure_row(html,&cell.content,row_height)?;html.push_str(&format!("</{tag}>"));}html.push_str("</tr>");
+                    html.push_str("<tr>");for cell in row{let tag=if cell.header{"th"}else{"td"};html.push_str(&format!("<{tag} colspan=\"{}\" rowspan=\"{}\">",cell.column_span,cell.row_span));blocks_in_figure_row(html,&cell.content,row_height,vectors)?;html.push_str(&format!("</{tag}>"));}html.push_str("</tr>");
                 }
                 html.push_str(if headers==value.rows.len(){"</thead></table>"}else{"</tbody></table>"});
             },
-            Block::AnswerSpace{lines}=>{if *lines>0{html.push_str(&format!("<div class=\"answer-space\" style=\"height:{}mm\"></div>",f64::from(*lines)*5.5));}},
+            Block::AnswerSpace{lines}=>{if *lines>0{
+                html.push_str("<div class=\"answer-space\">");
+                for _ in 0..*lines{html.push_str("<div class=\"answer-line\"></div>");}
+                html.push_str("</div>");
+            }},
         }
     }
-    if tail.is_some(){html.push_str("</div>");}
     Ok(())
 }
 
@@ -185,8 +224,15 @@ fn punctuation(value:&crate::Math)->Option<&str>{
 fn fill_marker(value:&Inline)->bool{matches!(value,Inline::Text{text,..}|Inline::StyledText{text,..} if text.trim_start().starts_with('▲')&&text.chars().count()<=4)}
 
 fn inlines(html: &mut String, content: &[Inline]) -> Result<()> {
+    let fill_stop = matches!(content, [.., Inline::Blank { .. }, Inline::Text { text, .. } | Inline::StyledText { text, .. }] if text == ".");
     for (index,inline) in content.iter().enumerate() {
         if matches!(inline,Inline::Blank{..})&&content.get(index+1).is_some_and(fill_marker){html.push_str("<span class=\"fill-token\" style=\"white-space:nowrap\">");}
+        if fill_stop && index + 2 == content.len() {
+            html.push_str("<span class=\"fill-stop\">");
+        }
+        if fill_stop && index + 1 == content.len() {
+            html.push_str("<span class=\"fill-stop-mark\">");
+        }
         match inline {
             Inline::Text { text, style } => {
                 let (open, close) = match style {
@@ -203,7 +249,7 @@ fn inlines(html: &mut String, content: &[Inline]) -> Result<()> {
             Inline::Break=>html.push_str("<br>"),
             Inline::Blank{width_mm}=>html.push_str(&format!("<span class=\"blank\" style=\"display:inline-block;width:{width_mm}mm;height:1em;border-bottom:.5pt solid #000;vertical-align:baseline\"></span>")),
             Inline::AnswerSlot{width_mm,parentheses,marker_width_mm,right_align,..}=>{
-                if let Some(position)=right_align{html.push_str(&format!("<span class=\"answer-slot answer-right\" data-follow-text=\"{}\" style=\"display:inline-block;white-space:nowrap\">",u8::from(position.follows_text())));}
+                if let Some(position)=right_align{html.push_str(&format!("<span class=\"answer-slot answer-right\" data-follow-text=\"{}\"{} style=\"display:inline-block;white-space:nowrap\">",u8::from(position.follows_text()),if position.shared_column{format!(" data-shared-column=\"1\" data-shared-inset-mm=\"{}\"",position.inset_mm)}else{String::new()}));}
                 else{html.push_str("<span class=\"answer-slot\" style=\"white-space:nowrap\">");}
                 let fence=|html:&mut String,character:char|{if right_align.is_some(){html.push_str("<span class=\"answer-fence\">");}html.push(character);if right_align.is_some(){html.push_str("</span>");}};
                 if let Some(fences)=parentheses{fence(html,fences.chars().next().unwrap());}
@@ -212,6 +258,9 @@ fn inlines(html: &mut String, content: &[Inline]) -> Result<()> {
             }
         }
         if fill_marker(inline)&&index>0&&matches!(content[index-1],Inline::Blank{..}){html.push_str("</span>");}
+        if fill_stop && index + 1 == content.len() {
+            html.push_str("</span></span>");
+        }
     }
     Ok(())
 }

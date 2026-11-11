@@ -26,6 +26,13 @@ fn setup() -> (tempfile::TempDir, Workspace, Vec<Value>) {
 }
 
 #[test]
+fn former_native_pdf_requests_resolve_to_the_single_pdf_format() {
+    let format: ExportFormat = serde_json::from_value(json!("native_pdf")).unwrap();
+    assert_eq!(format, ExportFormat::Pdf);
+    assert_eq!(serde_json::to_value(format).unwrap(), json!("pdf"));
+}
+
+#[test]
 fn catalog_print_downloads_split_by_full_lesson_identity_without_changing_selection() {
     let (_dir,workspace,questions)=setup();
     let mut input=workspace.export_input(&request(ExportSource::Catalog{question_ids:questions.iter().map(|q|q["id"].as_i64().unwrap()).collect()})).unwrap();

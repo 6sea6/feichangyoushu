@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState}from 'react';
 import {applicationState,libraryExport,backupCreate,exitApplication,exportFile,isDesktop,onCloseRequested,onTaskProgress,openExport,taskCancel,tasksList,type DesktopTask,type ExportRequest,type ExportResult}from './service';
-import {createTaskPanelState,isActiveTask,reduceTaskPanel,taskTitle,type TaskPanelAction}from './desktopTaskState';
+import {createTaskPanelState,isActiveTask,reduceTaskPanel,taskTitle,exportCountLabel,taskStageLabel,activeExportSummary,type TaskPanelAction}from './desktopTaskState';
 import {hasUnsavedChanges,saveUnsavedChanges,subscribeUnsavedChanges,synchronizeUnsavedState}from './unsavedChanges';
 
 export default function DesktopTasks({navigate,toast}:{navigate:(view:'import'|'content'|'settings')=>void;toast:(message:string,error?:boolean)=>void}){
@@ -54,6 +54,8 @@ export default function DesktopTasks({navigate,toast}:{navigate:(view:'import'|'
     },[dispatch,toast]);
     if(!isDesktop())return null;
     const running=panel.tasks.filter(isActiveTask);
+    const exportSummary=activeExportSummary(running);
+    const otherRunning=running.filter(task=>!task.export_progress).length;
     const ended=panel.outputs.length>0||panel.tasks.some(task=>task.status==='failed');
     const visible=panel.tasks.length>0||panel.outputs.length>0;
     const cancel=async(task:DesktopTask)=>{try{await taskCancel(task.task_id);toast('已请求取消，正在等待安全检查点');}catch(error){toast((error as Error).message,true);}};
@@ -81,14 +83,16 @@ export default function DesktopTasks({navigate,toast}:{navigate:(view:'import'|'
     };
     const cancelExit=()=>{attempt.current++;setWaiting(false);setClosing(false);};
     return <>
-        {visible&&<button className="btn desktop-task-toggle" onClick={()=>dispatch({type:'toggle'})}>后台任务{running.length?` · ${running.length} 进行中`:''}</button>}
+        {visible&&<button className="btn desktop-task-toggle" onClick={()=>dispatch({type:'toggle'})}>后台任务{exportSummary?` · ${exportSummary}${otherRunning?` · 另 ${otherRunning} 项进行中`:''}`:running.length?` · ${running.length} 进行中`:''}</button>}
         {visible&&panel.opened&&<section className="panel desktop-task-panel" aria-label="后台任务">
             <div className="list-heading"><h3>后台任务</h3><div className="desktop-task-panel-actions">{ended&&<button className="text-link" onClick={()=>dispatch({type:'clear-ended'})}>清空已结束</button>}<button className="btn" onClick={()=>dispatch({type:'collapse'})}>收起</button></div></div>
             {panel.tasks.map(task=>{
                 const name=taskTitle(task);const active=isActiveTask(task);
-                const stage=!['排队中','处理中','运行中'].includes(task.stage)?task.stage:'';
+                const stage=taskStageLabel(task);const counts=exportCountLabel(task);const work=task.export_progress;
                 return <article className="desktop-task" key={task.task_id} data-task-id={task.task_id}>
                     <div className="desktop-task-heading"><b>{name}</b><span className={task.status==='failed'?'desktop-task-status failed':'desktop-task-status'}>{task.status==='queued'?'排队中':task.status==='running'?'运行中':'失败'}</span>{!active&&<button className="desktop-task-dismiss" aria-label={`关闭失败任务：${name}`} onClick={()=>dispatch({type:'dismiss-task',id:task.task_id})}>×</button>}</div>
+                    {counts&&<div className="desktop-task-counts"><span>{counts}</span>{active&&work&&work.completed_files<work.total_files&&<span>正在处理第 {work.current_file} 份</span>}</div>}
+                    {work?.filename&&<p className="desktop-task-filename" title={work.filename}>{work.filename}</p>}
                     {active?<><div className="desktop-task-stage"><span>{stage}</span><small>{task.progress}%</small></div><progress aria-label={`${name}进度`} value={task.progress} max={100}/></>:<p className="desktop-task-error">{task.error?.message||task.stage||'任务未能完成，请重新执行。'}</p>}
                     <div className="desktop-task-actions">{active&&task.can_cancel&&<button className="btn" onClick={()=>void cancel(task)}>取消任务</button>}{!active&&<button className="btn" onClick={()=>void retry(task)}>{['export','backup_create','library_export'].includes(task.kind)?'重新执行':'重新预览'}</button>}</div>
                 </article>;
@@ -96,6 +100,7 @@ export default function DesktopTasks({navigate,toast}:{navigate:(view:'import'|'
             {panel.outputs.map(output=><article className="desktop-task desktop-task-output" key={output.output_id}>
                 <div className="desktop-task-output-name"><b title={output.saved_path}>{output.filename}</b><button className="desktop-task-dismiss" aria-label={`移除成果：${output.filename}`} onClick={()=>dispatch({type:'dismiss-output',id:output.output_id})}>×</button></div>
                 <button className="btn" onClick={()=>void openExport(output.output_id).catch(error=>toast(error.message,true))}>打开成果</button>
+                {!!output.layout_review_pages?.length&&<p className="desktop-task-error desktop-task-layout-review">第 {output.layout_review_pages.join('、')} 页的预计页尾余白超过 5 毫米，请复核实排。</p>}
             </article>)}
         </section>}
         {closing&&<div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="退出前保存与等待"><div className="modal-head"><h2>退出前确认</h2></div><p>{dirty?'存在未保存的编辑，请先保存。':'后台任务尚在执行。'}{running.some(task=>!task.can_cancel)?' 正在完成保存，不能中断。':''}</p>{waiting&&<p role="status">正在保存并等待任务结束…</p>}<div className="modal-actions"><button className="btn" onClick={cancelExit}>取消退出</button>{!dirty&&running.some(task=>task.can_cancel)&&<button className="btn" disabled={waiting} onClick={()=>void exit(true)}>取消任务并退出</button>}<button className="btn primary" disabled={waiting} onClick={()=>void exit(false)}>{dirty?'保存并退出':'等待完成后退出'}</button></div></section></div>}

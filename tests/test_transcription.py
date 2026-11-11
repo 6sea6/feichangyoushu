@@ -6,6 +6,21 @@ from backend.transcription import render_row,render_mixed
 
 def char(text,x,y,size=35):return dict(text=text,x=x,y=y,size=size)
 class TranscriptionTests(unittest.TestCase):
+    def test_terminal_point_names_are_not_options_but_spaced_columns_are(self):
+        cases=[
+            ([('若',0),('A',35),('B',57),('.',79)],0,'若AB.'),
+            ([('∠',0),('B',35),('.',57)],0,'∠B.'),
+            ([('A',0),('.',22),('1',40),('B',180),('.',202),('2',225)],2,'A.1B.2'),
+        ]
+        for filename in ['source.svg','renamed.svg']:
+            for glyphs,options,expected in cases:
+                svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 70">'+''.join(f'<use data-text="{t}" transform="matrix(35,0,0,-35,{x},40)"/>' for t,x in glyphs)+'</svg>'
+                with tempfile.TemporaryDirectory() as directory:
+                    source=Path(directory)/filename;source.write_text(svg,encoding='utf-8')
+                    body,_=transcribe_svg(source,{})
+                self.assertEqual(body.count('class="option"'),options,body)
+                self.assertEqual(''.join(ET.fromstring('<root>'+body+'</root>').itertext()),expected)
+
     def test_full_size_fraction_is_not_an_overbar(self):
         svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 110">'
         for value,y in [('x',20),('y',65)]:svg+=f'<use data-text="{value}" transform="matrix(35,0,0,-35,10,{y})"/>'

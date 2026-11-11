@@ -82,10 +82,6 @@ fn compatibility(
     Ok(vec![tree])
 }
 fn strip_number(root: &mut Node, question: &Value) {
-    if let Some(stage)=root.children.iter_mut().filter_map(Tree::element_mut).find(|node|node.has_class("print-reading-segment")) {
-        strip_number(stage,question);
-        return;
-    }
     let number = question
         .get("number")
         .filter(|value| !value.is_null())
@@ -214,7 +210,10 @@ pub fn prepare_print_questions(
 ) -> Result<PreparedPrint, CoreError> {
     prepare_print_questions_cancellable(questions,settings,metrics,assets,||false)
 }
-pub fn prepare_print_questions_cancellable(questions:&[Value],settings:&Value,metrics:&impl PrintMetrics,assets:&mut OriginalAsset<'_>,mut is_cancelled:impl FnMut()->bool)->Result<PreparedPrint,CoreError>{
+pub fn prepare_print_questions_cancellable(questions:&[Value],settings:&Value,metrics:&impl PrintMetrics,assets:&mut OriginalAsset<'_>,is_cancelled:impl FnMut()->bool)->Result<PreparedPrint,CoreError>{
+    prepare_print_questions_with_progress(questions,settings,metrics,assets,is_cancelled,&mut |_,_|{})
+}
+pub fn prepare_print_questions_with_progress(questions:&[Value],settings:&Value,metrics:&impl PrintMetrics,assets:&mut OriginalAsset<'_>,mut is_cancelled:impl FnMut()->bool,progress:&mut dyn FnMut(usize,usize))->Result<PreparedPrint,CoreError>{
     if !settings.is_object() {
         return Err(invalid("打印设置须为对象"));
     }
@@ -223,6 +222,7 @@ pub fn prepare_print_questions_cancellable(questions:&[Value],settings:&Value,me
     let (mut converted, mut remaining) = (vec![], vec![]);
     let mut total = 0usize;
     for (index, source) in questions.iter().enumerate() {
+        progress(index,questions.len());
         if is_cancelled(){return Err(CoreError::Cancelled);}
         let mut question = source.clone();
         if !question.is_object() {
@@ -342,6 +342,7 @@ pub fn prepare_print_questions_cancellable(questions:&[Value],settings:&Value,me
             remaining.push(id);
         }
         prepared.push(question);
+        progress(index+1,questions.len());
     }
     Ok(PreparedPrint {
         questions: prepared,
@@ -352,6 +353,17 @@ pub fn prepare_print_questions_cancellable(questions:&[Value],settings:&Value,me
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preparation_progress_counts_finished_questions_and_preserves_cancellation(){
+        let questions=json!([{"id":1,"question_type":"选择题","stem_html":"<p>甲题</p>"},{"id":2,"question_type":"填空题","stem_html":"<p>乙题</p>"}]);
+        let settings=json!({"space_mode":"auto","answer_space":3});let mut events=vec![];
+        let expected=prepare(questions.as_array().unwrap(),settings.clone());
+        let observed=prepare_print_questions_with_progress(questions.as_array().unwrap(),&settings,&crate::print_rules::answer_space::tests::Metrics,&mut |_|panic!("no assets"),||false,&mut |done,total|events.push((done,total))).unwrap();
+        assert_eq!(observed.questions,expected.questions);assert_eq!(observed.report,expected.report);assert_eq!(events,vec![(0,2),(1,2),(1,2),(2,2)]);
+        let mut checks=0;let mut done=vec![];
+        let result=prepare_print_questions_with_progress(questions.as_array().unwrap(),&settings,&crate::print_rules::answer_space::tests::Metrics,&mut |_|panic!("no assets"),||{checks+=1;checks>1},&mut |n,_|done.push(n));
+        assert!(matches!(result,Err(CoreError::Cancelled)));assert!(!done.contains(&2));
+    }
     fn prepare(questions: &[Value], settings: Value) -> PreparedPrint {
         prepare_print_questions(
             questions,

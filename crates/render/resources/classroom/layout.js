@@ -15,19 +15,36 @@
    .filter(el=>!el.hidden&&getComputedStyle(el).visibility!=='hidden'&&el.getBoundingClientRect().width).map(rect);
   return {rect,obstacles,controls};
  }
- function candidate(width,height,left,top,minimumLeft,right,obstacles,gap){
+ function candidate(width,height,left,top,minimumLeft,right,obstacles,gap,bottom=H-gap+EPS){
   if(right-width<minimumLeft-EPS)return null;
   const maxLeft=Math.max(minimumLeft,right-width);
   const xs=[left,maxLeft,minimumLeft,...obstacles.flatMap(r=>[r.right+gap,r.left-gap-width])]
    .filter(x=>x>=minimumLeft-EPS&&x<=maxLeft+EPS).map(x=>Math.max(minimumLeft,Math.min(maxLeft,x)));
-  const ys=[top,...obstacles.map(r=>r.bottom+gap)].filter(y=>y>=top-EPS&&y+height<=H-gap+EPS);
+  const ys=[top,...obstacles.map(r=>r.bottom+gap)].filter(y=>y>=top-EPS&&y+height<=bottom);
   const choices=[];for(const x of new Set(xs)){for(const y of new Set(ys)){
    const box={left:x,right:x+width,top:y,bottom:y+height};if(!obstacles.some(r=>overlaps(box,r,gap)))choices.push(box);
   }}
   choices.sort((a,b)=>a.top-b.top||Math.abs(a.left-left)-Math.abs(b.left-left)||b.left-a.left);
   return choices[0]||null;
  }
+ function fitLowerRight(g,rect,occupied,bottom){
+  const style=getComputedStyle(g),padding=['paddingLeft','paddingRight','borderLeftWidth','borderRightWidth'].reduce((v,k)=>v+(parseFloat(style[k])||0),0);
+  const original=Number(g.dataset.autoWidth)||g.offsetWidth,minimum=Number(g.dataset.autoMinScale??1),gap=Number(g.dataset.textGap??18);
+  let fitted=null,ratio=1;
+  for(let step=0;step<=Math.round((1-minimum)*100);step++){
+   ratio=1-step/100;g.style.width=(padding+(original-padding)*ratio)+'px';
+   const box=rect(g),width=box.right-box.left,height=box.bottom-box.top;
+   const right=Number(g.dataset.autoRight??1514);
+   const preferred=Math.min(Number(g.dataset.autoLeft??parseFloat(g.style.left)),right-width);
+   fitted=candidate(width,height,preferred,Number(g.dataset.autoTop??350),Number(g.dataset.autoMinLeft??86),right,occupied,gap,bottom);
+   if(fitted)break;
+  }
+  return {fitted,ratio};
+ }
+ const compactTextClass='auto-compact-figure-text';
  function position(slide,reflow=false){
+  const lowerRight=[...slide.querySelectorAll('[data-auto-position="lower-right"]')];
+  slide.classList.toggle(compactTextClass,lowerRight.some(g=>g.dataset.original==='1'&&g.dataset.autoCompactText==='1'));
   const {rect,obstacles,controls}=geometry(slide),fixed=[...slide.querySelectorAll('.figure-group:not([data-auto-position])')].map(rect);
   const occupied=[...obstacles,...controls,...fixed];
   const moved=g=>g.dataset.autoPositioned&&(!reflow||['Left','Top','Width'].some(key=>Math.abs(parseFloat(g.style[key.toLowerCase()])-Number(g.dataset['autoLast'+key]))>.1));
@@ -43,18 +60,26 @@
    const fitted=candidate(right-left,Math.max(...boxes.map(r=>r.bottom-r.top)),left,top,left,right,occupied,gap);
    for(const g of row){if(fitted)g.style.top=fitted.top+'px';g.dataset.layoutOverflow=fitted?'0':'1';remember(g);}
   }
-  for(const g of slide.querySelectorAll('[data-auto-position="lower-right"]')){
+  const text=slide.querySelector('.qtext');
+  for(const g of lowerRight){
    if(moved(g)){occupied.push(rect(g));continue;}
-   const style=getComputedStyle(g),padding=['paddingLeft','paddingRight','borderLeftWidth','borderRightWidth'].reduce((v,k)=>v+(parseFloat(style[k])||0),0);
-   const original=Number(g.dataset.autoWidth)||g.offsetWidth,minimum=Number(g.dataset.autoMinScale??1),gap=Number(g.dataset.textGap??18);
-   let fitted=null,ratio=1;
-   for(let step=0;step<=Math.round((1-minimum)*100);step++){
-    ratio=1-step/100;g.style.width=(padding+(original-padding)*ratio)+'px';
-    const width=g.offsetWidth,height=g.offsetHeight;
-    const preferred=Math.min(Number(g.dataset.autoLeft??parseFloat(g.style.left)),Number(g.dataset.autoRight??1514)-width);
-    fitted=candidate(width,height,preferred,Number(g.dataset.autoTop??350),Number(g.dataset.autoMinLeft??86),Number(g.dataset.autoRight??1514),occupied,gap);
-    if(fitted){g.style.left=fitted.left+'px';g.style.top=fitted.top+'px';break;}
+   const canCompact=lowerRight.length===1&&g.dataset.original==='1'&&!fixed.length&&!options.length
+    &&Number(g.dataset.autoMinScale)<1&&text?.children.length>1
+    &&[...text.children].every(p=>p.matches('p')&&!p.querySelector('img,svg,table'));
+   let {fitted,ratio}=fitLowerRight(g,rect,occupied,canCompact?785:undefined);
+   if(canCompact&&!fitted){
+    // Recover room for a single composite without reducing the font or the image scale floor.
+    const wasCompact=slide.classList.contains(compactTextClass);
+    slide.classList.add(compactTextClass);
+    const compactGeometry=geometry(slide);
+    ({fitted,ratio}=fitLowerRight(g,rect,[...compactGeometry.obstacles,...controls],785));
+    if(fitted)g.dataset.autoCompactText='1';
+    else{
+     slide.classList.toggle(compactTextClass,wasCompact);
+     ({fitted,ratio}=fitLowerRight(g,rect,occupied));
+    }
    }
+   if(fitted){g.style.left=fitted.left+'px';g.style.top=fitted.top+'px';}
    // Failure is machine-readable. The published HTML never shows layout warnings.
    g.dataset.autoScale=String(ratio);g.dataset.layoutOverflow=fitted?'0':'1';
    remember(g);

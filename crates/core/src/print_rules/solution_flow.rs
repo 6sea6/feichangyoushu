@@ -1,13 +1,7 @@
-//! Candidate layouts for one reading stage. No identity or sample-specific rules.
+//! Candidate layouts for a continuous question. Classroom pages do not bind it.
 use super::*;
 
 pub(super) fn arrange(source: &mut Node, question: &Value, number: usize, metrics: &impl PrintMetrics) -> Result<(), String> {
-    if source.children.iter().any(|child| child.has_class("print-reading-segment")) {
-        for (index,stage) in source.children.iter_mut().filter_map(Tree::element_mut).enumerate() {
-            arrange(stage, question, if index==0{number}else{0}, metrics)?;
-        }
-        return Ok(());
-    }
     let kind = crate::export_input::question_type(question);
     loose(source, false, &kind)?;
     let mut figures = vec![]; collect(source, false, &mut figures);
@@ -51,11 +45,7 @@ pub(super) fn arrange(source: &mut Node, question: &Value, number: usize, metric
 
     let full_text = measured_text(source,175.,question,number,metrics);
     let available = 175. - panel_width - FIGURE_TEXT_GAP_MM;
-    let start = source.children.iter().position(|child| child.element().is_some_and(|n| {
-        if n.tag!="p" { return false; }
-        let text=n.text(); let text=text.trim_start();
-        text.starts_with(['①','②']) || text.strip_prefix(['(','（']).is_some_and(|s| s.chars().next().is_some_and(|c| c.is_ascii_digit()))
-    }));
+    let start = source.children.iter().position(|child|child.element().is_some_and(super::super::subquestions::starts));
     let mut candidates = vec![];
     if !force_bottom && available >= SOLUTION_TEXT_WIDTH_MM && rows.len()==1 {
         for split in [Some(0), start.filter(|n| *n>0)].into_iter().flatten() {

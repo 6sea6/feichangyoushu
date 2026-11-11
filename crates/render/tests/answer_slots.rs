@@ -62,9 +62,9 @@ fn terminal_choice_field_uses_normal_inset_or_follows_text_at_local_width(){
     use math_bank_render::{AnswerAlignment,Table,TableCell,TableRole,TextStyle,fit_print_pages,prototype_document};
     for identity in ["source","renamed"]{for (count,width,expected) in [
         (41,175.,AnswerAlignment::default()),
-        (44,175.,AnswerAlignment{inset_mm:0.,new_line:false}),
+        (44,175.,AnswerAlignment{inset_mm:0.,new_line:false,..Default::default()}),
         (45,175.,AnswerAlignment{new_line:true,..Default::default()}),
-        (20,90.,AnswerAlignment{inset_mm:0.,new_line:false}),
+        (20,90.,AnswerAlignment{inset_mm:0.,new_line:false,..Default::default()}),
     ]{
         let mut doc=prototype_document();doc.questions.truncate(1);doc.teacher=false;
         let q=&mut doc.questions[0];q.stable_id=identity.into();q.original_number="991".into();q.number_embedded=true;q.answer_lines=0;q.answer=None;q.allow_neighbour_flow=false;

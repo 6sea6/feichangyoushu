@@ -81,6 +81,78 @@ fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::InvalidInput(message.into())
 }
 
+pub(crate) fn repaginate_classroom(record: &mut Value, split: &Map<String, Value>, assets: &Path) -> Result<(), CoreError> {
+    let [page_id, new_id, offset, new_figures] = ["page_id", "new_page_id", "split_offset", "new_figure_ids"]
+        .map(|key| split.get(key).unwrap_or(&Value::Null));
+    if split.len() != 4 || record["content_version"] != 3 || record["body_edited"] != false {
+        return Err(invalid("课堂分页维护要求未编辑的语义正文和完整分页参数"));
+    }
+    let new_id = text(new_id, "续页ID")?;
+    if new_id.is_empty() || !new_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte)) {
+        return Err(invalid("续页ID无效"));
+    }
+    let mut pages = record["course_layout"].as_array().cloned().ok_or_else(|| invalid("缺少语义页"))?;
+    if !crate::course_merge::matches_compatibility_pages(&record["pages"], &pages)?
+        || pages.iter().any(|page| page["id"] == new_id)
+    {
+        return Err(invalid("现有正文与语义页不一致或续页ID已存在"));
+    }
+    let index = pages.iter().position(|page| &page["id"] == page_id).ok_or_else(|| invalid("找不到待拆分页"))?;
+    let source = text(&pages[index]["html"], "正文页")?;
+    let offset = offset.as_u64().and_then(|value| usize::try_from(value).ok())
+        .filter(|&value| value > 0 && value < source.len() && source.is_char_boundary(value))
+        .ok_or_else(|| invalid("分页位置无效"))?;
+    let (first, second) = source.split_at(offset);
+    let tree = crate::export_tree::parse(source);
+    if !["bottom", "text"].contains(&pages[index]["layout"].as_str().unwrap_or(""))
+        || !crate::figure_anchors::references(&tree)?.is_empty()
+        || format!("{}{}", crate::export_tree::parse(first).serialize(), crate::export_tree::parse(second).serialize()) != tree.serialize()
+        || first.trim().is_empty() || second.trim().is_empty()
+    {
+        return Err(invalid("只允许在完整正文段落之间拆分无固定锚点的课堂页"));
+    }
+    let (first, second) = (first.to_owned(), second.to_owned());
+    let mut continuation = pages[index].clone();
+    pages[index]["html"] = first.into();
+    continuation["id"] = new_id.into();
+    continuation["html"] = second.into();
+    let originals = pages[index]["figures"].as_array_mut().ok_or_else(|| invalid("缺少原图清单"))?;
+    let ids = new_figures.as_array().filter(|ids| ids.len() == originals.len())
+        .ok_or_else(|| invalid("续页图形与原图数量不一致"))?;
+    let mut figures = Vec::with_capacity(ids.len());
+    let revision = format!("pagination-{new_id}");
+    for (original, new_figure_id) in originals.iter_mut().zip(ids) {
+        let new_figure_id = text(new_figure_id, "续页题图ID")?;
+        if new_figure_id.is_empty() {
+            return Err(invalid("续页题图ID不能为空"));
+        }
+        original["layout_revision"] = revision.clone().into();
+        let mut figure = original.clone();
+        figure["id"] = new_figure_id.into();
+        figures.push(figure);
+        if let Some(specs) = record.get_mut("print_layout").and_then(|plan| plan.get_mut("figures")).and_then(Value::as_array_mut) {
+            if let Some(mut spec) = specs.iter().find(|spec| spec["id"] == original["id"]).cloned() {
+                if spec["repeat"] == true || spec.get("reuse_of").is_some() {
+                    return Err(invalid("明确要求重复打印的图形需要单独排版"));
+                }
+                spec["id"] = new_figure_id.into();
+                specs.push(spec);
+            }
+        }
+    }
+    continuation["figures"] = figures.into();
+    pages.insert(index + 1, continuation);
+    if let Some(plan) = record.get("print_layout") {
+        crate::course_validation::validate_print_layout(plan, &pages)?;
+    }
+    record["pages"] = crate::course_merge::compatibility_pages(&pages)?;
+    record["stem_html"] = record["pages"].as_array().unwrap().iter()
+        .map(|page| format!("<div class=\"source-page\">{}</div>", page["html"].as_str().unwrap()))
+        .collect::<String>().into();
+    record["course_layout"] = pages.into();
+    validate_edited_question_content(record, assets)
+}
+
 fn text<'value>(value: &'value Value, field: &str) -> Result<&'value str, CoreError> {
     value
         .as_str()

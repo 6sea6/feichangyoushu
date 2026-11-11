@@ -75,7 +75,7 @@ def render_mixed(row):
         if math_parts:out.append(mathwrap('<mrow>'+''.join(math_parts)+'</mrow>'));math_parts.clear()
     while i<len(nodes):
         n=nodes[i];value=''.join(n.itertext())
-        if n.tag=='mi' and value in 'ABCD' and i+1<len(nodes) and ''.join(nodes[i+1].itertext())=='.':
+        if i==0 and n.tag=='mi' and value in 'ABCD' and i+1<len(nodes) and ''.join(nodes[i+1].itertext())=='.':
             flush();out.append('<span class="option-label">'+value+'.</span>');i+=2;continue
         if n.tag=='mtext':
             flush()
@@ -206,7 +206,10 @@ def transcribe_svg(path,gid_map):
     for _,v in sorted(lines.items()):
         v=sorted(v,key=lambda c:c['x']);cuts=[]
         for j,c in enumerate(v[:-1]):
-            if c['text'] in ('A','B','C','D') and v[j+1]['text']=='.' and abs(c['y']-v[j+1]['y'])<base*.2:cuts.append(j)
+            # A source option begins a visual line or follows a column-sized gap.
+            # The last letter of AB. / ∠B. remains mathematical prose.
+            boundary=j==0 or c['x']-v[j-1]['x']>base*1.6
+            if boundary and c['text'] in ('A','B','C','D') and v[j+1]['text']=='.' and abs(c['y']-v[j+1]['y'])<base*.2:cuts.append(j)
         if cuts:
             if cuts[0]:paragraphs.append('<p class="transcribed-line">'+render_mixed(render_row(v[:cuts[0]],base))+'</p>')
             for pos,start in enumerate(cuts):

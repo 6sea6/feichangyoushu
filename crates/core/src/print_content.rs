@@ -14,7 +14,9 @@ pub(crate) use figure_reuse::effective_spec as effective_figure_spec;
 pub use selection::selected_print_pages;
 #[path="print_content/prepare.rs"]mod prepare;
 #[path="print_content/source_number.rs"]mod source_number;
-pub use prepare::{prepare_print_questions,prepare_print_questions_cancellable,PreparedPrint};
+#[path="print_content/annotations.rs"]pub(crate) mod annotations;
+#[path="print_content/figure_captions.rs"]pub(crate) mod figure_captions;
+pub use prepare::{prepare_print_questions,prepare_print_questions_cancellable,prepare_print_questions_with_progress,PreparedPrint};
 /// The classroom exporter shares only explicit A-D grouping, never print sizing.
 pub fn group_explicit_options(root:&mut Node){options::group_explicit(root);}
 
@@ -37,7 +39,9 @@ fn clean(source:Tree,in_math:bool)->Vec<Tree> {
     if in_math&&blank{return vec![node("mspace",&[("width",current.attr("width").unwrap_or("2em"))],vec![]).into()];}
     if current.tag=="mi"&&matches!(current.attr("data-math-role"),Some("variable"|"identifier")){current.set_attr("mathvariant","italic");}
     if current.tag=="mo"{for child in &mut current.children{if let Tree::Text(text)=child{*text=text.chars().map(|character|match character{'＋'=>'+','－'=>'−','＝'=>'=',_=>character}).collect();}}}
-    if ["qtext","source-page","editable-transcription"].iter().any(|class|current.has_class(class)){current.children}else{vec![current.into()]}
+    // Classroom widths and continuation containers are presentation only.
+    // Print layout must see one continuous question, including every subtask.
+    if !current.has_class("continuation-summary") && ["qtext","source-page","editable-transcription","layout-scheme3-details","print-reading-segment"].iter().any(|class|current.has_class(class)){current.children}else{vec![current.into()]}
 }
 fn first_paragraph(root:&mut Node)->Option<&mut Node>{if root.tag=="p"{return Some(root);}for child in root.children.iter_mut().filter_map(Tree::element_mut){if let Some(found)=first_paragraph(child){return Some(found);}}None}
 fn cut_text(root:&mut Node,remaining:&mut usize){for child in &mut root.children{match child{Tree::Text(text)=>{let remove=(*remaining).min(text.chars().count());*text=text.chars().skip(remove).collect();*remaining-=remove;},Tree::Element(node)=>cut_text(node,remaining)}}}

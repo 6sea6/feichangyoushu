@@ -338,8 +338,22 @@ function packedRestore(slide){
  try{saved=raw===null?(packedFigureStates.has(slide.id)?packedFigureStates.get(slide.id):portable.figures?.[slide.id]):JSON.parse(raw)}catch(_){}
  saved=discardSavedQuestionPanels(slide,saved);
  if(Array.isArray(saved)){
-  slide.querySelectorAll('.figure-group').forEach(g=>g.remove());
-  for(const markup of saved)slide.insertAdjacentHTML('beforeend',markup);
+  // The page supplies the current originals. Saved state can predate an added figure.
+  const originals=new Map(Array.from(slide.querySelectorAll('.figure-group[data-original="1"]'),g=>[g.dataset.figureId,g]));
+  const seen=new Set(),template=document.createElement('template');
+  for(const markup of saved){
+   if(typeof markup!=='string')continue;
+   template.innerHTML=markup;
+   const figure=template.content.firstElementChild;
+   if(!figure?.matches('.figure-group'))continue;
+   const {figureId,original}=figure.dataset;
+   if(!figureId||seen.has(figureId))continue;
+   const current=originals.get(figureId);
+   if(current&&original==='1')current.replaceWith(figure);
+   else if(!current&&original==='0')slide.appendChild(figure);
+   else continue;
+   seen.add(figureId);
+  }
  }
  packedHydrate(slide);
  for(const old of slide.querySelectorAll('.figure-group')){

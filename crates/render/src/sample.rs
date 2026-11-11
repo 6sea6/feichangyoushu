@@ -106,7 +106,7 @@ pub fn prototype_document() -> ExportDocument {
         questions: vec![
             ExportQuestion {
                 stable_id: "prototype-complex".into(),
-                figure_group_start:false,figure_group_end:false,compact_spacing:false,allow_neighbour_flow:false,flow_context:String::new(),
+                figure_group_start:false,figure_group_end:false,keep_figure_group:false,trim_figure_tail:false,compact_spacing:false,spacing_reduction:0,tight_line_spacing:false,allow_neighbour_flow:false,tail_policy:crate::TailPolicy::Protected,flow_context:String::new(),keep_short_intro:false,
                 original_number: "17".into(),
                 number_embedded:false,
                 kind: QuestionKind::Solution,
@@ -120,7 +120,7 @@ pub fn prototype_document() -> ExportDocument {
             },
             ExportQuestion {
                 stable_id: "prototype-multipage".into(),
-                figure_group_start:false,figure_group_end:false,compact_spacing:false,allow_neighbour_flow:false,flow_context:String::new(),
+                figure_group_start:false,figure_group_end:false,keep_figure_group:false,trim_figure_tail:false,compact_spacing:false,spacing_reduction:0,tight_line_spacing:false,allow_neighbour_flow:false,tail_policy:crate::TailPolicy::Protected,flow_context:String::new(),keep_short_intro:false,
                 original_number: "18".into(),
                 number_embedded:false,
                 kind: QuestionKind::Solution,

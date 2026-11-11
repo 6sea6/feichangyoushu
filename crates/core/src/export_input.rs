@@ -10,6 +10,7 @@ use std::collections::{HashSet,HashMap};
 pub enum ExportFormat {
     Html,
     Docx,
+    #[serde(alias = "native_pdf")]
     Pdf,
 }
 impl ExportFormat {

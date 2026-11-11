@@ -10,6 +10,54 @@ fn paragraph<'a>(xml: &'a str, marker: &str) -> &'a str {
     let at=xml.find(marker).unwrap();let start=xml[..at].rfind("<w:p>").unwrap();let end=at+xml[at..].find("</w:p>").unwrap();&xml[start..end]
 }
 #[test]
+fn a_page_end_caption_can_drop_only_its_decorative_after_space(){
+    let mut d=prototype_document();let mut q=d.questions.remove(0);
+    let figure=q.blocks.iter().find_map(|b|if let Block::Figure{value}=b{Some(value.clone())}else{None}).unwrap();
+    q.kind=QuestionKind::Choice;q.tail_policy=math_bank_render::TailPolicy::AutoFigures;q.answer=None;q.answer_lines=0;q.figure_group_start=true;q.figure_group_end=true;q.keep_figure_group=true;
+    q.blocks=vec![p("AUTOMATIC_STEM"),Block::Table{value:Table{role:TableRole::Figures,caption:None,columns_mm:vec![175.],rows:vec![vec![cell(vec![Block::Figure{value:figure},Block::Caption{content:vec![Inline::Text{text:"END_CAPTION".into(),style:TextStyle::Normal}]}])]]}}];
+    let mut after=q.clone();after.figure_group_start=false;after.figure_group_end=false;after.keep_figure_group=false;after.blocks=vec![p("FOLLOWER")];d.questions=vec![q,after];
+    let normal=xml(&d);assert!(paragraph(&normal,"END_CAPTION").contains("w:after=\"113\""));
+    d.questions[0].trim_figure_tail=true;let trimmed=xml(&d);assert!(paragraph(&trimmed,"END_CAPTION").contains("w:after=\"0\""));
+    assert_eq!(paragraph(&normal,"AUTOMATIC_STEM"),paragraph(&trimmed,"AUTOMATIC_STEM"));assert_eq!(paragraph(&normal,"FOLLOWER"),paragraph(&trimmed,"FOLLOWER"));
+    assert!(math_bank_render::print_html(&d).unwrap().contains("trim-figure-tail"));
+    d.questions[0].answer_lines=3;assert!(d.validate().is_err(),"Working budgets cannot lose their final spacing through this flag");
+}
+#[test]
+fn measured_shared_row_keeps_stems_with_figures_but_not_the_following_question(){
+    let mut d=prototype_document();d.questions.truncate(1);let mut q=d.questions[0].clone();
+    let picture=q.blocks.iter().find_map(|b|if let Block::Figure{value}=b{Some(value.clone())}else{None}).unwrap();
+    q.kind=QuestionKind::Choice;q.answer=None;q.answer_lines=0;q.blocks=vec![p("FIRST_SHARED_STEM")];q.figure_group_start=true;q.keep_figure_group=true;
+    let mut last=q.clone();last.figure_group_start=false;last.keep_figure_group=false;last.figure_group_end=true;
+    last.blocks=vec![p("LAST_SHARED_STEM"),Block::Table{value:Table{role:TableRole::Figures,caption:None,columns_mm:vec![87.5,87.5],rows:vec![vec![cell(vec![Block::Figure{value:picture.clone()}]),cell(vec![Block::Figure{value:picture}])]]}}];
+    let mut after=last.clone();after.figure_group_end=false;after.blocks=vec![p("FOLLOWING_STEM")];d.questions=vec![q,last,after];
+    let out=xml(&d);assert!(paragraph(&out,"FIRST_SHARED_STEM").contains("w:keepNext"));assert!(paragraph(&out,"LAST_SHARED_STEM").contains("w:keepNext"));assert!(!paragraph(&out,"FOLLOWING_STEM").contains("w:keepNext"));
+}
+#[test]
+fn flow_box_gap_is_applied_once_and_does_not_leak_to_following_content(){
+    let mut d=prototype_document();d.questions.truncate(1);d.questions[0].answer_lines=0;d.questions[0].answer=None;
+    d.questions[0].blocks=vec![p("OUTSIDE_BEFORE"),Block::FlowBox{content:vec![p("FLOW_FIRST"),p("FLOW_SECOND")],height_mm:80.,gap_before_mm:2.},p("OUTSIDE_AFTER")];
+    let out=xml(&d);
+    assert!(paragraph(&out,"FLOW_FIRST").contains("w:before=\"113\""));
+    assert!(paragraph(&out,"FLOW_SECOND").contains("w:before=\"0\""));
+    for marker in ["FLOW_FIRST","FLOW_SECOND"]{assert!(paragraph(&out,marker).contains("w:after=\"0\""));assert!(!paragraph(&out,marker).contains("w:lineRule=\"exact\""));}
+    assert!(!paragraph(&out,"OUTSIDE_AFTER").contains("w:line=\"288\""));
+    let html=math_bank_render::print_html(&d).unwrap();assert!(html.contains("padding-top:2mm"));assert!(!html.contains("min-height:80mm"));
+}
+#[test]
+fn free_picture_rows_do_not_pull_the_last_subtask_onto_their_page(){
+    for kind in [QuestionKind::Choice,QuestionKind::Fill,QuestionKind::Solution]{
+        let mut d=prototype_document();d.questions.truncate(1);d.questions[0].kind=kind;d.questions[0].answer=None;d.questions[0].answer_lines=0;
+        let picture=d.questions[0].blocks.iter().find_map(|b|if let Block::Figure{value}=b{Some(value.clone())}else{None}).unwrap();
+        let panel=cell(vec![Block::Figure{value:picture},Block::Caption{content:vec![Inline::Text{text:"PICTURE_CAPTION".into(),style:TextStyle::Normal}]}]);
+        d.questions[0].blocks=vec![p("QUESTION_PROMPT"),p("(1)FIRST_TASK"),p("(2)LAST_TASK"),Block::Table{value:Table{role:TableRole::Figures,caption:None,columns_mm:vec![80.,95.],rows:vec![vec![panel.clone(),panel]]}}];
+        let out=xml(&d);assert!(!paragraph(&out,"LAST_TASK").contains("w:keepNext"));
+        assert!(out.contains("<w:cantSplit"),"Only the picture/caption rows are atomic");
+        let html=math_bank_render::print_html(&d).unwrap();assert!(!html.split('}').any(|rule|rule.split_once('{').is_some_and(|(selector,body)|selector.contains(".question p:has(+.table-figures)")&&body.contains("break-after:avoid"))));
+        assert!(html.contains(".question.flow-short>p:first-child { break-after:auto; orphans:2; }"));
+        let original=out;d.questions[0].stable_id="other-identity".into();d.questions[0].original_number="987".into();assert_eq!(original,xml(&d));
+    }
+}
+#[test]
 fn short_flow_picture_tail_shares_clearance_only_with_ordinary_short_followers(){
     use math_bank_render::{ShortQuestionFlow,Block};
     for kind in [QuestionKind::Choice,QuestionKind::Fill]{
@@ -42,6 +90,44 @@ fn short_flow_picture_tail_shares_clearance_only_with_ordinary_short_followers()
     }
 }
 #[test]
+fn measured_single_line_solution_headings_follow_only_the_first_subquestion() {
+    use math_bank_core::{export_tree::Node,print_rules::PrintMetrics};
+    struct Metrics(bool);
+    impl PrintMetrics for Metrics{
+        fn text_width_pt(&self,text:&str,font:f64)->Option<f64>{self.0.then(||text.chars().count()as f64*font)}
+        fn text_height_pt(&self,_:&str,font:f64)->Option<f64>{self.0.then_some(font)}
+        fn math_size_pt(&self,_:&Node,font:f64)->Option<(f64,f64)>{self.0.then_some((font,font))}
+        fn image_size_px(&self,_:&str)->Option<(f64,f64)>{None}
+    }
+    for kind in [QuestionKind::Solution,QuestionKind::Choice,QuestionKind::Fill]{
+        for side in [false,true]{for case in ["short","long","ordinary","page","unknown","narrow"]{
+            let mut d=prototype_document();d.questions.truncate(1);
+            let q=&mut d.questions[0];q.kind=kind;q.answer_lines=0;q.answer=None;
+            let heading=if case=="long"{"HEADLINE_".repeat(12)}else{"HEADLINE".into()};
+            let first=if case=="ordinary"{p("ORDINARY_PARAGRAPH")}else{p("（1）FIRST_SUBQUESTION")};
+            let mut body=vec![p(&heading),first,p("(2)LAST_SUBQUESTION")];
+            if case=="page"{body.insert(1,Block::PageBreak);}
+            q.blocks=if side{vec![Block::Table{value:Table{role:TableRole::Layout,caption:None,columns_mm:vec![if case=="narrow"{32.}else{130.},3.,42.],rows:vec![vec![cell(body),cell(vec![]),cell(vec![])]]}}]}else{body};
+            let before=d.clone();let html=math_bank_render::print_html(&d).unwrap();
+            math_bank_render::fit_print_pages(&mut d,&Metrics(case!="unknown"));
+            let expected=kind==QuestionKind::Solution && !["long","ordinary","page","unknown"].contains(&case)&&!(side&&case=="narrow");
+            assert_eq!(d.questions[0].keep_short_intro,expected,"{kind:?}, side={side}, {case}");
+            assert_eq!(d.questions[0].blocks,before.questions[0].blocks);
+            let out=xml(&d);assert_eq!(paragraph(&out,"HEADLINE").contains("w:keepNext"),expected);
+            if case!="ordinary"{assert!(!paragraph(&out,"FIRST_SUBQUESTION").contains("w:keepNext"));}
+            assert!(!paragraph(&out,"LAST_SUBQUESTION").contains("w:keepNext"));
+            let native=math_bank_render::print_html(&d).unwrap();
+            assert_eq!(native.contains("class=\"question keep-short-intro\""),expected);
+            assert_eq!(html,native.replace("class=\"question keep-short-intro\"","class=\"question\""),"Only the measured opening contract changes; text and following subquestions stay intact");
+            let once=d.clone();math_bank_render::fit_print_pages(&mut d,&Metrics(case!="unknown"));assert_eq!(d,once);
+            let mut renamed=before;renamed.questions[0].stable_id="other".into();renamed.questions[0].original_number="999".into();
+            math_bank_render::fit_print_pages(&mut renamed,&Metrics(case!="unknown"));assert_eq!(renamed.questions[0].keep_short_intro,expected);
+        }}
+    }
+    let mut old=serde_json::to_value(prototype_document()).unwrap();old["questions"][0].as_object_mut().unwrap().remove("keep_short_intro");
+    let old:ExportDocument=serde_json::from_value(old).unwrap();assert!(!old.questions[0].keep_short_intro);
+}
+#[test]
 fn prose_openings_do_not_chain_a_long_body_to_subquestions() {
     for kind in [QuestionKind::Choice,QuestionKind::Fill,QuestionKind::Solution] {
         for side in [false,true] {
@@ -54,6 +140,20 @@ fn prose_openings_do_not_chain_a_long_body_to_subquestions() {
         }
     }
 }
+
+#[test]
+fn internal_bracketed_stage_headings_keep_only_their_next_reading_start(){
+    for title in ["【阶段甲】","【自定义应用】"]{for page in [false,true]{
+        let mut d=prototype_document();d.questions.truncate(1);d.questions[0].answer=None;d.questions[0].answer_lines=0;
+        let mut body=vec![p("PREVIOUS_READING"),p(title),p("(3)NEXT_TASK"),p("FINAL_TASK")];
+        if page{body.insert(2,Block::PageBreak);}d.questions[0].blocks=body;
+        let out=xml(&d);assert_eq!(paragraph(&out,title).contains("w:keepNext"),!page);
+        assert!(!paragraph(&out,"NEXT_TASK").contains("w:keepNext"));assert!(!paragraph(&out,"PREVIOUS_READING").contains("w:keepNext"));
+        let html=math_bank_render::print_html(&d).unwrap();let at=html.find(title).unwrap();let start=html[..at].rfind("<p").unwrap();assert!(html[start..at].starts_with("<p class=\"heading\">"));
+    }}
+    let mut d=prototype_document();d.questions.truncate(1);d.questions[0].answer=None;d.questions[0].answer_lines=0;
+    d.questions[0].blocks=vec![p("普通正文【不是独立标题】"),p("NEXT_TASK")];assert!(!paragraph(&xml(&d),"普通正文").contains("w:keepNext"));
+}
 #[test]
 fn calculation_rows_keep_their_space_without_paragraph_chains() {
     let mut d=prototype_document();d.questions.truncate(1);let q=&mut d.questions[0];q.answer_lines=0;
@@ -61,10 +161,12 @@ fn calculation_rows_keep_their_space_without_paragraph_chains() {
     let out=xml(&d);assert!(paragraph(&out,"CALCULATION_HEADING").contains("w:keepNext"));let table=&out[out.find("<w:tbl>").unwrap()..out.find("</w:tbl>").unwrap()];assert!(table.contains("w:cantSplit"));assert!(!table.contains("w:keepNext"));assert_eq!(table.matches("w:line=\"312\"").count(),6);assert!(!paragraph(&out,"FOLLOWING_BODY").contains("w:keepNext"));
 }
 #[test]
-fn side_layout_keeps_only_its_tail_with_the_answer_area() {
+fn side_layout_does_not_chain_its_tail_to_the_answer_area() {
     let mut d=prototype_document();d.questions.truncate(1);let picture=d.questions[0].blocks.iter().find(|b|matches!(b,Block::Figure{..})).unwrap().clone();let q=&mut d.questions[0];q.kind=QuestionKind::Solution;q.answer_lines=3;
     q.blocks=vec![Block::Table { value:Table { role:TableRole::Layout,caption:None,columns_mm:vec![130.,3.,42.],rows:vec![vec![cell(vec![p("SIDE_OPENING"),p("SIDE_MIDDLE"),p("SIDE_TAIL")]),cell(vec![]),cell(vec![picture,Block::Caption{content:vec![Inline::Text{text:"PICTURE_CAPTION".into(),style:TextStyle::Normal}]}])]] } }];
-    let out=xml(&d);assert!(!paragraph(&out,"SIDE_OPENING").contains("w:keepNext"));assert!(!paragraph(&out,"SIDE_MIDDLE").contains("w:keepNext"));assert!(paragraph(&out,"SIDE_TAIL").contains("w:keepNext"));assert_eq!(out.matches("w:line=\"312\"").count(),3);
+    let out=xml(&d);assert!(!paragraph(&out,"SIDE_OPENING").contains("w:keepNext"));assert!(!paragraph(&out,"SIDE_MIDDLE").contains("w:keepNext"));assert!(!paragraph(&out,"SIDE_TAIL").contains("w:keepNext"));assert_eq!(out.matches("w:line=\"312\"").count(),3);assert!(paragraph(&out,"Figure").contains("w:keepNext"));assert!(!paragraph(&out,"PICTURE_CAPTION").contains("w:keepNext"));
+    let answer=out.find("w:line=\"312\"").unwrap();let prefix=&out[..answer];
+    assert!(prefix.rfind("w:line=\"1\"").unwrap()>prefix.rfind("</w:tbl>").unwrap(),"A tiny independent table terminator must precede the full-size working lines");
 }
 
 #[test]
@@ -72,6 +174,7 @@ fn nested_figure_and_caption_share_an_atomic_outer_row(){
     use quick_xml::{Reader,events::Event};
     let mut d=prototype_document();d.questions.truncate(1);
     let image=d.questions[0].blocks.iter().find(|b|matches!(b,Block::Figure{..})).unwrap().clone();
+    let outside_image=image.clone();
     d.questions[0].answer_lines=0;
     d.questions[0].blocks=vec![Block::Table{value:Table{role:TableRole::Layout,caption:None,columns_mm:vec![120.,3.,52.],rows:vec![vec![cell(vec![p("TEXT_BY_IMAGE")]),cell(vec![]),cell(vec![Block::Table{value:Table{role:TableRole::Figures,caption:None,columns_mm:vec![52.],rows:vec![vec![cell(vec![image,Block::Caption{content:vec![Inline::Text{text:"CAPTION_AT_PAGE_END".into(),style:TextStyle::Normal}]}])]]}}])]]}}];
     let out=xml(&d);let mut reader=Reader::from_str(&out);
@@ -86,6 +189,33 @@ fn nested_figure_and_caption_share_an_atomic_outer_row(){
     }}
     assert!(rows.iter().any(|r|*r==(true,true,true)),"Picture and caption must share a cantSplit row inside a splittable layout");
     assert_eq!(out.matches("<w:drawing>").count(),1);
+    assert!(paragraph(&out,"CAPTION_AT_PAGE_END").contains("w:after=\"0\""),"The side image's atomic row must not reserve the outer question gap");
+    let cap_end=out.find("CAPTION_AT_PAGE_END").unwrap();
+    assert!(out[cap_end..].contains("w:line=\"1\""),"Invisible nested cell terminators use one twip");
+    let mut flat=d.clone();
+    let Block::Table{value}=&mut flat.questions[0].blocks[0]else{panic!()};
+    let Block::Table{value:panel}=&value.rows[0][2].content[0]else{panic!()};
+    value.rows[0][2].content=panel.rows[0][0].content.clone();
+    assert!(paragraph(&xml(&flat),"CAPTION_AT_PAGE_END").contains("w:after=\"0\""),"Legacy direct image/caption cells use the same terminal spacing");
+    if let Some(root)=std::env::var_os("MATH_BANK_SIDE_TAIL_OUTPUTS"){
+        let root=std::path::PathBuf::from(root);assert!(root.is_absolute());std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("flat-side.docx"),docx_bytes(&flat).unwrap()).unwrap();
+    }
+    let mut following=d.questions[0].clone();following.stable_id="outside-side-context".into();
+    following.blocks=vec![p("FOLLOWING_BODY"),Block::Table{value:Table{role:TableRole::Figures,caption:None,columns_mm:vec![175.],rows:vec![vec![cell(vec![outside_image,Block::Caption{content:vec![Inline::Text{text:"OUTSIDE_CAPTION".into(),style:TextStyle::Normal}]}])]]}}];
+    d.questions.push(following);let out=xml(&d);
+    assert!(paragraph(&out,"OUTSIDE_CAPTION").contains("w:after=\"113\""),"Ordinary full-width picture rows retain their 2mm trailing gap");
+}
+
+#[test]
+fn successive_side_panels_keep_the_inter_panel_gap_and_trim_only_the_last_tail(){
+    let mut d=prototype_document();d.questions.truncate(1);d.questions[0].kind=QuestionKind::Solution;d.questions[0].answer=None;d.questions[0].answer_lines=3;
+    let image=d.questions[0].blocks.iter().find(|b|matches!(b,Block::Figure{..})).unwrap().clone();
+    let panel=|name:&str|Block::Table{value:Table{role:TableRole::Figures,caption:None,columns_mm:vec![52.],rows:vec![vec![cell(vec![image.clone(),Block::Caption{content:vec![Inline::Text{text:name.into(),style:TextStyle::Normal}]}])]]}};
+    d.questions[0].blocks=vec![Block::Table{value:Table{role:TableRole::Layout,caption:None,columns_mm:vec![120.,3.,52.],rows:vec![vec![cell(vec![p("TWO_PANEL_PROMPT")]),cell(vec![]),cell(vec![panel("FIRST_PANEL"),panel("FINAL_PANEL")])]]}}];
+    let out=xml(&d);assert!(paragraph(&out,"FIRST_PANEL").contains("w:after=\"57\""),"1mm caption tail plus the next panel's 1mm entrance gives the ordinary 2mm panel gap");
+    assert!(paragraph(&out,"FINAL_PANEL").contains("w:after=\"0\""));
+    assert_eq!(out.matches("w:line=\"312\"").count(),3,"Fixed working-line budgets remain intact");
 }
 
 #[test]

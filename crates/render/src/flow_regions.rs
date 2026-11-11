@@ -418,6 +418,15 @@ fn layout(
                 while start < atoms.len() {
                     let gap = if start == 0 { piece.gap } else { 0. };
                     let full = line(atoms, start, WIDTH)?;
+                    // A complete one-line answer paragraph crossing the bottom
+                    // of the picture band can follow that atomic band. It must
+                    // not inherit a narrow column after the image/caption ends.
+                    if start==0&&full.0==atoms.len()
+                        &&matches!(atoms.last().map(|a|&a.inline),Some(Inline::AnswerSlot{right_align:Some(_),..}))
+                        &&let Some(bottom)=top.map(|t|t+panel_height)
+                        &&y<bottom&&y+gap+full.1>=bottom {
+                        y=bottom;
+                    }
                     let beside = top.is_some_and(|t| {
                         y + gap + full.1 > t + 1e-6 && y < t + panel_height - 1e-6
                     });
@@ -496,12 +505,16 @@ struct Candidate {
     flow: ShortQuestionFlow,
     rank: (bool, usize, usize, bool, usize),
     height: f64,
+    restored_tail: f64,
     distance: f64,
 }
 fn better(a: &Candidate, b: &Candidate) -> bool {
     a.rank
         .cmp(&b.rank)
-        .then_with(|| a.height.total_cmp(&b.height))
+        .then_with(|| b.restored_tail.total_cmp(&a.restored_tail))
+        // Summing identical lines in different fragments can differ by a few
+        // floating-point bits; that is not a real height saving.
+        .then_with(|| (a.height*1e6).round().total_cmp(&(b.height*1e6).round()))
         .then_with(|| a.distance.total_cmp(&b.distance))
         .is_lt()
 }
@@ -511,6 +524,14 @@ pub(crate) fn candidate(
     first: usize,
     end: usize,
     metrics: &impl PrintMetrics,
+) -> Option<ShortQuestionFlow> {
+    candidate_including(document,owner,first,end,owner+1,metrics)
+}
+/// A composed layout may need a neighbouring question in the actual band.
+/// Preserve the ordinary caller's preference for owner-only reflow.
+pub(crate) fn candidate_including(
+    document:&ExportDocument,owner:usize,first:usize,end:usize,required_end:usize,
+    metrics:&impl PrintMetrics,
 ) -> Option<ShortQuestionFlow> {
     let owner_layout = side(&document.questions[owner].blocks)?;
     let width = owner_layout.columns_mm[0];
@@ -591,6 +612,7 @@ pub(crate) fn candidate(
         let b = rows.iter().rposition(|r| r.side).unwrap() + 1;
         let affected_first = rows[a..b].iter().map(|r| r.question).min()?.min(owner);
         let affected_end = rows[a..b].iter().map(|r| r.question).max()?.max(owner) + 1;
+        if affected_end<required_end{continue;}
         let origin = rows.iter().find(|r| r.question == affected_first)?.top;
         let last = rows.iter().rfind(|r| r.question < affected_end)?.bottom();
         let (mut above, mut below, mut existing, mut extra) = (0, 0, true, 0);
@@ -606,6 +628,8 @@ pub(crate) fn candidate(
                 .map(Row::signature)
                 .collect::<Vec<_>>();
             extra += after.len().saturating_sub(before.len());
+            // Rewrapping the owner's own prose does not borrow a neighbour.
+            // Its total-height guard still applies below.
             if before != after {
                 existing = false;
                 if q < owner {
@@ -630,7 +654,15 @@ pub(crate) fn candidate(
                 break;
             }
         }
-        if !known || last - origin > before + 0.1 || !existing && before - (last - origin) < 5.5 {
+        let recovered_answer=rows[b..].iter().any(|r|r.question==owner&&r.content.iter().any(|b|
+            matches!(b,Block::Paragraph{content}if matches!(content.last(),Some(Inline::AnswerSlot{right_align:Some(_),..})))));
+        let answer_recovery=above==0&&below==0&&recovered_answer;
+        let clearance=if answer_recovery{rows[b..].first().map_or(0.,|r|r.height)}else{0.};
+        // Ordinary borrowing must save a full line locally. A composed
+        // candidate is judged together with its deferred shared picture row;
+        // this prose-only prefix must not grow, but need not earn that gain
+        // independently of the rest of the complete layout.
+        if !known || last - origin > before + clearance + 0.1 || required_end<=owner+1 && !existing && !answer_recovery && before - (last - origin) < 5.5 {
             continue;
         }
         if rows[b - 1].bottom() - rows[a].top > 80. {
@@ -691,8 +723,9 @@ pub(crate) fn candidate(
         let (total, imbalance, up) = borrowing_rank(above, below);
         let current = Candidate {
             flow,
-            rank: (!existing, total, imbalance, up, extra),
+            rank: (!existing&&!answer_recovery, total, imbalance, up, extra),
             height: last - origin,
+            restored_tail: if recovered_answer{rows[b..].iter().filter(|r|r.question==owner).map(|r|r.height).sum()}else{0.},
             distance: (center - (own_start + own_end) / 2.).abs(),
         };
         if best.as_ref().is_none_or(|old| better(&current, old)) {
@@ -762,24 +795,20 @@ pub(crate) fn picture_tail(flow:&ShortQuestionFlow)->bool {
 /// Two independent picture panels opposite a two-question text stack. This is
 /// an atomic candidate already checked against the joint whole-paper budget,
 /// rather than a local single-picture borrowing band.
-pub(crate) fn adjacent_pair(flow:&ShortQuestionFlow)->bool {
-    flow.count==2 && flow.table.role==TableRole::ShortFlow
-        && flow.prefix.is_empty() && flow.suffix.is_empty()
-        && matches!(flow.table.rows.as_slice(),[row] if row.len()==3
-            && matches!(row[0].content.as_slice(),[Block::Table{value}] if value.role==TableRole::QuestionStack&&value.rows.len()==2)
-            && row[1].content.is_empty() && row[2].content.len()==2
-            && row[2].content.iter().all(|b|matches!(b,Block::Table{value} if value.role==TableRole::Figures)))
-}
+
 pub(crate) fn can_follow_flow(document:&ExportDocument,flow:&ShortQuestionFlow)->bool {
-    if document.teacher || flow.table.role!=TableRole::FlowGrid || !flow.suffix.is_empty(){return false;}
-    let Some(next)=document.questions.get(flow.first+flow.count)else{return false;};
     let owner=&document.questions[flow.first+flow.owner_offset];
+    can_follow_parts(document.teacher,flow,owner,document.questions.get(flow.first+flow.count))
+}
+pub(crate) fn can_follow_parts(teacher:bool,flow:&ShortQuestionFlow,owner:&crate::ExportQuestion,next:Option<&crate::ExportQuestion>)->bool {
+    if teacher || flow.table.role!=TableRole::FlowGrid || !flow.suffix.is_empty(){return false;}
+    let Some(next)=next else{return false;};
     next.kind!=QuestionKind::Solution && next.kind==owner.kind && next.flow_context==owner.flow_context
         && next.allow_neighbour_flow && next.answer_lines==0 && !next.starts_new_page()
         && !next.blocks.is_empty() && !matches!(next.blocks.first(),Some(Block::Paragraph{content})if heading(content))
         && next.blocks.iter().all(|b|match b{
             Block::Paragraph{..}|Block::Formula{..}=>true,
-            Block::Table{value}=>value.role==TableRole::Options&&value.caption.is_none(),_=>false})
+            Block::Table{value}=>value.role==TableRole::Options&&value.caption.is_none()&&!value.is_picture_options(),_=>false})
 }
 pub(crate) fn joins_after_flow(document:&ExportDocument,index:usize)->bool {
     !document.short_flows.iter().any(|f|f.first==index)
@@ -825,6 +854,26 @@ pub(crate) fn groups(document: &ExportDocument) -> Vec<(usize, usize, Vec<Block>
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_complete_answer_line_crossing_the_band_bottom_gets_clearance(){
+        use super::*;
+        struct Metrics;
+        impl PrintMetrics for Metrics{
+            fn text_width_pt(&self,s:&str,f:f64)->Option<f64>{Some(s.chars().count()as f64*f)}
+            fn text_height_pt(&self,_:&str,f:f64)->Option<f64>{Some(f)}
+            fn math_size_pt(&self,_:&export_tree::Node,_:f64)->Option<(f64,f64)>{None}
+            fn image_size_px(&self,_:&str)->Option<(f64,f64)>{None}
+        }
+        for (panel,answer,long,release) in [(7.,true,false,true),(9.,true,false,true),(20.,true,false,false),(9.,false,false,false),(9.,true,true,false)]{
+            let first=Inline::Text{text:"完整条件".into(),style:crate::TextStyle::Normal};
+            let mut tail=vec![Inline::Text{text:"指定结果".repeat(if long{30}else{1}),style:crate::TextStyle::Normal}];
+            if answer{tail.push(Inline::AnswerSlot{width_mm:8.,fence_width_mm:2.,parentheses:Some("()".into()),marker_width_mm:0.,right_align:Some(Default::default())});}
+            let pieces=[Piece{question:0,key:0,gap:0.,kind:PieceKind::Text(atoms(&[first],&Metrics).unwrap())},Piece{question:0,key:1,gap:2.,kind:PieceKind::Text(atoms(&tail,&Metrics).unwrap())}];
+            let rows=layout(&pieces,Some(0.),panel,130.,&Metrics).unwrap();
+            assert_eq!(!rows[1].side,release,"panel {panel}, answer {answer}, long {long}");
+            if release{assert!((rows[1].top-panel).abs()<1e-8);}
+        }
+    }
     #[test]
     fn borrowing_counts_balance_and_tie_towards_below() {
         for total in 1usize..=5 {

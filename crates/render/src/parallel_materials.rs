@@ -1,0 +1,127 @@
+//! Recognise explicit, independently labelled alternatives with numbered diagrams.
+//! Only export copies change; ambiguous ownership keeps the existing layout.
+use super::*;
+
+fn text(block: &Block) -> Option<String> {
+    let Block::Paragraph { content } = block else { return None; };
+    content.iter().map(|i| match i {
+        Inline::Text { text, .. } | Inline::StyledText { text, .. } => Some(text.as_str()),
+        _ => None,
+    }).collect::<Option<String>>()
+}
+
+fn label(block: &Block) -> Option<(String, usize)> {
+    let text = text(block)?;
+    let text = text.trim().trim_end_matches(['：', ':']).trim();
+    for prefix in ["方案", "方法", "解法", "情形", "情况"] {
+        let Some(number) = text.strip_prefix(prefix) else { continue; };
+        let number = match number.trim() {
+            "Ⅰ" | "I" | "一" | "1" | "①" => 1,
+            "Ⅱ" | "II" | "二" | "2" | "②" => 2,
+            _ => continue,
+        };
+        return Some((prefix.into(), number));
+    }
+    None
+}
+
+fn prompt(block: &Block) -> bool {
+    matches!(block, Block::Paragraph { content } if content.iter().any(|i|matches!(i,Inline::AnswerSlot{..})))
+}
+
+fn references(text:&str)->Vec<usize> {
+    text.split('图').skip(1).filter_map(|s| {
+        let number=s.trim_start_matches(['（','(']).chars().take_while(char::is_ascii_digit).collect::<String>();
+        number.parse().ok()
+    }).collect()
+}
+
+fn inline_steps(material:&[Block])->Option<Vec<Block>> {
+    let mut joined=vec![];
+    for (i,block) in material.iter().enumerate() {
+        let Block::Paragraph{content}=block else{return None;};
+        if i>0 {
+            let marker=char::from_u32('①' as u32+i as u32-1)?;
+            if i>10 || !text(block)?.trim_start().starts_with(marker){return None;}
+            joined.push(Inline::Text{text:" ".into(),style:crate::TextStyle::Normal});
+        }
+        joined.extend(content.clone());
+    }
+    Some(vec![Block::Paragraph{content:joined}])
+}
+
+pub(super) fn body(p: &MultiParts,compact:bool) -> Option<Vec<Block>> {
+    if p.items.len() != 2 { return None; }
+    let headings = p.text.iter().enumerate().filter_map(|(i,b)|label(b).map(|l|(i,l))).collect::<Vec<_>>();
+    let [(first, (a, 1)), (second, (b, 2))] = headings.as_slice() else { return None; };
+    if first == &0 || a != b { return None; }
+    // A real final question/option boundary is required: never guess where the
+    // last material ends or move a genuine sentence-internal blank to a cell.
+    let tail = (*second+1..p.text.len()).find(|i|prompt(&p.text[*i]))?;
+    if !p.text[tail..].iter().any(|b|matches!(b,Block::Table{value}if value.role==TableRole::Options)) { return None; }
+    if p.text[..*first].iter().any(prompt) || p.text[*first..tail].iter().any(prompt) { return None; }
+    let mut cells = vec![];
+    for (ordinal, range) in [*first..*second, *second..tail].into_iter().enumerate() {
+        let material = &p.text[range];
+        if material.len() < 2 || !material.iter().all(|b|matches!(b,Block::Paragraph{..}|Block::Formula{..})) { return None; }
+        let prose = material.iter().filter_map(text).collect::<String>().replace(char::is_whitespace, "");
+        // Numbered references bind the two approved pictures to their material
+        // in source order. Shared/cross-referenced diagrams remain untouched.
+        let refs=references(&prose);
+        if refs.is_empty() || refs.iter().any(|n|*n!=ordinal+1) || item_width(&p.items[ordinal]) > 85.5 { return None; }
+        let mut content = if compact {inline_steps(material)?} else {material.to_vec()};
+        content.push(Block::Table { value: Table { role:TableRole::Figures,caption:None,columns_mm:vec![85.5],rows:vec![vec![cell(p.items[ordinal].clone())]] } });
+        cells.push(cell(content));
+    }
+    let mut body = p.text[..*first].to_vec();
+    body.push(Block::Table { value:Table { role:TableRole::DataRow,caption:None,columns_mm:vec![85.5,4.,85.5],rows:vec![vec![cells.remove(0),cell(vec![]),cells.remove(0)]] } });
+    body.extend_from_slice(&p.text[tail..]);
+    body.extend(p.after.clone());
+    Some(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn paragraph(s:&str)->Block { Block::Paragraph{content:vec![Inline::Text{text:s.into(),style:crate::TextStyle::Normal}]} }
+    fn fixture()->MultiParts {
+        let mut q=crate::prototype_document().questions.remove(0);
+        let figure=q.blocks.drain(..).find(|b|matches!(b,Block::Figure{..})).unwrap();
+        let mut text=vec![paragraph("Compare two independent methods."),paragraph("方法一"),paragraph("① 如图1，保留第一组完整条件。"),paragraph("方法二"),paragraph("① 如图2，保留第二组完整条件。")];
+        text.push(Block::Paragraph{content:vec![Inline::Text{text:"Choose the valid conclusion".into(),style:crate::TextStyle::Normal},Inline::AnswerSlot{width_mm:8.,fence_width_mm:3.,parentheses:Some("()".into()),marker_width_mm:0.,right_align:None}]});
+        text.push(Block::Table{value:Table{role:TableRole::Options,caption:None,columns_mm:vec![175.],rows:vec![vec![cell(vec![paragraph("A. First  B. Second")])]]}});
+        MultiParts{text,items:vec![vec![figure.clone()],vec![figure]],after:vec![paragraph("Shared figure label")]}
+    }
+    #[test]
+    fn parallel_materials_preserve_source_order_pictures_and_final_prompt(){
+        let p=fixture();let result=body(&p,false).unwrap();
+        assert_eq!(result[0],p.text[0]);assert_eq!(&result[2..],&[p.text[5..].to_vec(),p.after.clone()].concat());
+        let Block::Table{value}=&result[1]else{panic!()};assert_eq!(value.columns_mm,vec![85.5,4.,85.5]);
+        for i in 0..2 {
+            let c=&value.rows[0][i*2].content;assert_eq!(&c[..2],&p.text[1+i*2..3+i*2]);
+            let Block::Table{value}=&c[2]else{panic!()};assert_eq!(value.rows[0][0].content,p.items[i]);
+        }
+    }
+    #[test]
+    fn only_explicit_sequential_steps_can_use_natural_inline_wrapping(){
+        let mut p=fixture();assert!(body(&p,true).is_some());
+        p.text[2]=paragraph("完整的独立材料段落，如图1。");
+        assert!(body(&p,false).is_some());assert!(body(&p,true).is_none());
+        p.text[2]=paragraph("① 如图10，图号不是图1。");assert!(body(&p,false).is_none());
+    }
+    #[test]
+    fn uncertain_material_boundaries_and_cross_references_keep_existing_layout(){
+        for boundary in ["headings","cross-reference","missing-reference","missing-prompt","wide-picture","extra-picture","options"] {
+            let mut p=fixture();match boundary {
+                "headings"=>p.text[3]=paragraph("不同的标题二"),
+                "cross-reference"=>p.text[2]=paragraph("如图1和图2，共用两幅图"),
+                "missing-reference"=>p.text[2]=paragraph("没有明确的对应图号"),
+                "missing-prompt"=>p.text[5]=paragraph("Unmarked trailing prose"),
+                "wide-picture"=>if let Block::Figure{value}=&mut p.items[0][0]{value.width_mm=90.;},
+                "extra-picture"=>p.items.push(p.items[0].clone()),
+                _=>{p.text.pop();},
+            }
+            assert!(body(&p,false).is_none(),"{boundary}");assert!(body(&p,true).is_none(),"{boundary}");
+        }
+    }
+}

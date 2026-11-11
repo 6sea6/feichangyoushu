@@ -60,7 +60,8 @@ try{
         if($result.pages -lt 1){throw 'WPS did not return a valid document page count.'}
         Write-ProgressFile 'exporting-pdf'
         $pdfPath=[string]$config.pdf
-        $doc.ExportAsFixedFormat($pdfPath,17)
+        # PDF, keep the result closed, optimize for printing.
+        $doc.ExportAsFixedFormat($pdfPath,17,$false,0)
         $noSave=0;$doc.Close([ref]$noSave);[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($doc);$doc=$null
         $result.source_sha256_after=Get-SourceHash $source
         if($result.source_sha256_before -ne $result.source_sha256_after){throw 'The source DOCX bytes changed.'}

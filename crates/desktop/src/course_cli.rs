@@ -331,8 +331,8 @@ pub(crate) fn run(
                 let format = match value.as_str() {
                     "html" => ExportFormat::Html,
                     "docx" => ExportFormat::Docx,
-                    "pdf" => ExportFormat::Pdf,
-                    _ => return Err(invalid("预览格式须为html/docx/pdf").into()),
+                    "pdf" | "native_pdf" => ExportFormat::Pdf,
+                    _ => return Err(invalid("预览格式须为 html、docx 或 pdf").into()),
                 };
                 if !formats.contains(&format) {
                     formats.push(format);

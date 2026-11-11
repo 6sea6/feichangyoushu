@@ -13,7 +13,43 @@ use serde_json::Value;
 fn invalid(message: &str) -> RenderError {
     RenderError::Invalid(message.into())
 }
+fn protected_figure_slot(node:&Node)->bool {
+    ["anchored-figure","source-panel","option-figure"].iter().any(|c|node.has_class(c))
+        || node.attr("data-print-role")==Some("option")
+        || node.children.iter().filter_map(Tree::element).any(protected_figure_slot)
+}
 type Assets<'a> = dyn FnMut(&str) -> Result<Vec<u8>> + 'a;
+
+fn tail_policy(source:&Value,teacher:bool,answer_lines:u8)->crate::TailPolicy {
+    use crate::TailPolicy::*;
+    let layout=&source["print_layout"];
+    if teacher || ["layout","figure_flow"].iter().any(|k|layout[*k].as_str().is_some_and(|v|v!="auto")) {return Protected;}
+    let html=source["pages"].as_array().map(|ps|ps.iter().filter_map(|p|p["html"].as_str()).collect::<String>()).unwrap_or_default();
+    let tree=math_bank_core::export_tree::parse(&html);
+    fn protected(n:&Node)->bool {
+        ["table"].contains(&n.tag.as_str()) || ["anchored-figure","figure-anchor","source-panel","explicit-gap","page-break"].iter().any(|c|n.has_class(c))
+            || n.children.iter().filter_map(Tree::element).any(protected)
+    }
+    if protected(&tree){return Protected;}
+    // Working lines are a fixed budget, not a ban on recovering surrounding
+    // paragraph gaps. Keep picture dimensions unchanged when that budget exists.
+    if answer_lines>0 || layout["figures"].as_array().is_some_and(|fs|fs.iter().any(|f|f.get("width_mm").is_some() || f["role"].as_str().is_some_and(|r|["option","material"].contains(&r)))) {SpacingOnly}else{AutoFigures}
+}
+#[cfg(test)]mod tail_policy_tests{
+    use super::*;use serde_json::json;
+    #[test]fn solution_eligibility_is_independent_and_explicit_boundaries_protect(){
+        let mut q=json!({"question_type":"解答题","pages":[{"html":"<p>条件.</p><div class=\"figure-group\"><img src=\"/assets/x.png\"></div>"}]});
+        assert_eq!(tail_policy(&q,false,0),crate::TailPolicy::AutoFigures);
+        assert_eq!(tail_policy(&q,true,0),crate::TailPolicy::Protected);
+        for lines in [1,2,30]{assert_eq!(tail_policy(&q,false,lines),crate::TailPolicy::SpacingOnly);}
+        q["print_layout"]=json!({"figures":[{"width_mm":40}]});assert_eq!(tail_policy(&q,false,0),crate::TailPolicy::SpacingOnly);
+        q["pages"][0]["html"]="<div class=\"anchored-figure\"><img src=\"/assets/x.png\"></div>".into();assert_eq!(tail_policy(&q,false,0),crate::TailPolicy::Protected);
+        for html in ["<div class=\"explicit-gap\"></div>","<div class=\"page-break\"></div>","<table><tr><td>Material</td></tr></table>"]{
+            q["pages"][0]["html"]=html.into();assert_eq!(tail_policy(&q,false,30),crate::TailPolicy::Protected);
+        }
+        q["pages"][0]["html"]="<p>Ordinary condition.</p>".into();q["print_layout"]["layout"]="right".into();assert_eq!(tail_policy(&q,false,30),crate::TailPolicy::Protected);
+    }
+}
 
 impl ExportDocument {
     pub fn from_prepared(
@@ -22,11 +58,15 @@ impl ExportDocument {
         revision: &str,
         assets: &mut Assets<'_>,
     ) -> Result<Self> {
+        Self::from_prepared_with_progress(input,questions,revision,assets,&mut |_,_|{})
+    }
+    pub fn from_prepared_with_progress(input:&ExportInput,questions:&[Value],revision:&str,assets:&mut Assets<'_>,progress:&mut dyn FnMut(usize,usize))->Result<Self>{
         if questions.is_empty() || questions.len() != input.questions.len() {
             return Err(invalid("打印整理不能增删所选题目"));
         }
         let mut result = vec![];
         for (index, (question, source)) in questions.iter().zip(&input.questions).enumerate() {
+            progress(index,questions.len());
             if question.get("id") != source.get("id")
                 || question.get("source_key") != source.get("source_key")
             {
@@ -132,7 +172,13 @@ impl ExportDocument {
                 answer,
                 figure_group_start: question["_figure_batch_start"] == true,
                 figure_group_end: question["_figure_batch_end"] == true,
+                keep_figure_group: false,
+                trim_figure_tail: false,
                 compact_spacing: false,
+                spacing_reduction: 0,
+                tight_line_spacing: false,
+                keep_short_intro: false,
+                tail_policy: tail_policy(source,input.request.teacher,lines),
                 allow_neighbour_flow: !input.request.teacher && ["选择题","填空题"].contains(&kind.as_str())
                     && question["pages"].as_array().is_some_and(|pages|pages.len()==1)
                     && question["print_layout"]["figure_flow"].as_str().unwrap_or("auto")=="auto"
@@ -141,6 +187,7 @@ impl ExportDocument {
                     && source.get("_print_source_answer_space").unwrap_or(&source["answer_space"]).as_f64().unwrap_or(0.)==0.,
                 flow_context: ["group","chapter","lesson","section"].iter().map(|key|source[*key].as_str().unwrap_or("")).collect::<Vec<_>>().join("\u{1f}"),
             });
+            progress(index+1,questions.len());
         }
         let document = Self {
             title: input.title.clone(),
@@ -380,11 +427,17 @@ fn visit(
             .unwrap_or(width)
             .min(width);
         let content = children(&node.children, kind, physical, formatting, assets)?;
+        // Media width and the available alignment slot are different. A lone
+        // short-question bitmap (including a composite) needs a full-width
+        // slot; side panels still pass only their own column width here.
+        let independent=matches!(content.as_slice(),[Block::Figure{..}]|[Block::Figure{..},Block::Caption{..}]);
+        let slot=if ["选择题","填空题"].contains(&kind)&&node.attr("data-print-align").is_none()
+            && independent&&!protected_figure_slot(node){width}else{physical};
         if !content.is_empty() {
             output.push(Block::Table {
                 value: Table {
                     role: TableRole::Figures,
-                    caption: None, columns_mm: vec![physical],
+                    caption: None, columns_mm: vec![slot],
                     rows: vec![vec![cell(content)]],
                 },
             });
@@ -581,7 +634,7 @@ fn group_table(
     for group in items.chunks(columns) {
         let mut row = vec![];
         for item in group {
-            let padding = if role == TableRole::Figures { 0. } else { 4. };
+            let padding = if matches!(role, TableRole::Figures | TableRole::Calculations) { 0. } else { 4. };
             let mut inline = vec![];
             let mut content = vec![];
             visit(
@@ -628,7 +681,7 @@ fn group_table(
         }
     }
     Ok(Some(Table {
-        role:if graphic_rows{TableRole::Figures}else{role},
+        role,
         caption: None, columns_mm: widths,
         rows,
     }))
@@ -726,7 +779,9 @@ fn figure_row(
     }
     let units=figures.iter().map(|figure|figure_size::figure_horizontal_units(figure)).collect::<Vec<_>>();
     let available=if matches!(node.attr("data-print-align"),Some("right"|"left")){total}else{width};
-    let columns=if figures.len()>1{figure_size::spread_figure_columns_mm(&sizes,&units,available)}else{None};
+    let columns=if figures.len()>1{figure_size::spread_figure_columns_mm(&sizes,&units,available)}
+        else if ["选择题","填空题"].contains(&kind)&&node.attr("data-print-align").is_none()&&!protected_figure_slot(node){Some(vec![width])}
+        else{None};
     let (mut widths, mut row) = (vec![], vec![]);
     for (index, (figure, figure_width)) in figures.into_iter().zip(sizes).enumerate() {
         if index > 0 {

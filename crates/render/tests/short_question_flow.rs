@@ -293,7 +293,9 @@ fn joint_selection_preserves_borrowing_preference_or_uses_fewer_neighbours() {
         // neighbours than the old full-range search. Preserve the preference.
         let rank = |(a,b): (usize,usize)| (a+b,a.abs_diff(b),a);
         assert!(rank((flow.borrowed_above,flow.borrowed_below)) <= rank(expected), "{report}");
-        if !at_start { assert!(flow.borrowed_above.abs_diff(flow.borrowed_below)<=1 && flow.borrowed_below>=flow.borrowed_above); }
+        // Balance is a tie-break at the same borrowing count, not a reason to
+        // reject a safe plan that uses fewer neighbours than the old search.
+        if !at_start && flow.borrowed_above+flow.borrowed_below==expected.0+expected.1 { assert!(flow.borrowed_above.abs_diff(flow.borrowed_below)<=1 && flow.borrowed_below>=flow.borrowed_above,"height={height}, length={length}, above_free={above_free}, actual=({}, {})",flow.borrowed_above,flow.borrowed_below); }
     }
 }
 #[test]
@@ -416,6 +418,7 @@ fn natural_html_wrapping_retains_closing_punctuation_and_fill_markers() {
                         text: ")".into(),
                         style: MathStyle::Upright,
                         role: MathTokenKind::Operator,
+                        form: None,
                     }],
                 },
             },

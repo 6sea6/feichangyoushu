@@ -52,6 +52,24 @@ struct Assets {
     cache: RefCell<HashMap<String, Rc<Asset>>>,
 }
 impl Assets {
+    fn pdf_vectors(&self)->Result<std::collections::BTreeMap<String,Vec<u8>>,CoreError>{
+        let mut vectors=std::collections::BTreeMap::new();let mut ambiguous=HashSet::new();
+        for asset in self.cache.borrow().values().filter(|a|a.kind==CourseAssetKind::Svg){
+            let png=asset.png.borrow();let Some(png)=png.as_ref() else{continue};
+            let key=hex::encode(Sha256::digest(png));
+            if ambiguous.contains(&key){continue;}
+            let svg=math_bank_render::svg_to_vector(&asset.bytes,&self.fonts).map_err(invalid)?;
+            // Distinct vector detail can share a low-resolution PNG fallback.
+            // In that case retain the unambiguous original PNG representation.
+            if vectors.get(&key).is_some_and(|old|old!=&svg){vectors.remove(&key);ambiguous.insert(key);}
+            else{vectors.insert(key,svg);}
+        }
+        for asset in self.cache.borrow().values().filter(|a|a.kind!=CourseAssetKind::Svg){
+            if asset.kind==CourseAssetKind::Png{vectors.remove(&hex::encode(Sha256::digest(&asset.bytes)));}
+            else if let Some(png)=asset.png.borrow().as_ref(){vectors.remove(&hex::encode(Sha256::digest(png)));}
+        }
+        Ok(vectors)
+    }
     fn read(&self, source: &str) -> Result<Rc<Asset>, CoreError> {
         if let Some(asset) = self.cache.borrow().get(source) {
             return Ok(asset.clone());
@@ -203,10 +221,17 @@ impl PrintMetrics for Metrics<'_> {
     fn text_width_pt(&self, text: &str, font: f64) -> Option<f64> {
         self.fonts.text_width(text, font)
     }
+    fn styled_text_width_pt(&self,text:&str,font:f64,bold:bool,italic:bool)->Option<f64>{self.fonts.styled_text_width(text,font,bold,italic)}
     fn text_height_pt(&self,text:&str,font:f64)->Option<f64>{self.fonts.text_height(text,font)}
     fn text_height_with_baseline_pt(&self,text:&str,font:f64)->Option<f64>{self.fonts.text_height_with_baseline(text,font)}
     fn math_size_pt(&self, node: &Node, font: f64) -> Option<(f64, f64)> {
         self.fonts.math_size(node, font)
+    }
+    fn office_math_size_pt(&self, node: &Node, font: f64) -> Option<(f64, f64)> {
+        self.fonts.office_math_size(node, font)
+    }
+    fn office_inline_math_size_pt(&self, node: &Node, font: f64) -> Option<(f64, f64)> {
+        self.fonts.office_inline_math_size(node, font)
     }
     fn image_size_px(&self, source: &str) -> Option<(f64, f64)> {
         self.assets
@@ -223,6 +248,7 @@ pub(crate) struct ExportService {
     pages: Mutex<HashMap<String, Vec<u8>>>,
     pdf_lock: Mutex<()>,
     pdfium: math_bank_render::PdfiumWorker,
+    layout_engine: math_bank_render::LayoutEngine,
     outputs: Mutex<Vec<OutputFile>>,
     viewers: Mutex<HashMap<String, (String, Vec<u8>)>>,
 }
@@ -315,7 +341,7 @@ mod restore_print_tests {
             let mut document=ExportDocument::from_prepared(&input,&prepared.questions,"table-qa",&mut|source|assets.png(source).map_err(|e|math_bank_render::RenderError::Invalid(e.to_string()))).unwrap();
             if case["fit_pages"]==true {
                 let cached=CachedMetrics::new(Metrics{assets:&assets,fonts:&fonts},8192,2*1024*1024);
-                let report=math_bank_render::fit_print_pages(&mut document,&cached);
+                let report=math_bank_render::fit_print_pages_for_output(&mut document,&cached,true);
                 std::fs::write(output.join(format!("{name}-fit.json")),serde_json::to_vec_pretty(&report).unwrap()).unwrap();
             }
             assert_eq!(input.questions,before);
@@ -323,6 +349,29 @@ mod restore_print_tests {
             std::fs::write(output.join(format!("{name}-model.json")),serde_json::to_vec_pretty(&document).unwrap()).unwrap();
             std::fs::write(output.join(format!("{name}-print.html")),math_bank_render::print_html_with_fonts(&document,&fonts.fonts).unwrap()).unwrap();
         }
+    }
+    #[test]
+    #[ignore="creates explicitly requested independent high-fidelity QA only"]
+    fn prepare_high_fidelity_fixture(){
+        let root=PathBuf::from(std::env::var_os("MATH_BANK_EXPORT_QA_ROOT").unwrap());
+        let approved=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../qa").canonicalize().unwrap();
+        assert!(root.is_absolute()&&root.canonicalize().unwrap().starts_with(approved));
+        let path=root.join("quality-workspace");assert!(!path.exists());
+        let workspace=Workspace::open(WorkspaceConfig::new(path.clone()).unwrap()).unwrap();
+        let svg=br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30" viewBox="0 0 40 30"><path d="M2 26L20 3L38 26Z M20 3L20 26" stroke="black" stroke-width="0.15" fill="none"/><text x="19" y="3" font-family="Times New Roman" font-size="3">A</text><text x="0" y="29" font-family="Times New Roman" font-size="3">B</text><text x="37" y="29" font-family="Times New Roman" font-size="3">C</text></svg>"#;
+        let raster=image::RgbImage::from_fn(1800,900,|x,y|if x%100<2||y%100<2{image::Rgb([0,0,0])}else{image::Rgb([255,255,255])});
+        let mut png=Cursor::new(vec![]);image::DynamicImage::ImageRgb8(raster).write_to(&mut png,image::ImageFormat::Png).unwrap();
+        let mut ids=vec![];
+        for (index,bytes,extension) in [(0,svg.as_slice(),"svg"),(1,png.get_ref().as_slice(),"png")]{
+            let name=format!("{}.{}",hex::encode(Sha256::digest(bytes)),extension);
+            std::fs::write(workspace.config().assets_path().join(&name),bytes).unwrap();
+            let html=format!("<p>高清输出通用验收：保留图形细线、文字及原始像素。已知 <math><mfrac><mn>1</mn><mn>2</mn></mfrac><mo>+</mo><msup><mi>x</mi><mn>2</mn></msup></math>，观察下图。</p><div class=\"figure-group\" data-figure-id=\"quality-{index}\"><img src=\"/assets/{name}\"></div>");
+            let q=workspace.question_insert(json!({"source_key":format!("synthetic:quality:{index}"),"question_type":"解答题","group":"独立验收","chapter":"高保真输出","lesson":"通用边界","body_edited":true,"stem_html":html,"pages":[{"id":format!("quality-{index}"),"html":html}],"print_layout":{"figures":[{"id":format!("quality-{index}"),"role":"diagram","width_mm":60}]},"difficulty":3,"knowledge":[],"methods":[],"answer_html":"","notes":"","reviewed":false,"answer_reviewed":false})).unwrap();
+            ids.push(q["id"].clone());
+        }
+        let requests=root.join("requests.json");let mut cases:Vec<Value>=serde_json::from_slice(&std::fs::read(&requests).unwrap()).unwrap();
+        for format in ["docx","pdf"]{cases.push(json!({"name":format!("quality-{format}"),"workspace":path,"request":{"source":{"kind":"catalog","question_ids":ids},"format":format,"teacher":false,"title":"矢量及高分辨率题图验收"}}));}
+        std::fs::write(requests,serde_json::to_vec_pretty(&cases).unwrap()).unwrap();
     }
     #[test]
     #[ignore="creates explicitly requested independent layout QA questions only"]
@@ -372,7 +421,7 @@ mod restore_print_tests {
                         for case in cases{
                             let name=case["name"].as_str().unwrap();assert!(name.chars().all(|c|c.is_ascii_alphanumeric()||c=='-'));
                             let path=PathBuf::from(case["workspace"].as_str().unwrap());assert!(path.is_absolute()&&path.canonicalize().unwrap().starts_with(root.canonicalize().unwrap()));
-                            let workspace=Workspace::open(WorkspaceConfig::new(path)?)?;
+                            let workspace=Arc::new(Workspace::open(WorkspaceConfig::new(path)?)?);
                             let mut request_value=case["request"].clone();
                             if let Some(ids)=case.get("basket_question_ids") {
                                 let settings=case.get("basket_settings").cloned().unwrap_or_else(||json!({"space_mode":"auto","answer_space":3}));
@@ -381,8 +430,21 @@ mod restore_print_tests {
                             }
                             let request:ExportRequest=serde_json::from_value(request_value).map_err(invalid)?;
                             let input=workspace.export_input(&request)?;
-                            let target=output.join(format!("{name}.{}",input.request.format.extension()));
-                            reports.push(service.export_downloads(&handle,workspace.config(),&input,&target,false,None)?);
+                            let target=if input.download_files().len()>1{let path=output.join(name);std::fs::create_dir(&path)?;path}else{output.join(format!("{name}.{}",input.request.format.extension()))};
+                            if case["track_progress"]==true{
+                                use tauri::Listener;
+                                let events=Arc::new(Mutex::new(vec![]));let captured=events.clone();
+                                let listener=handle.listen("task-progress",move|event|{if let Ok(value)=serde_json::from_str::<Value>(event.payload()){captured.lock().unwrap().push(value);}});
+                                let tasks=Arc::new(crate::tasks::Tasks::new(workspace.clone(),handle.clone())?);
+                                let service=service.clone();let app=handle.clone();let record=serde_json::to_value(&input.request)?;let tracked_workspace=workspace.clone();
+                                let result=tauri::async_runtime::block_on(tasks.run("export",record,move|task|service.export_downloads(&app,tracked_workspace.config(),&input,&target,false,Some(&task)))).map_err(|e|invalid(e.message));
+                                handle.unlisten(listener);
+                                std::fs::write(output.join(format!("{name}-progress.json")),serde_json::to_vec_pretty(&*events.lock().unwrap())?)?;
+                                reports.push(result?);
+                            }else if case["capture_layout"]==true{
+                                assert_eq!(input.download_files().len(),1);
+                                reports.push(service.export_for_layout_review(&handle,workspace.config(),&input,&target,false,&root.join("diagnostics").join(name))?);
+                            }else{reports.push(service.export_downloads(&handle,workspace.config(),&input,&target,false,None)?);}
                         }
                         Ok(json!({"exports":reports,"visible_windows_created":false}))
                     })();
@@ -433,6 +495,7 @@ impl ExportService {
             pages: Mutex::new(HashMap::new()),
             pdf_lock: Mutex::new(()),
             pdfium,
+            layout_engine: math_bank_render::LayoutEngine::default(),
             outputs: Mutex::new(vec![]),
             viewers: Mutex::new(HashMap::new()),
         })
@@ -451,30 +514,31 @@ impl ExportService {
     /// `target` is a folder for a multi-lesson printed download, otherwise a file.
     pub(crate) fn export_downloads(&self,app:&tauri::AppHandle,config:&WorkspaceConfig,input:&ExportInput,target:&Path,replace:bool,task:Option<&crate::tasks::Task>)->Result<Value,CoreError>{
         let files=input.download_files();
-        if files.len()==1 {return self.export(app,config,&files[0],target,replace,task);}
-        if !target.is_dir(){return Err(invalid("分别保存需要选择已有文件夹"));}
+        if files.len()>1&&!target.is_dir(){return Err(invalid("分别保存需要选择已有文件夹"));}
         let mut saved=vec![];let mut used=HashSet::new();
         for (index,file) in files.iter().enumerate(){
             let result=(||{
-                if let Some(task)=task {task.next_file(&format!("导出 {}/{}：{}",index+1,files.len(),file.filename),(index*90/files.len()) as u8);task.checkpoint()?;}
-                let path=download_target(target,&file.filename,replace,&mut used);
+                let path=if files.len()==1{target.to_path_buf()}else{download_target(target,&file.filename,replace,&mut used)};
+                if let Some(task)=task {task.export_file(index,files.len(),file.request.format.extension(),&path.file_name().unwrap().to_string_lossy());task.checkpoint()?;}
                 self.export(app,config,file,&path,replace,task)
             })();
             match result {
-                Ok(report)=>saved.push(report),
+                Ok(report)=>{if let Some(task)=task{task.export_saved();}saved.push(report);},
                 Err(error) if saved.is_empty()=>return Err(error),
                 Err(error)=>return Err(CoreError::PartialExport{message:format!("已保存 {} / {} 个文件；其余导出未完成：{error}",saved.len(),files.len()),saved_files:saved}),
             }
         }
+        if files.len()==1{return Ok(saved.remove(0));}
         Ok(json!({"files":saved,"questions":input.questions.len(),"source_revision":env!("MATH_BANK_BUILD_REVISION")}))
     }
     pub fn export_for_layout_review(&self,app:&tauri::AppHandle,config:&WorkspaceConfig,input:&ExportInput,target:&Path,replace:bool,diagnostics:&Path)->Result<Value,CoreError>{
         self.export_inner(app,config,input,target,replace,None,Some(diagnostics))
     }
     fn export_inner(&self,app:&tauri::AppHandle,config:&WorkspaceConfig,input:&ExportInput,target:&Path,replace:bool,task:Option<&crate::tasks::Task>,diagnostics:Option<&Path>)->Result<Value,CoreError>{
+        let export_started=std::time::Instant::now();
         if let Some(task) = task {
             task.checkpoint()?;
-            task.stage("整理题目、字体和素材", 10);
+            task.stage("读取字体和素材", 3);
         }
         let mut fonts = PrintFonts::new(&self.resources.join("fonts"))?;
         fonts.check_text(&input.title, false)?;
@@ -491,7 +555,8 @@ impl ExportService {
                 &format!("math-bank-{}", uuid::Uuid::new_v4().simple()),
             )
             .map_err(invalid)?;
-            for question in &document.questions {
+            for (index,question) in document.questions.iter().enumerate() {
+                if let Some(task)=task{task.work("整理课堂题目",5+(index*45/document.questions.len().max(1))as u8,Some((index,document.questions.len())));task.checkpoint()?;}
                 fonts.check_text(&question.label, false)?;
                 for entry in &question.path {
                     fonts.check_text(&entry.title, false)?;
@@ -507,6 +572,7 @@ impl ExportService {
                     fonts.check_html(&question.answer_html)?;
                 }
             }
+            if let Some(task)=task{task.stage("生成HTML课件",75);}
             math_bank_render::classroom::classroom_html(&document, &fonts.fonts, &mut |source| {
                 assets.classroom(source)
             })
@@ -514,7 +580,8 @@ impl ExportService {
             .into_bytes()
         } else {
             if math_bank_core::answer_slots::enabled(&input.settings)? {fonts.check_html("<p>▲</p>")?;}
-            for question in &input.questions {
+            for (index,question) in input.questions.iter().enumerate() {
+                if let Some(task)=task{task.work("检查题目字体",5+(index*10/input.questions.len().max(1))as u8,Some((index,input.questions.len())));task.checkpoint()?;}
                 for field in ["stem_html", "answer_html"] {
                     if field != "answer_html"
                         || input.request.teacher && question["answer_reviewed"] == true
@@ -543,12 +610,13 @@ impl ExportService {
                 8192,
                 2 * 1024 * 1024,
             );
-            let mut prepared = math_bank_core::print_content::prepare_print_questions_cancellable(
+            let mut prepared = math_bank_core::print_content::prepare_print_questions_with_progress(
                 &input.questions,
                 &input.settings,
                 &metrics,
                 &mut |source| assets.read(source).map(|asset| asset.bytes.clone()),
                 || task.is_some_and(|task| task.cancelled()),
+                &mut |done,total|if let Some(task)=task{task.work("整理打印题目",15+(done*10/total.max(1))as u8,Some((done,total)));},
             )?;
             drop(metrics);
             let old_fallbacks = fonts.fonts.glyph_fallbacks.len();
@@ -564,11 +632,13 @@ impl ExportService {
                     8192,
                     2 * 1024 * 1024,
                 );
-                prepared = math_bank_core::print_content::prepare_print_questions(
+                prepared = math_bank_core::print_content::prepare_print_questions_with_progress(
                     &input.questions,
                     &input.settings,
                     &metrics,
                     &mut |source| assets.read(source).map(|asset| asset.bytes.clone()),
+                    ||task.is_some_and(|task|task.cancelled()),
+                    &mut |done,total|if let Some(task)=task{task.work("复核题目字体",25+(done*5/total.max(1))as u8,Some((done,total)));},
                 )?;
             }
             report = prepared.report;
@@ -577,7 +647,7 @@ impl ExportService {
                 &input.questions,
                 input.request.teacher,
             )?;
-            let mut document = ExportDocument::from_prepared(
+            let mut document = ExportDocument::from_prepared_with_progress(
                 input,
                 &prepared.questions,
                 env!("MATH_BANK_BUILD_REVISION"),
@@ -586,15 +656,40 @@ impl ExportService {
                         .png(source)
                         .map_err(|error| math_bank_render::RenderError::Invalid(error.to_string()))
                 },
+                &mut |done,total|if let Some(task)=task{task.work("生成图文内容",30+(done*5/total.max(1))as u8,Some((done,total)));},
             )
             .map_err(invalid)?;
             let metrics=CachedMetrics::new(Metrics{assets:&assets,fonts:&fonts},8192,2*1024*1024);
-            report["page_fit"]=math_bank_render::fit_print_pages(&mut document,&metrics);
+            let font_signature=fonts.layout_signature();
+            let word_layout = input.request.format == ExportFormat::Docx;
+            report["page_fit"]=self.layout_engine.layout(&mut document,&metrics,font_signature.as_deref(),word_layout,&mut |p|if let Some(task)=task{task.work(p.stage,35+p.percent/2,Some((p.done,p.total)));}).map_err(invalid)?;
+            let audit_profile = if word_layout { "wps-font-budget" } else { "pdf-css-budget" };
+            let review_pages = report["page_fit"]["layout_audit"]["profiles"].as_array()
+                .and_then(|profiles| profiles.iter().find(|profile| profile["profile"] == audit_profile))
+                .and_then(|profile| profile["nonfinal_page_tails"].as_array())
+                .into_iter().flatten()
+                .filter(|tail| tail["review"] == true)
+                .filter_map(|tail| tail["page"].as_u64())
+                .collect::<Vec<_>>();
+            if !review_pages.is_empty() {
+                report["layout_review_pages"] = json!(review_pages);
+            }
+            if let Some(directory)=diagnostics{
+                std::fs::create_dir_all(directory)?;
+                let structure=document.questions.iter().map(|q|json!({"id":q.stable_id,"kind":q.kind,"answer_lines":q.answer_lines,"group_start":q.figure_group_start,"group_end":q.figure_group_end,"keep_group":q.keep_figure_group,"tail_policy":q.tail_policy,"spacing_reduction":q.spacing_reduction,"tight_line_spacing":q.tight_line_spacing,"compact_spacing":q.compact_spacing,"keep_short_intro":q.keep_short_intro})).collect::<Vec<_>>();
+                std::fs::write(directory.join("question-layout.json"),serde_json::to_vec_pretty(&structure)?)?;
+            }
+            if let Some(task)=task{task.checkpoint()?;}
             if input.request.format == ExportFormat::Docx {
+                if let Some(directory)=diagnostics{std::fs::write(directory.join("print.html"),math_bank_render::print_html_with_fonts(&document,&fonts.fonts).map_err(invalid)?)?;}
+                if let Some(task)=task{task.stage("写入Word文档",88);}
                 math_bank_render::docx_bytes_with_fonts(&document, &fonts.fonts).map_err(invalid)?
             } else {
-                let html = math_bank_render::print_html_with_fonts(&document, &fonts.fonts)
+                let vectors=assets.pdf_vectors()?;
+                report["pdf_quality"]=json!({"profile":"high-fidelity","vector_assets":vectors.len(),"svg_text":"outlined","raster_images":"original-pixels-lossless-PNG","downsample":false,"whole_page_rasterization":false});
+                let html = math_bank_render::print_html_with_vectors(&document, &fonts.fonts,&vectors)
                     .map_err(invalid)?;
+                if let Some(directory)=diagnostics{std::fs::write(directory.join("print.html"),&html)?;}
                 self.pdf(app, html.into_bytes(), task)?
             }
         };
@@ -629,6 +724,7 @@ impl ExportService {
             .into();
         report["questions"] = input.questions.len().into();
         report["bytes"] = length.into();
+        report["elapsed_ms"] = export_started.elapsed().as_millis().into();
         report["source_revision"] = env!("MATH_BANK_BUILD_REVISION").into();
         let output = OutputFile {
             id: uuid::Uuid::new_v4().simple().to_string(),
@@ -647,12 +743,19 @@ impl ExportService {
         }
         Ok(report)
     }
+    fn acquire_pdf_lock(&self, task: Option<&crate::tasks::Task>) -> Result<std::sync::MutexGuard<'_, ()>, CoreError> {
+        loop {
+            if let Some(task) = task { task.checkpoint()?; }
+            match self.pdf_lock.try_lock() {
+                Ok(guard) => return Ok(guard),
+                Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(100)),
+                Err(_) => return Err(CoreError::LockUnavailable),
+            }
+        }
+    }
     fn check_classroom(&self,app:&tauri::AppHandle,html:Vec<u8>,output:&Path,questions:usize,task:Option<&crate::tasks::Task>)->Result<Value,CoreError>{
         if let Some(task)=task{task.stage("检查课堂布局",65);}
-        let _serial=loop{
-            if let Some(task)=task{task.checkpoint()?;}
-            match self.pdf_lock.try_lock(){Ok(lock)=>break lock,Err(std::sync::TryLockError::WouldBlock)=>std::thread::sleep(Duration::from_millis(100)),Err(_)=>return Err(CoreError::LockUnavailable)}
-        };
+        let _serial = self.acquire_pdf_lock(task)?;
         let token=uuid::Uuid::new_v4().simple().to_string();
         self.pages.lock().map_err(|_|CoreError::LockUnavailable)?.insert(token.clone(),html);
         struct Guard<'a>{service:&'a ExportService,token:String,window:Option<tauri::WebviewWindow>}
@@ -678,20 +781,9 @@ impl ExportService {
         task: Option<&crate::tasks::Task>,
     ) -> Result<Vec<u8>, CoreError> {
         if let Some(task) = task {
-            task.stage("等待PDF渲染", 55);
+            task.stage("等待PDF渲染", 86);
         }
-        let _serial = loop {
-            if let Some(task) = task {
-                task.checkpoint()?;
-            }
-            match self.pdf_lock.try_lock() {
-                Ok(guard) => break guard,
-                Err(std::sync::TryLockError::WouldBlock) => {
-                    std::thread::sleep(Duration::from_millis(100))
-                }
-                Err(_) => return Err(CoreError::LockUnavailable),
-            }
-        };
+        let _serial = self.acquire_pdf_lock(task)?;
         let temporary = tempfile::Builder::new()
             .prefix("export-")
             .tempdir_in(&self.cache)?;
@@ -748,7 +840,7 @@ impl ExportService {
             .map_err(invalid)?
             .map_err(invalid)?;
         if let Some(task) = task {
-            task.stage("渲染及校验PDF", 65);
+            task.stage("渲染及校验PDF", 90);
         }
         let result = crate::pdf::print(&window, temporary.path().into(), &self.pdfium, || {
             task.is_some_and(|task| task.cancelled())

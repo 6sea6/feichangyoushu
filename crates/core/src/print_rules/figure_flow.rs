@@ -468,6 +468,17 @@ mod tests {
         }}
     }
     #[test]
+    fn numbered_diagrams_share_one_row_across_legacy_classroom_option_styling(){
+        for prefix in ["original","unrelated-identity"]{
+            let figures=(1..=4).map(|i|format!("<div class=\"figure-group {}\" data-figure-id=\"{prefix}-{i}\" data-print-width-mm=\"40\"><img src=\"/assets/wide\"><div class=\"figure-caption\">图{i}</div></div>",if i<=2{"option-figure"}else{""})).collect::<Vec<_>>();
+            let raw=format!("<p>完整条件，如图1、图2.</p>{}{}<p>（1）条件.（2）条件.</p>{}{}",figures[0],figures[1],figures[2],figures[3]);
+            let normalized=crate::print_content::normalize_print_html(&raw,None).unwrap();let mut pages=vec![crate::export_tree::parse(&normalized)];
+            super::layout_solution_text_priority(&mut pages,&serde_json::json!({"question_type":"解答题"}),123,&super::super::answer_space::tests::Metrics).unwrap();
+            fn rows(n:&crate::export_tree::Node,out:&mut Vec<usize>){if n.has_class("print-figure-line"){out.push(n.children.iter().filter(|c|c.has_class("figure-group")).count());}for c in n.children.iter().filter_map(crate::export_tree::Tree::element){rows(c,out);}}
+            let mut actual=vec![];rows(&pages[0],&mut actual);assert_eq!(actual,vec![4]);assert_eq!(pages[0].serialize().matches("<img").count(),4);
+        }
+    }
+    #[test]
     fn shared_figure_flow_matches_fixed_legacy_geometry() {
         fn canonical(node: &mut crate::export_tree::Node) {
             if let Some(width) = node

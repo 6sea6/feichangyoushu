@@ -31,6 +31,8 @@ pub(crate) struct Task {
     cancel: Arc<AtomicBool>,
     critical: Arc<AtomicBool>,
     manager: Arc<Tasks>,
+    export:Mutex<Option<crate::export_progress::ExportProgress>>,
+    last_work:Mutex<Option<(String,u8,std::time::Instant)>>,
 }
 impl Task {
     pub fn cancelled(&self) -> bool {
@@ -44,22 +46,29 @@ impl Task {
         }
     }
     pub fn stage(&self, stage: &str, progress: u8) {
-        self.manager.update(
-            &self.id,
-            "running",
-            stage,
-            progress,
-            !self.critical.load(Ordering::SeqCst),
-            None,
-        );
+        self.work(stage,progress,None);
+    }
+    pub fn work(&self,stage:&str,progress:u8,items:Option<(usize,usize)>){
+        let (progress,detail)=self.export.lock().ok().and_then(|mut state|state.as_mut().map(|p|p.stage(progress,items))).map_or((progress,None),|(p,d)|(p,Some(d)));
+        if detail.is_some()&&let Ok(mut last)=self.last_work.lock(){
+            let finished=items.is_some_and(|(done,total)|total>0&&done>=total);
+            if !finished&&last.as_ref().is_some_and(|(name,p,time)|name==stage&&*p==progress&&time.elapsed()<Duration::from_millis(200)){return;}
+            *last=Some((stage.into(),progress,std::time::Instant::now()));
+        }
+        self.manager.update_detail(&self.id,"running",stage,progress,!self.critical.load(Ordering::SeqCst),None,detail);
+    }
+    pub fn export_file(&self,index:usize,total:usize,format:&str,filename:&str){
+        self.critical.store(false,Ordering::SeqCst);
+        if let Ok(mut state)=self.export.lock(){state.get_or_insert_with(||crate::export_progress::ExportProgress::new(total,format)).begin(index,filename);}
+        self.stage("准备导出",1);
+    }
+    pub fn export_saved(&self){
+        let detail=self.export.lock().ok().and_then(|mut state|state.as_mut().map(|p|p.saved()));
+        if let Some((progress,detail))=detail{self.manager.update_detail(&self.id,"running","文件已保存",progress,false,None,Some(detail));}
     }
     pub fn saving(&self) {
         self.critical.store(true, Ordering::SeqCst);
-        self.stage("正在完成保存", 95);
-    }
-    pub fn next_file(&self, stage:&str, progress:u8) {
-        self.critical.store(false,Ordering::SeqCst);
-        self.stage(stage,progress);
+        self.stage("正在完成保存",if self.export.lock().is_ok_and(|p|p.is_some()){97}else{95});
     }
 }
 impl Tasks {
@@ -84,9 +93,12 @@ impl Tasks {
         can_cancel: bool,
         error: Option<Value>,
     ) {
+        self.update_detail(id,status,stage,progress,can_cancel,error,None);
+    }
+    fn update_detail(&self,id:&str,status:&str,stage:&str,progress:u8,can_cancel:bool,error:Option<Value>,detail:Option<Value>){
         let mut updated =
             self.workspace
-                .task_update(id, status, stage, progress, can_cancel, error.clone());
+                .task_update_with_export_progress(id, status, stage, progress, can_cancel, error.clone(),detail.clone());
         if matches!(updated, Err(CoreError::NotFound(_))) {
             let seed = self
                 .state
@@ -97,7 +109,7 @@ impl Tasks {
                 if self.workspace.task_rebind(&seed).is_ok() {
                     updated = self
                         .workspace
-                        .task_update(id, status, stage, progress, can_cancel, error);
+                        .task_update_with_export_progress(id, status, stage, progress, can_cancel, error,detail);
                 }
             }
         }
@@ -168,7 +180,7 @@ impl Tasks {
             if cancel.load(Ordering::SeqCst){state.tasks.remove(&id);drop(state);manager.update(&id,"cancelled","已取消",0,false,None);return Err(CoreError::Cancelled);}
             state.active+=1;drop(state);
             struct Permit{manager:Arc<Tasks>,id:String,finished:bool}impl Drop for Permit{fn drop(&mut self){if !self.finished{self.manager.update(&self.id,"failed","任务异常结束，请重新执行",0,false,Some(json!({"code":"task_failed","message":"后台任务意外结束"})));}if let Ok(mut state)=self.manager.state.lock(){state.active=state.active.saturating_sub(1);state.tasks.remove(&self.id);self.manager.changed.notify_all();}}}
-            let mut permit=Permit{manager:manager.clone(),id:id.clone(),finished:false};manager.update(&id,"running","处理中",1,true,None);let result=operation(Task{id:id.clone(),cancel,critical,manager:manager.clone()});
+            let mut permit=Permit{manager:manager.clone(),id:id.clone(),finished:false};manager.update(&id,"running","处理中",1,true,None);let result=operation(Task{id:id.clone(),cancel,critical,manager:manager.clone(),export:Mutex::new(None),last_work:Mutex::new(None)});
             match &result{Ok(_)=>manager.update(&id,"succeeded","已完成",100,false,None),Err(CoreError::Cancelled)=>manager.update(&id,"cancelled","已取消",0,false,None),Err(error)=>manager.update(&id,"failed","执行失败，可重新执行",0,false,Some(json!({"code":error.code(),"message":error.to_string(),"details":error.details()})))}permit.finished=true;result
         }).await.map_err(|error|CommandError{code:"task_failed".into(),message:error.to_string(),details:None})?.map_err(Into::into)
     }

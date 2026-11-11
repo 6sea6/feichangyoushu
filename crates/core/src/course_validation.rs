@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 const BODY_TAGS: &str = "div p span br hr ul ol li table caption thead tbody tr td th b strong i em sub sup math mi mn mo mrow mfrac msup msub msqrt mroot msubsup munderover munder mover mtable mtr mtd annotation semantics mtext mfenced menclose mspace mpadded mphantom mmultiscripts mstyle none mprescripts";
-const BODY_ATTRIBUTES: &str = "class colspan rowspan display mathvariant encoding data-math-role data-figure-id notation columnalign rowalign lspace rspace stretchy fence separator accent accentunder linethickness open close separators mathsize scriptlevel displaystyle columnspacing rowspacing width height depth xmlns";
+const BODY_ATTRIBUTES: &str = "class colspan rowspan display mathvariant encoding data-math-role data-figure-id data-blank-width-mm data-blank-width-em notation columnalign rowalign lspace rspace stretchy fence separator accent accentunder linethickness open close separators mathsize scriptlevel displaystyle columnspacing rowspacing width height depth xmlns";
 const QUESTION_TYPES: [&str; 5] = ["选择题", "填空题", "解答题", "综合题", "待判断"];
 pub(crate) const CURRENT_TEXT: &[&str] = &["stem_html","notes","latex","source_image","source_page_image","ocr_text","transcription_status"];
 pub(crate) const CURRENT_FLAGS: &[&str] = &["body_edited","reviewed","needs_image_review","needs_formula_review"];

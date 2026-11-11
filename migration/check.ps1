@@ -12,6 +12,8 @@ try {
         if($LASTEXITCODE -ne 0){throw 'Service and task state checks failed.'}
     }
     if($Module -in @('State','All')){
+        & node.exe qa/catalog-performance-20261103/ui.test.cjs
+        if($LASTEXITCODE -ne 0){throw 'Catalogue lazy-loading/cache UI checks failed.'}
         & node.exe qa/workspace-state-20261029/ui.test.cjs
         if($LASTEXITCODE -ne 0){throw 'Workspace/draft UI checks failed.'}
         & node.exe qa/unsaved-exit-20261027/ui.test.cjs

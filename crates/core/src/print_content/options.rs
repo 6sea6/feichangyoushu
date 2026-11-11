@@ -54,10 +54,39 @@ fn collect_class(root:&Node,class:&str,out:&mut Vec<Node>){if root.has_class(cla
 pub(super) fn group_graphics(root:&mut Node){
     let mut figures=vec![];collect_class(root,"option-figure",&mut figures);
     let labels=find_class(root,"graphic-label-row").map(|node|node.children.iter().filter_map(Tree::element).cloned().collect::<Vec<_>>());
+    // Some classroom authors used option-figure merely to put diagrams in a
+    // horizontal row. An explicit diagram caption is positive semantic evidence;
+    // the CSS class alone must not turn 图1/图2 into answer choices.
+    let choice_label=Regex::new(r"^[（(]?[A-D][）)]?[.．、:：]?$").unwrap();
+    let bound_options=labels.as_ref().is_some_and(|cells|!figures.is_empty()&&cells.len()==figures.len()&&cells.iter().all(|cell|{
+        let label=find_class(cell,"item-label").or_else(||find_class(cell,"option-label")).unwrap_or(cell);
+        choice_label.is_match(label.text().trim())
+    }));
+    let diagram_label=Regex::new(r"^图\s*(?:[0-9]+(?:[-－][0-9]+)?|[一二三四五六七八九十]+|[①②③④⑤⑥⑦⑧⑨⑩])$").unwrap();
+    fn release(n:&mut Node,protected:bool,diagram_label:&Regex){
+        let protected=protected||n.has_class("options")||n.has_class("graphic-options")||n.attr("data-print-role")==Some("option");
+        if !protected&&n.has_class("option-figure")&&find_class(n,"figure-caption").is_some_and(|c|diagram_label.is_match(c.text().trim())){
+            let classes=n.attr("class").unwrap_or("").split_whitespace().filter(|c|*c!="option-figure").collect::<Vec<_>>().join(" ");n.set_attr("class",classes);
+        }
+        for c in n.children.iter_mut().filter_map(Tree::element_mut){release(c,protected,diagram_label);}
+    }
+    if !bound_options{release(root,false,&diagram_label);}
+    figures.clear();collect_class(root,"option-figure",&mut figures);
     if let Some(cells)=labels.filter(|cells|!figures.is_empty()&&cells.len()==figures.len()){
         for (cell,figure) in cells.iter().zip(&mut figures){let label=find_class(cell,"item-label").or_else(||find_class(cell,"option-label")).unwrap_or(cell);let trimmed=|value:String|value.trim_matches(whitespace).trim_end_matches(['.','．','、']).to_owned();figure.children.retain(|child|!child.element().is_some_and(|caption|caption.has_class("figure-caption")&&trimmed(caption.text())==trimmed(label.text())));figure.children.push(node("div",&[("class","figure-caption option-description")],cell.children.clone()).into());}
         fn remove(root:&mut Node){root.children.retain(|child|!child.has_class("option-figure"));for child in root.children.iter_mut().filter_map(Tree::element_mut){remove(child);}}
         remove(root);if let Some(labels)=find_class_mut(root,"graphic-label-row"){labels.set_attr("class","options graphic-options");labels.children=figures.into_iter().map(Tree::from).collect();}
     }
     let loose=root.children.iter().filter(|child|child.has_class("option-figure")).cloned().collect::<Vec<_>>();if !loose.is_empty(){let position=root.children.iter().position(|child|child.has_class("option-figure")).unwrap();root.children.retain(|child|!child.has_class("option-figure"));root.children.insert(position,node("div",&[("class","options graphic-options")],loose).into());}
+}
+
+#[cfg(test)]mod tests{
+    #[test]fn numbered_diagrams_release_legacy_option_styling_but_real_choices_remain(){
+        let group=|id:&str,label:&str,role:&str|format!("<div class=\"figure-group option-figure\" data-figure-id=\"{id}\" {role}><img src=\"/assets/x.png\"><div class=\"figure-caption\">{label}</div></div>");
+        for label in ["图1","图 2","图三","图17-2"]{
+            let source=group("source",label,"");let out=crate::print_content::normalize_print_html(&source,None).unwrap();assert!(!out.contains("option-figure"));assert!(out.contains("data-print-role=\"diagram\""));
+            for protected in [group("choice",label,"data-print-role=\"option\""),format!("<div class=\"options\">{source}</div>"),format!("<div class=\"graphic-label-row\"><div><span class=\"item-label\">A.</span></div></div>{source}")]{let out=crate::print_content::normalize_print_html(&protected,None).unwrap();assert!(out.contains("option-figure"),"{protected}");}
+        }
+        for label in ["A.","B","无明确编号"]{assert!(crate::print_content::normalize_print_html(&group("choice",label,""),None).unwrap().contains("option-figure"));}
+    }
 }
