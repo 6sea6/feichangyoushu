@@ -153,7 +153,7 @@ pub struct Workspace {
 }
 
 #[derive(Clone,Copy)]
-enum Maintenance { Pages(fn(&mut Value,&Map<String,Value>)->Result<(),CoreError>), FigureCaptions, ClassroomPagination }
+enum Maintenance { Pages(fn(&mut Value,&Map<String,Value>)->Result<(),CoreError>), FigureCaptions, FigureSplits, ClassroomPagination }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct QuestionPatch {
@@ -604,6 +604,19 @@ impl Workspace {
         self.questions_update_checked(patches,None,None,true,Some(Maintenance::FigureCaptions))
     }
 
+    /// Read-only derivation of reviewed crops and optional faithful classroom pagination.
+    pub fn preview_figure_splits(&self,patch:&QuestionPatch)->Result<Value,CoreError>{
+        let mut q=self.question_get(patch.id)?;
+        let actual=q["revision"].as_i64().unwrap_or(1);
+        if patch.expected_revision!=actual{return Err(CoreError::RevisionConflict{id:patch.id,expected:patch.expected_revision,actual});}
+        crate::figure_splits::apply(&mut q,&patch.changes,&self.config.assets_path())?;Ok(q)
+    }
+    /// Reviewed figure maintenance. Preserve review/source data and use the normal
+    /// optimistic transaction, revision bump and search projection updates.
+    pub fn questions_split_figures(&self,patches:&[QuestionPatch])->Result<Vec<Value>,CoreError>{
+        self.questions_update_checked(patches,None,None,true,Some(Maintenance::FigureSplits))
+    }
+
     pub fn question_update_with_asset_validator(
         &self,
         identity: i64,
@@ -676,6 +689,7 @@ impl Workspace {
                 match normalize {
                     Maintenance::Pages(f) => f(&mut cleaned,&changes)?,
                     Maintenance::FigureCaptions => crate::print_content::figure_captions::apply(&mut cleaned,&changes)?,
+                    Maintenance::FigureSplits => crate::figure_splits::apply(&mut cleaned,&changes,&self.config.assets_path())?,
                     Maintenance::ClassroomPagination => crate::question_edit::repaginate_classroom(&mut cleaned,&changes,&self.config.assets_path())?,
                 }
                 if matches!(normalize,Maintenance::Pages(_)) && (changes.len()!=1||changes.get("pages")!=cleaned.get("pages")) {

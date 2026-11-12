@@ -8,6 +8,7 @@ pub mod compat_json;
 pub mod content_exchange;
 pub mod export_tree;
 pub mod figure_anchors;
+mod figure_splits;
 pub mod export_input;
 pub mod print_rules;
 pub mod print_content;

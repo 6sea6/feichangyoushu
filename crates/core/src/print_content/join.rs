@@ -10,6 +10,13 @@ fn context(source:Tree,seen:&mut HashSet<String>,lead:&str,continuation:bool)->V
     // A creator may explicitly mark a paraphrased classroom restatement. It
     // remains visible in classroom HTML; only later print pages omit it.
     if continuation && current.has_class("continuation-summary") && super::annotations::text_only(&current) { return vec![]; }
+    // The original paragraph need not carry a continuation marker. Only an
+    // explicitly marked later copy can be removed by this exact-content key.
+    if current.tag=="p"&&super::annotations::text_only(&current){
+        let key=format!("paragraph\0{}",current.children.iter().map(Tree::serialize).collect::<String>());
+        if continuation&&current.has_class("continuation-context")&&seen.contains(&key){return vec![];}
+        seen.insert(key);
+    }
     if current.has_class("continuation-context") {
         let content=current.children.iter().map(Tree::serialize).collect::<String>();
         if continuation&&!content.is_empty()&&lead.starts_with(&content)||!seen.insert(current.serialize()){return vec![];}
@@ -166,6 +173,16 @@ fn strip_repeated_score(root:&mut Node,score:Option<&str>){
     if p.text().trim().is_empty(){root.children.remove(index);}
 }
 #[cfg(test)]mod tests{
+    #[test]fn marked_continuations_match_unmarked_original_subquestion_context(){
+        use serde_json::json;
+        let setup="<span>(2)</span>已知<math><mi>x</mi><mo>=</mo><mn>2</mn></math>.";
+        let pages=vec![json!({"id":"a","html":format!("<p>公共条件.</p><p>{setup}</p>")}),json!({"id":"b","html":format!("<p class=\"continuation-context\">公共条件.</p><p class=\"continuation-context\">{setup}</p><p>(3)新问题.</p>")})];
+        let old=pages.clone();let out=super::join_print_pages(&pages).unwrap();let html=out[0]["html"].as_str().unwrap();
+        assert_eq!(pages,old);assert_eq!(html.matches(setup).count(),1);assert!(html.contains("(3)新问题"));
+        for second in [format!("<p>{setup}</p>"),format!("<p class=\"continuation-context\">{}</p>",setup.replace("<mn>2</mn>","<mn>3</mn>"))]{
+            let result=super::join_print_pages(&[pages[0].clone(),json!({"html":second})]).unwrap();assert!(result[0]["html"].as_str().unwrap().contains(&second));
+        }
+    }
     #[test]fn short_reply_notes_continue_the_prompt_with_formatting_and_identity_preserved(){
         use serde_json::json;
         for note in ["（只添一种情况即可）","(只需填写1种情况即可)","（只写出一个条件即可）","（只填写<b>一种</b>情况即可）"]{

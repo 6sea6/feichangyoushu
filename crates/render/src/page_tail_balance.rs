@@ -599,6 +599,8 @@ pub(super) fn recover_output_tail(
         let candidate_bottom = recovery_bottom + if marginal { 10.5 * 1.2 * PT_MM } else { 0. };
         let question = &document.questions[target.first];
         let solution = question.kind == crate::QuestionKind::Solution;
+        let calculation_entry=solution&&matches!(question.body_blocks(),[Block::Paragraph{content},Block::Table{value},..]
+            if value.is_plain_calculation()&&super::super::single_line(content,175.,metrics));
         let finish = if split.is_some() { target.end } else { target.first + 1 };
         let resize_target = !solution && automatic.contains(&target.first)
             && (split.is_none() || target.end == target.first + 1 && question.tail_policy == crate::TailPolicy::AutoFigures);
@@ -636,32 +638,52 @@ pub(super) fn recover_output_tail(
         let prefix = entries.iter().copied().filter(|entry| {
             entry.end <= target.first && before.questions[entry.first][0] == page
                 && before.questions[entry.end - 1][2] == page
+                &&(!calculation_entry||spacing_context(&document.questions[entry.first],question))
                 && can_adjust_content(document, *entry, &automatic, true)
                 && !document.short_flows.iter().any(|flow| flow.first == entry.first)
         }).collect::<Vec<_>>();
+        let rejections=std::cell::RefCell::new(Vec::<Value>::new());
+        let reject=|reason:&str,after:&View|{
+            if calculation_entry&&!rejections.borrow().iter().any(|r|r["reason"]==reason){
+                rejections.borrow_mut().push(json!({"reason":reason,"target_pages":after.questions[target.first],"page_tails":after.blank,"tail_cost":[tail_cost(&before),tail_cost(after)],"later_questions":after.questions.iter().zip(&before.questions).enumerate().filter_map(|(i,(a,b))|((0..3).any(|j|a[j]>b[j])).then_some(i+1)).collect::<Vec<_>>()}));
+            }
+            None
+        };
         let verify = |candidate: &ExportDocument| -> Option<f64> {
             let after = view(candidate, metrics, office, SAFE_BOTTOM)?;
             // Apply the extra reserve to this target's page only. Re-running
             // earlier pages with it can undo a successful preceding repair
             // and give this page a different set of questions.
-            if after.questions[target.first..finish].iter().any(|q| q[..2] != [page; 2])
-                || after.body_clearance[finish - 1] < candidate_bottom
-                || !reading_guard(&after, &before, &owners)
+            if after.questions[target.first..finish].iter().enumerate().any(|(offset,q)|{
+                    if calculation_entry{q[0]!=page||q[1]>before.questions[target.first+offset][1]}
+                    else{q[..2]!=[page;2]}
+                })
+                || (!calculation_entry&&after.body_clearance[finish - 1] < candidate_bottom)
             {
-                return None;
+                return reject("target-does-not-enter",&after);
             }
+            if !reading_guard(&after,&before,&owners){return reject("reading-or-picture-guard",&after);}
             let physical_after = view(candidate, metrics, office, PHYSICAL_BOTTOM)?;
             if !reading_guard(&physical_after, &physical, &owners) {
-                return None;
+                return reject("physical-reading-guard",&physical_after);
             }
             let restores_separation = owners.iter().enumerate().any(|(index, owner)| owner.is_some_and(|owner|
                 after.pictures[index].saturating_sub(after.questions[owner][0])
                     < before.pictures[index].saturating_sub(before.questions[owner][0])));
-            if after.pages == before.pages && !restores_separation && tail_cost(&after) > tail_cost(&before) + 0.01 {
-                return None;
+            // A complete calculation row entering earlier is a strict reading
+            // improvement: the guards already forbid later text/pictures or
+            // extra pages. A different later table break must not veto it by
+            // decorative white-space cost alone.
+            if !calculation_entry&&after.pages == before.pages && !restores_separation && tail_cost(&after) > tail_cost(&before) + 0.01 {
+                return reject("other-short-tails-worsen",&after);
             }
             let remaining = after.blank.iter().find(|(number, _, _)| *number == page).map_or(0., |(_, gap, _)| *gap);
-            let improved = if marginal { remaining > *gap } else { remaining < *gap };
+            if calculation_entry&&remaining+SAFE_BOTTOM<candidate_bottom{return reject("rounding-reserve",&after);}
+            // Maximum tightening is only a feasibility seed. It can leave more
+            // white space even after a complete row moves up; rejecting it here
+            // prevents the restoration pass from putting normal spacing back.
+            let improved = calculation_entry&&after.questions[target.first][0]<before.questions[target.first][0]
+                || if marginal { remaining > *gap } else { remaining < *gap };
             improved.then_some(remaining)
         };
         let make_trial = |source: &ExportDocument, scale: u8, reduction: u8, tight: bool| -> Option<(ExportDocument, f64)> {
@@ -834,11 +856,13 @@ pub(super) fn recover_output_tail(
             attempts.push(json!({"page":page,"question":target.first+1,"reopened_through":target.end,
                 "status":"recovered","before_mm":gap,"remaining_mm":remaining,"scale_percent":scale,
                 "spacing_reduction_percent":reduction,"prefix_scale_percent":prefix_scale,
+                "calculation_entry":calculation_entry,"trial_rejections":rejections.into_inner(),
                 "tight_line_spacing":tight_lines,"restored_line_spacing":restored_lines,
                 "reopened_on_current_page":reopened,"marginal_fit":marginal,"following_solution_recovery":continuation}));
         } else {
             attempts.push(json!({"page":page,"question":target.first+1,"reopened_through":target.end,
-                "status":"bounded-trial-rejected","before_mm":gap,"marginal_fit":marginal}));
+                "status":"bounded-trial-rejected","before_mm":gap,"marginal_fit":marginal,
+                "calculation_entry":calculation_entry,"trial_rejections":rejections.into_inner()}));
         }
     }
     json!(attempts)

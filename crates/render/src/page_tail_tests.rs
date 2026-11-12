@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn calculation_entrance_can_recover_a_complete_row_without_moving_its_working_budget(){
+    let metrics=Metrics(true);
+    for office in [false,true]{
+        let profile=usize::from(!office);let mut checked=false;
+        for count in 22..=40{
+            let mut original=fixture(1.);original.questions[0].blocks=vec![p("Ordinary local prompt.");count];
+            let cell=|label:&str|TableCell{content:vec![p(label),Block::AnswerSpace{lines:3}],column_span:1,row_span:1,header:false};
+            let q=&mut original.questions[1];q.kind=QuestionKind::Solution;q.tail_policy=crate::TailPolicy::SpacingOnly;
+            q.blocks=vec![p("Calculate:"),Block::Table{value:Table{role:TableRole::Calculations,caption:None,columns_mm:vec![87.5,87.5],rows:vec![vec![cell("(1) x+y"),cell("(2) x-y")],vec![cell("(3) x*x"),cell("(4) y*y")]]}}];
+            let before=audit(&original,&metrics);
+            if before["profiles"][profile]["question_pages"][1]!=json!([2,2,2]){continue;}
+            let mut d=original.clone();let report=balance::recover_output_tail(&mut d,&original,&metrics,office);
+            if !report.as_array().unwrap().iter().any(|a|a["calculation_entry"]==true&&a["status"]=="recovered"){continue;}
+            let after=audit(&d,&metrics);assert_eq!(after["profiles"][profile]["question_pages"][1][0],1);
+            assert_eq!(after["profiles"][profile]["question_pages"][1][1],2,"Only a complete first row needs to enter the short-question tail");
+            assert_eq!(d.questions[1].blocks,original.questions[1].blocks);assert_eq!(d.questions[1].answer_lines,original.questions[1].answer_lines);
+            assert!(after["profiles"][profile]["estimated_pages"].as_u64()<=before["profiles"][profile]["estimated_pages"].as_u64());
+            let mut renamed=original.clone();for q in &mut renamed.questions{q.stable_id="unrelated".into();q.original_number="999".into();}
+            assert_eq!(report,balance::recover_output_tail(&mut renamed,&original,&metrics,office));
+            for guard in ["protected","page","long-intro"]{
+                let mut blocked=original.clone();match guard{
+                    "protected"=>blocked.questions[1].tail_policy=crate::TailPolicy::Protected,
+                    "page"=>blocked.questions[1].blocks.insert(0,Block::PageBreak),
+                    _=>blocked.questions[1].blocks[0]=p(&"A long introductory condition. ".repeat(200)),
+                }
+                let saved=blocked.clone();balance::recover_output_tail(&mut blocked,&saved,&metrics,office);assert_eq!(blocked,saved);
+            }
+            checked=true;break;
+        }
+        assert!(checked,"A complete calculation row should recover, office={office}");
+    }
+}
+
+#[test]
 fn following_solution_pictures_recover_without_spending_working_lines() {
     let metrics = Metrics(true);
     for office in [false, true] {

@@ -269,6 +269,8 @@ fn blocks_with_cell_leading(contents:&[Block],width:f64,spacing:Spacing,scale:f6
                         let(mut cell_height,mut gap)=(0f64,0f64);
                         for unit in &units{if unit.space{gap=gap.max(unit.height);}else{cell_height+=gap+unit.height;gap=0.;}}
                         if spacing.office&&matches!(value.role,TableRole::Layout|TableRole::ShortFlow|TableRole::QuestionStack){cell_height+=gap;}
+                        if spacing.office&&value.role==TableRole::Calculations
+                            &&value.rows.get(row_index+1).is_some_and(|row|row.iter().all(|c|c.content.iter().all(|b|matches!(b,Block::AnswerSpace{..})))){cell_height+=gap;}
                         if spacing.office&&index==0&&row_index==0&&first_column&&value.role==TableRole::Layout{cell_height+=first_cell_leading;}
                         if spacing.office && cell.content.last().is_some_and(|b|matches!(b,Block::Table{value}if value.role!=TableRole::Options)){cell_height+=if cell_spacing.side_panel{PT_MM/20.}else{PT_MM};}
                         pictures+=units.iter().map(|unit|unit.pictures).sum::<usize>();

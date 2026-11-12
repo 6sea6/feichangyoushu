@@ -180,6 +180,14 @@ pub(crate) enum GridCell<'table> {
     Continuation { column_span: usize },
 }
 impl Table {
+    /// A plain calculation uses complete prompt rows and separate working bands.
+    pub(crate) fn is_plain_calculation(&self)->bool{
+        self.role==TableRole::Calculations&&self.caption.is_none()&&!self.rows.is_empty()
+            &&self.rows.first().is_some_and(|row|row.iter().any(|cell|cell.content.iter().any(|b|matches!(b,Block::Paragraph{..}|Block::Formula{..}))))
+            &&self.rows.iter().all(|row|row.iter().any(|cell|!cell.content.is_empty())
+                &&row.iter().all(|cell|!cell.header&&cell.column_span==1&&cell.row_span==1
+                    &&cell.content.iter().all(|b|matches!(b,Block::Paragraph{..}|Block::Formula{..}|Block::AnswerSpace{..}))))
+    }
     pub(crate) fn is_text_options(&self) -> bool {
         self.role == TableRole::Options && self.rows.iter().flatten().all(|cell| {
             cell.column_span == 1 && cell.row_span == 1 && cell.content.len() <= 1

@@ -37,6 +37,33 @@ fn png() -> Vec<u8> {
 }
 
 #[test]
+fn calculation_prompt_and_working_bands_preserve_columns_formulae_and_each_budget(){
+    use std::io::Read;
+    let mut input=input();
+    input.questions[0]["pages"]=json!([{"id":"arbitrary-page","html":"<p>计算：</p><div class=\"calculation-items\" data-print-columns=\"2\"><div><p>(1)<math><msup><mi>x</mi><mn>2</mn></msup></math></p><div class=\"calculation-space\" data-answer-lines=\"3\"></div></div><div><p>(2)<math><mfrac><mi>y</mi><mn>3</mn></mfrac></math></p><div class=\"calculation-space\" data-answer-lines=\"1\"></div></div><div><p>(3)z</p><div class=\"calculation-space\" data-answer-lines=\"2\"></div></div></div>"}]);
+    let before=input.questions.clone();
+    let doc=ExportDocument::from_prepared(&input,&input.questions,"bands-test",&mut |_|panic!("no images")).unwrap();
+    assert_eq!(input.questions,before);
+    let table=doc.questions[0].blocks.iter().find_map(|b|if let Block::Table{value}=b{Some(value)}else{None}).unwrap();
+    assert_eq!(table.role,TableRole::Calculations);assert_eq!(table.columns_mm,vec![87.5,87.5]);assert_eq!(table.rows.len(),7);
+    let budgets=table.rows.iter().flatten().flat_map(|c|&c.content).filter_map(|b|if let Block::AnswerSpace{lines}=b{Some(*lines as u32)}else{None}).sum::<u32>();
+    assert_eq!(budgets,6);assert!(table.rows[0].iter().all(|c|matches!(c.content.as_slice(),[Block::Paragraph{..}])));
+    let html=print_html(&doc).unwrap();assert_eq!(html.matches("<div class=\"answer-line\">").count(),6);assert!(html.contains("<msup>")&&html.contains("<mfrac>"));
+    let bytes=docx_bytes(&doc).unwrap();let mut zip=zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();let mut xml=String::new();zip.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+    assert_eq!(xml.matches("<w:tr>").count(),7);assert_eq!(xml.matches("w:line=\"312\"").count(),6);
+    assert_eq!(xml.matches("<w:cantSplit").count(),7,"Every complete prompt and every individual working band stays intact");
+}
+
+#[test]
+fn large_calculation_lists_keep_valid_atomic_rows_when_bands_would_exceed_the_table_limit(){
+    let mut input=input();let cells="<div><p>计算x+y</p><div class=\"calculation-space\" data-answer-lines=\"30\"></div></div>".repeat(400);
+    input.questions[0]["pages"]=json!([{"html":format!("<p>计算：</p><div class=\"calculation-items\" data-print-columns=\"1\">{cells}</div>")}]);
+    let doc=ExportDocument::from_prepared(&input,&input.questions,"large-bands-test",&mut |_|panic!("no images")).unwrap();
+    let table=doc.questions[0].blocks.iter().find_map(|b|if let Block::Table{value}=b{Some(value)}else{None}).unwrap();
+    assert_eq!(table.rows.len(),400);assert!(table.rows.iter().flatten().all(|c|matches!(c.content.as_slice(),[Block::Paragraph{..},Block::AnswerSpace{lines:30}])));
+}
+
+#[test]
 fn unsupported_formula_reports_selected_position_original_number_and_identity() {
     let mut input=input();
     input.questions[0]["pages"]=json!([{"html":"<p><math><maction><mi>x</mi></maction></math></p>"}]);

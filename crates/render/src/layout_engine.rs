@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, sync::Mutex, time::Instant};
 
-pub const LAYOUT_ENGINE_REVISION: &str = "print-profiles-10";
+pub const LAYOUT_ENGINE_REVISION: &str = "print-profiles-11";
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
 struct Entry { key: String, document: ExportDocument, report: Value, bytes: usize }
 #[derive(Default)]

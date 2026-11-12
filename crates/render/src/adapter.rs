@@ -680,6 +680,32 @@ fn group_table(
             }
         }
     }
+    if role==TableRole::Calculations{
+        let budget=|row:&Vec<TableCell>|{
+            row.iter().all(|c|matches!(c.content.as_slice(),[]|[Block::Paragraph{..}]|[Block::Paragraph{..},Block::AnswerSpace{..}] ))
+                .then(||row.iter().filter_map(|c|match c.content.last(){Some(Block::AnswerSpace{lines})=>Some(*lines),_=>None}).max().unwrap_or(0))
+        };
+        // The typed table limit remains unchanged. Very large existing lists
+        // keep their original atomic rows rather than failing after expansion.
+        let expanded=rows.iter().map(|row|1+usize::from(budget(row).unwrap_or(0))).sum::<usize>();
+        if expanded<=10_000{
+        let mut bands=Vec::new();
+        for row in rows{
+            let ordinary=row.iter().all(|c|matches!(c.content.as_slice(),[]|[Block::Paragraph{..}]|[Block::Paragraph{..},Block::AnswerSpace{..}]));
+            let budgets=row.iter().map(|c|match c.content.last(){Some(Block::AnswerSpace{lines})=>*lines,_=>0}).collect::<Vec<_>>();
+            let maximum=budgets.iter().copied().max().unwrap_or(0);
+            if !ordinary||maximum==0{bands.push(row);continue;}
+            // A formula row stays complete; its original working lines are
+            // separate physical bands shared by Word, PDF and page measuring.
+            let mut prompts=row.clone();for c in &mut prompts{if matches!(c.content.last(),Some(Block::AnswerSpace{..})){c.content.pop();}}
+            bands.push(prompts);
+            for line in 0..maximum{
+                bands.push(row.iter().zip(&budgets).map(|(c,budget)|TableCell{content:if line<*budget{vec![Block::AnswerSpace{lines:1}]}else{vec![]},..c.clone()}).collect());
+            }
+        }
+        rows=bands;
+        }
+    }
     Ok(Some(Table {
         role,
         caption: None, columns_mm: widths,

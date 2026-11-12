@@ -143,6 +143,15 @@ fn measured_question_body(q:&ExportQuestion,number:usize,with_leading:bool,offic
     if !inside{units.push(Unit::space(leading));}
     let spacing=Spacing{reserve_flow_reference,tight_line_spacing:q.tight_line_spacing,..Spacing::reduced(reduction,office)};
     units.extend(blocks_with_cell_leading(&body,175.,spacing,1.,&Reader(m,office),false,if inside{leading}else{0.})?);
+    if matches!(body.as_slice(),[Block::Paragraph{..},Block::Table{value},..] if value.is_plain_calculation()){
+        // Match DOCX keepNext and CSS break-after:avoid: a calculation heading
+        // must enter with the first complete row, never on its own.
+        let heading=blocks_with_cell_leading(&body[..1],175.,spacing,1.,&Reader(m,office),false,0.)?;
+        if let Some(end)=units.iter().enumerate().skip(1+heading.len()).find_map(|(i,u)|(!u.space).then_some(i)){
+            let mut together=unbroken_units(&units[..=end])?;
+            if together[1].height<=PAGE_HEIGHT-SAFE_BOTTOM{together.extend_from_slice(&units[end+1..]);units=together;}
+        }
+    }
     if crate::model::picture_choice_panel(&body) {
         if let Some(together) = unbroken_units(&units).filter(|units| units[1].height <= PAGE_HEIGHT-SAFE_BOTTOM) {
             return Some(together);
@@ -259,6 +268,7 @@ fn safe_blocks(bs: &[Block]) -> bool {
         | Block::Figure { .. }
         | Block::Caption { .. } => true,
         Block::Table { value } => {
+            if value.is_plain_calculation(){return true;}
             matches!(
                 value.role,
                 TableRole::Layout | TableRole::Figures | TableRole::Options

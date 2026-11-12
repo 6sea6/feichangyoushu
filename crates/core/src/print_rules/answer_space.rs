@@ -2,7 +2,7 @@
 use crate::export_tree::{Node,Tree,BLOCK_TAGS,SKIP_TAGS};
 use super::{PrintMetrics,PT_MM,FONT_PT,PAGE_WIDTH_MM,LINE_MM};
 use super::figure_size::{figure_rows_mm,resolve_print_size,panel_grid_from_attrs,FIGURE_GAP_MM,FIGURE_TEXT_GAP_MM,MIN_TEXT_WIDTH_MM};
-#[derive(Debug,serde::Serialize)]pub struct CreditRow{pub images:usize,pub height_mm:f64,pub text_overlap_mm:f64,pub credit_mm:f64}
+#[derive(Debug,serde::Serialize)]pub struct CreditRow{pub images:usize,pub logical_columns:usize,pub height_mm:f64,pub text_overlap_mm:f64,pub credit_mm:f64}
 #[derive(Debug,serde::Serialize)]pub struct AnswerSpace{pub lines:u32,pub credit_mm:f64,pub rows:Vec<CreditRow>}
 pub const TEXT_LINE_MM:f64=FONT_PT*1.2*PT_MM;
 pub const PARAGRAPH_GAP_MM:f64=2.;
@@ -53,10 +53,31 @@ pub fn natural_text_widths_mm(node:&Node,metrics:&impl PrintMetrics)->Option<Vec
     let(mut used,mut widths)=(0.,Vec::new());visit(&node.clone().into(),metrics,&mut used,&mut widths)?;flush(&mut used,&mut widths);if widths.is_empty(){None}else{Some(widths)}
 }
 pub fn side_panel_width_mm(widths:&[f64])->f64{(PAGE_WIDTH_MM-MIN_TEXT_WIDTH_MM-FIGURE_TEXT_GAP_MM).min(widths.iter().sum::<f64>()+FIGURE_GAP_MM*(widths.len()as f64-1.))}
-pub fn image_sizes(node:&Node,metrics:&impl PrintMetrics,inherited_width:f64,inherited_role:&str)->Option<Vec<(f64,f64)>>{image_sizes_for(node,metrics,inherited_width,inherited_role,false)}
-fn credit_sizes(node:&Node,metrics:&impl PrintMetrics,inherited_width:f64,inherited_role:&str)->Option<Vec<(f64,f64)>>{image_sizes_for(node,metrics,inherited_width,inherited_role,true)}
-fn image_sizes_for(node:&Node,metrics:&impl PrintMetrics,inherited_width:f64,inherited_role:&str,credit:bool)->Option<Vec<(f64,f64)>>{let role=node.attr("data-print-role").unwrap_or(inherited_role);if classes(node,&["source-panel","option-figure","options"])||role=="option"||credit&&classes(node,&["anchored-figure","anchored-figure-panel"]){return Some(Vec::new())}let width=node.attr("data-print-width-mm").map_or(Some(inherited_width),|v|v.parse::<f64>().ok())?;if !width.is_finite()||width<=0.||width>PAGE_WIDTH_MM{return None}if node.tag=="img"{let pixels=metrics.image_size_px(node.attr("src").unwrap_or(""))?;return Some(vec![resolve_print_size(pixels,"解答题",role,None,Some(width),panel_grid_from_attrs(node)).ok()?])}let mut result=Vec::new();for child in node.children.iter().filter_map(Tree::element){result.extend(image_sizes_for(child,metrics,width,role,credit)?)}Some(result)}
-fn credit_rows(sizes:&[(f64,f64)],text:f64,available:f64,rows:&mut Vec<CreditRow>)->Option<()>{let mut remaining=text;for row in figure_rows_mm(sizes,available).ok()?{let height=row.iter().map(|size|size.1).fold(0.,f64::max);let overlap=height.min(remaining);remaining=(remaining-height).max(0.);rows.push(CreditRow{images:row.len(),height_mm:height,text_overlap_mm:overlap,credit_mm:(height-overlap).max(0.)/row.len()as f64})}Some(())}
+pub fn image_sizes(node:&Node,metrics:&impl PrintMetrics,inherited_width:f64,inherited_role:&str)->Option<Vec<(f64,f64)>>{Some(image_sizes_for(node,metrics,inherited_width,inherited_role,false,None)?.into_iter().map(|(w,h,_)|(w,h)).collect())}
+fn credit_sizes(node:&Node,metrics:&impl PrintMetrics,inherited_width:f64,inherited_role:&str)->Option<Vec<(f64,f64,usize)>>{image_sizes_for(node,metrics,inherited_width,inherited_role,true,None)}
+fn image_sizes_for(node:&Node,metrics:&impl PrintMetrics,inherited_width:f64,inherited_role:&str,credit:bool,inherited_panels:Option<(u8,u8)>)->Option<Vec<(f64,f64,usize)>>{
+    let role=node.attr("data-print-role").unwrap_or(inherited_role);
+    if classes(node,&["source-panel","option-figure","options"])||role=="option"||credit&&classes(node,&["anchored-figure","anchored-figure-panel"]){return Some(Vec::new())}
+    let width=node.attr("data-print-width-mm").map_or(Some(inherited_width),|v|v.parse::<f64>().ok())?;
+    if !width.is_finite()||width<=0.||width>PAGE_WIDTH_MM{return None}
+    let panels=panel_grid_from_attrs(node).or(inherited_panels);
+    if node.tag=="img"{
+        let pixels=metrics.image_size_px(node.attr("src").unwrap_or(""))?;
+        let(w,h)=resolve_print_size(pixels,"解答题",role,None,Some(width),panels).ok()?;
+        let columns=if role=="composite"{panels.map_or(1,|(_,columns)|columns as usize)}else{1};
+        return Some(vec![(w,h,columns)]);
+    }
+    let mut result=Vec::new();for child in node.children.iter().filter_map(Tree::element){result.extend(image_sizes_for(child,metrics,width,role,credit,panels)?)}Some(result)
+}
+fn credit_rows(sizes:&[(f64,f64,usize)],text:f64,available:f64,rows:&mut Vec<CreditRow>)->Option<()>{
+    let geometry=sizes.iter().map(|&(w,h,_)|(w,h)).collect::<Vec<_>>();
+    let mut remaining=text;let mut offset=0;
+    for row in figure_rows_mm(&geometry,available).ok()?{
+        let columns=sizes[offset..offset+row.len()].iter().map(|size|size.2).sum::<usize>();offset+=row.len();
+        let height=row.iter().map(|size|size.1).fold(0.,f64::max);let overlap=height.min(remaining);remaining=(remaining-height).max(0.);
+        rows.push(CreditRow{images:row.len(),logical_columns:columns,height_mm:height,text_overlap_mm:overlap,credit_mm:(height-overlap).max(0.)/columns as f64});
+    }Some(())
+}
 fn visit_credit(node:&Node,metrics:&impl PrintMetrics,rows:&mut Vec<CreditRow>){
     if classes(node,&["source-panel","option-figure","options","figure-caption","anchored-figure","anchored-figure-panel"]){return}
     if classes(node,&["print-layout-right","print-layout-side"]){let parts=node.children.iter().filter_map(Tree::element).collect::<Vec<_>>();let panels=parts.iter().filter(|part|classes(part,&["figure-group","print-figures"])).copied().collect::<Vec<_>>();let text=Node{tag:"root".into(),attrs:Vec::new(),children:parts.iter().filter(|part|!panels.contains(part)).map(|node|(*node).clone().into()).collect()};let result=(||{let mut sizes=Vec::new();for panel in &panels{sizes.extend(credit_sizes(panel,metrics,38.,"diagram")?)}if sizes.is_empty(){return Some(())}let explicit=panels.iter().filter(|p|p.has_class("side-figure-panel")).map(|p|p.attr("data-print-width-mm")?.parse::<f64>().ok()).collect::<Option<Vec<_>>>()?;let width=explicit.into_iter().reduce(f64::max).unwrap_or_else(||side_panel_width_mm(&sizes.iter().map(|size|size.0).collect::<Vec<_>>()));let height=text_height_mm(&text,PAGE_WIDTH_MM-width-FIGURE_TEXT_GAP_MM,metrics)?;credit_rows(&sizes,height,width,rows)})();let _=result;return}
@@ -81,4 +102,32 @@ pub fn answer_space_measurement(pages:&[Node],target:f64,metrics:&impl PrintMetr
  fn close(actual:Option<f64>,expected:&serde_json::Value,case:&serde_json::Value){match(actual,expected.as_f64()){(Some(a),Some(e))=>assert!((a-e).abs()<1e-8,"{case}: {a} != {e}"),(None,None)=>{},_=>panic!("{case}: {actual:?} != {expected}")}}
  #[test]fn deterministic_text_measurement_vectors(){let data:serde_json::Value=serde_json::from_str(include_str!("fixtures/legacy_rules.json")).unwrap();for case in data["measurements"].as_array().unwrap(){let root=crate::export_tree::parse(case["source"].as_str().unwrap());close(text_height_mm(&root,case["width"].as_f64().unwrap(),&Metrics),&case["height"],case);let actual=natural_text_widths_mm(&root,&Metrics);match(actual,case["natural"].as_array()){(Some(a),Some(e))=>{assert_eq!(a.len(),e.len(),"{case}");for(a,e)in a.into_iter().zip(e){close(Some(a),e,case)}},(None,None)=>{},(a,_)=>panic!("{case}: {a:?}")}}}
  #[test]fn conservative_answer_credit_vectors(){let data:serde_json::Value=serde_json::from_str(include_str!("fixtures/legacy_rules.json")).unwrap();for case in data["answer_space"].as_array().unwrap(){let pages=case["pages"].as_array().unwrap().iter().map(|s|crate::export_tree::parse(s.as_str().unwrap())).collect::<Vec<_>>();let actual=answer_space_measurement(&pages,case["target"].as_f64().unwrap(),&Metrics);assert_eq!(actual.lines,case["expected"]["lines"].as_u64().unwrap()as u32,"{case}");close(Some(actual.credit_mm),&case["expected"]["credit_mm"],case);assert_eq!(actual.rows.len(),case["expected"]["rows"].as_array().unwrap().len(),"{case}");for(row,e)in actual.rows.iter().zip(case["expected"]["rows"].as_array().unwrap()){assert_eq!(row.images,e["images"].as_u64().unwrap()as usize);close(Some(row.height_mm),&e["height_mm"],case);close(Some(row.text_overlap_mm),&e["text_overlap_mm"],case);close(Some(row.credit_mm),&e["credit_mm"],case);}}}
+ struct Panels;
+ impl PrintMetrics for Panels{
+  fn text_width_pt(&self,text:&str,font:f64)->Option<f64>{Metrics.text_width_pt(text,font)}
+  fn math_size_pt(&self,node:&Node,font:f64)->Option<(f64,f64)>{Metrics.math_size_pt(node,font)}
+  fn image_size_px(&self,source:&str)->Option<(f64,f64)>{match source{"/assets/composite"=>Some((400.,100.)),"/assets/single"=>Some((100.,100.)),_=>None}}
+ }
+ fn space(html:&str,target:f64)->AnswerSpace{answer_space_measurement(&[crate::export_tree::parse(html)],target,&Panels)}
+ #[test]fn composite_credit_counts_logical_columns_without_splitting_the_asset(){
+  let group="<div class=\"figure-group\" data-print-width-mm=\"132\" data-print-role=\"composite\" data-print-panel-rows=\"1\" data-print-panel-columns=\"4\"><img src=\"/assets/composite\"></div>";
+  let independent=format!("<div class=\"print-figures\">{}</div>","<img src=\"/assets/single\" data-print-width-mm=\"33\">".repeat(4));
+  let a=space(group,3.);let b=space(&independent,3.);
+  assert_eq!(a.lines,2);assert_eq!(a.lines,b.lines);assert_eq!(a.credit_mm,b.credit_mm);
+  assert_eq!(a.rows[0].images,1);assert_eq!(a.rows[0].logical_columns,4);assert_eq!(a.credit_mm,8.25);
+  // Logical rows are already represented by total height. Do not divide by rows again.
+  let a=space("<div class=\"figure-group\" data-print-width-mm=\"88\" data-print-role=\"composite\" data-print-panel-rows=\"2\" data-print-panel-columns=\"2\"><img src=\"/assets/single\"></div>",12.);
+  assert_eq!(a.rows[0].height_mm,88.);assert_eq!(a.credit_mm,44.);assert_eq!(a.lines,4);
+ }
+ #[test]fn mixed_and_wrapped_composites_keep_existing_credit_boundaries(){
+  let composite="<div class=\"figure-group\" data-print-role=\"composite\" data-print-panel-rows=\"1\" data-print-panel-columns=\"4\" data-print-width-mm=\"80\"><img src=\"/assets/composite\"></div>";
+  let html=format!("<div class=\"print-figures\">{composite}<img src=\"/assets/single\" data-print-width-mm=\"20\"></div>");
+  let a=space(&html,3.);assert_eq!(a.rows[0].logical_columns,5);assert_eq!(a.credit_mm,4.);assert_eq!(a.lines,3);
+  let html=html.replace("80\"","170\"").replace("20\"","30\"");let a=space(&html,10.);
+  assert_eq!(a.rows.len(),2);assert_eq!(a.rows.iter().map(|r|r.logical_columns).collect::<Vec<_>>(),vec![4,1]);assert_eq!(a.lines,3);
+  for class in ["anchored-figure","option-figure","source-panel"]{
+   let a=space(&composite.replace("figure-group",&format!("figure-group {class}")),3.);assert_eq!(a.lines,3);assert_eq!(a.credit_mm,0.);
+  }
+  let a=space(&composite.replace("/assets/composite","/assets/unknown"),3.);assert_eq!(a.lines,3);assert_eq!(a.credit_mm,0.);
+ }
 }
