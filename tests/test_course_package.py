@@ -62,7 +62,8 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(source['children'][0]['kind'],'section')
 
     def test_upload_preview_returns_structure_without_changing_stored_rows(self):
-        before=[dict(row) for row in s.connect().execute('SELECT * FROM questions ORDER BY id')]
+        with s.connect() as connection:
+            before = [dict(row) for row in connection.execute('SELECT * FROM questions ORDER BY id')]
         incoming=self.v2();incoming['chapters'][0]['lessons'][0]['title']='课时新名称'
         result=self.preview(incoming).json()
         self.assertIn('structure',result)
@@ -71,7 +72,8 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(structure['counts']['renamed'],1)
         self.assertEqual(structure['moves'][0]['questions'],2)
         self.assertEqual(result['changes'][0]['path'],['测试原目录','章','课时新名称','栏目'])
-        after=[dict(row) for row in s.connect().execute('SELECT * FROM questions ORDER BY id')]
+        with s.connect() as connection:
+            after = [dict(row) for row in connection.execute('SELECT * FROM questions ORDER BY id')]
         self.assertEqual(before,after)
 
     def test_logical_catalog_merges_existing_identity_and_preserves_package_ids(self):
@@ -149,21 +151,29 @@ class PackageTests(unittest.TestCase):
         self.apply_doc(incoming,[response.json()['changes'][0]['key']])
         self.assertEqual(self.q()['answer_html'],'<p>新版答案</p>');self.assertFalse(self.q()['answer_reviewed'])
 
+    def test_only_body_changes_set_body_marker(self):
+        self.assertFalse(self.edit({'notes': '补充笔记'}).get('body_edited', False))
+        edited = self.edit({'stem_html': '<p>人工正文修订</p>'})
+        self.assertTrue(edited['body_edited'])
+        self.assertEqual(edited['pages'][0]['id'], edited['source_key'])
+        self.assertTrue(self.edit({'notes': '后续笔记'})['body_edited'])
+        page = dict(self.q(1)['pages'][0], html='<p>同一课堂页的新正文</p>')
+        self.assertTrue(self.edit({'pages': [page]}, 1)['body_edited'])
+
     def test_stale_preview_and_invalid_inputs(self):
         incoming=self.v2();incoming['questions'][0]['title']='新版'
         response=self.preview(incoming).json();self.edit({'notes':'预览期间修改'})
         self.assertEqual(client.post('/api/packages/apply',json={'preview_id':response['preview_id']}).status_code,409)
         self.assertEqual(client.post('/api/packages/preview',files={'file':('bad.zip',b'bad')}).status_code,422)
         self.assertEqual(client.post('/api/packages/apply',json={'preview_id':'bad','use_incoming':[1]}).status_code,422)
-        self.assertEqual(client.post('/api/catalog/export',json={'question_ids':[]}).status_code,422)
+        self.assertEqual(client.post('/api/catalog/export',json={'question_ids':[]}).status_code,410)
         self.assertEqual(client.post('/api/import/html',json={}).status_code,405)
 
-    def test_direct_pdf_export_does_not_create_basket(self):
+    def test_retired_pdf_export_does_not_create_basket(self):
         before=client.get('/api/baskets').json()
         response=client.post('/api/catalog/export',json={'question_ids':self.ids[::-1]+self.ids,'format':'pdf'})
-        self.assertEqual(response.status_code,200,response.text)
-        self.assertEqual(response.json()['questions'],2)
-        self.assertTrue(client.get(response.json()['download_url']).content.startswith(b'%PDF'))
+        self.assertEqual(response.status_code,410,response.text)
+        self.assertIn('Rust',response.json()['detail'])
         self.assertEqual(client.get('/api/baskets').json(),before)
 
     def test_explicit_section_types_filter_and_preserve_local_edits(self):

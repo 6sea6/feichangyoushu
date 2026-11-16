@@ -100,7 +100,6 @@ export default function DesktopTasks({navigate,toast}:{navigate:(view:'import'|'
             {panel.outputs.map(output=><article className="desktop-task desktop-task-output" key={output.output_id}>
                 <div className="desktop-task-output-name"><b title={output.saved_path}>{output.filename}</b><button className="desktop-task-dismiss" aria-label={`移除成果：${output.filename}`} onClick={()=>dispatch({type:'dismiss-output',id:output.output_id})}>×</button></div>
                 <button className="btn" onClick={()=>void openExport(output.output_id).catch(error=>toast(error.message,true))}>打开成果</button>
-                {!!output.layout_review_pages?.length&&<p className="desktop-task-error desktop-task-layout-review">第 {output.layout_review_pages.join('、')} 页的预计页尾余白超过 5 毫米，请复核实排。</p>}
             </article>)}
         </section>}
         {closing&&<div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="退出前保存与等待"><div className="modal-head"><h2>退出前确认</h2></div><p>{dirty?'存在未保存的编辑，请先保存。':'后台任务尚在执行。'}{running.some(task=>!task.can_cancel)?' 正在完成保存，不能中断。':''}</p>{waiting&&<p role="status">正在保存并等待任务结束…</p>}<div className="modal-actions"><button className="btn" onClick={cancelExit}>取消退出</button>{!dirty&&running.some(task=>task.can_cancel)&&<button className="btn" disabled={waiting} onClick={()=>void exit(true)}>取消任务并退出</button>}<button className="btn primary" disabled={waiting} onClick={()=>void exit(false)}>{dirty?'保存并退出':'等待完成后退出'}</button></div></section></div>}

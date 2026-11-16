@@ -42,7 +42,7 @@ fn subquestion(content: &[Inline]) -> bool {
     (1..=3).contains(&digits) && rest[digits..].starts_with([')', '）'])
 }
 
-fn eligible(body: &[Block], width: f64, metrics: &impl PrintMetrics) -> bool {
+fn eligible(body: &[Block], width: f64, metrics: &(impl PrintMetrics + ?Sized)) -> bool {
     match body {
         [
             Block::Paragraph { content },
@@ -65,9 +65,10 @@ fn eligible(body: &[Block], width: f64, metrics: &impl PrintMetrics) -> bool {
     }
 }
 
-pub(crate) fn plan(document: &mut ExportDocument, metrics: &impl PrintMetrics) {
+pub(crate) fn plan(document: &mut ExportDocument, metrics: &(impl PrintMetrics + ?Sized)) {
+    let body_width = document.layout_spec.body_width_mm();
     for (i, q) in document.questions.iter_mut().enumerate() {
         q.keep_short_intro = q.kind == QuestionKind::Solution
-            && eligible(&q.numbered_body_blocks(i + 1), 175., metrics);
+            && eligible(&q.numbered_body_blocks(i + 1), body_width, metrics);
     }
 }

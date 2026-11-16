@@ -1,5 +1,5 @@
 """Repair grouped MathML scripts in maker input without changing symbol order."""
-from .exports import Node, TreeParser
+from .content_tree import Node, TreeParser
 
 PAIRS={'(':')','[':']','{':'}','（':'）','［':'］','｛':'｝'}
 LINEAR={'math','mrow','mstyle','mpadded','mphantom','mtd','msqrt','menclose'}
@@ -42,5 +42,5 @@ def normalize_math_groups(markup):
             repaired+=1;index=start+1
     walk(root)
     if not repaired:return markup
-    from .print_content import serialize_print_node
+    from .content_tree import serialize_print_node
     return serialize_print_node(root)

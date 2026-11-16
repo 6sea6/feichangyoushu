@@ -79,7 +79,8 @@ fn join_reply_notes(root:&mut Node){
             &&!["explicit-gap","page-break","anchored-figure","source-panel"].iter().any(|c|n.has_class(c))
             &&n.children.iter().filter_map(Tree::element).all(prompt)
     }
-    let pattern=Regex::new(r"^只(?:需|要)?(?:填(?:写)?|添(?:加)?|写(?:出)?)[\p{Han}0-9]+即可$").unwrap();
+    static NOTE_PATTERN:std::sync::OnceLock<Regex>=std::sync::OnceLock::new();
+    let pattern=NOTE_PATTERN.get_or_init(||Regex::new(r"^只(?:需|要)?(?:填(?:写)?|添(?:加)?|写(?:出)?)[\p{Han}0-9]+即可$").unwrap());
     let mut children=Vec::<Tree>::new();
     for child in std::mem::take(&mut root.children){
         let note=child.element().filter(|n|n.tag=="p"&&n.attrs.is_empty()&&inline(n)).is_some_and(|n|{
@@ -119,7 +120,8 @@ pub fn join_print_pages(pages:&[Value])->Result<Vec<Value>,CoreError>{
     let mut first=crate::export_tree::parse(pages[0]["html"].as_str().unwrap());
     strip_repeated_score(&mut first,score.as_deref());
     let initial=find(&first,&|n|n.tag=="p").map(|p|p.children.iter().map(Tree::serialize).collect::<String>()).unwrap_or_default();
-    let task=Regex::new(r"^\s*(?:[（(]\s*\d+\s*[）)]|[①②③④⑤⑥⑦⑧⑨⑩])").unwrap();let continuation=Regex::new(r"^在(?:上一页的条件下|本题给定的条件下)[，：:]?").unwrap();
+    static JOIN_PATTERNS:std::sync::OnceLock<(Regex,Regex)>=std::sync::OnceLock::new();
+    let (task,continuation)=JOIN_PATTERNS.get_or_init(||(Regex::new(r"^\s*(?:[（(]\s*\d+\s*[）)]|[①②③④⑤⑥⑦⑧⑨⑩])").unwrap(),Regex::new(r"^在(?:上一页的条件下|本题给定的条件下)[，：:]?").unwrap()));
     for (index,page) in pages.iter().enumerate(){
         let html=page["html"].as_str().unwrap();
         let mut root=crate::export_tree::parse(html);
@@ -154,7 +156,7 @@ fn leading_key(p:&Node,score:Option<&str>)->String{
     root.serialize().chars().filter(|c|!whitespace(*c)).collect()
 }
 
-fn score_pattern()->Regex { Regex::new(r"^\s*[（(](?:本题满分|本小题(?:满分)?)\s*\d+(?:\.\d+)?\s*分[）)]\s*").unwrap() }
+fn score_pattern()->&'static Regex { static SCORE:std::sync::OnceLock<Regex>=std::sync::OnceLock::new();SCORE.get_or_init(||Regex::new(r"^\s*[（(](?:本题满分|本小题(?:满分)?)\s*\d+(?:\.\d+)?\s*分[）)]\s*").unwrap()) }
 fn first_score(html:&str)->Option<String>{
     let root=crate::export_tree::parse(html);let p=root.children.iter().find(|c|!matches!(c,Tree::Text(t)if t.trim().is_empty()))?.element().filter(|n|n.tag=="p")?;
     score_pattern().find(&p.text()).map(|m|m.as_str().chars().filter(|c|!whitespace(*c)).map(|c|match c{'（'=>'(', '）'=>')', _=>c}).collect())

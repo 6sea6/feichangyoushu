@@ -95,7 +95,7 @@ impl Workspace {
         let mut connection = self.connection()?;
         let transaction =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
-        let (questions, mut settings, default_title) = match &request.source {
+        let (mut questions, mut settings, default_title) = match &request.source {
             ExportSource::Catalog { question_ids } => {
                 if question_ids.is_empty() || question_ids.len() > 10_000 {
                     return Err(invalid("请选择1至10000道有效题目"));
@@ -105,30 +105,13 @@ impl Workspace {
                 for identity in question_ids {
                     positive(*identity)?;
                     if seen.insert(*identity) {
-                        questions.push(learning::question_record(&transaction, *identity)?);
+                        let mut question = learning::question_record(&transaction, *identity)?;
+                        question["_print_source_answer_space"] = question["answer_space"].clone();
+                        questions.push(question);
                     }
                 }
-                let mut settings = request.settings.clone().unwrap_or_else(|| json!({}));
-                if !settings.is_object() {
-                    return Err(invalid("导出设置必须为对象"));
-                }
-                let mode = match settings.get("space_mode") {
-                    None => "auto",
-                    Some(value) => value.as_str().ok_or_else(|| invalid("答题空间模式无效"))?,
-                };
-                if !["auto", "manual"].contains(&mode) {
-                    return Err(invalid("答题空间模式无效"));
-                }
-                settings["space_mode"] = mode.into();
-                settings["answer_space"] = learning::answer_lines(
-                    settings.get("answer_space").unwrap_or(&json!(3)),
-                    false,
-                )?;
-                if let Some(score) = settings.get("default_score") {
-                    settings["default_score"] = learning::score(score)?;
-                }
                 let title = catalog_title(&questions);
-                (questions, settings, title)
+                (questions, json!({}), title)
             }
             ExportSource::Basket { basket_id, draft } => {
                 positive(*basket_id)?;
@@ -136,29 +119,29 @@ impl Workspace {
                 if let Some(draft) = draft {
                     basket = learning::normalize_basket(&transaction, draft, Some(basket))?;
                 }
-                let mut questions = learning::frozen_questions(&transaction, &basket)?;
-                if basket["settings"]["space_mode"] != "manual" {
-                    for question in &mut questions {
-                        let original=learning::question_record(&transaction,question["id"].as_i64().ok_or_else(||invalid("题目缺少身份"))?)?;
-                        // Basket defaults apply to solution space. Keep original
-                        // short-question constraints available to print planning.
-                        question["_print_source_answer_space"]=original.get("answer_space").cloned().unwrap_or(Value::Null);
-                    }
-                }
                 (
-                    questions,
+                    learning::export_basket_questions(&transaction, &basket)?,
                     basket.get("settings").cloned().unwrap_or_else(|| json!({})),
                     basket["name"].as_str().unwrap_or("练习").to_owned(),
                 )
             }
-
         };
-        if let Some(request_settings)=&request.settings {
-            if !request_settings.is_object(){return Err(invalid("导出设置必须为对象"));}
-            crate::answer_slots::enabled(request_settings)?;
-            if let Some(value)=request_settings.get("answer_placeholder"){settings["answer_placeholder"]=value.clone();}
+        // Source selection supplies content and item overrides only. Defaults and
+        // explicit request overrides have identical meaning at every entry point.
+        normalize_export_settings(&mut settings, request.settings.as_ref())?;
+        for question in &mut questions {
+            if question.get("score").is_none_or(Value::is_null) {
+                if let Some(score) = settings.get("default_score") {
+                    question["score"] = score.clone();
+                }
+            }
+            if settings["space_mode"] == "manual" {
+                if question.get("answer_space").is_none_or(Value::is_null) {
+                    question["answer_space"] = settings["answer_space"].clone();
+                }
+                question["_print_source_answer_space"] = question["answer_space"].clone();
+            }
         }
-        crate::answer_slots::enabled(&settings)?;
         if questions.is_empty() || questions.len() > 10_000 {
             return Err(invalid("导出题目数量须为1至10000"));
         }
@@ -180,6 +163,24 @@ impl Workspace {
             questions,
         })
     }
+}
+
+fn normalize_export_settings(settings: &mut Value, overrides: Option<&Value>) -> Result<(), CoreError> {
+    let invalid = || CoreError::InvalidInput("导出设置必须为对象".into());
+    let object = settings.as_object_mut().ok_or_else(invalid)?;
+    if let Some(overrides) = overrides {
+        object.extend(overrides.as_object().ok_or_else(invalid)?.clone());
+    }
+    let mode = object.entry("space_mode").or_insert_with(|| json!("auto"));
+    if mode != "auto" && mode != "manual" {
+        return Err(CoreError::InvalidInput("答题空间模式无效".into()));
+    }
+    settings["answer_space"] = learning::answer_lines(settings.get("answer_space").unwrap_or(&json!(3)), true)?;
+    if let Some(score) = settings.get("default_score") {
+        settings["default_score"] = learning::score(score)?;
+    }
+    settings["answer_placeholder"] = crate::answer_slots::enabled(settings)?.into();
+    Ok(())
 }
 
 fn catalog_title(questions: &[Value]) -> String {

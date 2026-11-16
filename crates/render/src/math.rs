@@ -119,6 +119,180 @@ impl Math {
         }
     }
 
+    pub fn contains_char(&self, predicate: impl Fn(char) -> bool + Copy) -> bool {
+        match self {
+            Self::Token { text, .. } => text.chars().any(predicate),
+            Self::Row { children } => children.iter().any(|child| child.contains_char(predicate)),
+            Self::Fraction {
+                numerator,
+                denominator,
+            } => numerator.contains_char(predicate) || denominator.contains_char(predicate),
+            Self::Radical { value, degree } => {
+                value.contains_char(predicate)
+                    || degree.as_ref().is_some_and(|d| d.contains_char(predicate))
+            }
+            Self::Script {
+                base,
+                subscript,
+                superscript,
+            } => {
+                base.contains_char(predicate)
+                    || subscript
+                        .as_ref()
+                        .is_some_and(|s| s.contains_char(predicate))
+                    || superscript
+                        .as_ref()
+                        .is_some_and(|s| s.contains_char(predicate))
+            }
+            Self::Fenced {
+                open,
+                close,
+                separator,
+                children,
+            } => {
+                open.chars().any(predicate)
+                    || close.chars().any(predicate)
+                    || (children.len() > 1 && separator.chars().any(predicate))
+                    || children.iter().any(|child| child.contains_char(predicate))
+            }
+            Self::Matrix { rows, .. } => {
+                rows.iter().flatten().any(|cell| cell.contains_char(predicate))
+            }
+            Self::Bar { value, .. } => predicate('¯') || value.contains_char(predicate),
+            Self::Accent { value, character } => {
+                character.chars().any(predicate) || value.contains_char(predicate)
+            }
+            Self::Limit { value, label, .. } => {
+                value.contains_char(predicate) || label.contains_char(predicate)
+            }
+            Self::Space { .. } => false,
+        }
+    }
+
+    pub fn write_std_hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        use std::hash::Hash;
+        match self {
+            Self::Row { children } => {
+                0u8.hash(state);
+                children.len().hash(state);
+                for child in children {
+                    child.write_std_hash(state);
+                }
+            }
+            Self::Token {
+                text,
+                style,
+                role,
+                form,
+            } => {
+                1u8.hash(state);
+                text.hash(state);
+                (*style as u8).hash(state);
+                (*role as u8).hash(state);
+                form.map(|f| f as u8).hash(state);
+            }
+            Self::Fraction {
+                numerator,
+                denominator,
+            } => {
+                2u8.hash(state);
+                numerator.write_std_hash(state);
+                denominator.write_std_hash(state);
+            }
+            Self::Radical { value, degree } => {
+                3u8.hash(state);
+                value.write_std_hash(state);
+                degree.is_some().hash(state);
+                if let Some(degree) = degree {
+                    degree.write_std_hash(state);
+                }
+            }
+            Self::Script {
+                base,
+                subscript,
+                superscript,
+            } => {
+                4u8.hash(state);
+                base.write_std_hash(state);
+                subscript.is_some().hash(state);
+                if let Some(sub) = subscript {
+                    sub.write_std_hash(state);
+                }
+                superscript.is_some().hash(state);
+                if let Some(sup) = superscript {
+                    sup.write_std_hash(state);
+                }
+            }
+            Self::Fenced {
+                open,
+                close,
+                separator,
+                children,
+            } => {
+                5u8.hash(state);
+                open.hash(state);
+                close.hash(state);
+                separator.hash(state);
+                children.len().hash(state);
+                for child in children {
+                    child.write_std_hash(state);
+                }
+            }
+            Self::Matrix { rows, columns } => {
+                6u8.hash(state);
+                rows.len().hash(state);
+                for row in rows {
+                    row.len().hash(state);
+                    for cell in row {
+                        cell.write_std_hash(state);
+                    }
+                }
+                columns.hash(state);
+            }
+            Self::Bar { value, over } => {
+                7u8.hash(state);
+                over.hash(state);
+                value.write_std_hash(state);
+            }
+            Self::Accent { value, character } => {
+                8u8.hash(state);
+                character.hash(state);
+                value.write_std_hash(state);
+            }
+            Self::Limit { value, label, over } => {
+                9u8.hash(state);
+                over.hash(state);
+                value.write_std_hash(state);
+                label.write_std_hash(state);
+            }
+            Self::Space { em } => {
+                10u8.hash(state);
+                crate::layout_spec::f64_bits(*em).hash(state);
+            }
+        }
+    }
+
+    pub fn ast_hash64(&self) -> u64 {
+        use std::hash::Hasher;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.write_std_hash(&mut hasher);
+        hasher.finish()
+    }
+
+    pub(crate) fn write_layout_hash(&self, hash: &mut sha2::Sha256) {
+        use sha2::Digest;
+        struct ShaHasher<'a>(&'a mut sha2::Sha256);
+        impl std::hash::Hasher for ShaHasher<'_> {
+            fn finish(&self) -> u64 {
+                0
+            }
+            fn write(&mut self, bytes: &[u8]) {
+                self.0.update(bytes);
+            }
+        }
+        self.write_std_hash(&mut ShaHasher(hash));
+    }
+
     pub(crate) fn validate(&self, depth: usize) -> Result<()> {
         if depth > 64 {
             return Err(RenderError::Invalid("公式嵌套超过64层".into()));
@@ -303,8 +477,12 @@ impl Math {
                 xml.start("mtable", &attributes)?;
                 for row in rows {
                     xml.start("mtr", &[])?;
-                    for cell in row {
-                        xml.start("mtd", &[])?;
+                    for (index, cell) in row.iter().enumerate() {
+                        if let Some(column_alignment) = columns.get(index) {
+                            xml.start("mtd", &[("columnalign", column_alignment.as_str())])?;
+                        } else {
+                            xml.start("mtd", &[])?;
+                        }
                         cell.write_mathml(xml)?;
                         xml.end("mtd")?;
                     }
@@ -789,6 +967,10 @@ fn convert(node: &ParsedNode, inherited: Option<MathStyle>) -> Result<Math> {
             }
             let width=rows.first().map_or(0,Vec::len);
             let specified=node.attributes.get("columnalign").map(|v|v.split_whitespace().collect::<Vec<_>>()).unwrap_or_default();
+            let has_explicit_align = !specified.is_empty()
+                || node.children.iter().any(|row| {
+                    row.children.first().and_then(|cell| cell.attributes.get("columnalign")).is_some()
+                });
             let mut columns=vec![];
             for index in 0..width {
                 let fallback=specified.get(index).or_else(||specified.last()).copied().unwrap_or("center");
@@ -800,6 +982,36 @@ fn convert(node: &ParsedNode, inherited: Option<MathStyle>) -> Result<Math> {
                     alignment=Some(value);
                 }
                 columns.push(alignment.unwrap_or(fallback).to_owned());
+            }
+            if width == 1
+                && rows.len() >= 2
+                && rows.iter().all(|row| row.len() == 1)
+                && columns.first().map(String::as_str) != Some("right")
+            {
+                let extracted: Vec<Option<(Math, Math)>> = rows
+                    .iter()
+                    .map(|row| extract_trailing_equation_label(&row[0]))
+                    .collect();
+                let labeled_count = extracted.iter().filter(|item| item.is_some()).count();
+                if labeled_count >= 2 {
+                    let first_col_align = if has_explicit_align {
+                        columns[0].clone()
+                    } else {
+                        "left".to_owned()
+                    };
+                    let split_rows = rows
+                        .into_iter()
+                        .zip(extracted)
+                        .map(|(mut row, split)| match split {
+                            Some((body, label)) => vec![body, label],
+                            None => vec![row.remove(0), Math::Row { children: Vec::new() }],
+                        })
+                        .collect();
+                    return Ok(Math::Matrix {
+                        rows: split_rows,
+                        columns: vec![first_col_align, "left".to_owned()],
+                    });
+                }
             }
             Ok(Math::Matrix { rows, columns })
         }
@@ -827,4 +1039,272 @@ fn convert(node: &ParsedNode, inherited: Option<MathStyle>) -> Result<Math> {
         }
         _ => Err(RenderError::Unsupported(format!("MathML元素 {}", node.tag))),
     }
+}
+
+fn unwrap_transparent_row(mut value: &Math) -> &[Math] {
+    loop {
+        match value {
+            Math::Row { children } if children.len() == 1 => value = &children[0],
+            Math::Row { children } => return children,
+            _ => return std::slice::from_ref(value),
+        }
+    }
+}
+
+fn unwrap_single_row(mut value: &Math) -> &Math {
+    while let Math::Row { children } = value {
+        if children.len() == 1 {
+            value = &children[0];
+        } else {
+            break;
+        }
+    }
+    value
+}
+
+fn is_enclosed_equation_label(text: &str) -> bool {
+    let mut chars = text.trim().chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some(c), None)
+            if ('\u{2460}'..='\u{2473}').contains(&c) || ('\u{2474}'..='\u{2487}').contains(&c)
+    )
+}
+
+fn is_label_digits(text: &str) -> bool {
+    let trimmed = text.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 2
+        && trimmed.starts_with(|c: char| ('1'..='9').contains(&c))
+        && trimmed.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_horizontal_separator(item: &Math) -> bool {
+    match unwrap_single_row(item) {
+        Math::Space { em } => *em > 0.0,
+        Math::Token { text, .. } => !text.is_empty() && text.chars().all(char::is_whitespace),
+        _ => false,
+    }
+}
+
+fn is_explicit_label_gap(item: &Math) -> bool {
+    match unwrap_single_row(item) {
+        Math::Space { em } => *em >= 0.25,
+        Math::Token { text, .. } => !text.is_empty() && text.chars().all(char::is_whitespace),
+        _ => false,
+    }
+}
+
+fn has_semantic_math(items: &[Math]) -> bool {
+    items.iter().any(|item| match item {
+        Math::Space { .. } => false,
+        Math::Token { text, .. } => text.chars().any(|c| !c.is_whitespace()),
+        Math::Row { children } => has_semantic_math(children),
+        _ => true,
+    })
+}
+
+fn is_trailing_punctuation(item: &Math) -> bool {
+    matches!(
+        unwrap_single_row(item),
+        Math::Token { text, form: None, .. }
+            if matches!(text.trim(), "," | "，" | ";" | "；")
+    )
+}
+
+fn parse_paren_number_token(text: &str) -> Option<(bool, String)> {
+    let trimmed = text.trim();
+    if let Some(inner) = trimmed.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+        if is_label_digits(inner) {
+            return Some((false, inner.trim().to_owned()));
+        }
+    }
+    if let Some(inner) = trimmed.strip_prefix('（').and_then(|s| s.strip_suffix('）')) {
+        if is_label_digits(inner) {
+            return Some((true, inner.trim().to_owned()));
+        }
+    }
+    None
+}
+
+fn match_three_item_paren_label(open: &Math, num: &Math, close: &Math) -> Option<Vec<Math>> {
+    let Math::Token {
+        text: open_text,
+        role: open_role,
+        form: open_form,
+        ..
+    } = unwrap_single_row(open)
+    else {
+        return None;
+    };
+    let Math::Token { text: num_text, .. } = unwrap_single_row(num) else {
+        return None;
+    };
+    let Math::Token {
+        text: close_text,
+        role: close_role,
+        form: close_form,
+        ..
+    } = unwrap_single_row(close)
+    else {
+        return None;
+    };
+    if !matches!((open_text.trim(), close_text.trim()), ("(", ")") | ("（", "）")) {
+        return None;
+    }
+    if !matches!(open_form, None | Some(OperatorForm::Prefix))
+        || !matches!(close_form, None | Some(OperatorForm::Postfix))
+    {
+        return None;
+    }
+    if !is_label_digits(num_text) {
+        return None;
+    }
+    Some(vec![
+        Math::Token {
+            text: open_text.trim().to_owned(),
+            style: MathStyle::Upright,
+            role: *open_role,
+            form: *open_form,
+        },
+        Math::Token {
+            text: num_text.trim().to_owned(),
+            style: MathStyle::Upright,
+            role: MathTokenKind::Number,
+            form: None,
+        },
+        Math::Token {
+            text: close_text.trim().to_owned(),
+            style: MathStyle::Upright,
+            role: *close_role,
+            form: *close_form,
+        },
+    ])
+}
+
+fn match_single_paren_label(item: &Math) -> Option<Math> {
+    match unwrap_single_row(item) {
+        Math::Fenced {
+            open,
+            close,
+            children,
+            ..
+        } if children.len() == 1
+            && matches!((open.as_str(), close.as_str()), ("(", ")") | ("（", "）")) =>
+        {
+            let Math::Token { text, .. } = unwrap_single_row(&children[0]) else {
+                return None;
+            };
+            if !is_label_digits(text) {
+                return None;
+            }
+            Some(Math::Fenced {
+                open: open.clone(),
+                close: close.clone(),
+                separator: String::new(),
+                children: vec![Math::Token {
+                    text: text.trim().to_owned(),
+                    style: MathStyle::Upright,
+                    role: MathTokenKind::Number,
+                    form: None,
+                }],
+            })
+        }
+        Math::Token {
+            text,
+            role,
+            form: None,
+            ..
+        } => {
+            let (fullwidth, digits) = parse_paren_number_token(text)?;
+            let wrapped = if fullwidth {
+                format!("（{digits}）")
+            } else {
+                format!("({digits})")
+            };
+            Some(Math::Token {
+                text: wrapped,
+                style: MathStyle::Upright,
+                role: *role,
+                form: None,
+            })
+        }
+        Math::Row { children } if children.len() == 3 => {
+            match_three_item_paren_label(&children[0], &children[1], &children[2])
+                .map(|nodes| Math::Row { children: nodes })
+        }
+        _ => None,
+    }
+}
+
+/// Split trailing equation labels (`①`..`⑳`, `⑴`..`⒇`, or spaced `(1)`..`(99)`)
+/// into a dedicated aligned second matrix column inside multi-row systems.
+fn extract_trailing_equation_label(cell: &Math) -> Option<(Math, Math)> {
+    let items = unwrap_transparent_row(cell);
+    let mut end = items.len();
+    while end > 0 && is_horizontal_separator(&items[end - 1]) {
+        end -= 1;
+    }
+    let mut trailing_punct: Option<Math> = None;
+    if end > 0 && is_trailing_punctuation(&items[end - 1]) {
+        trailing_punct = Some(unwrap_single_row(&items[end - 1]).clone());
+        end -= 1;
+        while end > 0 && is_horizontal_separator(&items[end - 1]) {
+            end -= 1;
+        }
+    }
+    if end < 2 {
+        return None;
+    }
+    let enclosed_label = match unwrap_single_row(&items[end - 1]) {
+        Math::Token {
+            text,
+            role,
+            form: None,
+            ..
+        } if is_enclosed_equation_label(text) => Some((
+            end - 1,
+            vec![Math::Token {
+                text: text.trim().to_owned(),
+                style: MathStyle::Upright,
+                role: *role,
+                form: None,
+            }],
+        )),
+        _ => None,
+    };
+    let (label_start, mut label_children, require_explicit_gap) = if let Some((idx, nodes)) = enclosed_label {
+        (idx, nodes, false)
+    } else if let Some(node) = match_single_paren_label(&items[end - 1]) {
+        (end - 1, vec![node], true)
+    } else if end >= 4 {
+        let nodes = match_three_item_paren_label(&items[end - 3], &items[end - 2], &items[end - 1])?;
+        (end - 3, nodes, true)
+    } else {
+        return None;
+    };
+    let mut body_end = label_start;
+    let mut has_explicit_gap = false;
+    while body_end > 0 && is_horizontal_separator(&items[body_end - 1]) {
+        has_explicit_gap |= is_explicit_label_gap(&items[body_end - 1]);
+        body_end -= 1;
+    }
+    if require_explicit_gap && !has_explicit_gap {
+        return None;
+    }
+    let body_slice = &items[..body_end];
+    if !has_semantic_math(body_slice) {
+        return None;
+    }
+    if let Some(punct) = trailing_punct {
+        label_children.push(punct);
+    }
+    Some((
+        Math::Row {
+            children: body_slice.to_vec(),
+        },
+        Math::Row {
+            children: label_children,
+        },
+    ))
 }

@@ -38,35 +38,54 @@ fn failed(error: impl std::fmt::Display) -> CommandError {
     }
 }
 
+#[derive(Default)]
+struct ConvertedAssetCache {
+    pngs: Mutex<HashMap<[u8; 32], math_bank_render::PngBytes>>,
+    vectors: Mutex<HashMap<[u8; 32], Vec<u8>>>,
+}
+
 struct Asset {
-    bytes: Vec<u8>,
+    bytes: Arc<[u8]>,
+    raw_sha256: [u8; 32],
     mime: &'static str,
     width: u32,
     height: u32,
     kind: CourseAssetKind,
-    png: RefCell<Option<Vec<u8>>>,
+    png: RefCell<Option<math_bank_render::PngBytes>>,
 }
-struct Assets {
+struct Assets<'a> {
     root: PathBuf,
-    fonts: Vec<Vec<u8>>,
+    fonts: Arc<[Vec<u8>]>,
     cache: RefCell<HashMap<String, Rc<Asset>>>,
+    converted: Option<&'a ConvertedAssetCache>,
 }
-impl Assets {
+impl Assets<'_> {
     fn pdf_vectors(&self)->Result<std::collections::BTreeMap<String,Vec<u8>>,CoreError>{
         let mut vectors=std::collections::BTreeMap::new();let mut ambiguous=HashSet::new();
         for asset in self.cache.borrow().values().filter(|a|a.kind==CourseAssetKind::Svg){
             let png=asset.png.borrow();let Some(png)=png.as_ref() else{continue};
-            let key=hex::encode(Sha256::digest(png));
+            let key=png.sha256_hex();
             if ambiguous.contains(&key){continue;}
-            let svg=math_bank_render::svg_to_vector(&asset.bytes,&self.fonts).map_err(invalid)?;
+            let svg = if let Some(shared) = self.converted.and_then(|c| c.vectors.lock().ok().and_then(|m| m.get(&asset.raw_sha256).cloned())) {
+                shared
+            } else {
+                let rendered = math_bank_render::svg_to_vector(&asset.bytes,&self.fonts).map_err(invalid)?;
+                if let Some(conv) = self.converted {
+                    if let Ok(mut guard) = conv.vectors.lock() {
+                        if guard.len() >= 512 { guard.clear(); }
+                        guard.insert(asset.raw_sha256, rendered.clone());
+                    }
+                }
+                rendered
+            };
             // Distinct vector detail can share a low-resolution PNG fallback.
             // In that case retain the unambiguous original PNG representation.
             if vectors.get(&key).is_some_and(|old|old!=&svg){vectors.remove(&key);ambiguous.insert(key);}
             else{vectors.insert(key,svg);}
         }
         for asset in self.cache.borrow().values().filter(|a|a.kind!=CourseAssetKind::Svg){
-            if asset.kind==CourseAssetKind::Png{vectors.remove(&hex::encode(Sha256::digest(&asset.bytes)));}
-            else if let Some(png)=asset.png.borrow().as_ref(){vectors.remove(&hex::encode(Sha256::digest(png)));}
+            if asset.kind==CourseAssetKind::Png{vectors.remove(&hex::encode(asset.raw_sha256));}
+            else if let Some(png)=asset.png.borrow().as_ref(){vectors.remove(&png.sha256_hex());}
         }
         Ok(vectors)
     }
@@ -151,8 +170,10 @@ impl Assets {
         if total + bytes.len() > 512 * 1024 * 1024 {
             return Err(invalid("本次导出素材超过缓存预算"));
         }
+        let raw_sha256: [u8; 32] = Sha256::digest(&bytes).into();
         let asset = Rc::new(Asset {
-            bytes,
+            bytes: Arc::from(bytes),
+            raw_sha256,
             mime,
             width: validation.width,
             height: validation.height,
@@ -162,19 +183,26 @@ impl Assets {
         self.cache.borrow_mut().insert(source.into(), asset.clone());
         Ok(asset)
     }
-    fn png(&self, source: &str) -> Result<Vec<u8>, CoreError> {
+    fn png_shared(&self, source: &str) -> Result<math_bank_render::PngBytes, CoreError> {
         let asset = self.read(source)?;
         if asset.kind == CourseAssetKind::Png {
-            return Ok(asset.bytes.clone());
+            return Ok(math_bank_render::PngBytes::from_arc_with_sha256(
+                asset.bytes.clone(),
+                asset.raw_sha256,
+            ));
         }
         if let Some(bytes) = asset.png.borrow().as_ref() {
             return Ok(bytes.clone());
         }
-        let bytes = if asset.kind == CourseAssetKind::Svg {
+        if let Some(shared) = self.converted.and_then(|c| c.pngs.lock().ok().and_then(|m| m.get(&asset.raw_sha256).cloned())) {
+            *asset.png.borrow_mut() = Some(shared.clone());
+            return Ok(shared);
+        }
+        let raw_bytes = if asset.kind == CourseAssetKind::Svg {
             math_bank_render::svg_to_png(&asset.bytes, &self.fonts).map_err(invalid)?
         } else {
             use image::{ImageDecoder, ImageEncoder};
-            let mut decoder = image::ImageReader::new(Cursor::new(&asset.bytes))
+            let mut decoder = image::ImageReader::new(Cursor::new(asset.bytes.as_ref()))
                 .with_guessed_format()
                 .map_err(invalid)?
                 .into_decoder()
@@ -198,15 +226,26 @@ impl Assets {
                 .map_err(invalid)?;
             bytes
         };
-        *asset.png.borrow_mut() = Some(bytes.clone());
-        Ok(bytes)
+        let shared = math_bank_render::PngBytes::from(raw_bytes);
+        if let Some(conv) = self.converted {
+            if let Ok(mut guard) = conv.pngs.lock() {
+                if guard.len() >= 512 { guard.clear(); }
+                guard.insert(asset.raw_sha256, shared.clone());
+            }
+        }
+        *asset.png.borrow_mut() = Some(shared.clone());
+        Ok(shared)
+    }
+    #[allow(dead_code)]
+    fn png(&self, source: &str) -> Result<Vec<u8>, CoreError> {
+        self.png_shared(source).map(|p| p.to_vec())
     }
     fn classroom(&self, source: &str) -> math_bank_render::Result<ClassroomAsset> {
         let asset = self
             .read(source)
             .map_err(|error| math_bank_render::RenderError::Invalid(error.to_string()))?;
         Ok(ClassroomAsset {
-            bytes: asset.bytes.clone(),
+            bytes: asset.bytes.to_vec(),
             mime: asset.mime.into(),
             width: f64::from(asset.width),
             height: f64::from(asset.height),
@@ -214,7 +253,7 @@ impl Assets {
     }
 }
 struct Metrics<'a> {
-    assets: &'a Assets,
+    assets: &'a Assets<'a>,
     fonts: &'a PrintFonts,
 }
 impl PrintMetrics for Metrics<'_> {
@@ -222,8 +261,14 @@ impl PrintMetrics for Metrics<'_> {
         self.fonts.text_width(text, font)
     }
     fn styled_text_width_pt(&self,text:&str,font:f64,bold:bool,italic:bool)->Option<f64>{self.fonts.styled_text_width(text,font,bold,italic)}
+    fn char_width_pt(&self, ch: char, font: f64, bold: bool, italic: bool) -> Option<f64> {
+        self.fonts.char_width(ch, font, bold, italic)
+    }
     fn text_height_pt(&self,text:&str,font:f64)->Option<f64>{self.fonts.text_height(text,font)}
     fn text_height_with_baseline_pt(&self,text:&str,font:f64)->Option<f64>{self.fonts.text_height_with_baseline(text,font)}
+    fn char_height_pt(&self, ch: char, font: f64, with_baseline: bool) -> Option<f64> {
+        self.fonts.char_height(ch, font, with_baseline)
+    }
     fn math_size_pt(&self, node: &Node, font: f64) -> Option<(f64, f64)> {
         self.fonts.math_size(node, font)
     }
@@ -247,8 +292,9 @@ pub(crate) struct ExportService {
     webview: PathBuf,
     pages: Mutex<HashMap<String, Vec<u8>>>,
     pdf_lock: Mutex<()>,
-    pdfium: math_bank_render::PdfiumWorker,
+    pdfium: std::sync::OnceLock<math_bank_render::PdfiumWorker>,
     layout_engine: math_bank_render::LayoutEngine,
+    converted_assets: ConvertedAssetCache,
     outputs: Mutex<Vec<OutputFile>>,
     viewers: Mutex<HashMap<String, (String, Vec<u8>)>>,
 }
@@ -261,11 +307,11 @@ mod restore_print_tests {
         use math_bank_render::{Block,Inline,Table,TableCell,TableRole,TextStyle};
         let fonts=PrintFonts::new(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts")).unwrap();
         let temporary=tempfile::tempdir().unwrap();
-        let assets=Assets{root:temporary.path().to_path_buf(),fonts:vec![],cache:RefCell::new(HashMap::new())};
+        let assets=Assets{root:temporary.path().to_path_buf(),fonts:Arc::from(Vec::new()),cache:RefCell::new(HashMap::new()),converted:None};
         let metrics=math_bank_core::print_rules::CachedMetrics::new(Metrics{assets:&assets,fonts:&fonts},256,65536);
         let mut outputs=std::collections::BTreeSet::new();
         for step in 640..=900{
-            let mut doc=math_bank_render::prototype_document();doc.questions.truncate(1);doc.teacher=true;doc.title="Independent print test".into();
+            let mut doc=math_bank_render::prototype_document();doc.questions.truncate(1);doc.teacher=false;doc.title="Independent print test".into();
             let mut image=doc.questions[0].blocks.iter().find_map(|block|if let Block::Figure{value}=block{Some(value.clone())}else{None}).unwrap();
             image.width_mm=20.;image.height_mm=f64::from(step)/4.;
             doc.questions[0].answer=None;doc.questions[0].answer_lines=0;
@@ -278,9 +324,10 @@ mod restore_print_tests {
             last.figure_group_end=true;
             last.blocks=vec![Block::Table{value:Table{role:TableRole::Figures,caption:None,columns_mm:vec![87.5,87.5],rows:vec![vec![cell(34.),cell(13.)]]}}];
             doc.questions[0].blocks=vec![Block::Figure{value:image}];doc.questions.extend([first,middle,extra,last]);
+            for q in &mut doc.questions{q.tail_policy=math_bank_render::TailPolicy::AutoFigures;}
             let report=math_bank_render::fit_print_pages(&mut doc,&metrics);
-            let Some(adjustment)=report["adjustments"].as_array().and_then(|items|items.first())else{continue;};
-            let name=if adjustment["scale_percent"]==100{"spacing"}else{"scaled"};
+            let Some(adjustment)=report["whole_page_tail"]["adjustments"].as_array().and_then(|items|items.first())else{continue;};
+            let name=if adjustment["picture_scale_percent"]==100{"spacing"}else{"scaled"};
             if !outputs.insert(name){continue;}
             if let Some(root)=std::env::var_os("MATH_BANK_PAGE_FIT_NATIVE_OUTPUTS"){
                 let root=std::path::PathBuf::from(root);assert!(root.is_absolute());std::fs::create_dir_all(&root).unwrap();
@@ -301,10 +348,10 @@ mod restore_print_tests {
         let asset_root=std::path::PathBuf::from(std::env::var_os("MATH_BANK_PRINT_QA_ASSETS").expect("read-only assets"));
         let mut fonts=PrintFonts::new(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts")).unwrap();
         for q in &questions{fonts.check_html(q["stem_html"].as_str().unwrap_or("")).unwrap();}
-        let assets=Assets{root:asset_root,fonts:fonts.svg_fonts(),cache:RefCell::new(HashMap::new())};
+        let assets=Assets{root:asset_root,fonts:fonts.svg_fonts_shared(),cache:RefCell::new(HashMap::new()),converted:None};
         let metrics=Metrics{assets:&assets,fonts:&fonts};
         let settings=json!({"space_mode":"auto","answer_space":3});
-        let mut prepared=math_bank_core::print_content::prepare_print_questions(&questions,&settings,&metrics,&mut|source|assets.read(source).map(|a|a.bytes.clone())).unwrap();
+        let mut prepared=math_bank_core::print_content::prepare_print_questions(&questions,&settings,&metrics,&mut|source|assets.read(source).map(|a|a.bytes.to_vec())).unwrap();
         math_bank_core::print_rules::short_figure_rows::defer_auto_figure_rows(&mut prepared.questions,&questions,false).unwrap();
         std::fs::write(root.join("prepared.json"),serde_json::to_vec_pretty(&prepared.questions).unwrap()).unwrap();
         let input=ExportInput{request:ExportRequest{source:math_bank_core::export_input::ExportSource::Catalog{question_ids:vec![1]},format:ExportFormat::Docx,teacher:false,title:None,settings:None},title:"第2周周末作业".into(),filename:"第2周周末作业.docx".into(),settings,questions};
@@ -333,9 +380,9 @@ mod restore_print_tests {
             let settings=resolved.as_ref().map(|i|i.settings.clone()).unwrap_or_else(||json!({"space_mode":"auto","answer_space":3}));
             let mut fonts=PrintFonts::new(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts")).unwrap();
             for q in &questions {fonts.check_html(q["stem_html"].as_str().unwrap_or("")).unwrap();}
-            let assets=Assets{root:root.join("assets"),fonts:fonts.svg_fonts(),cache:RefCell::new(HashMap::new())};
+            let assets=Assets{root:root.join("assets"),fonts:fonts.svg_fonts_shared(),cache:RefCell::new(HashMap::new()),converted:None};
             let metrics=Metrics{assets:&assets,fonts:&fonts};
-            let mut prepared=math_bank_core::print_content::prepare_print_questions(&questions,&settings,&metrics,&mut|source|assets.read(source).map(|a|a.bytes.clone())).unwrap();
+            let mut prepared=math_bank_core::print_content::prepare_print_questions(&questions,&settings,&metrics,&mut|source|assets.read(source).map(|a|a.bytes.to_vec())).unwrap();
             math_bank_core::print_rules::short_figure_rows::defer_auto_figure_rows(&mut prepared.questions,&questions,false).unwrap();
             let input=resolved.unwrap_or_else(||ExportInput{request:ExportRequest{source:math_bank_core::export_input::ExportSource::Catalog{question_ids:questions.iter().map(|q|q["id"].as_i64().unwrap()).collect()},format:ExportFormat::Docx,teacher:false,title:None,settings:None},title:case["title"].as_str().unwrap().into(),filename:format!("{name}.docx"),settings,questions});
             let mut document=ExportDocument::from_prepared(&input,&prepared.questions,"table-qa",&mut|source|assets.png(source).map_err(|e|math_bank_render::RenderError::Invalid(e.to_string()))).unwrap();
@@ -468,7 +515,7 @@ struct OutputFile {
 impl ExportService {
     pub fn export_library(&self,workspace:&Workspace,target:&Path,validator:&dyn math_bank_core::course_package::CourseBinaryValidator,mut cancel:impl FnMut()->bool)->Result<Value,CoreError>{
         let fonts=PrintFonts::new(&self.resources.join("fonts"))?;
-        let assets=Assets{root:workspace.config().assets_path(),fonts:fonts.svg_fonts(),cache:RefCell::new(HashMap::new())};
+        let assets=Assets{root:workspace.config().assets_path(),fonts:fonts.svg_fonts_shared(),cache:RefCell::new(HashMap::new()),converted:Some(&self.converted_assets)};
         workspace.library_export_with_pages(target,validator,&mut cancel,&mut|question|{
             if question["content_version"]==3 && question["body_edited"]!=true {
                 if let Some(pages)=question["course_layout"].as_array().filter(|p|!p.is_empty()) {
@@ -479,26 +526,43 @@ impl ExportService {
             }
             let input=ExportInput{request:ExportRequest{source:math_bank_core::export_input::ExportSource::Catalog{question_ids:vec![]},format:ExportFormat::Html,teacher:false,title:None,settings:None},title:"题库".into(),filename:"题库.html".into(),settings:json!({}),questions:vec![question.clone()]};
             let document=ClassroomDocument::from_input(&input,env!("MATH_BANK_BUILD_REVISION"),"canonical-library").map_err(invalid)?;
-            let mut pages=math_bank_render::classroom::canonical_classroom_pages(&document,&mut|source|{let a=assets.read(source).map_err(|e|math_bank_render::RenderError::Invalid(e.to_string()))?;Ok(ClassroomAsset{bytes:a.bytes.clone(),mime:a.mime.into(),width:a.width as f64,height:a.height as f64})}).map_err(invalid)?;
+            let mut pages=math_bank_render::classroom::canonical_classroom_pages(&document,&mut|source|{let a=assets.read(source).map_err(|e|math_bank_render::RenderError::Invalid(e.to_string()))?;Ok(ClassroomAsset{bytes:a.bytes.to_vec(),mime:a.mime.into(),width:a.width as f64,height:a.height as f64})}).map_err(invalid)?;
             pages.pop().ok_or_else(||invalid("题目没有可发布课堂页"))
         })
     }
     pub fn new(resources: &Path, cache: &Path, webview: &Path) -> Result<Self, CoreError> {
         let cache = cache.join("export-jobs");
         std::fs::create_dir_all(&cache)?;
-        let pdfium = math_bank_render::PdfiumWorker::from_directory(&resources.join("pdfium"))
-            .map_err(invalid)?;
+        let pdfium_dir = resources.join("pdfium");
+        if !pdfium_dir.is_absolute() {
+            return Err(invalid("PDFium资源目录必须为绝对路径"));
+        }
+        let pdfium_dll = pdfium_dir.join("pdfium.dll");
+        let metadata = std::fs::symlink_metadata(&pdfium_dll).map_err(invalid)?;
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return Err(invalid("PDFium必须为资源目录中的常规文件"));
+        }
         Ok(Self {
             resources: resources.into(),
             cache,
             webview: webview.join("printing"),
             pages: Mutex::new(HashMap::new()),
             pdf_lock: Mutex::new(()),
-            pdfium,
+            pdfium: std::sync::OnceLock::new(),
             layout_engine: math_bank_render::LayoutEngine::default(),
+            converted_assets: ConvertedAssetCache::default(),
             outputs: Mutex::new(vec![]),
             viewers: Mutex::new(HashMap::new()),
         })
+    }
+    fn pdfium(&self) -> Result<&math_bank_render::PdfiumWorker, CoreError> {
+        if let Some(worker) = self.pdfium.get() {
+            return Ok(worker);
+        }
+        let worker = math_bank_render::PdfiumWorker::from_directory(&self.resources.join("pdfium"))
+            .map_err(invalid)?;
+        let _ = self.pdfium.set(worker);
+        self.pdfium.get().ok_or_else(|| invalid("PDFium工作线程初始化失败"))
     }
     pub fn export(
         &self,
@@ -544,8 +608,9 @@ impl ExportService {
         fonts.check_text(&input.title, false)?;
         let assets = Assets {
             root: config.assets_path(),
-            fonts: fonts.svg_fonts(),
+            fonts: fonts.svg_fonts_shared(),
             cache: RefCell::new(HashMap::new()),
+            converted: Some(&self.converted_assets),
         };
         let mut report = json!({});
         let bytes = if input.request.format == ExportFormat::Html {
@@ -614,7 +679,7 @@ impl ExportService {
                 &input.questions,
                 &input.settings,
                 &metrics,
-                &mut |source| assets.read(source).map(|asset| asset.bytes.clone()),
+                &mut |source| assets.read(source).map(|asset| asset.bytes.to_vec()),
                 || task.is_some_and(|task| task.cancelled()),
                 &mut |done,total|if let Some(task)=task{task.work("整理打印题目",15+(done*10/total.max(1))as u8,Some((done,total)));},
             )?;
@@ -636,7 +701,7 @@ impl ExportService {
                     &input.questions,
                     &input.settings,
                     &metrics,
-                    &mut |source| assets.read(source).map(|asset| asset.bytes.clone()),
+                    &mut |source| assets.read(source).map(|asset| asset.bytes.to_vec()),
                     ||task.is_some_and(|task|task.cancelled()),
                     &mut |done,total|if let Some(task)=task{task.work("复核题目字体",25+(done*5/total.max(1))as u8,Some((done,total)));},
                 )?;
@@ -647,13 +712,14 @@ impl ExportService {
                 &input.questions,
                 input.request.teacher,
             )?;
-            let mut document = ExportDocument::from_prepared_with_progress(
+            let mut document = ExportDocument::from_prepared_shared_with_spec_and_progress(
                 input,
                 &prepared.questions,
                 env!("MATH_BANK_BUILD_REVISION"),
+                math_bank_render::PrintLayoutSpec::standard_a4(),
                 &mut |source| {
                     assets
-                        .png(source)
+                        .png_shared(source)
                         .map_err(|error| math_bank_render::RenderError::Invalid(error.to_string()))
                 },
                 &mut |done,total|if let Some(task)=task{task.work("生成图文内容",30+(done*5/total.max(1))as u8,Some((done,total)));},
@@ -663,17 +729,6 @@ impl ExportService {
             let font_signature=fonts.layout_signature();
             let word_layout = input.request.format == ExportFormat::Docx;
             report["page_fit"]=self.layout_engine.layout(&mut document,&metrics,font_signature.as_deref(),word_layout,&mut |p|if let Some(task)=task{task.work(p.stage,35+p.percent/2,Some((p.done,p.total)));}).map_err(invalid)?;
-            let audit_profile = if word_layout { "wps-font-budget" } else { "pdf-css-budget" };
-            let review_pages = report["page_fit"]["layout_audit"]["profiles"].as_array()
-                .and_then(|profiles| profiles.iter().find(|profile| profile["profile"] == audit_profile))
-                .and_then(|profile| profile["nonfinal_page_tails"].as_array())
-                .into_iter().flatten()
-                .filter(|tail| tail["review"] == true)
-                .filter_map(|tail| tail["page"].as_u64())
-                .collect::<Vec<_>>();
-            if !review_pages.is_empty() {
-                report["layout_review_pages"] = json!(review_pages);
-            }
             if let Some(directory)=diagnostics{
                 std::fs::create_dir_all(directory)?;
                 let structure=document.questions.iter().map(|q|json!({"id":q.stable_id,"kind":q.kind,"answer_lines":q.answer_lines,"group_start":q.figure_group_start,"group_end":q.figure_group_end,"keep_group":q.keep_figure_group,"tail_policy":q.tail_policy,"spacing_reduction":q.spacing_reduction,"tight_line_spacing":q.tight_line_spacing,"compact_spacing":q.compact_spacing,"keep_short_intro":q.keep_short_intro})).collect::<Vec<_>>();
@@ -842,7 +897,8 @@ impl ExportService {
         if let Some(task) = task {
             task.stage("渲染及校验PDF", 90);
         }
-        let result = crate::pdf::print(&window, temporary.path().into(), &self.pdfium, || {
+        let pdfium = self.pdfium()?;
+        let result = crate::pdf::print(&window, temporary.path().into(), pdfium, || {
             task.is_some_and(|task| task.cancelled())
         })
         .map_err(invalid);
@@ -874,6 +930,14 @@ pub(crate) async fn export_open(
             .find(|output| output.id == output_id)
             .cloned()
             .ok_or_else(|| invalid("成果标识已过期，请从保存位置打开文件"))?;
+        if output.format == ExportFormat::Docx {
+            let input = math_bank_core::archive::AbsoluteFile::open(&output.path).map_err(invalid)?;
+            let metadata = input.reader().map_err(invalid)?.metadata()?;
+            if !metadata.is_file() || metadata.len() == 0 || metadata.len() > 512 * 1024 * 1024 {
+                return Err(invalid("成果已被修改或覆盖，请从保存位置打开最新文件"));
+            }
+            return crate::file_dialogs::open_word(owner, &output.path);
+        }
         use std::io::Read;
         let input = math_bank_core::archive::AbsoluteFile::open(&output.path).map_err(invalid)?;
         let mut bytes = vec![];
@@ -885,9 +949,6 @@ pub(crate) async fn export_open(
         drop(input);
         if bytes.len() > 512 * 1024 * 1024 || hex::encode(Sha256::digest(&bytes)) != output.sha256 {
             return Err(invalid("成果已被修改或覆盖，请从保存位置打开最新文件"));
-        }
-        if output.format == ExportFormat::Docx {
-            return crate::file_dialogs::open_word(owner, &output.path);
         }
         let label = format!("export-view-{}", output.id);
         if let Some(window) = app.get_webview_window(&label) {
@@ -908,11 +969,7 @@ pub(crate) async fn export_open(
         let handle = app.clone();
         let failed_service = service.clone();
         let id = output.id;
-        let profile = service
-            .webview
-            .parent()
-            .unwrap_or(&service.webview)
-            .join("results");
+        let profile = service.webview.clone();
         let (sender, receiver) = mpsc::channel();
         app.run_on_main_thread(move || {
             let token = id.clone();

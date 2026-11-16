@@ -59,6 +59,7 @@ async function inspectLayout(){
  return MathBankLayout.inspect(activeSlide());
 }
 function fitModeHint(){
+ MathBankLayout.positionCounter(activeSlide());
  const hint=document.getElementById('modeHint'),r=hint.getBoundingClientRect();
  const overlaps=[...activeSlide().querySelectorAll('.figure-group')].some(g=>{const f=g.getBoundingClientRect();return f.left<r.right&&f.right>r.left&&f.top<r.bottom&&f.bottom>r.top});
  hint.style.visibility=overlaps?'hidden':'';
@@ -293,11 +294,17 @@ function packedAssetURL(asset){
  if(canonical)figureAssetKeys.set(url,canonical);
  return url;
 }
+function packedImageAsset(im){
+ const figure=im.closest('.figure-group');
+ // Current originals use their stable instance. Saved copies can contain either
+ // the packed asset key or the legacy instance key, even before assets hydrate.
+ const keys=[figure?.dataset.original==='1'?PACK.instances[figure.dataset.figureId]:null,
+  im.dataset.packAsset,PACK.instances[im.dataset.courseAsset],im.dataset.courseAsset];
+ return keys.find(key=>key&&Object.hasOwn(PACK.assets,key));
+}
 function packedHydrate(slide){
  for(const im of slide.querySelectorAll('img')){
-  const figure=im.closest('.figure-group');
-  const canonical=figure?.dataset.original==='1'?PACK.instances[figure.dataset.figureId]:null;
-  const asset=canonical||im.dataset.packAsset||PACK.instances[im.dataset.courseAsset];
+  const asset=packedImageAsset(im);
   if(!asset)continue;
   im.dataset.packAsset=asset;
   const url=packedAssetURL(asset);
@@ -332,7 +339,7 @@ function packedRestore(slide){
  packedHydrate(slide);
  for(const old of slide.querySelectorAll('.figure-group')){
   const g=migrateFigureLayout(old),im=g.querySelector('img');
-  if(im?.dataset.courseAsset&&!PACK.instances[im.dataset.courseAsset]&&!im.getAttribute('src')){g.remove();notice('已跳过缺少原素材的旧图片副本。');continue}
+  if(im?.dataset.courseAsset&&!packedImageAsset(im)&&!im.getAttribute('src')){g.remove();notice('已跳过缺少原素材的旧图片副本。');continue}
   g.removeAttribute('data-bound');initFigure(g);
  }
 }

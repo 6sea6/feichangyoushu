@@ -19,8 +19,11 @@ mod tasks;
 mod lifecycle;
 mod pdf;
 mod layout_check;
+#[cfg(any(test, feature = "test-install"))]
 mod prototype_business;
+#[cfg(any(test, feature = "test-install"))]
 mod prototype_ui;
+mod splash;
 
 #[cfg(all(test, target_os = "windows", target_env = "gnu"))]
 #[link(
@@ -33,7 +36,7 @@ unsafe extern "C" {}
 use application_paths::ApplicationPaths;
 use math_bank_core::{CoreError, QuestionFilter, QuestionPage, Workspace, WorkspaceConfig};
 use serde::Serialize;
-use std::{path::PathBuf, sync::Arc};
+use std::{path::{Path, PathBuf}, sync::Arc};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub(crate) fn main_window_frame<R:tauri::Runtime,M:Manager<R>>(
@@ -130,10 +133,22 @@ async fn questions_list(
     filter: QuestionFilter,
 ) -> Result<QuestionPage, CommandError> {
     require_main(&window)?;
-    query(workspace.inner().clone(), move |workspace| {
-        workspace.questions_list(&filter)
+    let result = query(workspace.inner().clone(), move |workspace| {
+        workspace.questions_list_cards(&filter)
     })
-    .await
+    .await;
+    if let Some(splash) = window.app_handle().try_state::<Arc<splash::DesktopSplash>>() {
+        if !splash.is_revealed() {
+            splash.mark("first_questions_list_ready");
+            let splash = splash.inner().clone();
+            let win = window.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(35));
+                splash.reveal_main_window(&win, "reveal_after_first_questions_paint");
+            });
+        }
+    }
+    result
 }
 
 #[tauri::command]
@@ -183,6 +198,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let resources=std::env::current_exe()?.parent().ok_or("executable directory missing")?.join("resources");
         return course_cli::run(&arguments,&resources,context);
     }
+    let splash = Arc::new(splash::DesktopSplash::start_if_interactive(arguments.is_empty()));
     let install_smoke = test_install_report(&arguments)?;
     if arguments.first().is_some_and(|value| {
         matches!(
@@ -253,12 +269,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             "--prototype-pdf" | "--prototype-fallback-pdf"
         )
     });
+    #[cfg(any(test, feature = "test-install"))]
     let ui_probe = arguments
         .first()
         .is_some_and(|value| value == "--prototype-ui");
+    #[cfg(not(any(test, feature = "test-install")))]
+    let ui_probe = false;
+    #[cfg(any(test, feature = "test-install"))]
     let business_probe = arguments
         .first()
         .is_some_and(|value| value == "--prototype-business");
+    #[cfg(not(any(test, feature = "test-install")))]
+    let business_probe = false;
     let fallback_fonts = arguments
         .first()
         .is_some_and(|value| value == "--prototype-fallback-pdf");
@@ -329,10 +351,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             app_info, workspace_session, questions_list, question_get, metadata_get,
             business_commands::question_update,
             business_commands::question_create,
+            business_commands::questions_get_many,
             business_commands::question_delete,
             business_commands::recommendations_list,
             business_commands::baskets_list,
             business_commands::baskets_get,
+            business_commands::baskets_questions,
             business_commands::baskets_create,
             business_commands::baskets_update,
             business_commands::baskets_delete,
@@ -375,21 +399,49 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     builder
         .setup(move |app| {
             if let Some(output) = output.clone() {
-                if business_probe {
-                    prototype_business::start(app, output)?;
-                } else if ui_probe {
-                    prototype_ui::start(app, output)?;
-                } else {
+                #[cfg(any(test, feature = "test-install"))]
+                {
+                    if business_probe {
+                        prototype_business::start(app, output)?;
+                    } else if ui_probe {
+                        prototype_ui::start(app, output)?;
+                    } else {
+                        pdf::start(app, output, pdfium.clone().unwrap(), fallback_fonts)?;
+                    }
+                }
+                #[cfg(not(any(test, feature = "test-install")))]
+                {
+                    let _ = (business_probe, ui_probe);
                     pdf::start(app, output, pdfium.clone().unwrap(), fallback_fonts)?;
                 }
             } else {
+                splash.mark("setup_begin");
+                app.manage(splash.clone());
                 let paths = ApplicationPaths::resolve()?;
                 app.manage(paths.initialize()?);
+                let stale_cache_dirs = snapshot_stale_cache_dirs(&paths.cache);
                 course_commands::initialize(app,&paths.cache,&resources)?;
                 app.manage(Arc::new(export_service::ExportService::new(&resources,&paths.cache,&paths.webview)?));
+                if !stale_cache_dirs.is_empty() {
+                    std::thread::spawn(move || remove_stale_cache_dirs(stale_cache_dirs));
+                }
+                splash.mark("services_initialized");
+                #[cfg(not(feature = "test-install"))]
+                {
+                    let seed_zip = resources.join("seed-workspace.zip");
+                    if !paths.workspace.join("bank.sqlite3").exists() && seed_zip.is_file() {
+                        splash.set_stage("首次启动：正在初始化内置题库…");
+                        if Workspace::seed_if_empty(&paths.workspace, &seed_zip)? {
+                            splash.mark("workspace_seeded");
+                        }
+                    }
+                }
+                splash.set_stage("正在打开本地题库…");
                 let workspace=Arc::new(Workspace::open(WorkspaceConfig::new(
                     paths.workspace.clone(),
                 )?)?);
+                splash.mark("workspace_opened");
+                splash.set_stage("正在准备教学工作台…");
                 app.manage(Arc::new(tasks::Tasks::new(workspace.clone(),app.handle().clone())?));
                 app.manage(lifecycle::Lifecycle::default());
                 app.manage(workspace);
@@ -405,15 +457,33 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         })
                         .inner_size(1280.0, 860.0)
                         .min_inner_size(960.0, 640.0)
+                        .background_color(tauri::window::Color(0xf7, 0xf8, 0xf4, 0xff))
                         .data_directory(paths.webview.clone());
-                let window = if install_smoke.is_some() {
+                #[cfg(feature = "test-install")]
+                let is_install_smoke = install_smoke.is_some();
+                #[cfg(not(feature = "test-install"))]
+                let is_install_smoke = false;
+
+                #[cfg(feature = "test-install")]
+                let window = if is_install_smoke {
                     window.initialization_script(prototype_ui::FETCH_PROBE_SCRIPT)
                 } else {
-                    window
+                    configure_main_window_reveal(window, &splash)
                 }
                 .build()?;
+                #[cfg(not(feature = "test-install"))]
+                let window = configure_main_window_reveal(window, &splash).build()?;
+                splash.mark("window_built");
+                #[cfg(feature = "test-install")]
                 if let Some(report) = install_smoke {
                     prototype_ui::start_install_smoke(app, window, paths, report)?;
+                } else {
+                    spawn_splash_safety_timeout(&splash, &window);
+                }
+                #[cfg(not(feature = "test-install"))]
+                {
+                    let _ = (is_install_smoke, install_smoke);
+                    spawn_splash_safety_timeout(&splash, &window);
                 }
             }
             Ok(())
@@ -486,6 +556,82 @@ fn test_install_report(
             .create_new(true)
             .open(report)?,
     ))
+}
+
+/// Snapshot existing subdirectories or files inside transient preview/export cache dirs before startup initialization.
+fn snapshot_stale_cache_dirs(cache: &Path) -> Vec<PathBuf> {
+    let mut entries = Vec::new();
+    for subdir in ["course-previews", "backup-previews", "export-jobs"] {
+        let dir = cache.join(subdir);
+        let Ok(meta) = std::fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            continue;
+        }
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            let path = entry.path();
+            if let Ok(entry_meta) = std::fs::symlink_metadata(&path) {
+                if !entry_meta.file_type().is_symlink() {
+                    entries.push(path);
+                }
+            }
+        }
+    }
+    entries
+}
+
+/// Remove stale cache entries from previous runs on a background thread without blocking startup.
+fn remove_stale_cache_dirs(entries: Vec<PathBuf>) {
+    for path in entries {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            let _ = std::fs::remove_dir_all(&path);
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+fn configure_main_window_reveal<'a>(
+    window: WebviewWindowBuilder<'a, tauri::Wry, tauri::App>,
+    splash: &Arc<splash::DesktopSplash>,
+) -> WebviewWindowBuilder<'a, tauri::Wry, tauri::App> {
+    let splash_on_load = splash.clone();
+    window
+        .center()
+        .visible(false)
+        .on_page_load(move |win, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                splash_on_load.mark("page_load_finished");
+                let splash_fallback = splash_on_load.clone();
+                let win_clone = win.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                    splash_fallback.reveal_main_window(&win_clone, "reveal_after_page_load_settle");
+                });
+            }
+        })
+}
+
+fn spawn_splash_safety_timeout(
+    splash: &Arc<splash::DesktopSplash>,
+    window: &tauri::WebviewWindow,
+) {
+    let splash_timeout = splash.clone();
+    let win_timeout = window.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        splash_timeout.reveal_main_window(&win_timeout, "reveal_on_safety_timeout");
+    });
 }
 
 #[cfg(test)]
@@ -587,5 +733,22 @@ mod tests {
                 "{denied}"
             );
         }
+    }
+
+    #[test]
+    fn stale_cache_dir_snapshot_removes_transient_subdirs_only() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path();
+        for dir in ["course-previews", "backup-previews", "export-jobs", "keep-other"] {
+            std::fs::create_dir_all(cache.join(dir).join("stale-item")).unwrap();
+        }
+        std::fs::write(cache.join("export-jobs").join("leftover.tmp"), b"x").unwrap();
+        let stale = super::snapshot_stale_cache_dirs(cache);
+        assert_eq!(stale.len(), 4);
+        super::remove_stale_cache_dirs(stale);
+        for dir in ["course-previews", "backup-previews", "export-jobs"] {
+            assert_eq!(std::fs::read_dir(cache.join(dir)).unwrap().count(), 0);
+        }
+        assert!(cache.join("keep-other").join("stale-item").is_dir());
     }
 }

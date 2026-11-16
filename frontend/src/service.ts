@@ -190,6 +190,13 @@ async function desktopRequest<T>(path: string, init?: RequestInit): Promise<T> {
     if(method==='POST'&&url.pathname==='/questions'){
       return await invoke<T>('question_create',{changes:requestPatch(init)});
     }
+    if (method === 'POST' && url.pathname === '/questions/batch') {
+      const ids = requestPatch(init).ids;
+      if (!Array.isArray(ids) || !ids.every(id => typeof id === 'number' && Number.isSafeInteger(id) && id > 0)) {
+        throw invalidInput('题目批量查询编号无效');
+      }
+      return await invoke<T>('questions_get_many', { ids });
+    }
     const question = /^\/questions\/([0-9]+)$/.exec(url.pathname);
     if (method === 'GET' && question) return await invoke<T>('question_get', { id: recordId(question[1]) });
     if (method === 'PATCH' && question) {
@@ -212,6 +219,10 @@ async function desktopRequest<T>(path: string, init?: RequestInit): Promise<T> {
     if (method === 'GET' && url.pathname === '/baskets') return await invoke<T>('baskets_list');
     if (method === 'POST' && url.pathname === '/baskets') {
       return await invoke<T>('baskets_create', { patch: requestPatch(init) });
+    }
+    const basketQuestions = /^\/baskets\/([0-9]+)\/questions$/.exec(url.pathname);
+    if (method === 'GET' && basketQuestions) {
+      return await invoke<T>('baskets_questions', { id: recordId(basketQuestions[1]) });
     }
     const basket = /^\/baskets\/([0-9]+)$/.exec(url.pathname);
     if (method === 'GET' && basket) return await invoke<T>('baskets_get', { id: recordId(basket[1]) });
@@ -305,13 +316,14 @@ export type ExportRequest = {
   title?: string;
   settings?: Record<string, unknown>;
 };
-export type ExportResult = SavedFile & { output_id:string;saved_path: string; questions: number; image_body_question_ids?: number[]; layout_review_pages?: number[] };
+export type ExportResult = SavedFile & { output_id:string;saved_path: string; questions: number; image_body_question_ids?: number[] };
 export type ExportDownloadResult = ExportResult | { files:ExportResult[];questions:number };
 export function savedExportFiles(result:ExportDownloadResult):ExportResult[]{return 'files' in result?result.files:[result];}
 function announceExports(files:ExportResult[]){
   if(typeof window.dispatchEvent==='function')for(const file of files)window.dispatchEvent(new CustomEvent('math-export-saved',{detail:file}));
 }
 export function exportFile(request: ExportRequest): Promise<ExportDownloadResult | null> {
+  if (!isDesktop()) throw invalidInput('旧网页导出已停用，请使用当前 Rust 桌面版');
   // The backend accepts the former PDF value for retrying saved tasks.
   if (!['html', 'docx', 'pdf', 'native_pdf'].includes(request.format)) throw invalidInput('导出格式无效');
   if (request.source.kind === 'catalog') {
@@ -340,3 +352,11 @@ export function applicationState():Promise<{busy:boolean;dirty:boolean}>{return 
 export function exitApplication():Promise<void>{return nativeCommand('app_exit');}
 export function onTaskProgress(handler:(task:DesktopTask)=>void):Promise<UnlistenFn>{return listen<DesktopTask>('task-progress',event=>handler(event.payload));}
 export function onCloseRequested(handler:()=>void):Promise<UnlistenFn>{return listen('close-requested',handler);}
+
+export async function getQuestionsBatch<T extends { id: number }>(ids: number[]): Promise<T[]> {
+  if (!ids.length) return [];
+  if (isDesktop()) {
+    return await api<T[]>('/questions/batch', { method: 'POST', body: JSON.stringify({ ids }) });
+  }
+  return await Promise.all(ids.map(id => api<T>(`/questions/${id}`)));
+}

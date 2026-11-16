@@ -1,7 +1,97 @@
 //! Persistent desktop task records. No operation is replayed after interruption.
 use crate::{CoreError, Workspace};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
+
+const MAX_ERROR_DETAILS_BYTES: usize = 16 * 1024;
+const MAX_HISTORICAL_PAYLOAD_BYTES: usize = 32 * 1024;
+const MAX_HISTORICAL_JOBS: i64 = 200;
+
+pub(crate) const JOB_INDEX_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS job_index (
+    id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+    kind_type TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    status TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS job_index_status ON job_index(kind_type, status, id);
+CREATE INDEX IF NOT EXISTS job_index_task ON job_index(kind_type, task_id);
+"#;
+
+pub(crate) fn rebuild_job_index(connection: &Connection) -> Result<(), CoreError> {
+    let consistent: bool = connection.query_row(
+        "SELECT (SELECT COUNT(*) FROM jobs)=(SELECT COUNT(*) FROM job_index)",
+        [],
+        |row| row.get(0),
+    )?;
+    if consistent {
+        return Ok(());
+    }
+    connection.execute_batch(
+        "DELETE FROM job_index;
+         INSERT OR REPLACE INTO job_index(id,kind_type,task_id,status)
+         SELECT id,
+             CASE WHEN json_valid(payload) THEN COALESCE(json_extract(payload,'$.type'),'') ELSE '' END,
+             CASE WHEN json_valid(payload) THEN COALESCE(json_extract(payload,'$.task_id'),'') ELSE '' END,
+             CASE WHEN json_valid(payload) THEN COALESCE(json_extract(payload,'$.status'),'') ELSE '' END
+         FROM jobs;",
+    )?;
+    Ok(())
+}
+
+fn sync_job_index(connection: &Connection, id: i64, record: &Value) -> Result<(), CoreError> {
+    let kind_type = record["type"].as_str().unwrap_or("");
+    let task_id = record["task_id"].as_str().unwrap_or("");
+    let status = record["status"].as_str().unwrap_or("");
+    connection.execute(
+        "INSERT INTO job_index(id,kind_type,task_id,status) VALUES (?1,?2,?3,?4)
+         ON CONFLICT(id) DO UPDATE SET kind_type=excluded.kind_type,task_id=excluded.task_id,status=excluded.status",
+        params![id, kind_type, task_id, status],
+    )?;
+    Ok(())
+}
+
+fn trim_error_details(mut error: Value) -> Value {
+    if let Some(object) = error.as_object_mut() {
+        if let Some(details) = object.get("details") {
+            if let Ok(serialized) = serde_json::to_string(details) {
+                if serialized.len() > MAX_ERROR_DETAILS_BYTES {
+                    let preview: String = serialized.chars().take(512).collect();
+                    object.insert(
+                        "details".into(),
+                        json!({"truncated":true,"original_bytes":serialized.len(),"preview":preview}),
+                    );
+                }
+            }
+        }
+    }
+    error
+}
+
+fn shrink_oversized_task_payload(task: &mut Value) -> bool {
+    let mut changed = false;
+    if let Some(error) = task.get("error").cloned() {
+        let trimmed = trim_error_details(error);
+        if trimmed != task["error"] {
+            task["error"] = trimmed;
+            changed = true;
+        }
+    }
+    if serde_json::to_string(task).is_ok_and(|encoded| encoded.len() > MAX_HISTORICAL_PAYLOAD_BYTES) {
+        if let Some(request) = task.get_mut("request").and_then(Value::as_object_mut) {
+            if request.get("truncated") != Some(&json!(true)) {
+                let original_keys: Vec<String> = request.keys().cloned().collect();
+                *request = serde_json::Map::from_iter([
+                    ("truncated".into(), json!(true)),
+                    ("keys".into(), json!(original_keys)),
+                ]);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 fn invalid(message: &str) -> CoreError {
     CoreError::InvalidInput(message.into())
 }
@@ -27,13 +117,17 @@ impl Workspace {
         {
             return Err(invalid("任务类型无效"));
         }
-        let connection = self.connection()?;
+        let mut connection = self.connection()?;
+        let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut record = json!({"type":"desktop_task","task_id":uuid::Uuid::new_v4().simple().to_string(),"kind":kind,"request":request,"status":"queued","stage":"排队中","progress":0,"can_cancel":true,"created_at":now()?,"updated_at":now()?});
-        connection.execute(
+        tx.execute(
             "INSERT INTO jobs(payload) VALUES (?)",
             [serde_json::to_string(&record)?],
         )?;
-        record["id"] = connection.last_insert_rowid().into();
+        let id = tx.last_insert_rowid();
+        sync_job_index(&tx, id, &record)?;
+        tx.commit()?;
+        record["id"] = id.into();
         Ok(record)
     }
     pub fn task_update(
@@ -56,7 +150,7 @@ impl Workspace {
         }
         let mut connection = self.connection()?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let row:Option<(i64,String)>=tx.query_row("SELECT id,payload FROM jobs WHERE json_extract(payload,'$.type')='desktop_task' AND json_extract(payload,'$.task_id')=?",[task_id],|row|Ok((row.get(0)?,row.get(1)?))).optional()?;
+        let row:Option<(i64,String)>=tx.query_row("SELECT j.id,j.payload FROM jobs j JOIN job_index i ON i.id=j.id WHERE i.kind_type='desktop_task' AND i.task_id=?",[task_id],|row|Ok((row.get(0)?,row.get(1)?))).optional()?;
         let (id, payload) = row.ok_or(CoreError::NotFound(0))?;
         let mut record: Value = serde_json::from_str(&payload)?;
         if record["type"] != "desktop_task" {
@@ -76,12 +170,13 @@ impl Workspace {
         record["updated_at"] = now()?.into();
         if let Some(detail)=export_progress{record["export_progress"]=detail;}
         if let Some(error) = error {
-            record["error"] = error;
+            record["error"] = trim_error_details(error);
         }
         tx.execute(
             "UPDATE jobs SET payload=? WHERE id=?",
             params![serde_json::to_string(&record)?, id],
         )?;
+        sync_job_index(&tx, id, &record)?;
         tx.commit()?;
         record["id"] = id.into();
         Ok(record)
@@ -98,7 +193,7 @@ impl Workspace {
         }
         let mut connection = self.connection()?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let exists:i64=tx.query_row("SELECT count(*) FROM jobs WHERE json_extract(payload,'$.type')='desktop_task' AND json_extract(payload,'$.task_id')=?",[task_id],|row|row.get(0))?;
+        let exists:i64=tx.query_row("SELECT count(*) FROM job_index WHERE kind_type='desktop_task' AND task_id=?",[task_id],|row|row.get(0))?;
         if exists == 0 {
             let mut record = record.clone();
             record
@@ -110,6 +205,8 @@ impl Workspace {
                 "INSERT INTO jobs(payload) VALUES (?)",
                 [serde_json::to_string(&record)?],
             )?;
+            let id = tx.last_insert_rowid();
+            sync_job_index(&tx, id, &record)?;
         }
         tx.commit()?;
         Ok(())
@@ -124,9 +221,9 @@ impl Workspace {
     fn task_records(&self, active_only:bool) -> Result<Vec<Value>, CoreError> {
         let connection = self.connection()?;
         let sql=if active_only{
-            "SELECT id,payload FROM jobs WHERE json_extract(payload,'$.type')='desktop_task' AND json_extract(payload,'$.status') IN ('queued','running') ORDER BY id DESC"
+            "SELECT j.id,j.payload FROM jobs j JOIN job_index i ON i.id=j.id WHERE i.kind_type='desktop_task' AND i.status IN ('queued','running') ORDER BY j.id DESC"
         }else{
-            "SELECT id,payload FROM jobs WHERE json_extract(payload,'$.type')='desktop_task' ORDER BY id DESC LIMIT 100"
+            "SELECT j.id,j.payload FROM jobs j JOIN job_index i ON i.id=j.id WHERE i.kind_type='desktop_task' ORDER BY j.id DESC LIMIT 100"
         };
         let mut query=connection.prepare(sql)?;
         let mut rows = query.query([])?;
@@ -145,7 +242,7 @@ impl Workspace {
         let mut connection = self.connection()?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let unfinished = {
-            let mut query=tx.prepare("SELECT id,payload FROM jobs WHERE json_extract(payload,'$.type')='desktop_task' AND json_extract(payload,'$.status') IN ('queued','running')")?;
+            let mut query=tx.prepare("SELECT j.id,j.payload FROM jobs j JOIN job_index i ON i.id=j.id WHERE i.kind_type='desktop_task' AND i.status IN ('queued','running')")?;
             query
                 .query_map([], |row| {
                     Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
@@ -166,6 +263,29 @@ impl Workspace {
                 "UPDATE jobs SET payload=? WHERE id=?",
                 params![serde_json::to_string(&task)?, id],
             )?;
+            sync_job_index(&tx, *id, &task)?;
+        }
+        tx.execute(
+            "DELETE FROM jobs WHERE id IN (SELECT id FROM job_index WHERE kind_type='desktop_task' AND status NOT IN ('queued','running') ORDER BY id DESC LIMIT -1 OFFSET ?)",
+            [MAX_HISTORICAL_JOBS],
+        )?;
+        let oversized = {
+            let mut query = tx.prepare("SELECT j.id,j.payload FROM jobs j JOIN job_index i ON i.id=j.id WHERE i.kind_type='desktop_task' AND i.status NOT IN ('queued','running') AND length(j.payload)>?")?;
+            query
+                .query_map([MAX_HISTORICAL_PAYLOAD_BYTES as i64], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        for (id, payload) in oversized {
+            if let Ok(mut task) = serde_json::from_str::<Value>(&payload) {
+                if shrink_oversized_task_payload(&mut task) {
+                    tx.execute(
+                        "UPDATE jobs SET payload=? WHERE id=?",
+                        params![serde_json::to_string(&task)?, id],
+                    )?;
+                }
+            }
         }
         tx.commit()?;
         Ok(changed)

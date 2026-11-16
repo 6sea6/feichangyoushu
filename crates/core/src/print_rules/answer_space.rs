@@ -86,7 +86,8 @@ fn visit_credit(node:&Node,metrics:&impl PrintMetrics,rows:&mut Vec<CreditRow>){
     if ["table","p","pre"].contains(&node.tag.as_str()){return}
     let mut pending=Vec::new();for child in &node.children{if let Some(image)=child.element().filter(|n|n.tag=="img"){if let Some(sizes)=credit_sizes(image,metrics,38.,"diagram"){pending.extend(sizes)}else{let _=credit_rows(&pending,0.,PAGE_WIDTH_MM,rows);pending.clear();}}else{if child.element().is_some()||!child.text().trim_matches(whitespace).is_empty(){let _=credit_rows(&pending,0.,PAGE_WIDTH_MM,rows);pending.clear();}if let Some(child)=child.element(){visit_credit(child,metrics,rows)}}}let _=credit_rows(&pending,0.,PAGE_WIDTH_MM,rows);
 }
-pub fn answer_space_measurement(pages:&[Node],target:f64,metrics:&impl PrintMetrics)->AnswerSpace{let mut rows=Vec::new();for page in pages{visit_credit(page,metrics,&mut rows)}let credit_mm=rows.iter().map(|row|row.credit_mm).sum::<f64>();let lines=(target-credit_mm/LINE_MM-1e-9).ceil().max(0.)as u32;AnswerSpace{lines,credit_mm,rows}}
+pub fn remaining_lines(target:f64,credit_mm:f64)->u32{(target-credit_mm/LINE_MM-1e-9).ceil().max(0.)as u32}
+pub fn answer_space_measurement(pages:&[Node],target:f64,metrics:&impl PrintMetrics)->AnswerSpace{let mut rows=Vec::new();for page in pages{visit_credit(page,metrics,&mut rows)}let credit_mm=rows.iter().map(|row|row.credit_mm).sum::<f64>();let lines=remaining_lines(target,credit_mm);AnswerSpace{lines,credit_mm,rows}}
 #[cfg(test)]pub(crate) mod tests{
  use super::*;
  pub struct Metrics;

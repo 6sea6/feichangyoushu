@@ -2,8 +2,7 @@ import unittest
 import tempfile,json
 from bs4 import BeautifulSoup
 from backend.math_structure import normalize_math_groups
-from backend.exports import TreeParser
-from backend.exports import _safe_html
+from backend.content_tree import TreeParser
 from pathlib import Path
 
 
@@ -29,11 +28,6 @@ class MathStructureTests(unittest.TestCase):
                        '<p>普通文字 (a+b)<sup>2</sup>，小数1.2</p>']:
             self.assertEqual(normalize_math_groups(source),source)
 
-    def test_export_preserves_explicit_math_fence_size_only(self):
-        source='<p stretchy="false">题</p><math><mo stretchy="false">(</mo><mi>x</mi><mo stretchy="true">)</mo></math>'
-        soup=BeautifulSoup(_safe_html(TreeParser(source).root,Path('.')),'html.parser')
-        self.assertNotIn('stretchy',soup.p.attrs)
-        self.assertEqual([n['stretchy'] for n in soup.select('mo')],['false','true'])
 
     def test_maker_repairs_pages_and_answers_without_changing_source(self):
         from backend.course_package import build_package,read_package,body_html

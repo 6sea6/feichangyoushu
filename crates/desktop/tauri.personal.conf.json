@@ -22,10 +22,11 @@
       "resources/webview2-loader/NOTICE.txt": "resources/webview2-loader/NOTICE.txt"
     },
     "windows": {
-      "webviewInstallMode": {"type": "offlineInstaller", "silent": true},
+      "webviewInstallMode": {"type": "downloadBootstrapper", "silent": true},
       "nsis": {
         "installMode": "currentUser",
         "languages": ["SimpChinese"],
+        "installerIcon": "icons/icon.ico",
         "template": "installer/personal-template.nsi",
         "installerHooks": "installer/hooks.nsh"
       }

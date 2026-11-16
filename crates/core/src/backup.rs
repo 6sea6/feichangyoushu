@@ -12,14 +12,10 @@ pub(crate) fn database_snapshot(
     let mut destination = Connection::open(target)?;
     {
         let backup = rusqlite::backup::Backup::new(connection, &mut destination)?;
-        backup.run_to_completion(64, Duration::from_millis(5), None)?;
+        backup.run_to_completion(2048, Duration::ZERO, None)?;
     }
     crate::question_record::migrate_database(&destination)?;
-    destination.execute_batch(
-        "DROP TABLE IF EXISTS question_knowledge; DROP TABLE IF EXISTS question_methods; \
-         DROP TABLE IF EXISTS question_index; DROP TABLE IF EXISTS question_catalog; DROP TABLE IF EXISTS workspace_meta; \
-         DROP INDEX IF EXISTS snapshot_basket; DROP INDEX IF EXISTS mistake_question;",
-    )?;
+    destination.execute_batch(crate::projection::DROP_REBUILDABLE_OBJECTS_SQL)?;
     destination.pragma_update(None, "journal_mode", "DELETE")?;
     destination
         .close()
@@ -39,8 +35,61 @@ pub(crate) fn create_from_path(
     create_from_path_with_policy(config,target,is_cancelled,false)
 }
 
+pub(crate) fn create_recovery_snapshot(
+    config: &WorkspaceConfig,
+    prefix: &str,
+    max_keep: usize,
+    is_cancelled: &mut impl FnMut() -> bool,
+) -> Result<Value, CoreError> {
+    let recovery = config.recovery_path();
+    let _directory_guard =
+        archive::create_guarded_directory(&recovery).map_err(|error| invalid(error.to_string()))?;
+    let target = recovery.join(format!("{prefix}{}.zip", uuid::Uuid::new_v4().simple()));
+    let summary = write_backup_zip(config, &target, is_cancelled, false)?;
+    rotate_recovery_snapshots(&recovery, prefix, &target, max_keep)?;
+    Ok(summary)
+}
+
+fn rotate_recovery_snapshots(
+    recovery: &Path,
+    prefix: &str,
+    keep_new: &Path,
+    max_keep: usize,
+) -> Result<(), CoreError> {
+    if max_keep == 0 {
+        return Ok(());
+    }
+    let mut existing = Vec::new();
+    for entry in std::fs::read_dir(recovery)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path == keep_new {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if !name.starts_with(prefix) || !name.ends_with(".zip") {
+            continue;
+        }
+        let metadata = std::fs::symlink_metadata(&path)?;
+        if metadata.is_file() {
+            existing.push((metadata.modified().ok(), name.to_owned(), path));
+        }
+    }
+    existing.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| right.1.cmp(&left.1)));
+    for (_, _, stale) in existing.into_iter().skip(max_keep.saturating_sub(1)) {
+        let _ = std::fs::remove_file(stale);
+    }
+    Ok(())
+}
+
 fn create_from_path_with_policy(config:&WorkspaceConfig,target:&Path,is_cancelled:&mut impl FnMut()->bool,replace:bool)->Result<Value,CoreError> {
     let _destination_guard=crate::output::target_guard(config,target,replace)?;
+    write_backup_zip(config, target, is_cancelled, replace)
+}
+
+fn write_backup_zip(config:&WorkspaceConfig,target:&Path,is_cancelled:&mut impl FnMut()->bool,replace:bool)->Result<Value,CoreError> {
     if is_cancelled() { return Err(CoreError::Cancelled); }
     let source = Connection::open_with_flags(config.database_path(), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     source.busy_timeout(Duration::from_secs(30))?;
@@ -64,11 +113,11 @@ fn create_from_path_with_policy(config:&WorkspaceConfig,target:&Path,is_cancelle
             .start_file("bank.sqlite3", options)
             .map_err(|error| invalid(error.to_string()))?;
         std::io::copy(&mut File::open(&database)?, &mut archive)?;
-        for (directory, pattern, compression) in [
+        for (directory, pattern, default_compression) in [
             (
                 "assets",
                 r"^[0-9a-f]{64}\.(png|jpg|gif|webp|svg)$",
-                CompressionMethod::Deflated,
+                CompressionMethod::Stored,
             ),
             (
                 "originals",
@@ -90,6 +139,11 @@ fn create_from_path_with_policy(config:&WorkspaceConfig,target:&Path,is_cancelle
                     .and_then(|name| name.to_str())
                     .filter(|name| pattern.is_match(name))
                     .ok_or_else(|| invalid("工作区包含不受支持的素材或原稿路径"))?;
+                let compression = if directory == "assets" && name.ends_with(".svg") {
+                    CompressionMethod::Deflated
+                } else {
+                    default_compression
+                };
                 let source = archive::AbsoluteFile::open(&path)
                     .map_err(|error| invalid(error.to_string()))?;
                 archive

@@ -68,6 +68,7 @@ pub fn start(app: &mut tauri::App, output: PathBuf) -> Result<(), Box<dyn std::e
     Ok(())
 }
 
+#[cfg_attr(not(feature = "test-install"), allow(dead_code))]
 pub(crate) fn start_install_smoke(
     app: &mut tauri::App,
     window: tauri::WebviewWindow,

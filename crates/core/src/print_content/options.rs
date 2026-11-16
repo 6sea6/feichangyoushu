@@ -5,7 +5,8 @@ use regex::Regex;
 #[derive(Clone)]enum Part{Content(Tree),Label(char,String)}
 fn linear_parts(source:&Tree)->Vec<Part>{
     if let Tree::Text(text)=source{
-        let pattern=Regex::new(r"[（(]\s*([ABCD])\s*[）)]|([ABCD])[.．、]").unwrap();let mut result=vec![];let mut start=0;
+        static OPTION_PART:std::sync::OnceLock<Regex>=std::sync::OnceLock::new();
+        let pattern=OPTION_PART.get_or_init(||Regex::new(r"[（(]\s*([ABCD])\s*[）)]|([ABCD])[.．、]").unwrap());let mut result=vec![];let mut start=0;
         for found in pattern.captures_iter(text){let full=found.get(0).unwrap();if text[..full.start()].chars().next_back().is_some_and(|character|character.is_ascii_alphanumeric()){continue;}result.push(Part::Content(Tree::Text(text[start..full.start()].into())));result.push(Part::Label(found.get(1).or_else(||found.get(2)).unwrap().as_str().chars().next().unwrap(),full.as_str().into()));start=full.end();}
         result.push(Part::Content(Tree::Text(text[start..].into())));return result;
     }
@@ -57,12 +58,14 @@ pub(super) fn group_graphics(root:&mut Node){
     // Some classroom authors used option-figure merely to put diagrams in a
     // horizontal row. An explicit diagram caption is positive semantic evidence;
     // the CSS class alone must not turn 图1/图2 into answer choices.
-    let choice_label=Regex::new(r"^[（(]?[A-D][）)]?[.．、:：]?$").unwrap();
+    static CHOICE_LABEL:std::sync::OnceLock<Regex>=std::sync::OnceLock::new();
+    let choice_label=CHOICE_LABEL.get_or_init(||Regex::new(r"^[（(]?[A-D][）)]?[.．、:：]?$").unwrap());
     let bound_options=labels.as_ref().is_some_and(|cells|!figures.is_empty()&&cells.len()==figures.len()&&cells.iter().all(|cell|{
         let label=find_class(cell,"item-label").or_else(||find_class(cell,"option-label")).unwrap_or(cell);
         choice_label.is_match(label.text().trim())
     }));
-    let diagram_label=Regex::new(r"^图\s*(?:[0-9]+(?:[-－][0-9]+)?|[一二三四五六七八九十]+|[①②③④⑤⑥⑦⑧⑨⑩])$").unwrap();
+    static DIAGRAM_LABEL:std::sync::OnceLock<Regex>=std::sync::OnceLock::new();
+    let diagram_label=DIAGRAM_LABEL.get_or_init(||Regex::new(r"^图\s*(?:[0-9]+(?:[-－][0-9]+)?|[一二三四五六七八九十]+|[①②③④⑤⑥⑦⑧⑨⑩])$").unwrap());
     fn release(n:&mut Node,protected:bool,diagram_label:&Regex){
         let protected=protected||n.has_class("options")||n.has_class("graphic-options")||n.attr("data-print-role")==Some("option");
         if !protected&&n.has_class("option-figure")&&find_class(n,"figure-caption").is_some_and(|c|diagram_label.is_match(c.text().trim())){

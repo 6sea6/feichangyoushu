@@ -4,8 +4,13 @@ import unittest
 import zipfile
 from pathlib import Path
 from lxml import etree
-from backend.exports import TreeParser,export_questions
-from backend.print_content import normalize_print_html,_walk
+from backend.content_tree import TreeParser, serialize_print_node, _walk
+from backend.page_references import normalize_page_references
+
+def normalize_print_html(markup):
+    root=TreeParser(markup).root
+    normalize_page_references(root)
+    return serialize_print_node(root)
 
 
 class PageReferenceTests(unittest.TestCase):
@@ -31,17 +36,6 @@ class PageReferenceTests(unittest.TestCase):
                      '<p>教材</p><p><math><mi>P</mi><mn>117</mn></math></p>']:
             self.assertNotIn('data-math-role="abbreviation"',normalize_print_html(body),body)
 
-    def test_saved_source_is_immutable_and_word_page_letter_is_upright(self):
-        q={'id':12,'stem_html':'<p>教材<math><mi>P</mi><mn>117</mn></math>例题；点<math><mi>P</mi></math>。</p>'};before=copy.deepcopy(q)
-        with tempfile.TemporaryDirectory() as directory:
-            path=Path(directory)/'sample.docx';export_questions([q],'docx',False,path,Path('.'))
-            with zipfile.ZipFile(path) as z:root=etree.fromstring(z.read('word/document.xml'))
-            ns={'m':'http://schemas.openxmlformats.org/officeDocument/2006/math'}
-            letters=root.xpath('.//m:r[m:t="P"]',namespaces=ns)
-            self.assertEqual(len(letters),2)
-            self.assertTrue(letters[0].xpath('./m:rPr/m:sty[@m:val="p"]',namespaces=ns))
-            self.assertFalse(letters[1].xpath('./m:rPr/m:sty[@m:val="p"]',namespaces=ns))
-        self.assertEqual(q,before)
 
 
 if __name__=='__main__':unittest.main()

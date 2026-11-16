@@ -9,6 +9,7 @@ pub mod content_exchange;
 pub mod export_tree;
 pub mod figure_anchors;
 mod figure_splits;
+mod figure_caption_assets;
 pub mod export_input;
 pub mod print_rules;
 pub mod print_content;
@@ -37,6 +38,7 @@ mod projection;
 mod recommendations;
 pub mod strict_json;
 mod workspace;
+pub mod workspace_seed;
 
 pub use projection::{QuestionFilter, QuestionPage};
 pub use workspace::{CoreError, QuestionPatch, Workspace, WorkspaceConfig};

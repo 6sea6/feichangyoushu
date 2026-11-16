@@ -13,6 +13,35 @@ fn request(source: ExportSource) -> ExportRequest {
         settings: None,
     }
 }
+
+#[test]
+fn catalog_and_basket_share_explicit_settings_and_original_constraints() {
+    let (_dir, workspace, questions) = setup();
+    let ids = questions.iter().map(|q| q["id"].as_i64().unwrap()).collect::<Vec<_>>();
+    let basket = workspace.basket_create(&json!({"name":"课时","question_ids":ids,
+        "settings":{"space_mode":"manual","answer_space":8,"default_score":5}})).unwrap();
+    let revision = workspace.workspace_revision().unwrap();
+    let settings = json!({"space_mode":"auto","answer_space":3,"default_score":5,"answer_placeholder":true});
+    let mut catalog_request = request(ExportSource::Catalog { question_ids: ids.clone() });
+    catalog_request.settings = Some(settings.clone());
+    let mut basket_request = request(ExportSource::Basket { basket_id:basket["id"].as_i64().unwrap(), draft:None });
+    basket_request.settings = Some(settings.clone());
+    let catalog = workspace.export_input(&catalog_request).unwrap();
+    let basket_input = workspace.export_input(&basket_request).unwrap();
+    assert_eq!(catalog.settings, basket_input.settings);
+    for (a,b) in catalog.questions.iter().zip(&basket_input.questions) {
+        assert_eq!(a["score"], b["score"]);
+        assert_eq!(a["_print_source_answer_space"], b["_print_source_answer_space"]);
+    }
+    for invalid in [json!({"space_mode":"unknown"}), json!({"answer_space":31}), json!({"answer_space":1.5}), json!({"default_score":-1})] {
+        catalog_request.settings=Some(invalid.clone());basket_request.settings=Some(invalid);
+        assert!(workspace.export_input(&catalog_request).is_err());
+        assert!(workspace.export_input(&basket_request).is_err());
+    }
+    assert_eq!(workspace.workspace_revision().unwrap(), revision);
+    assert_eq!(workspace.basket_get(basket["id"].as_i64().unwrap()).unwrap(), basket);
+    for q in questions {assert_eq!(workspace.question_get(q["id"].as_i64().unwrap()).unwrap(), q);}
+}
 fn setup() -> (tempfile::TempDir, Workspace, Vec<Value>) {
     let directory = tempfile::tempdir().unwrap();
     let workspace =

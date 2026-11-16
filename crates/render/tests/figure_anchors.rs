@@ -51,7 +51,7 @@ fn assert_order(html:&str,image:&str){let a=html.find("材料甲").unwrap();let 
 fn document(q:Value)->ExportDocument{
  let base=prototype_document();let png=base.questions[0].blocks.iter().find_map(|b|if let Block::Figure{value}=b{Some(value.png.clone())}else{None}).unwrap();
  let input=ExportInput{request:ExportRequest{source:ExportSource::Catalog{question_ids:vec![1]},format:ExportFormat::Docx,teacher:false,title:None,settings:None},title:"插图顺序验收".into(),filename:"insert.docx".into(),settings:json!({}),questions:vec![q.clone()]};
- ExportDocument::from_prepared(&input,&[q],"anchors",&mut |_|Ok(png.clone())).unwrap()
+ ExportDocument::from_prepared(&input,&[q],"anchors",&mut |_|Ok(png.to_vec())).unwrap()
 }
 
 #[test]

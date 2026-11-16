@@ -1,14 +1,18 @@
 mod docx;
 mod adapter;
+mod anatomy;
+mod box_contract;
 mod course_assets;
 pub mod classroom;
 mod fonts;
 mod html;
 pub mod latex;
+mod layout_spec;
 mod math;
 mod model;
 mod layout_engine;
 mod page_fit;
+mod rules;
 mod answer_alignment;
 mod solution_intro;
 #[path="flow_regions.rs"] mod short_flow;
@@ -19,14 +23,15 @@ mod svg;
 mod xml;
 
 pub use docx::{docx_bytes, docx_bytes_with_fonts, write_docx, write_docx_with_fonts};
-pub use course_assets::{CourseAssetExpectation, CourseAssetKind, ValidatedCourseAsset, validate_course_asset, validate_workspace_asset,prepare_course_asset,inspect_course_asset};
+pub use course_assets::{CourseAssetExpectation, CourseAssetKind, ValidatedCourseAsset, validate_course_asset, validate_workspace_asset, validate_workspace_asset_serving, prepare_course_asset, inspect_course_asset};
 pub use fonts::{ExportFonts, FontFace};
 pub use html::{print_html, print_html_with_fonts, print_html_with_vectors};
+pub use layout_spec::PrintLayoutSpec;
 pub use page_fit::{fit_print_pages,fit_print_pages_for_output,fit_print_pages_for_output_with_progress,LayoutProgress};
 pub use layout_engine::{LayoutEngine, LAYOUT_ENGINE_REVISION};
 pub use math::{Math, MathStyle, MathTokenKind, OperatorForm, parse_mathml, validate_formula_html};
 pub use model::{
-    AnswerAlignment, AutoFigure, Block, ExportDocument, ExportQuestion, Figure, Inline, QuestionKind, ReviewedAnswer, ShortQuestionFlow, TailPolicy, TextStyle, Table, TableCell, TableRole,TextFormatting,TextScript,
+    AnswerAlignment, AutoFigure, AutoSolution, Block, ExportDocument, ExportQuestion, Figure, Inline, PngBytes, QuestionKind, ReviewedAnswer, ShortQuestionFlow, TailPolicy, TextStyle, Table, TableCell, TableRole,TextFormatting,TextScript,
 };
 pub use original_pdf::{PDFIUM_DLL_SHA256, PdfiumWorker, ValidatedOriginalPdf};
 pub use pdf::{

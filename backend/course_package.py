@@ -6,7 +6,6 @@ from __future__ import annotations
 if __name__ == '__main__':
     from .course_cli_compat import main as rust_course_main
     raise SystemExit(rust_course_main())
-import argparse
 import base64
 import copy
 import hashlib
@@ -20,7 +19,7 @@ import zipfile
 from pathlib import Path
 
 from PIL import Image
-from .exports import Node, TreeParser
+from .content_tree import Node, TreeParser
 from .originals import validate_pdf
 
 FORMAT = 'math-bank-course'
@@ -339,112 +338,37 @@ def compatibility_pages(pages):
     return result
 
 
-def print_pages(pages):
-    """Join classroom continuations for paper, without changing source pages.
-
-    Only leading paragraphs that repeat existing markup (or merely refer back
-    to the classroom page) are omitted. Subquestions and new conditions always
-    remain; figures with the same asset and caption are printed once, last.
-    """
-    bodies, seen_paragraphs, figures, seen_figures = [], [], [], set()
-
-    def signature(markup):
-        return re.sub(r'\s+', '', markup).rstrip('，。；：:')
-
-    for index, page in enumerate(pages):
-        content = page['html']
-        leading = re.match(r'\s*<p>(.*?)</p>', content, re.S)
-        if leading:
-            paragraph = leading[1]
-            if index:
-                # These are presentation navigation phrases, not conditions.
-                paragraph = re.sub(r'^在(?:上一页的条件下|本题给定的条件下)[，：:]?', '', paragraph)
-                paragraph = paragraph.replace('在上一页所作的图形中', '在图中').replace('上一页图', '图')
-                token = signature(paragraph)
-                repeated = not token or token in seen_paragraphs
-                content = ('' if repeated else '<p>' + paragraph + '</p>') + content[leading.end():]
-            seen_paragraphs.append(signature(paragraph))
-        bodies.append(content)
-        for figure in page.get('figures', []):
-            key = (figure['src'], figure.get('label', ''))
-            if key not in seen_figures:
-                figures.append((page.get('layout'), figure))
-                seen_figures.add(key)
-    content = ''.join(bodies)
-    option_figures = [figure for layout, figure in figures if layout == 'options']
-
-    def picture(figure):
-        result = '<div class="figure-group print-figure"><img src="' + html.escape(figure['src'], quote=True) + '" alt="' + html.escape(figure.get('alt', ''), quote=True) + '">'
-        if figure.get('label'):
-            result += '<div class="figure-caption">' + html.escape(figure['label']) + '</div>'
-        return result + '</div>'
-
-    if option_figures:
-        content += '<div class="options graphic-options cols4">' + ''.join(picture(f) for f in option_figures) + '</div>'
-    content += ''.join(picture(figure) for layout, figure in figures if layout != 'options')
-    return [{'id': pages[0]['id'], 'html': content}]
 
 
-def export_package_preview(source,output,formats=('html','docx','pdf'),teacher=False):
-    """Preview a checked package through exactly the application's exporters."""
-    from .question_content import content_from_pages
-    from .exports import export_questions
-    from .question_types import QUESTION_TYPES
-    document,binaries=read_package(source)
-    kinds={};paths={}
-    for chapter in document['chapters']:
-        for lesson in chapter['lessons']:
-            for section in lesson['sections']:
-                for qid in section['question_ids']:
-                    kinds[qid]=section['title']
-                    paths[qid]=[{'id':node['id'],'title':node['title'],'kind':kind} for node,kind in
-                                [(document['course'],'course'),(chapter,'chapter'),(lesson,'lesson'),(section,'section')]]
-    by_id={q['id']:q for q in document['questions']}
-    questions=[dict(content_from_pages(q),id=q['id'],title=q['title'],number=q.get('number',''),
-                    catalog_path=paths[q['id']],question_type=q.get('question_type',kinds[q['id']] if kinds[q['id']] in QUESTION_TYPES else '待判断'),
-                    answer_html=q.get('answer_html',''),answer_reviewed=q.get('answer_reviewed',False)) for q in (by_id[qid] for qid in paths)]
-    from .catalog_structure import package_navigation
-    for chapter, lesson, section in _walk_tree(document['chapters']):
-        logical, source = package_navigation(document['course'], chapter, lesson, section)
-        for q in questions:
-            if q['id'] in section['question_ids']:
-                q.update(catalog_path=logical, catalog_source=source, classroom_layout=document['course'].get('classroom'))
-    output=Path(output);output.mkdir(parents=True,exist_ok=True)
-    reports={};name=re.sub(r'[<>:"/\\|?*\x00-\x1f]','_',document['course']['title']).strip(' .')[:80] or '课程预览'
-    with tempfile.TemporaryDirectory(prefix='math-package-preview-') as folder:
-        assets=Path(folder)
-        for filename,raw in binaries.items():
-            if filename.startswith('assets/'):(assets/Path(filename).name).write_bytes(raw)
-        for fmt in formats:
-            path=output/(name+'.'+fmt)
-            reports[fmt]={'file':str(path),**export_questions(questions,fmt,teacher,path,assets,document['course']['title'])}
-    return {'questions':len(questions),'exports':reports}
+def export_package_preview(source, output, formats=('html','docx','pdf'), teacher=False):
+    """Compatibility API: delegate to Rust, never import a Python renderer."""
+    from .course_cli_compat import main as rust_course_main
+    output = Path(output).resolve()
+    formats = tuple(formats)
+    if not formats or any(fmt not in {'html','docx','pdf'} for fmt in formats):
+        raise ValueError('预览格式须为 html、docx 或 pdf')
+    def preview_file(path):
+        arguments = ['preview', str(path), '--output', str(output), '--formats', *formats]
+        if teacher:
+            arguments.append('--teacher')
+        code = rust_course_main(arguments)
+        if code:
+            raise RuntimeError(f'Rust 预览失败，退出码 {code}；请查看 {output}')
+        report = json.loads((output / 'preview-result.json').read_text(encoding='utf-8'))
+        for result in report['exports'].values():
+            # Keep the original path alias for single-file callers. Batches have a files list.
+            for file in result.get('files', [result]):
+                file['file'] = file['saved_path']
+        return report
+
+    if isinstance(source, bytes):
+        with tempfile.TemporaryDirectory(prefix='course-preview-input-') as folder:
+            package = Path(folder) / 'course.zip'
+            package.write_bytes(source)
+            return preview_file(package)
+    return preview_file(Path(source).resolve())
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__); commands = parser.add_subparsers(dest='command', required=True)
-    build = commands.add_parser('build'); build.add_argument('--manifest', required=True); build.add_argument('--assets'); build.add_argument('--output', required=True); build.add_argument('--revision', type=int, default=1)
-    build.add_argument('--require-figure-complexity',action='store_true')
-    build.add_argument('--require-panel-grid',action='store_true')
-    check = commands.add_parser('validate'); check.add_argument('package')
-    preview=commands.add_parser('preview');preview.add_argument('package');preview.add_argument('--output',required=True)
-    preview.add_argument('--formats',nargs='+',choices=('html','docx','pdf'),default=['html','docx','pdf']);preview.add_argument('--teacher',action='store_true')
-    imp = commands.add_parser('import'); imp.add_argument('package'); imp.add_argument('--data-dir', required=True); imp.add_argument('--use-incoming', nargs='*', default=[])
-    args = parser.parse_args()
-    if args.command == 'build': result = build_package(args.manifest, args.assets, args.output, args.revision,args.require_figure_complexity,args.require_panel_grid)
-    elif args.command == 'validate':
-        doc, binaries = read_package(args.package); result = {'valid': True, 'course': doc['course'], 'questions': len(doc['questions']), 'assets': len(doc['assets']), 'originals': len(doc['originals'])}
-    elif args.command=='preview':result=export_package_preview(args.package,args.output,args.formats,args.teacher)
-    else:
-        import os
-        os.environ['MATH_BANK_DATA_DIR'] = str(Path(args.data_dir).resolve())
-        from . import package_import
-        preview = package_import.preview(Path(args.package).read_bytes())
-        result = package_import.apply(preview['preview_id'], args.use_incoming)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-
-
-if __name__ == '__main__':
-    try: main()
-    except (ValueError, KeyError, OSError, zipfile.BadZipFile) as error:
-        raise SystemExit(str(error))
+    from .course_cli_compat import main as rust_course_main
+    return rust_course_main()

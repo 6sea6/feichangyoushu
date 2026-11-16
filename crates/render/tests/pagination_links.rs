@@ -86,6 +86,13 @@ fn short_flow_picture_tail_shares_clearance_only_with_ordinary_short_followers()
         let mut no_filler=d.clone();no_filler.short_flows[0].table.rows.pop();
         for c in &mut no_filler.short_flows[0].table.rows[0]{c.row_span=1;}
         assert!(paragraph(&xml(&no_filler),"AFTER_FLOW").contains("w:before=\"0\""),"A natural-height band also shares its existing end clearance");
+        let mut flush_text=no_filler.clone();
+        if let Block::FlowBox{height_mm,..}=&mut flush_text.short_flows[0].table.rows[0][0].content[0]{*height_mm=60.;}
+        assert!(paragraph(&xml(&flush_text),"AFTER_FLOW").contains("w:before=\"160\""),"Text reaching past the picture bottom must keep normal leading on the next question");
+        assert!(!math_bank_render::print_html(&flush_text).unwrap().contains("flow-short flow-tail-join"));
+        let mut tiny_tail=d.clone();
+        if let Block::FlowBox{height_mm,..}=&mut tiny_tail.short_flows[0].table.rows[1][0].content[0]{*height_mm=1.0;}
+        assert!(paragraph(&xml(&tiny_tail),"AFTER_FLOW").contains("w:before=\"160\""),"Sub-leading overhang cannot replace the next question's leading gap");
         let before=xml(&d);for q in &mut d.questions{q.stable_id="renamed".into();q.original_number="981".into();}assert_eq!(before,xml(&d));
     }
 }

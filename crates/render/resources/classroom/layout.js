@@ -42,14 +42,21 @@
   return {fitted,ratio};
  }
  const compactTextClass='auto-compact-figure-text';
- function position(slide,reflow=false){
+ function position(slide,reflow=false,trial=false){
   const lowerRight=[...slide.querySelectorAll('[data-auto-position="lower-right"]')];
-  slide.classList.toggle(compactTextClass,lowerRight.some(g=>g.dataset.original==='1'&&g.dataset.autoCompactText==='1'));
-  const {rect,obstacles,controls}=geometry(slide),fixed=[...slide.querySelectorAll('.figure-group:not([data-auto-position])')].map(rect);
-  const occupied=[...obstacles,...controls,...fixed];
   const moved=g=>g.dataset.autoPositioned&&(!reflow||['Left','Top','Width'].some(key=>Math.abs(parseFloat(g.style[key.toLowerCase()])-Number(g.dataset['autoLast'+key]))>.1));
-  const remember=g=>{for(const key of ['Left','Top','Width']){g.dataset['base'+key]=g.style[key.toLowerCase()];g.dataset['autoLast'+key]=parseFloat(g.style[key.toLowerCase()]);}g.dataset.autoPositioned='1';occupied.push(rect(g));};
+  const fixedFigures=[...slide.querySelectorAll('.figure-group:not([data-auto-position])')];
   const options=[...slide.querySelectorAll('[data-auto-position="options-row"]')],row=[];
+  const automaticGroup=lowerRight.length&&lowerRight.every(g=>g.dataset.original==='1'&&!moved(g))&&!fixedFigures.length&&!options.length;
+  if(!trial){
+   // Recheck normal spacing when available space changes. Keep user-moved or
+   // fixed layouts intact, including their previously saved caption spacing.
+   if(automaticGroup)for(const g of lowerRight){delete g.dataset.autoCompactText;delete g.dataset.autoCaptionGap;}
+   slide.classList.toggle(compactTextClass,lowerRight.some(g=>g.dataset.original==='1'&&g.dataset.autoCompactText==='1'));
+  }
+  const {rect,obstacles,controls}=geometry(slide),fixed=fixedFigures.map(rect);
+  const occupied=[...obstacles,...controls,...fixed];
+  const remember=g=>{for(const key of ['Left','Top','Width']){g.dataset['base'+key]=g.style[key.toLowerCase()];g.dataset['autoLast'+key]=parseFloat(g.style[key.toLowerCase()]);}g.dataset.autoPositioned='1';occupied.push(rect(g));};
   for(const g of options){if(moved(g))occupied.push(rect(g));else row.push(g);}
   if(row.length){
    // Keep image options in one row below the complete measured stem, without
@@ -63,27 +70,49 @@
   const text=slide.querySelector('.qtext');
   for(const g of lowerRight){
    if(moved(g)){occupied.push(rect(g));continue;}
-   const canCompact=lowerRight.length===1&&g.dataset.original==='1'&&!fixed.length&&!options.length
-    &&Number(g.dataset.autoMinScale)<1&&text?.children.length>1
-    &&[...text.children].every(p=>p.matches('p')&&!p.querySelector('img,svg,table'));
-   let {fitted,ratio}=fitLowerRight(g,rect,occupied,canCompact?785:undefined);
-   if(canCompact&&!fitted){
-    // Recover room for a single composite without reducing the font or the image scale floor.
-    const wasCompact=slide.classList.contains(compactTextClass);
-    slide.classList.add(compactTextClass);
-    const compactGeometry=geometry(slide);
-    ({fitted,ratio}=fitLowerRight(g,rect,[...compactGeometry.obstacles,...controls],785));
-    if(fitted)g.dataset.autoCompactText='1';
-    else{
-     slide.classList.toggle(compactTextClass,wasCompact);
-     ({fitted,ratio}=fitLowerRight(g,rect,occupied));
-    }
-   }
+   const {fitted,ratio}=fitLowerRight(g,rect,occupied);
    if(fitted){g.style.left=fitted.left+'px';g.style.top=fitted.top+'px';}
    // Failure is machine-readable. The published HTML never shows layout warnings.
    g.dataset.autoScale=String(ratio);g.dataset.layoutOverflow=fitted?'0':'1';
    remember(g);
   }
+  // Use caption whitespace before changing paragraph rhythm. Every attempt
+  // starts from the same complete group and freshly measured text/figure boxes.
+  const ordinaryText=text&&[...text.children].every(p=>p.matches('p')&&!p.querySelector('img,svg,table'));
+  if(!trial&&automaticGroup&&ordinaryText&&lowerRight.some(g=>g.dataset.layoutOverflow==='1')){
+   const snapshots=lowerRight.map(g=>[g,g.getAttribute('style'),{...g.dataset}]);
+   const restore=()=>{
+    slide.classList.remove(compactTextClass);
+    for(const[g,style,data]of snapshots){g.setAttribute('style',style);for(const key of Object.keys(g.dataset))if(!Object.hasOwn(data,key))delete g.dataset[key];Object.assign(g.dataset,data);}
+   };
+   const attempts=[[6,false],[4,false]];
+   if(text.children.length>1)attempts.push([10,true],[6,true],[4,true]);
+   for(const[gap,compactText]of attempts){
+    restore();
+    for(const g of lowerRight){
+     const caption=g.querySelector(':scope > .figure-caption');
+     if(caption&&parseFloat(getComputedStyle(caption).marginTop)>gap)g.dataset.autoCaptionGap=String(gap);
+    }
+    slide.classList.toggle(compactTextClass,compactText);position(slide,true,true);
+    if(lowerRight.every(g=>g.dataset.layoutOverflow==='0')){
+     if(compactText)lowerRight.forEach(g=>g.dataset.autoCompactText='1');
+     return;
+    }
+   }
+   restore();
+  }
+ }
+ function positionCounter(slide){
+  const counter=document.getElementById('pageCounter');if(!counter||counter.hidden)return;
+  // The passive counter yields to reviewed figure geometry, rather than moving
+  // or shrinking a manually placed figure just to make room for page numbers.
+  for(const key of ['left','top','right','bottom'])counter.style.removeProperty(key);
+  const {rect,obstacles}=geometry(slide),box=rect(counter),gap=18;
+  const occupied=[...obstacles,...slide.querySelectorAll('.figure-group')].map(r=>r instanceof Element?rect(r):r);
+  for(const el of document.querySelectorAll('#toolbar,.slide.active .back-link,.slide.active .page-links'))if(!el.hidden&&el.getBoundingClientRect().width)occupied.push(rect(el));
+  if(!occupied.some(r=>overlaps(box,r,gap)))return;
+  const fitted=candidate(box.right-box.left,box.bottom-box.top,box.left,box.top,86,1560,occupied,gap,H-gap);
+  if(fitted){counter.style.right='auto';counter.style.bottom='auto';counter.style.left=fitted.left+'px';counter.style.top=fitted.top+'px';}
  }
  function inspect(slide){
   const {rect,obstacles,controls}=geometry(slide),issues=[],figures=[...slide.querySelectorAll('.figure-group')];
@@ -103,6 +132,6 @@
    label:slide.querySelector('.slide-title,h1')?.textContent||'',passed:!issues.length,issues,figures:boxes,
    ...(issues.length?{text_rectangles:obstacles,controls}:{})};
  }
- const api={geometry,overlaps,candidate,position,inspect};
+ const api={geometry,overlaps,candidate,position,positionCounter,inspect};
  if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MathBankLayout=api;
 })(typeof globalThis==='undefined'?this:globalThis);

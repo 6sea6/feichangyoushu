@@ -90,7 +90,34 @@ impl FontFace {
     }
 
     fn load(directory: &Path, asset: &FontAsset) -> Result<Self> {
-        let bytes = std::fs::read(directory.join(asset.file))?;
+        use std::sync::{Mutex, OnceLock};
+        type CacheKey = (std::path::PathBuf, &'static str, u64, Option<std::time::SystemTime>);
+        static CACHE: OnceLock<Mutex<std::collections::HashMap<CacheKey, (std::sync::Arc<[u8]>, std::sync::Arc<str>)>>> =
+            OnceLock::new();
+
+        let font_path = directory.join(asset.file);
+        let meta = std::fs::metadata(&font_path)?;
+        let key: CacheKey = (
+            directory.to_path_buf(),
+            asset.family,
+            meta.len(),
+            meta.modified().ok(),
+        );
+        let cache = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+        if let Some((bytes, license)) = cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            return Ok(Self {
+                family: asset.family,
+                data: Some(bytes.to_vec()),
+                license: Some((*license).to_owned()),
+            });
+        }
+
+        let bytes = std::fs::read(&font_path)?;
         let license = std::fs::read(directory.join(asset.license))?;
         if hex::encode(Sha256::digest(&bytes)) != asset.sha256
             || hex::encode(Sha256::digest(&license)) != asset.license_sha256
@@ -113,6 +140,13 @@ impl FontFace {
                     .map_err(|error| RenderError::Invalid(error.to_string()))?,
             );
         }
+        cache.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            key,
+            (
+                std::sync::Arc::<[u8]>::from(bytes.as_slice()),
+                std::sync::Arc::<str>::from(license.as_str()),
+            ),
+        );
         Ok(Self {
             family: asset.family,
             data: Some(bytes),

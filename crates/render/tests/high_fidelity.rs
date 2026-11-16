@@ -10,7 +10,7 @@ fn vector_pdf_path_preserves_geometry_math_and_png_fallback(){
     assert!(String::from_utf8_lossy(&vector).contains("<path"));
     let mut doc=prototype_document();
     let image=doc.questions[0].blocks.iter_mut().find_map(|b|if let Block::Figure{value}=b{Some(value)}else{None}).unwrap();
-    image.png=png.clone();image.width_mm=34.;image.height_mm=34.*2./3.;
+    image.png=png.clone().into();image.width_mm=34.;image.height_mm=34.*2./3.;
     let vectors=BTreeMap::from([(hex::encode(Sha256::digest(&png)),vector)]);
     let fonts=ExportFonts::default();
     let baseline=print_html_with_fonts(&doc,&fonts).unwrap();

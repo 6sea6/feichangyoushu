@@ -110,7 +110,7 @@ fn both_writers_keep_two_equal_pictures_one_external_caption_and_original_bytes(
         let doc =
             ExportDocument::from_prepared(&input, &prepared.questions, "test", &mut |source| {
                 assert_eq!(source, "/assets/base.png");
-                Ok(png.clone())
+                Ok(png.to_vec())
             })
             .unwrap();
         let figures = pictures(&doc.questions[0].blocks);

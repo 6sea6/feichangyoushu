@@ -13,8 +13,8 @@ def strip_question_label(markup, number):
     Formulas such as 3x and quantities such as 3个三角形 remain content.
     Some source PDFs use a bare bold number without a following dot.
     """
-    from .exports import Node, TreeParser
-    from .print_content import serialize_print_node
+    from .content_tree import Node, TreeParser
+    from .content_tree import serialize_print_node
     if not str(number).isdigit():return markup
     root=TreeParser(markup).root
     paragraph=next((n for n in root.children if isinstance(n,Node) and n.tag=='p'),None)
@@ -219,9 +219,9 @@ def transcribe_svg(path,gid_map):
     result=''.join(paragraphs)
     # Strip only a leading decimal question label, never parenthesized subquestions.
     result=re.sub(r'^(<p class="transcribed-line">)(?:<math[^>]*>(?:<mn>\d+</mn>)+</math>|<math[^>]*><mrow>(?:<mn>\d+</mn>)+</mrow></math>)[.．、]',r'\1',result)
-    from .exports import TreeParser
-    from .print_content import serialize_print_node
-    from .calculation_layout import normalize_numbered_exercises
+    from .content_tree import TreeParser
+    from .content_tree import serialize_print_node
+    from .calculation_semantics import normalize_numbered_exercises
     tree=TreeParser(result).root
     from .page_references import normalize_page_references
     normalize_page_references(tree)
@@ -242,7 +242,7 @@ def transcribe_question(question,assets):
             name=match.group(1)
             if not name.endswith('.svg'):warnings.append('raster_source_panel');return match.group(0)
             body,evidence=transcribe_svg(Path(assets)/name,{})
-            from .print_content import catalog
+            from .content_tree import catalog
             checked=catalog().get(Path(name).stem)
             if checked:
                 if hashlib.sha256((Path(assets)/name).read_bytes()).hexdigest()!=Path(name).stem:

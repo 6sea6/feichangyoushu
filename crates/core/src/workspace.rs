@@ -139,6 +139,9 @@ impl WorkspaceConfig {
     pub fn exports_path(&self) -> PathBuf {
         self.root.join("exports")
     }
+    pub fn recovery_path(&self) -> PathBuf {
+        self.root.join("recovery")
+    }
 }
 
 pub struct Workspace {
@@ -150,10 +153,11 @@ pub struct Workspace {
     _database_file: Mutex<Option<std::fs::File>>,
     unavailable: AtomicBool,
     pub(crate) catalog_cache: Mutex<Option<(i64, Value)>>,
+    pub(crate) ui_catalog_cache: Mutex<Option<(i64, Value)>>,
 }
 
 #[derive(Clone,Copy)]
-enum Maintenance { Pages(fn(&mut Value,&Map<String,Value>)->Result<(),CoreError>), FigureCaptions, FigureSplits, ClassroomPagination }
+enum Maintenance { Pages(fn(&mut Value,&Map<String,Value>)->Result<(),CoreError>), FigureCaptions, FigureCaptionAssets, FigureSplits, ClassroomPagination }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct QuestionPatch {
@@ -262,6 +266,20 @@ pub(crate) fn bump_workspace_revision(connection: &Connection) -> Result<(), Cor
          ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT)",
         [],
     )?;
+    connection.execute(
+        "INSERT INTO projection_state(key,value) VALUES ('schema_migration_version',?) \
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        [crate::question_record::SCHEMA_MIGRATION_VERSION],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn bump_catalog_revision(connection: &Connection) -> Result<(), CoreError> {
+    connection.execute(
+        "INSERT INTO workspace_meta(key,value) VALUES ('catalog_revision','1') \
+         ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT)",
+        [],
+    )?;
     Ok(())
 }
 
@@ -273,6 +291,7 @@ impl Workspace {
             config.assets_path(),
             config.originals_path(),
             config.exports_path(),
+            config.recovery_path(),
         ] {
             directories.push(crate::archive::create_guarded_directory(&directory)
                 .map_err(|error|CoreError::InvalidInput(error.to_string()))?);
@@ -293,9 +312,29 @@ impl Workspace {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute_batch(BASE_SCHEMA)?;
         transaction.execute_batch(projection::PROJECTION_SCHEMA)?;
-        let titles_removed = crate::question_record::migrate_database(&transaction)?;
+        transaction.execute_batch(crate::tasks::JOB_INDEX_SCHEMA)?;
+        crate::tasks::rebuild_job_index(&transaction)?;
+        let migration_version: Option<String> = transaction
+            .query_row(
+                "SELECT value FROM projection_state WHERE key='schema_migration_version'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let titles_removed = if migration_version.as_deref() == Some(crate::question_record::SCHEMA_MIGRATION_VERSION) {
+            false
+        } else {
+            let changed = crate::question_record::migrate_database(&transaction)?;
+            transaction.execute(
+                "INSERT INTO projection_state(key,value) VALUES ('schema_migration_version',?) \
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                [crate::question_record::SCHEMA_MIGRATION_VERSION],
+            )?;
+            changed
+        };
         if titles_removed {
             bump_workspace_revision(&transaction)?;
+            bump_catalog_revision(&transaction)?;
         }
         let version: Option<String> = transaction
             .query_row(
@@ -314,6 +353,10 @@ impl Workspace {
         }
         transaction.execute(
             "INSERT OR IGNORE INTO workspace_meta(key,value) VALUES ('revision','0')",
+            [],
+        )?;
+        transaction.execute(
+            "INSERT OR IGNORE INTO workspace_meta(key,value) VALUES ('catalog_revision','1')",
             [],
         )?;
         transaction.commit()?;
@@ -339,6 +382,7 @@ impl Workspace {
             _database_file: Mutex::new(Some(database_file)),
             unavailable: AtomicBool::new(false),
             catalog_cache: Mutex::new(None),
+            ui_catalog_cache: Mutex::new(None),
         })
     }
 
@@ -378,14 +422,14 @@ impl Workspace {
         if expected_revision.is_some_and(|expected|expected<0||expected!=current) {return Err(CoreError::CourseVersionConflict("恢复预览后工作区已有新修改，请重新预览备份".into()));}
         let next_revision=current.checked_add(1).ok_or_else(||CoreError::InvalidInput("工作区修订号溢出".into()))?;
         if is_cancelled() { return Err(CoreError::Cancelled); }
-        let previous=self.config.exports_path().join(format!("before-restore-{}.zip",uuid::Uuid::new_v4().simple()));
-        let previous_backup=crate::backup::create_from_path(&self.config,&previous,&mut is_cancelled)?;
+        let previous_backup=crate::backup::create_recovery_snapshot(&self.config,"before-restore-",2,&mut is_cancelled)?;
         if is_cancelled() { return Err(CoreError::Cancelled); }
         // Construct the placeholder first so allocation failure leaves the live session intact.
         let placeholder=Connection::open_in_memory()?;
         let mut database_file=self._database_file.lock().map_err(|_|CoreError::LockUnavailable)?;
         let mut directories=self._directories.lock().map_err(|_|CoreError::LockUnavailable)?;
         let mut catalog_cache=self.catalog_cache.lock().map_err(|_|CoreError::LockUnavailable)?;
+        let mut ui_catalog_cache=self.ui_catalog_cache.lock().map_err(|_|CoreError::LockUnavailable)?;
         connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
         let old=std::mem::replace(&mut *connection,placeholder);
         if let Err((old,error))=old.close() { *connection=old;return Err(error.into()); }
@@ -405,6 +449,7 @@ impl Workspace {
             Ok((guarded,file,reopened))=>{
                 *connection=reopened;*database_file=Some(file);*directories=guarded;
                 *catalog_cache=None;
+                *ui_catalog_cache=None;
                 if operation.is_ok() {connection.execute("UPDATE workspace_meta SET value=? WHERE key='revision'",[next_revision.to_string()])?;}
             },
             Err(error)=>{
@@ -439,6 +484,7 @@ impl Workspace {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         projection::rebuild(&transaction)?;
         bump_workspace_revision(&transaction)?;
+        bump_catalog_revision(&transaction)?;
         transaction.commit()?;
         Ok(())
     }
@@ -446,6 +492,17 @@ impl Workspace {
     pub fn questions_list(&self, filter: &QuestionFilter) -> Result<QuestionPage, CoreError> {
         let connection = self.connection()?;
         projection::list(&connection, filter)
+    }
+
+    pub fn questions_list_cards(&self, filter: &QuestionFilter) -> Result<QuestionPage, CoreError> {
+        let connection = self.connection()?;
+        projection::list_cards(&connection, filter)
+    }
+
+    pub fn questions_get_many_cards(&self, ids: &[i64]) -> Result<Vec<Value>, CoreError> {
+        let connection = self.connection()?;
+        let map = projection::question_cards_map(&connection, ids)?;
+        Ok(ids.iter().filter_map(|id| map.get(id).cloned()).collect())
     }
 
     pub fn metadata(&self) -> Result<Value, CoreError> {
@@ -467,15 +524,21 @@ impl Workspace {
             result.insert(field.into(), json!(values));
         }
         let types = ["选择题", "填空题", "解答题", "综合题", "待判断"];
-        let mut type_counts = Map::new();
-        for kind in types {
-            let count: i64 = connection.query_row(
-                "SELECT COUNT(*) FROM question_index WHERE question_type=?",
-                [kind],
-                |row| row.get(0),
-            )?;
-            type_counts.insert(kind.into(), count.into());
+        let mut type_counts: Map<String, Value> =
+            types.iter().map(|kind| ((*kind).into(), json!(0))).collect();
+        let mut type_statement = connection.prepare(
+            "SELECT question_type,COUNT(*) FROM question_index GROUP BY question_type",
+        )?;
+        let mut type_rows = type_statement.query([])?;
+        while let Some(row) = type_rows.next()? {
+            let kind: String = row.get(0)?;
+            let count: i64 = row.get(1)?;
+            if type_counts.contains_key(&kind) {
+                type_counts.insert(kind, count.into());
+            }
         }
+        drop(type_rows);
+        drop(type_statement);
         let mut counts = Map::new();
         for table in ["questions", "baskets", "mistakes"] {
             let count: i64 =
@@ -485,8 +548,7 @@ impl Workspace {
             counts.insert(table.into(), count.into());
         }
         let assets = std::fs::read_dir(self.config.assets_path())?
-            .collect::<Result<Vec<_>, _>>()?
-            .len();
+            .try_fold(0usize, |acc, entry| entry.map(|_| acc + 1))?;
         counts.insert("assets".into(), json!(assets));
         result.insert("question_types".into(), json!(types));
         result.insert("question_type_counts".into(), type_counts.into());
@@ -535,6 +597,7 @@ impl Workspace {
         let identity = transaction.last_insert_rowid();
         projection::project_question(&transaction, identity, &record)?;
         bump_workspace_revision(&transaction)?;
+        bump_catalog_revision(&transaction)?;
         transaction.commit()?;
         record["id"] = identity.into();
         Ok(record)
@@ -562,7 +625,7 @@ impl Workspace {
             let(changes,assets)=crate::question_edit::prepare_inline_assets(&changes,validator)?;
             if !assets.is_empty(){publication=Some(crate::course_publication::Publication::prepare_assets(self.config.root(),&assets)?);publication.as_mut().unwrap().publish()?;}
             let mut record=crate::question_edit::normalize_question_edit_with_renderer(&original,&changes,&self.config.assets_path(),renderer)?;crate::question_edit::validate_question_edit_assets(&record,&self.config.assets_path(),validator)?;validate_record(&record)?;
-            transaction.execute("INSERT INTO questions(source_key,payload) VALUES (?,?)",params![record["source_key"].as_str(),serde_json::to_string(&record)?])?;let id=transaction.last_insert_rowid();projection::project_question(&transaction,id,&record)?;bump_workspace_revision(&transaction)?;if let Some(staged)=&publication{transaction.execute("INSERT INTO workspace_meta(key,value) VALUES (?,?)",params![staged.marker(),"committed"])?;}record["id"]=id.into();Ok::<_,CoreError>(record)
+            transaction.execute("INSERT INTO questions(source_key,payload) VALUES (?,?)",params![record["source_key"].as_str(),serde_json::to_string(&record)?])?;let id=transaction.last_insert_rowid();projection::project_question(&transaction,id,&record)?;bump_workspace_revision(&transaction)?;bump_catalog_revision(&transaction)?;if let Some(staged)=&publication{transaction.execute("INSERT INTO workspace_meta(key,value) VALUES (?,?)",params![staged.marker(),"committed"])?;}record["id"]=id.into();Ok::<_,CoreError>(record)
         })();
         let mut record=match result{Ok(record)=>{if let Err(error)=transaction.commit(){if let Some(staged)=&mut publication{staged.rollback(&connection)?;}return Err(error.into());}record},Err(error)=>{drop(transaction);if let Some(staged)=&mut publication{staged.rollback(&connection)?;}return Err(error);}};
         if let Some(staged)=&mut publication{if let Err(error)=staged.finish(&connection){record["storage_warning"]=format!("题目已创建，素材暂存将在下次启动重试清理：{error}").into();}}Ok(record)
@@ -604,6 +667,15 @@ impl Workspace {
         self.questions_update_checked(patches,None,None,true,Some(Maintenance::FigureCaptions))
     }
 
+    pub fn preview_external_figure_captions(&self,patch:&QuestionPatch)->Result<Value,CoreError>{
+        let mut q=self.question_get(patch.id)?;let actual=q["revision"].as_i64().unwrap_or(1);
+        if patch.expected_revision!=actual{return Err(CoreError::RevisionConflict{id:patch.id,expected:patch.expected_revision,actual});}
+        crate::figure_caption_assets::apply(&mut q,&patch.changes,&self.config.assets_path())?;Ok(q)
+    }
+    pub fn questions_externalize_figure_captions(&self,patches:&[QuestionPatch])->Result<Vec<Value>,CoreError>{
+        self.questions_update_checked(patches,None,None,true,Some(Maintenance::FigureCaptionAssets))
+    }
+
     /// Read-only derivation of reviewed crops and optional faithful classroom pagination.
     pub fn preview_figure_splits(&self,patch:&QuestionPatch)->Result<Value,CoreError>{
         let mut q=self.question_get(patch.id)?;
@@ -639,6 +711,7 @@ impl Workspace {
         let mut publications=Vec::<crate::course_publication::Publication>::new();
         let apply_result=(|| {
         let mut updated = Vec::new();
+        let mut any_catalog_changed = false;
         let mut identities = std::collections::HashSet::new();
         for patch in patches {
             if patch.expected_revision < 1 || !identities.insert(patch.id) {
@@ -689,6 +762,7 @@ impl Workspace {
                 match normalize {
                     Maintenance::Pages(f) => f(&mut cleaned,&changes)?,
                     Maintenance::FigureCaptions => crate::print_content::figure_captions::apply(&mut cleaned,&changes)?,
+                    Maintenance::FigureCaptionAssets => crate::figure_caption_assets::apply(&mut cleaned,&changes,&self.config.assets_path())?,
                     Maintenance::FigureSplits => crate::figure_splits::apply(&mut cleaned,&changes,&self.config.assets_path())?,
                     Maintenance::ClassroomPagination => crate::question_edit::repaginate_classroom(&mut cleaned,&changes,&self.config.assets_path())?,
                 }
@@ -724,12 +798,17 @@ impl Workspace {
                 "UPDATE questions SET payload=? WHERE id=?",
                 params![serde_json::to_string(&record)?, patch.id],
             )?;
-            projection::project_question(&transaction, patch.id, &record)?;
+            if projection::project_question_tracking_catalog(&transaction, patch.id, &record)? {
+                any_catalog_changed = true;
+            }
             record["id"] = patch.id.into();
             updated.push(record);
         }
         if !patches.is_empty() {
             bump_workspace_revision(&transaction)?;
+            if any_catalog_changed {
+                bump_catalog_revision(&transaction)?;
+            }
         }
         for publication in &publications {transaction.execute("INSERT INTO workspace_meta(key,value) VALUES (?,?)",params![publication.marker(),"committed"])?;}
         Ok(updated)
@@ -762,11 +841,9 @@ impl Workspace {
         let mut backup_connection = Connection::open(&temporary)?;
         {
             let backup = rusqlite::backup::Backup::new(&connection, &mut backup_connection)?;
-            backup.run_to_completion(32, Duration::from_millis(5), None)?;
+            backup.run_to_completion(2048, Duration::ZERO, None)?;
         }
-        backup_connection.execute_batch(
-            "DROP TABLE question_knowledge; DROP TABLE question_methods; DROP TABLE question_index; DROP TABLE question_catalog; DROP TABLE workspace_meta; DROP INDEX IF EXISTS snapshot_basket; DROP INDEX IF EXISTS mistake_question;",
-        )?;
+        backup_connection.execute_batch(projection::DROP_REBUILDABLE_OBJECTS_SQL)?;
         backup_connection.pragma_update(None, "journal_mode", "DELETE")?;
         backup_connection
             .close()

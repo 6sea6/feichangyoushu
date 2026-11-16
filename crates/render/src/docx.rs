@@ -38,8 +38,15 @@ pub fn docx_bytes(document: &ExportDocument) -> Result<Vec<u8>> {
 pub fn docx_bytes_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> Result<Vec<u8>> {
     document.validate()?;
     fonts.validate()?;
+    let spec = &document.layout_spec;
     let embedded = embedded_fonts(fonts)?;
     let mut xml = Xml::with_fonts(fonts)?;
+    xml.content_width_mm = spec.body_width_mm();
+    xml.body_font_pt = spec.body_font_pt;
+    xml.caption_font_pt = spec.caption_font_pt;
+    xml.title_font_pt = spec.title_font_pt;
+    xml.answer_line_height_mm = spec.answer_line_height_mm;
+    xml.max_spacing_reduction_pct = spec.max_spacing_reduction_pct;
     xml.start(
         "w:document",
         &[
@@ -78,14 +85,14 @@ pub fn docx_bytes_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> 
         if question.figure_group_start{keep_group=question.keep_figure_group;}
         xml.leading_gap_mm=crate::short_flow::joins_after_flow(document,*index).then_some(0.);
         xml.compact_spacing=question.compact_spacing||question.spacing_reduction>0;
-        xml.spacing_reduction=question.spacing_reduction.max(if question.compact_spacing{20}else{0});
+        xml.spacing_reduction=question.spacing_reduction.max(if question.compact_spacing{spec.max_spacing_reduction_pct}else{0});
         xml.tight_line_spacing=question.tight_line_spacing;
         xml.keep_short_intro=question.keep_short_intro;
         if question.starts_new_page() {
             blocks(&mut xml, &[Block::PageBreak], &mut figures)?;
             previous_table=false;
         }
-        if previous_table && body.first().is_some_and(emits_table){table_separator(&mut xml)?;}
+        if previous_table && body.first().is_some_and(crate::box_contract::emits_docx_table){table_separator(&mut xml)?;}
         xml.keep_with_next = keep_group;
         xml.end_figure_group = document.questions[end-1].figure_group_end;
         let saved_figure_after=xml.figure_after_mm;
@@ -94,20 +101,20 @@ pub fn docx_bytes_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> 
         xml.figure_after_mm=saved_figure_after;
         xml.keep_with_next = false;
         xml.end_figure_group = false;
-        previous_table=ends_in_table(body);
+        previous_table=crate::box_contract::ends_in_docx_table(body);
         if document.questions[end-1].figure_group_end{keep_group=false;}
         if document.teacher {
             if let Some(answer) = question.answer.as_ref().filter(|answer| answer.reviewed) {
                 paragraph(&mut xml, "参考答案", Some("QuestionHeading"))?;
                 blocks(&mut xml, &answer.blocks, &mut figures)?;
-                previous_table=ends_in_table(&answer.blocks);
+                previous_table=crate::box_contract::ends_in_docx_table(&answer.blocks);
             }
         }
     }
     if let Some(last)=document.questions.last(){
         let tail=if document.teacher{last.answer.as_ref().filter(|answer|answer.reviewed).map(|answer|answer.blocks.as_slice()).unwrap_or(&last.blocks)}else{numbered_bodies.last().map(|(_,_,body)|body.as_slice()).unwrap_or(&last.blocks)};
         let answer_space=!document.teacher&&last.kind==QuestionKind::Solution&&last.answer_lines>0;
-        if !answer_space&&ends_in_table(tail){
+        if !answer_space&&crate::box_contract::ends_in_docx_table(tail){
             // Word requires a final paragraph after a table. An implicit Normal
             // paragraph can move the last image row or create an empty page.
             empty_picture_spacer(&mut xml,false)?;
@@ -120,17 +127,17 @@ pub fn docx_bytes_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> 
     )?;
     xml.empty(
         "w:pgSz",
-        &[("w:w", &mm_twips(210.0)), ("w:h", &mm_twips(297.0))],
+        &[("w:w", &mm_twips(spec.page_width_mm)), ("w:h", &mm_twips(spec.page_height_mm))],
     )?;
     xml.empty(
         "w:pgMar",
         &[
-            ("w:top", &mm_twips(16.5)),
-            ("w:right", &mm_twips(17.5)),
-            ("w:bottom", &mm_twips(15.5)),
-            ("w:left", &mm_twips(17.5)),
+            ("w:top", &mm_twips(spec.margin_top_mm)),
+            ("w:right", &mm_twips(spec.margin_right_mm)),
+            ("w:bottom", &mm_twips(spec.margin_bottom_mm)),
+            ("w:left", &mm_twips(spec.margin_left_mm)),
             ("w:header", "0"),
-            ("w:footer", &mm_twips(7.0)),
+            ("w:footer", &mm_twips(spec.footer_margin_mm)),
             ("w:gutter", "0"),
         ],
     )?;
@@ -139,6 +146,7 @@ pub fn docx_bytes_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> 
     xml.end("w:document")?;
     let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     for (name, bytes) in [
         ("[Content_Types].xml", content_types(!embedded.is_empty())?),
         ("_rels/.rels", root_relationships()?),
@@ -147,9 +155,9 @@ pub fn docx_bytes_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> 
             "word/_rels/document.xml.rels",
             document_relationships(figures.len())?,
         ),
-        ("word/styles.xml", styles(fonts)?),
+        ("word/styles.xml", styles(fonts, spec)?),
         ("word/settings.xml", settings(fonts, !embedded.is_empty())?),
-        ("word/footer1.xml", footer(fonts)?),
+        ("word/footer1.xml", footer(fonts, spec)?),
         ("word/fontTable.xml", font_table(fonts, &embedded)?),
         ("docProps/core.xml", core_properties(document)?),
     ] {
@@ -160,11 +168,7 @@ pub fn docx_bytes_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> 
         archive.start_file("word/_rels/fontTable.xml.rels", options)?;
         archive.write_all(&font_relationships(&embedded)?)?;
         for font in &embedded {
-            archive.start_file(format!("word/fonts/{}", font.filename), options)?;
-            let mut prefix: [u8; 32] = font.data[..32].try_into().unwrap();
-            obfuscate_prefix(&mut prefix, &font.guid);
-            archive.write_all(&prefix)?;
-            archive.write_all(&font.data[32..])?;
+            write_precompressed_odttf(&mut archive, font, options)?;
             archive.start_file(
                 format!("word/font-licenses/font{}.txt", font.index),
                 options,
@@ -173,7 +177,7 @@ pub fn docx_bytes_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> 
         }
     }
     for (index, figure) in figures.into_iter().enumerate() {
-        archive.start_file(format!("word/media/image{}.png", index + 1), options)?;
+        archive.start_file(format!("word/media/image{}.png", index + 1), stored)?;
         archive.write_all(&figure.png)?;
     }
     Ok(archive.finish()?.into_inner())
@@ -201,7 +205,7 @@ fn blocks_with_leading<'a>(
     let picture_choice_panel = crate::model::picture_choice_panel(content);
     for (index, block) in content.iter().enumerate() {
         if index>0&&let Some((height,_))=inherited_flow{xml.flow_geometry=Some((height,0.));}
-        if index>0 && ends_in_table(&content[..index]) && (emits_table(block)||matches!(block,Block::AnswerSpace{lines} if *lines>0)){
+        if crate::box_contract::needs_docx_table_separator(&content[..index], block) {
             // A full-size working line must not double as Word's required
             // paragraph after a table: WPS can keep that line with the row.
             table_separator(xml)?;
@@ -212,13 +216,13 @@ fn blocks_with_leading<'a>(
         // nested Word table. Inside a side-layout cell, chaining a multi-line
         // stem to all those options can push an otherwise fitting row away.
         // Real option/calculation tables retain their structural protection.
-        let opening_keep=keep_leading && index==0 && match content.get(index+1){
-            Some(Block::Paragraph{..})=>xml.keep_short_intro,
-            Some(Block::Table{value}) if value.role==crate::TableRole::Options=>xml.table_depth==0||!value.is_text_options(),
-            Some(Block::Table{value}) if value.role==crate::TableRole::Calculations=>true,
-            Some(Block::Formula{..})=>true,
-            _=>false,
-        };
+        let opening_keep = keep_leading
+            && index == 0
+            && crate::box_contract::opening_prompt_keeps_with_next(
+                content.get(index + 1),
+                xml.keep_short_intro,
+                xml.table_depth,
+            );
         let section_keep=matches!(block,Block::Paragraph{content} if crate::solution_intro::section_heading(content))
             && matches!(content.get(index+1),Some(Block::Paragraph{..}|Block::Formula{..}|Block::Table{..}));
         let picture_choice_intro = matches!(block, Block::Paragraph { .. })
@@ -227,8 +231,8 @@ fn blocks_with_leading<'a>(
             || opening_keep || picture_choice_intro
             // A free picture row is atomic on its own. Linking the preceding
             // subtask to the whole row pushes otherwise fitting text away.
-            || matches!(content.get(index+1),Some(Block::Figure{..}|Block::Table{value:crate::Table{role:crate::TableRole::Layout|crate::TableRole::DataRow,..}}));
-        let before_figure=matches!(content.get(index+1),Some(Block::Figure{..}))||matches!(content.get(index+1),Some(Block::Table{value}) if value.uses_figure_rows() || matches!(value.role,crate::TableRole::Layout|crate::TableRole::DataRow));
+            || crate::box_contract::precedes_atomic_band(content.get(index+1));
+        let before_figure = crate::box_contract::precedes_figure_band(content.get(index+1));
         match block {
             Block::FlowBox{content,height_mm,gap_before_mm}=>{
                 if content.is_empty(){
@@ -272,7 +276,8 @@ fn blocks_with_leading<'a>(
                     }
                     if matches!(block, Block::Caption { .. }) {
                         xml.empty("w:jc", &[("w:val", "center")])?;
-                        xml.start("w:rPr",&[])?;xml.empty("w:sz",&[("w:val","18")])?;xml.end("w:rPr")?;
+                        let cap_sz = format!("{:.0}", xml.caption_font_pt * 2.0);
+                        xml.start("w:rPr",&[])?;xml.empty("w:sz",&[("w:val",&cap_sz)])?;xml.end("w:rPr")?;
                     }
                     xml.end("w:pPr")?;
                 }
@@ -338,6 +343,7 @@ fn answer_space(xml: &mut Xml, lines: u8) -> Result<()> {
     }
     // Blank working lines may paginate independently of the prompt and of
     // each other. A keepNext chain here turns the entire budget into a block.
+    let line_twips = mm_twips(xml.answer_line_height_mm);
     for _ in 0..lines {
     xml.start("w:p", &[])?;
     xml.start("w:pPr", &[])?;
@@ -346,7 +352,7 @@ fn answer_space(xml: &mut Xml, lines: u8) -> Result<()> {
         &[
             ("w:before", "0"),
             ("w:after", "0"),
-            ("w:line", &mm_twips(5.5)),
+            ("w:line", &line_twips),
             ("w:lineRule", "exact"),
         ],
     )?;
@@ -372,7 +378,7 @@ fn table<'table>(
     let inherited_flow_grid=xml.flow_grid;
     let inherited_side_panel=xml.side_panel;
     xml.flow_grid|=value.role==crate::TableRole::FlowGrid;
-    xml.side_panel|=matches!(value.role,crate::TableRole::Layout|crate::TableRole::ShortFlow|crate::TableRole::FlowGrid);
+    xml.side_panel|=crate::box_contract::is_side_panel_container(value.role);
     xml.table_depth+=1;
     // Round cumulative boundaries once: table, grid, and merged cells must use
     // identical integer widths, rather than independently rounded millimeters.
@@ -411,18 +417,13 @@ fn table<'table>(
     xml.empty("w:tblLayout", &[("w:type", "fixed")])?;
     // Computation grids use the full measured column width. Extra side
     // margins can strand a short item label above its atomic formula.
-    let padding = if value.role == crate::TableRole::Options && !value.is_picture_options() {
-        2.0
-    } else if value.uses_figure_rows() || matches!(value.role,crate::TableRole::Calculations|crate::TableRole::Layout|crate::TableRole::DataRow|crate::TableRole::ShortFlow|crate::TableRole::QuestionStack|crate::TableRole::FlowGrid) {
-        0.0
-    } else {
-        1.0
-    };
+    let padding = crate::box_contract::docx_cell_padding_x_mm(value);
+    let padding_y = crate::box_contract::docx_cell_padding_y_mm(value);
     xml.start("w:tblCellMar", &[])?;
     for edge in ["top", "left", "bottom", "right"] {
         xml.empty(
             &format!("w:{edge}"),
-            &[("w:w", &mm_twips(if matches!(value.role,crate::TableRole::Options|crate::TableRole::Calculations)&&["top","bottom"].contains(&edge){0.}else{padding})), ("w:type", "dxa")],
+            &[("w:w", &mm_twips(if ["top","bottom"].contains(&edge){padding_y}else{padding})), ("w:type", "dxa")],
         )?;
     }
     xml.end("w:tblCellMar")?;
@@ -441,7 +442,7 @@ fn table<'table>(
         if value.uses_figure_rows() && paired_figure_rows(xml,&row,value,figures)? {xml.keep_with_next=inherited;continue;}
         let row_height=value.figure_row_height_mm(row.iter().filter_map(|slot|match slot{GridCell::Start(cell)=>Some(cell.content.as_slice()),_=>None}));
         xml.start("w:tr", &[])?;
-        if value.role!=crate::TableRole::Layout {
+        if crate::box_contract::row_cant_split(value.role) {
             xml.start("w:trPr", &[])?;
             xml.empty("w:cantSplit", &[])?;
             // Flow estimates select the picture band; natural text/OMML sets
@@ -477,7 +478,7 @@ fn table<'table>(
                     let inherited_atomic=xml.atomic_cell;
                     // These rows already keep the calculations/options and
                     // their working space intact with cantSplit.
-                    xml.atomic_cell|=matches!(value.role,crate::TableRole::Calculations|crate::TableRole::Options);
+                    xml.atomic_cell|=crate::box_contract::atomic_cell_role(value.role);
                     xml.data_cell=value.role==crate::TableRole::Data;
                     xml.content_width_mm=(width-2.*padding).max(1.);
                     let cell_leading=first_column&&(leading&&matches!(value.role,crate::TableRole::Layout|crate::TableRole::ShortFlow) || value.role==crate::TableRole::QuestionStack&&(leading||row_index>0));
@@ -486,7 +487,7 @@ fn table<'table>(
                     xml.data_cell=inherited_data_cell;
                     xml.content_width_mm=inherited_width;
                     if cell.content.is_empty()
-                        || ends_in_table(&cell.content)
+                        || crate::box_contract::ends_in_docx_table(&cell.content)
                         || matches!(cell.content.last(),Some(Block::AnswerSpace { lines: 0 }))
                     {
                         empty_picture_spacer(xml,false)?;
@@ -590,12 +591,6 @@ fn empty_picture_spacer(xml:&mut Xml,keep:bool)->Result<()>{
     xml.end("w:pPr")?;xml.end("w:p")?;Ok(())
 }
 
-fn emits_table(block:&Block)->bool{
-    matches!(block,Block::Table{value} if !value.is_text_options())
-}
-fn ends_in_table(body:&[Block])->bool{
-    body.last().is_some_and(|block|emits_table(block)&&matches!(block,Block::Table{value} if value.caption.is_none()))
-}
 // ISO/IEC 29500: consecutive same-style tbl elements with no intervening p
 // form ONE table. Keep independent model tables independent in Word/WPS.
 // One twip is only 0.018mm; do not add a normal-height blank paragraph.
@@ -625,13 +620,70 @@ fn text_options(xml:&mut Xml,table:&crate::Table,before_figure:bool)->Result<()>
     Ok(())
 }
 
-fn inlines(xml:&mut Xml,content:&[Inline])->Result<()>{
-for inline in content {
+fn inline_text_formatting(inline: &Inline) -> Option<(&str, crate::TextFormatting)> {
     match inline {
-        Inline::Text { text, style } => text_run(xml, text, *style)?,
-        Inline::StyledText { text, formatting } => {
-            formatted_run(xml, text, *formatting)?
+        Inline::Text { text, style } => Some((
+            text.as_str(),
+            crate::TextFormatting {
+                italic: *style == TextStyle::Variable,
+                script: match style {
+                    TextStyle::Subscript => crate::TextScript::Subscript,
+                    TextStyle::Superscript => crate::TextScript::Superscript,
+                    _ => crate::TextScript::Normal,
+                },
+                ..Default::default()
+            },
+        )),
+        Inline::StyledText { text, formatting } => Some((text.as_str(), *formatting)),
+        _ => None,
+    }
+}
+
+fn can_coalesce_text(a: &str, b: &str, formatting: crate::TextFormatting) -> bool {
+    if !formatting.italic {
+        return true;
+    }
+    let is_upright = |c: char| c == '∥' || ('①'..='⑳').contains(&c);
+    (a.chars().all(is_upright) && b.chars().all(is_upright))
+        || (!a.chars().any(is_upright) && !b.chars().any(is_upright))
+}
+
+fn inlines(xml:&mut Xml,content:&[Inline])->Result<()>{
+    let body_sz = format!("{:.0}", xml.body_font_pt * 2.0);
+    let mut index = 0;
+    while index < content.len() {
+        if let Some((first_text, formatting)) = inline_text_formatting(&content[index]) {
+            let mut end = index + 1;
+            while let Some((next_text, next_fmt)) = content.get(end).and_then(inline_text_formatting) {
+                if next_fmt == formatting && can_coalesce_text(first_text, next_text, formatting) {
+                    end += 1;
+                } else {
+                    break;
+                }
+            }
+            if end == index + 1 {
+                formatted_run(xml, first_text, formatting)?;
+            } else {
+                let mut merged = String::with_capacity(
+                    content[index..end]
+                        .iter()
+                        .filter_map(|i| inline_text_formatting(i).map(|(t, _)| t.len()))
+                        .sum(),
+                );
+                for item in &content[index..end] {
+                    if let Some((t, _)) = inline_text_formatting(item) {
+                        merged.push_str(t);
+                    }
+                }
+                formatted_run(xml, &merged, formatting)?;
+            }
+            index = end;
+            continue;
         }
+        let inline = &content[index];
+        index += 1;
+        match inline {
+        Inline::Text { .. } | Inline::StyledText { .. } => unreachable!(),
         Inline::Blank { width_mm } => {
             xml.fit_identifier += 1;
             let id = xml.fit_identifier.to_string();
@@ -647,7 +699,7 @@ for inline in content {
                     ("w:eastAsia", xml.chinese_font),
                 ],
             )?;
-            xml.empty("w:sz", &[("w:val", "21")])?;
+            xml.empty("w:sz", &[("w:val", &body_sz)])?;
             xml.empty("w:u", &[("w:val", "single")])?;
             xml.empty(
                 "w:fitText",
@@ -718,8 +770,9 @@ fn text_run(xml: &mut Xml, text: &str, style: TextStyle) -> Result<()> {
 fn slot_space(xml:&mut Xml,width:f64,underline:bool)->Result<()> {
     if width<=0.{return Ok(());}
     xml.fit_identifier+=1;let id=xml.fit_identifier.to_string();
+    let body_sz = format!("{:.0}", xml.body_font_pt * 2.0);
     xml.start("w:r",&[])?;xml.start("w:rPr",&[])?;
-    xml.empty("w:sz",&[("w:val","21")])?;
+    xml.empty("w:sz",&[("w:val",&body_sz)])?;
     if underline{xml.empty("w:u",&[("w:val","single")])?;}
     xml.empty("w:fitText",&[("w:id",&id),("w:val",&mm_twips(width))])?;
     xml.end("w:rPr")?;xml.start("w:t",&[("xml:space","preserve")])?;
@@ -753,7 +806,7 @@ fn formatted_font_run(
         "w:sz",
         &[(
             "w:val",
-            &format!("{:.0}", formatting.size_pt.unwrap_or(10.5) * 2.0),
+            &format!("{:.0}", formatting.size_pt.unwrap_or(xml.body_font_pt) * 2.0),
         )],
     )?;
     if formatting.bold {
@@ -795,10 +848,11 @@ fn paragraph(xml: &mut Xml, text: &str, style: Option<&str>) -> Result<()> {
         xml.end("w:pPr")?;
     }
     if style == Some("Title") {
+        let title_sz = format!("{:.0}", xml.title_font_pt * 2.0);
         xml.start("w:r", &[])?;
         xml.start("w:rPr", &[])?;
         xml.empty("w:b", &[])?;
-        xml.empty("w:sz", &[("w:val", "32")])?;
+        xml.empty("w:sz", &[("w:val", &title_sz)])?;
         xml.end("w:rPr")?;
         xml.start("w:t", &[("xml:space", "preserve")])?;
         xml.text(text)?;
@@ -1036,15 +1090,20 @@ fn document_relationships(figures: usize) -> Result<Vec<u8>> {
     Ok(xml.finish())
 }
 
-fn styles(fonts: &ExportFonts) -> Result<Vec<u8>> {
+fn styles(fonts: &ExportFonts, spec: &crate::PrintLayoutSpec) -> Result<Vec<u8>> {
     let mut xml = Xml::with_fonts(fonts)?;
+    let body_sz = format!("{:.0}", spec.body_font_pt * 2.0);
+    let title_sz = format!("{:.0}", spec.title_font_pt * 2.0);
+    let footer_sz = format!("{:.0}", spec.caption_font_pt * 2.0);
+    let normal_line = format!("{:.0}", spec.normal_line_spacing * 240.0);
+    let tight_line = format!("{:.0}", spec.tight_line_spacing * 240.0);
     xml.start("w:styles", &[("xmlns:w", WORD)])?;
     for (name, size) in [
-        ("Normal", "21"),
-        ("TightPrintBody", "21"),
-        ("Title", "32"),
-        ("QuestionHeading", "21"),
-        ("Footer", "18"),
+        ("Normal", body_sz.as_str()),
+        ("TightPrintBody", body_sz.as_str()),
+        ("Title", title_sz.as_str()),
+        ("QuestionHeading", body_sz.as_str()),
+        ("Footer", footer_sz.as_str()),
     ] {
         xml.start("w:style", &[("w:type", "paragraph"), ("w:styleId", name)])?;
         xml.empty("w:name", &[("w:val", name)])?;
@@ -1072,7 +1131,7 @@ fn styles(fonts: &ExportFonts) -> Result<Vec<u8>> {
                         "60"
                     },
                 ),
-                ("w:line", if name == "TightPrintBody" { "240" } else { "288" }),
+                ("w:line", if name == "TightPrintBody" { &tight_line } else { &normal_line }),
                 ("w:lineRule", "auto"),
             ],
         )?;
@@ -1120,16 +1179,17 @@ fn settings(fonts: &ExportFonts, has_embedded_fonts: bool) -> Result<Vec<u8>> {
     Ok(xml.finish())
 }
 
-fn footer(fonts: &ExportFonts) -> Result<Vec<u8>> {
+fn footer(fonts: &ExportFonts, spec: &crate::PrintLayoutSpec) -> Result<Vec<u8>> {
     let mut xml = Xml::with_fonts(fonts)?;
+    let footer_sz = format!("{:.0}", spec.caption_font_pt * 2.0);
     xml.start("w:ftr", &[("xmlns:w", WORD)])?;
     xml.start("w:p", &[])?;
     xml.start("w:pPr", &[])?;
     xml.empty("w:pStyle", &[("w:val", "Footer")])?;
     xml.empty("w:jc", &[("w:val", "center")])?;
     xml.start("w:rPr", &[])?;
-    xml.empty("w:sz", &[("w:val", "18")])?;
-    xml.empty("w:szCs", &[("w:val", "18")])?;
+    xml.empty("w:sz", &[("w:val", &footer_sz)])?;
+    xml.empty("w:szCs", &[("w:val", &footer_sz)])?;
     xml.end("w:rPr")?;
     xml.end("w:pPr")?;
     xml.start("w:fldSimple", &[("w:instr", "PAGE")])?;
@@ -1139,8 +1199,8 @@ fn footer(fonts: &ExportFonts) -> Result<Vec<u8>> {
         "w:rFonts",
         &[("w:ascii", xml.latin_font), ("w:hAnsi", xml.latin_font)],
     )?;
-    xml.empty("w:sz", &[("w:val", "18")])?;
-    xml.empty("w:szCs", &[("w:val", "18")])?;
+    xml.empty("w:sz", &[("w:val", &footer_sz)])?;
+    xml.empty("w:szCs", &[("w:val", &footer_sz)])?;
     xml.end("w:rPr")?;
     xml.start("w:t", &[])?;
     xml.text("1")?;
@@ -1184,6 +1244,40 @@ struct EmbeddedFont<'a> {
     filename: String,
     key: String,
     guid: [u8; 16],
+    digest: [u8; 32],
+}
+
+type CachedOdttfKey = (&'static str, usize, [u8; 32]);
+
+fn write_precompressed_odttf(
+    archive: &mut ZipWriter<Cursor<Vec<u8>>>,
+    font: &EmbeddedFont<'_>,
+    options: SimpleFileOptions,
+) -> Result<()> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<CachedOdttfKey, std::sync::Arc<[u8]>>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let key = (font.family, font.data.len(), font.digest);
+    let template = if let Some(found) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() {
+        found
+    } else {
+        let mut cursor = Cursor::new(Vec::with_capacity(font.data.len() / 2));
+        let mut inner = ZipWriter::new(&mut cursor);
+        inner.start_file("font.odttf", options)?;
+        let mut prefix = [0u8; 32];
+        prefix.copy_from_slice(&font.data[..32]);
+        obfuscate_prefix(&mut prefix, &font.guid);
+        inner.write_all(&prefix)?;
+        inner.write_all(&font.data[32..])?;
+        inner.finish()?;
+        let built: std::sync::Arc<[u8]> = cursor.into_inner().into();
+        cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key, built.clone());
+        built
+    };
+    let mut source = zip::ZipArchive::new(Cursor::new(template.as_ref()))?;
+    let entry = source.by_index_raw(0)?;
+    archive.raw_copy_file_rename(entry, format!("word/fonts/{}", font.filename))?;
+    Ok(())
 }
 
 fn embedded_fonts(fonts: &ExportFonts) -> Result<Vec<EmbeddedFont<'_>>> {
@@ -1203,10 +1297,11 @@ fn embedded_fonts(fonts: &ExportFonts) -> Result<Vec<EmbeddedFont<'_>>> {
             .as_deref()
             .filter(|value| !value.trim().is_empty())
             .ok_or_else(|| RenderError::Invalid("嵌入字体缺少许可证声明".into()))?;
-        let mut digest = Sha256::new();
-        digest.update(b"math-bank-font-embedding-v1\0");
-        digest.update(data);
-        let mut guid: [u8; 16] = digest.finalize()[..16].try_into().unwrap();
+        let mut hasher = Sha256::new();
+        hasher.update(b"math-bank-font-embedding-v1\0");
+        hasher.update(data);
+        let full_digest: [u8; 32] = hasher.finalize().into();
+        let mut guid: [u8; 16] = full_digest[..16].try_into().unwrap();
         guid[6] = (guid[6] & 0x0f) | 0x80;
         guid[8] = (guid[8] & 0x3f) | 0x80;
         let encoded = hex::encode_upper(guid);
@@ -1227,6 +1322,7 @@ fn embedded_fonts(fonts: &ExportFonts) -> Result<Vec<EmbeddedFont<'_>>> {
             filename: format!("font{index}.odttf"),
             key,
             guid,
+            digest: full_digest,
         });
     }
     Ok(embedded)

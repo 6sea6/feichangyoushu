@@ -18,6 +18,7 @@ fn collect(root: &Path, directory: &Path, files: &mut Vec<std::path::PathBuf>) {
 }
 
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(feichang_standalone_splash)");
     let root = Path::new("../..");
     let development = std::env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
     let mut files = Vec::new();
@@ -95,8 +96,12 @@ fn main() {
         digest.update(Sha256::digest(fs::read(&path).expect("source file")));
         if let Ok(relative) = path.strip_prefix(root.join("crates/desktop/resources")) {
             let target = executable_directory.join("resources").join(relative);
-            fs::create_dir_all(target.parent().unwrap()).expect("resource directory");
-            fs::copy(&path, target).expect("application resource");
+            let unchanged = fs::metadata(&target).ok().zip(fs::metadata(&path).ok()).is_some_and(|(dst, src)| dst.len() == src.len())
+                && fs::read(&target).ok().zip(fs::read(&path).ok()).is_some_and(|(dst, src)| dst == src);
+            if !unchanged {
+                fs::create_dir_all(target.parent().unwrap()).expect("resource directory");
+                fs::copy(&path, target).expect("application resource");
+            }
         }
     }
     println!(
@@ -125,6 +130,7 @@ fn main() {
             "app_info",
             "workspace_session",
             "questions_list",
+            "questions_get_many",
             "question_get",
             "metadata_get",
             "question_update",
@@ -133,6 +139,7 @@ fn main() {
             "recommendations_list",
             "baskets_list",
             "baskets_get",
+            "baskets_questions",
             "baskets_create",
             "baskets_update",
             "baskets_delete",

@@ -130,6 +130,32 @@ patch_command!(mistake_review, mistake_review_append);
 identity_command!(mistakes_delete, mistake_delete);
 
 #[tauri::command]
+pub(crate) async fn baskets_questions(
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, Arc<Workspace>>,
+    id: i64,
+) -> Result<Value, CommandError> {
+    require_main(&window)?;
+    query(workspace.inner().clone(), move |workspace| {
+        Ok(json!(workspace.basket_questions_cards(id)?))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn questions_get_many(
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, Arc<Workspace>>,
+    ids: Vec<i64>,
+) -> Result<Value, CommandError> {
+    require_main(&window)?;
+    query(workspace.inner().clone(), move |workspace| {
+        Ok(json!(workspace.questions_get_many_cards(&ids)?))
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn mistakes_list(
     window: tauri::WebviewWindow,
     workspace: tauri::State<'_, Arc<Workspace>>,
@@ -137,7 +163,7 @@ pub(crate) async fn mistakes_list(
 ) -> Result<Value, CommandError> {
     require_main(&window)?;
     query(workspace.inner().clone(), move |workspace| {
-        Ok(json!(workspace.mistakes_list(&status)?))
+        Ok(json!(workspace.mistakes_list_cards(&status)?))
     })
     .await
 }

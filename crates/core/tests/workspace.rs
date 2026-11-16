@@ -615,3 +615,38 @@ fn type_derivation_is_independent_of_identity_and_keeps_manual_override() {
         );
     }
 }
+
+#[test]
+fn card_batch_and_list_strip_heavy_fields_while_preserving_course_layout() {
+    let (_directory, workspace) = workspace();
+    let mut heavy = record("heavy:1");
+    heavy["source_pages"] = json!([{"id":"sp1","html":"<p>raw</p>"}]);
+    heavy["package_baseline"] = json!({"stem_html":"<p>orig</p>"});
+    heavy["source_original_html"] = json!("<p>html</p>");
+    heavy["ocr_text"] = json!("raw ocr");
+    heavy["latex"] = json!("x+1");
+    heavy["course_layout"] = json!([{"id":"p1","figures":[{"id":"f1","src":"/a.png"}]}]);
+    heavy["print_layout"] = json!({"figures":[{"id":"f1","role":"diagram"}]});
+    let first = workspace.question_insert(heavy).unwrap();
+    let mut second_doc = record("heavy:2");
+    second_doc["latex"] = json!("y+2");
+    let second = workspace.question_insert(second_doc).unwrap();
+    let id1 = first["id"].as_i64().unwrap();
+    let id2 = second["id"].as_i64().unwrap();
+
+    let batch = workspace.questions_get_many_cards(&[id2, 9999, id1]).unwrap();
+    assert_eq!(batch.len(), 2);
+    assert_eq!(batch[0]["id"], id2);
+    assert_eq!(batch[1]["id"], id1);
+    for stripped in ["source_pages", "package_baseline", "source_original_html", "ocr_text", "latex"] {
+        assert!(batch[1].get(stripped).is_none(), "{stripped} should be omitted on cards");
+    }
+    assert_eq!(batch[1]["course_layout"], first["course_layout"]);
+    assert_eq!(batch[1]["print_layout"], first["print_layout"]);
+
+    let page = workspace.questions_list_cards(&QuestionFilter::default()).unwrap();
+    assert_eq!(page.total, 2);
+    assert!(page.items.iter().all(|item| item.get("latex").is_none() && item.get("source_pages").is_none()));
+    assert_eq!(workspace.question_get(id1).unwrap()["latex"], "x+1");
+    assert!(workspace.question_get(id1).unwrap().get("source_pages").is_some());
+}

@@ -6,6 +6,7 @@ use math_bank_core::{
     export_tree,
     print_rules::{PT_MM, PrintMetrics},
 };
+#[cfg(test)]
 const WIDTH: f64 = 175.;
 const INK_GUARD: f64 = 1.5;
 const QUESTION_GAP: f64 = 8. * PT_MM;
@@ -169,12 +170,20 @@ fn text_atom(source: &Inline, text: String) -> Inline {
         _ => unreachable!(),
     }
 }
-fn atom(inline: Inline, metrics: &impl PrintMetrics) -> Option<Atom> {
-    let base = metrics
-        .text_height_with_baseline_pt("国Ag", 10.5)?
-        .max(10.5)
-        * 1.2
-        * PT_MM;
+fn base_line_mm(metrics: &(impl PrintMetrics + ?Sized)) -> Option<f64> {
+    Some(
+        metrics
+            .text_height_with_baseline_pt("国Ag", 10.5)?
+            .max(10.5)
+            * 1.2
+            * PT_MM,
+    )
+}
+fn atom_with_base(
+    inline: Inline,
+    base: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
+) -> Option<Atom> {
     let (width, height) = match &inline {
         Inline::Text { text, .. } | Inline::StyledText { text, .. } => {
             let size = if let Inline::StyledText { formatting, .. } = &inline {
@@ -190,9 +199,14 @@ fn atom(inline: Inline, metrics: &impl PrintMetrics) -> Option<Atom> {
         Inline::Blank { width_mm } => (*width_mm, base),
         Inline::AnswerSlot{width_mm,fence_width_mm,..}=>(width_mm+fence_width_mm,base),
         Inline::Formula { value } => {
-            let tree = export_tree::parse(&value.to_mathml().ok()?);
-            let node = tree.children.iter().find_map(|c| c.element())?;
-            let (w, h) = metrics.math_size_pt(node, 10.5)?;
+            let (w, h) = metrics.math_ast_size_pt(
+                value.ast_hash64(),
+                &mut || {
+                    let tree = export_tree::parse(&value.to_mathml().ok()?);
+                    tree.children.iter().find_map(|c| c.element()).cloned()
+                },
+                10.5,
+            )?;
             (w * PT_MM, (h * PT_MM).max(base))
         }
         Inline::Break => (0., base),
@@ -203,9 +217,12 @@ fn atom(inline: Inline, metrics: &impl PrintMetrics) -> Option<Atom> {
         height: height.max(base),
     })
 }
+fn atom(inline: Inline, metrics: &(impl PrintMetrics + ?Sized)) -> Option<Atom> {
+    atom_with_base(inline, base_line_mm(metrics)?, metrics)
+}
 /// Last naturally filled line before a terminal field, using the same atoms as
 /// local figure bands. No extra right margin is reserved while wrapping prose.
-pub(crate) fn last_line_width(content:&[Inline],width:f64,metrics:&impl PrintMetrics)->Option<f64>{
+pub(crate) fn last_line_width(content:&[Inline],width:f64,metrics:&(impl PrintMetrics + ?Sized))->Option<f64>{
     let source=atoms(content,metrics)?;let(mut start,mut used)=(0,0.);
     while start<source.len(){
         let(end,_)=line_at_width(&source,start,width)?;
@@ -215,8 +232,9 @@ pub(crate) fn last_line_width(content:&[Inline],width:f64,metrics:&impl PrintMet
     }
     Some(used)
 }
-fn atoms(content: &[Inline], metrics: &impl PrintMetrics) -> Option<Vec<Atom>> {
-    let mut result = vec![];
+fn atoms(content: &[Inline], metrics: &(impl PrintMetrics + ?Sized)) -> Option<Vec<Atom>> {
+    let base = base_line_mm(metrics)?;
+    let mut result = Vec::with_capacity(content.len() * 4);
     for inline in content {
         match inline {
             Inline::Text { text, .. } | Inline::StyledText { text, .. } => {
@@ -227,15 +245,23 @@ fn atoms(content: &[Inline], metrics: &impl PrintMetrics) -> Option<Vec<Atom>> {
                         continue;
                     }
                     if !word.is_empty() {
-                        result.push(atom(text_atom(inline, std::mem::take(&mut word)), metrics)?);
+                        result.push(atom_with_base(
+                            text_atom(inline, std::mem::take(&mut word)),
+                            base,
+                            metrics,
+                        )?);
                     }
-                    result.push(atom(text_atom(inline, c.to_string()), metrics)?);
+                    result.push(atom_with_base(
+                        text_atom(inline, c.to_string()),
+                        base,
+                        metrics,
+                    )?);
                 }
                 if !word.is_empty() {
-                    result.push(atom(text_atom(inline, word), metrics)?);
+                    result.push(atom_with_base(text_atom(inline, word), base, metrics)?);
                 }
             }
-            _ => result.push(atom(inline.clone(), metrics)?),
+            _ => result.push(atom_with_base(inline.clone(), base, metrics)?),
         }
     }
     Some(result)
@@ -266,7 +292,7 @@ fn inlines(source: &[Atom]) -> Vec<Inline> {
     }
     result
 }
-pub(crate) fn resize_options(value: &Table, width: f64, metrics: &impl PrintMetrics) -> Option<Table> {
+pub(crate) fn resize_options(value: &Table, width: f64, metrics: &(impl PrintMetrics + ?Sized)) -> Option<Table> {
     if value.role != TableRole::Options || value.caption.is_some() {
         return None;
     }
@@ -317,8 +343,9 @@ fn pieces(
     first: usize,
     end: usize,
     owner: usize,
-    metrics: &impl PrintMetrics,
+    metrics: &(impl PrintMetrics + ?Sized),
 ) -> Option<Vec<Piece>> {
+    let body_width = document.layout_spec.body_width_mm();
     let mut result = vec![];
     for i in first..end {
         let numbered = document.questions[i].numbered_body_blocks(i + 1);
@@ -343,7 +370,7 @@ fn pieces(
                     metrics,
                 )?]),
                 Block::Table { value } if value.role == TableRole::Options => {
-                    PieceKind::Options(resize_options(value, WIDTH, metrics)?)
+                    PieceKind::Options(resize_options(value, body_width, metrics)?)
                 }
                 _ => return None,
             };
@@ -402,12 +429,13 @@ fn line_at_width(source: &[Atom], start: usize, width: f64) -> Option<(usize, f6
 fn line(source:&[Atom],start:usize,width:f64)->Option<(usize,f64)>{
     line_at_width(source,start,width-INK_GUARD)
 }
-fn layout(
+fn layout_with_width(
     pieces: &[Piece],
     top: Option<f64>,
     panel_height: f64,
     narrow: f64,
-    metrics: &impl PrintMetrics,
+    full_width: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
 ) -> Option<Vec<Row>> {
     let mut rows = vec![];
     let mut y = 0.;
@@ -417,7 +445,7 @@ fn layout(
                 let mut start = 0;
                 while start < atoms.len() {
                     let gap = if start == 0 { piece.gap } else { 0. };
-                    let full = line(atoms, start, WIDTH)?;
+                    let full = line(atoms, start, full_width)?;
                     // A complete one-line answer paragraph crossing the bottom
                     // of the picture band can follow that atomic band. It must
                     // not inherit a narrow column after the image/caption ends.
@@ -454,12 +482,12 @@ fn layout(
                 }
             }
             PieceKind::Options(original) => {
-                let full = resize_options(original, WIDTH, metrics)?;
+                let full = resize_options(original, full_width, metrics)?;
                 let h = crate::page_fit::height_mm(
                     &[Block::Table {
                         value: full.clone(),
                     }],
-                    WIDTH,
+                    full_width,
                     metrics,
                     true,
                 )?;
@@ -474,7 +502,7 @@ fn layout(
                     &[Block::Table {
                         value: value.clone(),
                     }],
-                    if beside { narrow } else { WIDTH },
+                    if beside { narrow } else { full_width },
                     metrics,
                     true,
                 )?;
@@ -496,6 +524,16 @@ fn layout(
         }
     }
     Some(rows)
+}
+#[cfg(test)]
+fn layout(
+    pieces: &[Piece],
+    top: Option<f64>,
+    panel_height: f64,
+    narrow: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
+) -> Option<Vec<Row>> {
+    layout_with_width(pieces, top, panel_height, narrow, WIDTH, metrics)
 }
 /// Minimise borrowed questions, balance both sides, put an odd extra below.
 pub(crate) fn borrowing_rank(above: usize, below: usize) -> (usize, usize, bool) {
@@ -523,7 +561,7 @@ pub(crate) fn candidate(
     owner: usize,
     first: usize,
     end: usize,
-    metrics: &impl PrintMetrics,
+    metrics: &(impl PrintMetrics + ?Sized),
 ) -> Option<ShortQuestionFlow> {
     candidate_including(document,owner,first,end,owner+1,metrics)
 }
@@ -531,11 +569,16 @@ pub(crate) fn candidate(
 /// Preserve the ordinary caller's preference for owner-only reflow.
 pub(crate) fn candidate_including(
     document:&ExportDocument,owner:usize,first:usize,end:usize,required_end:usize,
-    metrics:&impl PrintMetrics,
+    metrics:&(impl PrintMetrics + ?Sized),
 ) -> Option<ShortQuestionFlow> {
+    if !document.layout_spec.allow_neighbour_borrowing {
+        return None;
+    }
+    let full_width = document.layout_spec.body_width_mm();
+    let max_top = document.layout_spec.usable_height_mm();
     let owner_layout = side(&document.questions[owner].blocks)?;
     let width = owner_layout.columns_mm[0];
-    if width < 90. {
+    if width < document.layout_spec.min_side_prose_mm {
         return None;
     }
     let figure = &owner_layout.rows[0][2].content;
@@ -549,7 +592,7 @@ pub(crate) fn candidate_including(
         return None;
     }
     let pieces = pieces(document, first, end, owner, metrics)?;
-    let natural = layout(&pieces, None, panel_height, width, metrics)?;
+    let natural = layout_with_width(&pieces, None, panel_height, width, full_width, metrics)?;
     let own = natural
         .iter()
         .filter(|r| r.question == owner)
@@ -569,10 +612,10 @@ pub(crate) fn candidate_including(
     let mut seen = std::collections::HashSet::new();
     let mut best: Option<Candidate> = None;
     while let Some(top) = pending.pop_front() {
-        if !top.is_finite() || top < 0. || top > 265. || !seen.insert((top * 100.).round() as i64) {
+        if !top.is_finite() || top < 0. || top > max_top || !seen.insert((top * 100.).round() as i64) {
             continue;
         }
-        let Some(mut rows) = layout(&pieces, Some(top), panel_height, width, metrics) else {
+        let Some(mut rows) = layout_with_width(&pieces, Some(top), panel_height, width, full_width, metrics) else {
             continue;
         };
         let own = rows
@@ -582,6 +625,12 @@ pub(crate) fn candidate_including(
         let center = top + 1. + photo_height / 2.;
         let own_start = own.first()?.top + own.first()?.gap;
         let own_end = own.last()?.bottom();
+        // A detached owner prefix followed by another question in the image
+        // band makes a low diagram look as though it belongs to the neighbour.
+        // Retain top-aligned borrowing and owner-only local wrapping.
+        if top+1.>own_start+1.&&rows.iter().any(|r|r.side&&r.question>owner){
+            pending.push_back((own_start-1.).max(0.));continue;
+        }
         if center < own_start - 1e-6 || center > own_end + 1e-6 {
             // Reflow can move the owner. Follow the new body boundaries instead
             // of searching only positions measured before neighbour reflow.
@@ -644,7 +693,7 @@ pub(crate) fn candidate_including(
         for q in affected_first..affected_end {
             if let Some(h) = crate::page_fit::height_mm(
                 &document.questions[q].numbered_body_blocks(q + 1),
-                WIDTH,
+                full_width,
                 metrics,
                 false,
             ) {
@@ -733,6 +782,7 @@ pub(crate) fn candidate_including(
         }
     }
     best.map(|c| c.flow)
+        .filter(|f| !(f.count == 1 && f.prefix.is_empty() && f.suffix.is_empty()))
 }
 fn eligible(q: &crate::ExportQuestion) -> bool {
     q.allow_neighbour_flow
@@ -742,8 +792,11 @@ fn eligible(q: &crate::ExportQuestion) -> bool {
         && !q.figure_group_end
         && q.answer_lines == 0
 }
-pub(crate) fn arrange(document: &mut ExportDocument, metrics: &impl PrintMetrics) {
-    if document.teacher || !document.short_flows.is_empty() {
+pub(crate) fn arrange(document: &mut ExportDocument, metrics: &(impl PrintMetrics + ?Sized)) {
+    if document.teacher
+        || !document.layout_spec.allow_neighbour_borrowing
+        || !document.short_flows.is_empty()
+    {
         return;
     }
     let pages = crate::page_fit::baseline_pages(document, metrics);
@@ -792,6 +845,95 @@ pub(crate) fn picture_tail(flow:&ShortQuestionFlow)->bool {
         && flow.table.rows.last().is_some_and(|row|row.first().is_some_and(|cell|
             matches!(cell.content.as_slice(),[Block::FlowBox{content,..}] if content.is_empty())))
 }
+fn panel_min_height_mm(blocks: &[Block]) -> f64 {
+    let mut height = 0.0;
+    let mut index = 0;
+    while index < blocks.len() {
+        match &blocks[index] {
+            Block::FlowBox {
+                content,
+                height_mm,
+                gap_before_mm,
+            } if content.is_empty() => {
+                height += height_mm + gap_before_mm;
+            }
+            Block::Figure { value } => {
+                height += 1.0 + value.height_mm;
+                if matches!(blocks.get(index + 1), Some(Block::Caption { .. })) {
+                    height += 0.8 + 9.0 * 1.2 * PT_MM;
+                    index += 1;
+                }
+            }
+            Block::Table { value } if value.uses_figure_rows() => {
+                for row in &value.rows {
+                    let mut row_h = 0.0_f64;
+                    for cell in row {
+                        row_h = row_h.max(panel_min_height_mm(&cell.content));
+                    }
+                    height += row_h;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    height
+}
+pub(crate) fn end_clearance_mm(flow: &ShortQuestionFlow) -> f64 {
+    if flow.table.role != TableRole::FlowGrid || !flow.suffix.is_empty() {
+        return 0.0;
+    }
+    if picture_tail(flow) {
+        if let Some([Block::FlowBox {
+            height_mm,
+            gap_before_mm,
+            ..
+        }]) = flow
+            .table
+            .rows
+            .last()
+            .and_then(|row| row.first())
+            .map(|cell| cell.content.as_slice())
+        {
+            return (*height_mm + *gap_before_mm).max(0.0);
+        }
+    }
+    let mut left_height = 0.0;
+    for row in &flow.table.rows {
+        let Some(first) = row.first() else {
+            return 0.0;
+        };
+        if first.content.is_empty() {
+            return 0.0;
+        }
+        for block in &first.content {
+            let Block::FlowBox {
+                content,
+                height_mm,
+                gap_before_mm,
+            } = block
+            else {
+                return 0.0;
+            };
+            if content.is_empty() {
+                return 0.0;
+            }
+            left_height += height_mm + gap_before_mm;
+        }
+    }
+    let panel_height = flow
+        .table
+        .rows
+        .first()
+        .map(|row| {
+            row.iter()
+                .skip(1)
+                .map(|cell| panel_min_height_mm(&cell.content))
+                .fold(0.0_f64, f64::max)
+        })
+        .unwrap_or(0.0);
+    (panel_height - left_height).max(0.0)
+}
 /// Two independent picture panels opposite a two-question text stack. This is
 /// an atomic candidate already checked against the joint whole-paper budget,
 /// rather than a local single-picture borrowing band.
@@ -801,7 +943,7 @@ pub(crate) fn can_follow_flow(document:&ExportDocument,flow:&ShortQuestionFlow)-
     can_follow_parts(document.teacher,flow,owner,document.questions.get(flow.first+flow.count))
 }
 pub(crate) fn can_follow_parts(teacher:bool,flow:&ShortQuestionFlow,owner:&crate::ExportQuestion,next:Option<&crate::ExportQuestion>)->bool {
-    if teacher || flow.table.role!=TableRole::FlowGrid || !flow.suffix.is_empty(){return false;}
+    if teacher || end_clearance_mm(flow) + 1e-6 < QUESTION_GAP {return false;}
     let Some(next)=next else{return false;};
     next.kind!=QuestionKind::Solution && next.kind==owner.kind && next.flow_context==owner.flow_context
         && next.allow_neighbour_flow && next.answer_lines==0 && !next.starts_new_page()

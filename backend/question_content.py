@@ -1,6 +1,6 @@
 """Read-only shared validation for imported, edited and restored question content."""
 import re
-from .exports import Node,TreeParser
+from .content_tree import Node,TreeParser
 
 
 def content_from_pages(source):
@@ -32,7 +32,7 @@ def validate_question_content(question,asset_dir=None):
     def walk(node,figure_id=None):
         if not isinstance(node,Node):return
         if any(key in node.attrs for key in ('data-print-panel-rows','data-print-panel-columns')):
-            from .figure_layout import panel_grid_from_attrs
+            from .content_tree import panel_grid_from_attrs
             grid=panel_grid_from_attrs(node.attrs);role=node.attrs.get('data-print-role')
             if grid is None or role not in {'composite','flowchart'} or (role=='flowchart' and grid!={'rows':1,'columns':1}):
                 raise ValueError('题图panel_grid行列标记或用途无效')
@@ -47,5 +47,5 @@ def validate_question_content(question,asset_dir=None):
     pages=question.get('pages') or [{'html':question.get('stem_html','')}]
     for page in pages:walk(TreeParser(page['html']).root)
     if asset_dir is not None:
-        from .exports import _image_bytes
+        from .content_tree import _image_bytes
         for src in sources:_image_bytes(src,asset_dir)

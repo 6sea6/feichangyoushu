@@ -1,5 +1,5 @@
 use regex::Regex;
-use rusqlite::{Connection, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS question_methods (
     PRIMARY KEY(question_id, value)
 );
 CREATE TABLE IF NOT EXISTS workspace_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS projection_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS question_catalog (
     question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
     payload TEXT NOT NULL
@@ -40,6 +41,102 @@ CREATE INDEX IF NOT EXISTS knowledge_lookup ON question_knowledge(value, questio
 CREATE INDEX IF NOT EXISTS method_lookup ON question_methods(value, question_id);
 CREATE INDEX IF NOT EXISTS snapshot_basket ON snapshots(basket_id);
 CREATE INDEX IF NOT EXISTS mistake_question ON mistakes(question_id);
+CREATE TRIGGER IF NOT EXISTS mig_guard_questions_ins AFTER INSERT ON questions
+WHEN instr(NEW.payload, '"title"') > 0
+BEGIN
+    DELETE FROM projection_state WHERE key='schema_migration_version';
+END;
+CREATE TRIGGER IF NOT EXISTS mig_guard_questions_upd AFTER UPDATE OF payload ON questions
+WHEN instr(NEW.payload, '"title"') > 0
+BEGIN
+    DELETE FROM projection_state WHERE key='schema_migration_version';
+END;
+CREATE TRIGGER IF NOT EXISTS mig_guard_snapshots_ins AFTER INSERT ON snapshots
+WHEN instr(NEW.payload, '"title"') > 0 AND instr(NEW.payload, '"question') > 0
+BEGIN
+    DELETE FROM projection_state WHERE key='schema_migration_version';
+END;
+CREATE TRIGGER IF NOT EXISTS mig_guard_snapshots_upd AFTER UPDATE OF payload ON snapshots
+WHEN instr(NEW.payload, '"title"') > 0 AND instr(NEW.payload, '"question') > 0
+BEGIN
+    DELETE FROM projection_state WHERE key='schema_migration_version';
+END;
+CREATE TRIGGER IF NOT EXISTS mig_guard_baskets_ins AFTER INSERT ON baskets
+WHEN instr(NEW.payload, '"title"') > 0 AND instr(NEW.payload, '"question') > 0
+BEGIN
+    DELETE FROM projection_state WHERE key='schema_migration_version';
+END;
+CREATE TRIGGER IF NOT EXISTS mig_guard_baskets_upd AFTER UPDATE OF payload ON baskets
+WHEN instr(NEW.payload, '"title"') > 0 AND instr(NEW.payload, '"question') > 0
+BEGIN
+    DELETE FROM projection_state WHERE key='schema_migration_version';
+END;
+CREATE TRIGGER IF NOT EXISTS mig_guard_mistakes_ins AFTER INSERT ON mistakes
+WHEN instr(NEW.payload, '"title"') > 0 AND instr(NEW.payload, '"question') > 0
+BEGIN
+    DELETE FROM projection_state WHERE key='schema_migration_version';
+END;
+CREATE TRIGGER IF NOT EXISTS mig_guard_mistakes_upd AFTER UPDATE OF payload ON mistakes
+WHEN instr(NEW.payload, '"title"') > 0 AND instr(NEW.payload, '"question') > 0
+BEGIN
+    DELETE FROM projection_state WHERE key='schema_migration_version';
+END;
+CREATE TRIGGER IF NOT EXISTS mig_guard_jobs_ins AFTER INSERT ON jobs
+WHEN instr(NEW.payload, '"title"') > 0 AND instr(NEW.payload, '"question') > 0
+BEGIN
+    DELETE FROM projection_state WHERE key='schema_migration_version';
+END;
+CREATE TRIGGER IF NOT EXISTS mig_guard_jobs_upd AFTER UPDATE OF payload ON jobs
+WHEN instr(NEW.payload, '"title"') > 0 AND instr(NEW.payload, '"question') > 0
+BEGIN
+    DELETE FROM projection_state WHERE key='schema_migration_version';
+END;
+CREATE TRIGGER IF NOT EXISTS mig_guard_settings_ins AFTER INSERT ON settings
+WHEN instr(NEW.payload, '"title"') > 0 AND instr(NEW.payload, '"question') > 0
+BEGIN
+    DELETE FROM projection_state WHERE key='schema_migration_version';
+END;
+CREATE TRIGGER IF NOT EXISTS mig_guard_settings_upd AFTER UPDATE OF payload ON settings
+WHEN instr(NEW.payload, '"title"') > 0 AND instr(NEW.payload, '"question') > 0
+BEGIN
+    DELETE FROM projection_state WHERE key='schema_migration_version';
+END;
+CREATE TRIGGER IF NOT EXISTS mig_guard_datasets_ins AFTER INSERT ON datasets
+WHEN instr(NEW.payload, '"title"') > 0 AND instr(NEW.payload, '"question') > 0
+BEGIN
+    DELETE FROM projection_state WHERE key='schema_migration_version';
+END;
+CREATE TRIGGER IF NOT EXISTS mig_guard_datasets_upd AFTER UPDATE OF payload ON datasets
+WHEN instr(NEW.payload, '"title"') > 0 AND instr(NEW.payload, '"question') > 0
+BEGIN
+    DELETE FROM projection_state WHERE key='schema_migration_version';
+END;
+"#;
+
+pub(crate) const DROP_REBUILDABLE_OBJECTS_SQL: &str = r#"
+DROP TRIGGER IF EXISTS mig_guard_questions_ins;
+DROP TRIGGER IF EXISTS mig_guard_questions_upd;
+DROP TRIGGER IF EXISTS mig_guard_snapshots_ins;
+DROP TRIGGER IF EXISTS mig_guard_snapshots_upd;
+DROP TRIGGER IF EXISTS mig_guard_baskets_ins;
+DROP TRIGGER IF EXISTS mig_guard_baskets_upd;
+DROP TRIGGER IF EXISTS mig_guard_mistakes_ins;
+DROP TRIGGER IF EXISTS mig_guard_mistakes_upd;
+DROP TRIGGER IF EXISTS mig_guard_jobs_ins;
+DROP TRIGGER IF EXISTS mig_guard_jobs_upd;
+DROP TRIGGER IF EXISTS mig_guard_settings_ins;
+DROP TRIGGER IF EXISTS mig_guard_settings_upd;
+DROP TRIGGER IF EXISTS mig_guard_datasets_ins;
+DROP TRIGGER IF EXISTS mig_guard_datasets_upd;
+DROP TABLE IF EXISTS projection_state;
+DROP TABLE IF EXISTS job_index;
+DROP TABLE IF EXISTS question_knowledge;
+DROP TABLE IF EXISTS question_methods;
+DROP TABLE IF EXISTS question_index;
+DROP TABLE IF EXISTS question_catalog;
+DROP TABLE IF EXISTS workspace_meta;
+DROP INDEX IF EXISTS snapshot_basket;
+DROP INDEX IF EXISTS mistake_question;
 "#;
 
 const QUESTION_TYPES: [&str; 5] = ["选择题", "填空题", "解答题", "综合题", "待判断"];
@@ -134,9 +231,47 @@ pub(crate) fn project_question(
     identity: i64,
     record: &Value,
 ) -> Result<(), CoreError> {
-    let mut catalog=crate::course_catalog::navigation_record(record);
-    catalog["id"]=identity.into();
-    connection.execute("INSERT INTO question_catalog(question_id,payload) VALUES (?,?) ON CONFLICT(question_id) DO UPDATE SET payload=excluded.payload",params![identity,serde_json::to_string(&catalog)?])?;
+    project_question_tracking_catalog(connection, identity, record)?;
+    Ok(())
+}
+
+/// Strip heavy editor/provenance blobs from a question record for card lists.
+pub(crate) fn strip_to_card_record(record: &mut Value) {
+    if let Some(object) = record.as_object_mut() {
+        for field in [
+            "source_pages",
+            "package_baseline",
+            "source_original_html",
+            "ocr_text",
+            "latex",
+        ] {
+            object.remove(field);
+        }
+    }
+}
+
+pub(crate) fn project_question_tracking_catalog(
+    connection: &Connection,
+    identity: i64,
+    record: &Value,
+) -> Result<bool, CoreError> {
+    let mut catalog = crate::course_catalog::navigation_record(record);
+    catalog["id"] = identity.into();
+    let encoded_catalog = serde_json::to_string(&catalog)?;
+    let existing_catalog: Option<String> = connection
+        .query_row(
+            "SELECT payload FROM question_catalog WHERE question_id=?",
+            [identity],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let catalog_changed = existing_catalog.as_deref() != Some(encoded_catalog.as_str());
+    if catalog_changed {
+        connection.execute(
+            "INSERT INTO question_catalog(question_id,payload) VALUES (?,?) ON CONFLICT(question_id) DO UPDATE SET payload=excluded.payload",
+            params![identity, encoded_catalog],
+        )?;
+    }
     let mut tags = Vec::new();
     for field in ["knowledge", "methods"] {
         if let Some(values) = record.get(field).and_then(Value::as_array) {
@@ -184,7 +319,7 @@ pub(crate) fn project_question(
             }
         }
     }
-    Ok(())
+    Ok(catalog_changed)
 }
 
 pub(crate) fn rebuild(connection: &Connection) -> Result<(), CoreError> {
@@ -209,6 +344,51 @@ pub(crate) fn rebuild(connection: &Connection) -> Result<(), CoreError> {
 pub(crate) fn list(
     connection: &Connection,
     filter: &QuestionFilter,
+) -> Result<QuestionPage, CoreError> {
+    list_internal(connection, filter, false)
+}
+
+pub(crate) fn list_cards(
+    connection: &Connection,
+    filter: &QuestionFilter,
+) -> Result<QuestionPage, CoreError> {
+    list_internal(connection, filter, true)
+}
+
+pub(crate) fn question_cards_map(
+    connection: &Connection,
+    ids: &[i64],
+) -> Result<std::collections::HashMap<i64, Value>, CoreError> {
+    let mut result = std::collections::HashMap::new();
+    let mut unique = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for &id in ids {
+        if seen.insert(id) {
+            unique.push(id);
+        }
+    }
+    for chunk in unique.chunks(500) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let mut statement = connection.prepare(&format!(
+            "SELECT id,payload FROM questions WHERE id IN ({placeholders})"
+        ))?;
+        let mut rows = statement.query(params_from_iter(chunk.iter().copied()))?;
+        while let Some(row) = rows.next()? {
+            let id: i64 = row.get(0)?;
+            let payload: String = row.get(1)?;
+            let mut record = decode_record(id, &payload)?;
+            record["preview_question_type"] = derived_question_type(&record).into();
+            strip_to_card_record(&mut record);
+            result.insert(id, record);
+        }
+    }
+    Ok(result)
+}
+
+fn list_internal(
+    connection: &Connection,
+    filter: &QuestionFilter,
+    cards_only: bool,
 ) -> Result<QuestionPage, CoreError> {
     let page = filter.page.max(1);
     let page_size = filter.page_size.clamp(1, 100);
@@ -288,6 +468,9 @@ pub(crate) fn list(
     while let Some(row) = rows.next()? {
         let mut record = decode_record(row.get(0)?, &row.get::<_, String>(1)?)?;
         record["preview_question_type"] = derived_question_type(&record).into();
+        if cards_only {
+            strip_to_card_record(&mut record);
+        }
         items.push(record);
     }
     Ok(QuestionPage {

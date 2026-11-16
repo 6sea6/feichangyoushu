@@ -1,67 +1,500 @@
 //! Conservative, bounded page-tail adjustments shared by Word and PDF.
 //! This selects export-copy geometry; each output engine still paginates naturally.
-use crate::{Block,ExportDocument,ExportQuestion,Inline,TableRole};
-use math_bank_core::{export_tree,print_rules::{PrintMetrics,PT_MM}};
-use serde_json::{Value,json};
-#[path="figure_choices.rs"] mod figure_choices;
-#[path="page_tail.rs"] mod page_tail;
 
-const PAGE_HEIGHT:f64=297.-16.5-15.5;
-pub(crate) const PAGE_TAIL_TARGET_MM:f64=5.;
+use crate::{
+    Block, ExportDocument, ExportQuestion, Inline, PrintLayoutSpec, TableRole,
+    box_contract::{
+        data_row_vertical_padding_mm, is_side_panel_container, measured_cell_horizontal_inset_mm,
+        office_cell_retains_trailing_gap, precedes_figure_band,
+    },
+};
+use math_bank_core::{
+    export_tree,
+    print_rules::{PT_MM, PrintMetrics},
+};
+use serde_json::{Value, json};
+use std::{cell::RefCell, collections::HashMap};
+
+#[path = "figure_choices.rs"]
+pub(crate) mod figure_choices;
+#[path = "page_tail.rs"]
+pub(crate) mod page_tail;
+
+pub(crate) const PAGE_HEIGHT: f64 = 297. - 16.5 - 15.5;
+#[cfg(test)]
+pub(crate) const PAGE_TAIL_TARGET_MM: f64 = 5.;
 // Keep the established conservative margin for selection and legacy recovery.
-const SAFE_BOTTOM:f64=1.0;
+pub(crate) const SAFE_BOTTOM: f64 = 1.0;
 // The final natural-geometry supplement can use the measured body area, with
 // one point reserved for CSS/Office rounding. It must not loosen earlier rules.
-const PHYSICAL_BOTTOM:f64=PT_MM;
-const MAX_AUTO_PICTURE_SCALE:u8=115;
-#[derive(Clone,Copy)]
-pub(crate) struct Spacing{pub leading_pt:f64,pub after_pt:f64,pub figure_before:f64,pub caption_gap:f64,pub figure_after:f64,pub paragraph_mm:f64,pub office:bool,pub side_panel:bool,pub flow_text:bool,pub reserve_flow_reference:bool,pub tight_line_spacing:bool}
-impl Spacing{
-    pub fn new(compact:bool)->Self{Self::reduced(if compact{20}else{0},false)}
-    pub fn reduced(percent:u8,office:bool)->Self{let k=1.-f64::from(percent.min(20))/100.;Self{leading_pt:8.*k,after_pt:3.*k,figure_before:k,caption_gap:k,figure_after:2.*k,paragraph_mm:if office{3.*PT_MM*k}else{2.*k},office,side_panel:false,flow_text:false,reserve_flow_reference:false,tight_line_spacing:false}}
+const PHYSICAL_BOTTOM: f64 = PT_MM;
+
+/// Pass-scoped zero-allocation memoizer wrapping `&impl PrintMetrics` for the duration of one
+/// layout pass. Eliminates repeated per-character string formatting and repeated MathML AST
+/// serialisation/parsing across DP and page-tail trials without global state.
+#[derive(Default)]
+struct PassMetricStore {
+    char_widths: HashMap<(char, u64, u8), Option<f64>>,
+    char_heights: HashMap<(char, u64, u8), Option<f64>>,
+    str_values: HashMap<(u64, u8), HashMap<Box<str>, Option<f64>>>,
+    math_sizes: HashMap<(u64, u64, u8), Option<(f64, f64)>>,
 }
-pub(crate) fn figure_sequence_after(next:Option<&Block>,s:Spacing)->Option<f64>{match next{
-    Some(Block::Table{value})if value.role==TableRole::Figures=>Some((s.figure_after-s.figure_before).max(0.)),
-    Some(Block::Caption{..})=>Some(s.caption_gap),_=>None,
-}}
-#[derive(Clone,Copy)]
-struct Unit{height:f64,space:bool,figure:bool,pictures:usize,page_break:bool}
-impl Unit{
-    fn body(height:f64,figure:bool)->Self{Self::with_pictures(height,usize::from(figure))}
-    fn with_pictures(height:f64,pictures:usize)->Self{Self{height,space:false,figure:pictures>0,pictures,page_break:false}}
-    fn space(height:f64)->Self{Self{height,space:true,figure:false,pictures:0,page_break:false}}
-    fn page_break()->Self{Self{height:0.,space:false,figure:false,pictures:0,page_break:true}}
+
+thread_local! {
+    static PASS_UNIT_CACHES: RefCell<Vec<HashMap<[u8; 32], Option<Vec<Unit>>>>> =
+        const { RefCell::new(Vec::new()) };
 }
-fn picture_count(body:&[Block])->usize{body.iter().map(|b|match b{Block::Figure{..}=>1,Block::Table{value}=>value.rows.iter().flatten().map(|c|picture_count(&c.content)).sum(),Block::FlowBox{content,..}=>picture_count(content),_=>0}).sum()}
-#[derive(Clone,Copy)]
-struct Cursor{page:usize,used:f64,space:f64,known:bool}
-impl Cursor{
-    fn advance(&mut self,units:&[Unit])->Option<Vec<usize>>{
-        self.advance_with_bottom(units,SAFE_BOTTOM)
+
+pub(crate) fn cached_pass_units(
+    key: [u8; 32],
+    compute: impl FnOnce() -> Option<Vec<Unit>>,
+) -> Option<Vec<Unit>> {
+    let hit = PASS_UNIT_CACHES.with(|stack| {
+        stack
+            .borrow()
+            .last()
+            .and_then(|cache| cache.get(&key).cloned())
+    });
+    if let Some(found) = hit {
+        return found;
     }
-    fn advance_with_bottom(&mut self,units:&[Unit],bottom:f64)->Option<Vec<usize>>{
-        let mut figures=vec![];
-        for unit in units{
-            if unit.page_break{self.page+=1;self.used=0.;self.space=0.;self.known=true;continue;}
-            if !self.known{return None;}
-            if unit.space{self.space=self.space.max(unit.height);continue;}
-            if !unit.height.is_finite()||unit.height>PAGE_HEIGHT-bottom{return None;}
-            let gap=if self.used>0.{self.space}else{0.};
-            if self.used+gap+unit.height>PAGE_HEIGHT-bottom{self.page+=1;self.used=0.;self.space=0.;}else{self.used+=gap;}
-            self.used+=unit.height;self.space=0.;
-            figures.extend(std::iter::repeat_n(self.page,unit.pictures));
+    let computed = compute();
+    PASS_UNIT_CACHES.with(|stack| {
+        if let Some(cache) = stack.borrow_mut().last_mut() {
+            if cache.len() < 16_384 {
+                cache.insert(key, computed.clone());
+            }
+        }
+    });
+    computed
+}
+
+pub(crate) struct PassMetrics<'a, M: ?Sized> {
+    inner: &'a M,
+    store: RefCell<PassMetricStore>,
+}
+
+impl<'a, M: ?Sized> PassMetrics<'a, M> {
+    pub fn new(inner: &'a M) -> Self {
+        PASS_UNIT_CACHES.with(|stack| stack.borrow_mut().push(HashMap::with_capacity(256)));
+        Self {
+            inner,
+            store: RefCell::new(PassMetricStore::default()),
+        }
+    }
+}
+
+impl<M: ?Sized> Drop for PassMetrics<'_, M> {
+    fn drop(&mut self) {
+        PASS_UNIT_CACHES.with(|stack| {
+            let _ = stack.borrow_mut().pop();
+        });
+    }
+}
+
+impl<M: PrintMetrics + ?Sized> PrintMetrics for PassMetrics<'_, M> {
+    fn text_width_pt(&self, text: &str, font_pt: f64) -> Option<f64> {
+        let mut chars = text.chars();
+        if let Some(ch) = chars.next()
+            && chars.next().is_none()
+        {
+            return self.char_width_pt(ch, font_pt, false, false);
+        }
+        let bucket = (font_pt.to_bits(), 0);
+        if let Some(&cached) = self
+            .store
+            .borrow()
+            .str_values
+            .get(&bucket)
+            .and_then(|map| map.get(text))
+        {
+            return cached;
+        }
+        let value = self.inner.text_width_pt(text, font_pt);
+        self.store
+            .borrow_mut()
+            .str_values
+            .entry(bucket)
+            .or_default()
+            .insert(text.into(), value);
+        value
+    }
+
+    fn styled_text_width_pt(
+        &self,
+        text: &str,
+        font_pt: f64,
+        bold: bool,
+        italic: bool,
+    ) -> Option<f64> {
+        let mut chars = text.chars();
+        if let Some(ch) = chars.next()
+            && chars.next().is_none()
+        {
+            return self.char_width_pt(ch, font_pt, bold, italic);
+        }
+        let tag = 1 + u8::from(bold) + (u8::from(italic) << 1);
+        let bucket = (font_pt.to_bits(), tag);
+        if let Some(&cached) = self
+            .store
+            .borrow()
+            .str_values
+            .get(&bucket)
+            .and_then(|map| map.get(text))
+        {
+            return cached;
+        }
+        let value = self.inner.styled_text_width_pt(text, font_pt, bold, italic);
+        self.store
+            .borrow_mut()
+            .str_values
+            .entry(bucket)
+            .or_default()
+            .insert(text.into(), value);
+        value
+    }
+
+    fn char_width_pt(&self, ch: char, font_pt: f64, bold: bool, italic: bool) -> Option<f64> {
+        let style = u8::from(bold) | (u8::from(italic) << 1);
+        let key = (ch, font_pt.to_bits(), style);
+        if let Some(&cached) = self.store.borrow().char_widths.get(&key) {
+            return cached;
+        }
+        let value = self.inner.char_width_pt(ch, font_pt, bold, italic);
+        self.store.borrow_mut().char_widths.insert(key, value);
+        value
+    }
+
+    fn text_height_pt(&self, text: &str, font_pt: f64) -> Option<f64> {
+        let mut chars = text.chars();
+        if let Some(ch) = chars.next()
+            && chars.next().is_none()
+        {
+            return self.char_height_pt(ch, font_pt, false);
+        }
+        let bucket = (font_pt.to_bits(), 5);
+        if let Some(&cached) = self
+            .store
+            .borrow()
+            .str_values
+            .get(&bucket)
+            .and_then(|map| map.get(text))
+        {
+            return cached;
+        }
+        let value = self.inner.text_height_pt(text, font_pt);
+        self.store
+            .borrow_mut()
+            .str_values
+            .entry(bucket)
+            .or_default()
+            .insert(text.into(), value);
+        value
+    }
+
+    fn text_height_with_baseline_pt(&self, text: &str, font_pt: f64) -> Option<f64> {
+        let mut chars = text.chars();
+        if let Some(ch) = chars.next()
+            && chars.next().is_none()
+        {
+            return self.char_height_pt(ch, font_pt, true);
+        }
+        let bucket = (font_pt.to_bits(), 6);
+        if let Some(&cached) = self
+            .store
+            .borrow()
+            .str_values
+            .get(&bucket)
+            .and_then(|map| map.get(text))
+        {
+            return cached;
+        }
+        let value = self.inner.text_height_with_baseline_pt(text, font_pt);
+        self.store
+            .borrow_mut()
+            .str_values
+            .entry(bucket)
+            .or_default()
+            .insert(text.into(), value);
+        value
+    }
+
+    fn char_height_pt(&self, ch: char, font_pt: f64, conservative: bool) -> Option<f64> {
+        let key = (ch, font_pt.to_bits(), u8::from(conservative));
+        if let Some(&cached) = self.store.borrow().char_heights.get(&key) {
+            return cached;
+        }
+        let value = self.inner.char_height_pt(ch, font_pt, conservative);
+        self.store.borrow_mut().char_heights.insert(key, value);
+        value
+    }
+
+    fn math_size_pt(&self, node: &export_tree::Node, font_pt: f64) -> Option<(f64, f64)> {
+        self.inner.math_size_pt(node, font_pt)
+    }
+
+    fn office_math_size_pt(&self, node: &export_tree::Node, font_pt: f64) -> Option<(f64, f64)> {
+        self.inner.office_math_size_pt(node, font_pt)
+    }
+
+    fn office_inline_math_size_pt(
+        &self,
+        node: &export_tree::Node,
+        font_pt: f64,
+    ) -> Option<(f64, f64)> {
+        self.inner.office_inline_math_size_pt(node, font_pt)
+    }
+
+    fn math_ast_size_pt(
+        &self,
+        ast_hash: u64,
+        build_node: &mut dyn FnMut() -> Option<export_tree::Node>,
+        font_pt: f64,
+    ) -> Option<(f64, f64)> {
+        let key = (ast_hash, font_pt.to_bits(), 0);
+        if let Some(&cached) = self.store.borrow().math_sizes.get(&key) {
+            return cached;
+        }
+        let value = self.inner.math_ast_size_pt(ast_hash, build_node, font_pt);
+        self.store.borrow_mut().math_sizes.insert(key, value);
+        value
+    }
+
+    fn office_math_ast_size_pt(
+        &self,
+        ast_hash: u64,
+        build_node: &mut dyn FnMut() -> Option<export_tree::Node>,
+        font_pt: f64,
+    ) -> Option<(f64, f64)> {
+        let key = (ast_hash, font_pt.to_bits(), 1);
+        if let Some(&cached) = self.store.borrow().math_sizes.get(&key) {
+            return cached;
+        }
+        let value = self
+            .inner
+            .office_math_ast_size_pt(ast_hash, build_node, font_pt);
+        self.store.borrow_mut().math_sizes.insert(key, value);
+        value
+    }
+
+    fn office_inline_math_ast_size_pt(
+        &self,
+        ast_hash: u64,
+        build_node: &mut dyn FnMut() -> Option<export_tree::Node>,
+        font_pt: f64,
+    ) -> Option<(f64, f64)> {
+        let key = (ast_hash, font_pt.to_bits(), 2);
+        if let Some(&cached) = self.store.borrow().math_sizes.get(&key) {
+            return cached;
+        }
+        let value = self
+            .inner
+            .office_inline_math_ast_size_pt(ast_hash, build_node, font_pt);
+        self.store.borrow_mut().math_sizes.insert(key, value);
+        value
+    }
+
+    fn image_size_px(&self, source: &str) -> Option<(f64, f64)> {
+        self.inner.image_size_px(source)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Spacing {
+    pub leading_pt: f64,
+    pub after_pt: f64,
+    pub figure_before: f64,
+    pub caption_gap: f64,
+    pub figure_after: f64,
+    pub paragraph_mm: f64,
+    pub office: bool,
+    pub side_panel: bool,
+    pub flow_text: bool,
+    pub reserve_flow_reference: bool,
+    pub tight_line_spacing: bool,
+}
+
+impl Spacing {
+    pub fn new(compact: bool) -> Self {
+        Self::reduced(if compact { 20 } else { 0 }, false)
+    }
+    pub fn reduced(percent: u8, office: bool) -> Self {
+        let k = 1. - f64::from(percent.min(20)) / 100.;
+        Self {
+            leading_pt: 8. * k,
+            after_pt: 3. * k,
+            figure_before: k,
+            caption_gap: k,
+            figure_after: 2. * k,
+            paragraph_mm: if office { 3. * PT_MM * k } else { 2. * k },
+            office,
+            side_panel: false,
+            flow_text: false,
+            reserve_flow_reference: false,
+            tight_line_spacing: false,
+        }
+    }
+}
+
+pub(crate) fn figure_sequence_after(next: Option<&Block>, s: Spacing) -> Option<f64> {
+    match next {
+        Some(Block::Table { value }) if value.role == TableRole::Figures => {
+            Some((s.figure_after - s.figure_before).max(0.))
+        }
+        Some(Block::Caption { .. }) => Some(s.caption_gap),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Unit {
+    pub height: f64,
+    pub space: bool,
+    pub figure: bool,
+    pub pictures: usize,
+    pub page_break: bool,
+}
+
+impl Unit {
+    pub fn body(height: f64, figure: bool) -> Self {
+        Self::with_pictures(height, usize::from(figure))
+    }
+    pub fn with_pictures(height: f64, pictures: usize) -> Self {
+        Self {
+            height,
+            space: false,
+            figure: pictures > 0,
+            pictures,
+            page_break: false,
+        }
+    }
+    pub fn space(height: f64) -> Self {
+        Self {
+            height,
+            space: true,
+            figure: false,
+            pictures: 0,
+            page_break: false,
+        }
+    }
+    pub fn page_break() -> Self {
+        Self {
+            height: 0.,
+            space: false,
+            figure: false,
+            pictures: 0,
+            page_break: true,
+        }
+    }
+}
+
+fn picture_count(body: &[Block]) -> usize {
+    body.iter()
+        .map(|b| match b {
+            Block::Figure { .. } => 1,
+            Block::Table { value } => value
+                .rows
+                .iter()
+                .flatten()
+                .map(|c| picture_count(&c.content))
+                .sum(),
+            Block::FlowBox { content, .. } => picture_count(content),
+            _ => 0,
+        })
+        .sum()
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Cursor {
+    pub page: usize,
+    pub used: f64,
+    pub space: f64,
+    pub known: bool,
+}
+
+impl Cursor {
+    #[allow(dead_code)]
+    pub fn advance(&mut self, units: &[Unit]) -> Option<Vec<usize>> {
+        self.advance_in_page(units, PAGE_HEIGHT, SAFE_BOTTOM)
+    }
+    #[allow(dead_code)]
+    pub fn advance_with_bottom(&mut self, units: &[Unit], bottom: f64) -> Option<Vec<usize>> {
+        self.advance_in_page(units, PAGE_HEIGHT, bottom)
+    }
+    pub fn advance_in_page(
+        &mut self,
+        units: &[Unit],
+        page_height: f64,
+        bottom: f64,
+    ) -> Option<Vec<usize>> {
+        let mut figures = vec![];
+        for unit in units {
+            if unit.page_break {
+                self.page += 1;
+                self.used = 0.;
+                self.space = 0.;
+                self.known = true;
+                continue;
+            }
+            if !self.known {
+                return None;
+            }
+            if unit.space {
+                self.space = self.space.max(unit.height);
+                continue;
+            }
+            if !unit.height.is_finite() || unit.height > page_height - bottom {
+                return None;
+            }
+            let gap = if self.used > 0. { self.space } else { 0. };
+            if self.used + gap + unit.height > page_height - bottom {
+                self.page += 1;
+                self.used = 0.;
+                self.space = 0.;
+            } else {
+                self.used += gap;
+            }
+            self.used += unit.height;
+            self.space = 0.;
+            figures.extend(std::iter::repeat_n(self.page, unit.pictures));
         }
         Some(figures)
     }
 }
-fn finite(value:f64)->Option<f64>{(value.is_finite()&&value>=0.).then_some(value)}
-fn lines(items:&[Inline],width:f64,font:f64,metrics:&impl PrintMetrics,conservative:bool)->Option<Vec<f64>>{
-    reader_lines(items,width,font,metrics,conservative,false)
+
+fn finite(value: f64) -> Option<f64> {
+    (value.is_finite() && value >= 0.).then_some(value)
 }
-fn east_asian(c:char)->bool{matches!(c as u32,0x2e80..=0x9fff|0xf900..=0xfaff|0xff00..=0xffef|0x20000..=0x323af)||c=='∥'}
-fn reader_lines(items:&[Inline],width:f64,font:f64,metrics:&impl PrintMetrics,conservative:bool,office:bool)->Option<Vec<f64>>{
-    reader_lines_with_spacing(items,width,font,metrics,conservative,office,1.2)
+
+fn lines(
+    items: &[Inline],
+    width: f64,
+    font: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
+    conservative: bool,
+) -> Option<Vec<f64>> {
+    reader_lines(items, width, font, metrics, conservative, false)
 }
+
+#[inline]
+fn east_asian(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x2e80..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef | 0x20000..=0x323af
+    ) || c == '∥'
+}
+
+pub(crate) fn reader_lines(
+    items: &[Inline],
+    width: f64,
+    font: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
+    conservative: bool,
+    office: bool,
+) -> Option<Vec<f64>> {
+    reader_lines_with_spacing(items, width, font, metrics, conservative, office, 1.2)
+}
+
 // A Word single-spaced paragraph can contain ordinary powers without gaining
 // a full script box above the font line for every nesting level. Fractions,
 // roots, limits, lower scripts and deeper stacks keep their measured height.
@@ -69,316 +502,1188 @@ fn fits_compact_word_line(math: &crate::Math, remaining_scripts: u8) -> bool {
     use crate::Math;
     match math {
         Math::Token { .. } | Math::Space { .. } => true,
-        Math::Row { children } | Math::Fenced { children, .. } => children.iter()
+        Math::Row { children } | Math::Fenced { children, .. } => children
+            .iter()
             .all(|child| fits_compact_word_line(child, remaining_scripts)),
-        Math::Script { base, subscript: None, superscript: Some(power) } if remaining_scripts > 0 => {
-            !matches!(base.as_ref(), Math::Token { role: crate::MathTokenKind::Operator, .. })
-                && fits_compact_word_line(base, remaining_scripts - 1)
+        Math::Script {
+            base,
+            subscript: None,
+            superscript: Some(power),
+        } if remaining_scripts > 0 => {
+            !matches!(
+                base.as_ref(),
+                Math::Token {
+                    role: crate::MathTokenKind::Operator,
+                    ..
+                }
+            ) && fits_compact_word_line(base, remaining_scripts - 1)
                 && fits_compact_word_line(power, remaining_scripts - 1)
         }
         _ => false,
     }
 }
-fn reader_lines_with_spacing(items:&[Inline],width:f64,font:f64,metrics:&impl PrintMetrics,conservative:bool,office:bool,line_spacing:f64)->Option<Vec<f64>>{
-    let asian=office&&items.iter().any(|item|match item{Inline::Text{text,..}|Inline::StyledText{text,..}=>text.chars().any(east_asian),Inline::Formula{value}=>value.to_mathml().ok().is_some_and(|m|m.chars().any(east_asian)),_=>false});
+
+fn reader_lines_with_spacing(
+    items: &[Inline],
+    width: f64,
+    font: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
+    conservative: bool,
+    office: bool,
+    line_spacing: f64,
+) -> Option<Vec<f64>> {
+    reader_lines_with_spacing_and_wrap(
+        items,
+        width,
+        font,
+        metrics,
+        conservative,
+        office,
+        line_spacing,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reader_lines_with_spacing_and_wrap(
+    items: &[Inline],
+    width: f64,
+    font: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
+    conservative: bool,
+    office: bool,
+    line_spacing: f64,
+    allow_formula_wrap: bool,
+) -> Option<Vec<f64>> {
+    let asian = office
+        && items.iter().any(|item| match item {
+            Inline::Text { text, .. } | Inline::StyledText { text, .. } => {
+                text.chars().any(east_asian)
+            }
+            Inline::Formula { value } => value.contains_char(east_asian),
+            _ => false,
+        });
     // Office's East Asian automatic lines include the face's internal leading
     // in addition to its natural line box. Latin-only paragraphs do not. Keep
     // the allowance font-derived and separate from picture baseline descent.
-    let measured=|text:&str,size:f64|{
-        let height=if conservative{metrics.text_height_with_baseline_pt(text,size)}else{metrics.text_height_pt(text,size)}?;
-        // Internal leading belongs to the East Asian face. A mathematical
-        // fallback elsewhere in this paragraph is not an East Asian line gap.
-        Some(if office&&text.chars().any(east_asian){height+(height-size).max(0.)}else{height})};
-    // Use the matching paragraph-mark face, including its automatic leading.
-    let base=finite(measured(if office&&!asian{"Ag"}else{"国Ag"},font)?)?.max(font)*line_spacing*PT_MM;
-    let mut boxes=vec![];
-    for item in items{match item{
-        Inline::Break=>boxes.push(None),
-        Inline::Blank{width_mm}=>boxes.push(Some((*width_mm,base))),
-        Inline::AnswerSlot{width_mm,fence_width_mm,..}=>boxes.push(Some((width_mm+fence_width_mm,base))),
-        Inline::Formula{value}=>{
-            let tree=export_tree::parse(&value.to_mathml().ok()?);
-            let math=tree.children.iter().find_map(|child|child.element())?;
-            let(w,h)=if office { metrics.office_math_size_pt(math,font)? } else { metrics.math_size_pt(math,font)? };
-            let h = finite(h)?;
-            let h = if office && line_spacing == 1. && fits_compact_word_line(value, 2) {
-                h.min(font * 1.2)
-            } else { h };
-            boxes.push(Some((finite(w)?*PT_MM,(h*PT_MM).max(base))));
-        }
-        Inline::Text{text,..}|Inline::StyledText{text,..}=>{
-            let size=if let Inline::StyledText{formatting,..}=item{formatting.size_pt.unwrap_or(font)}else{font};
-            let(bold,italic)=match item{Inline::StyledText{formatting,..}=>(formatting.bold,formatting.italic),Inline::Text{style,..}=>(false,*style==crate::TextStyle::Variable),_=>(false,false)};
-            // A styled run can cross line boundaries and contain several font
-            // faces. Its tallest glyph must not inflate every line it crosses.
-            for character in text.chars(){
-                let glyph=character.to_string();
-                let height=finite(measured(&glyph,size)?)?.max(size)*line_spacing*PT_MM;
-                boxes.push(Some((finite(metrics.styled_text_width_pt(&glyph,size,bold,italic)?)?*PT_MM,height)));
-            }
-        }
-    }}
-    let(mut result,mut used,mut height)=(vec![],0.,base);
-    for item in boxes{match item{
-        None=>{result.push(height);used=0.;height=base;}
-        Some((w,h))=>{if w>width{return None;}if used>0.&&used+w>width{result.push(height);used=0.;height=base;}used+=w;height=height.max(h);}
-    }}
-    result.push(height);Some(result)
-}
-pub(crate) fn single_line(items:&[Inline],width:f64,metrics:&impl PrintMetrics)->bool{
-    width>0.&&lines(items,width,10.5,metrics,true).is_some_and(|heights|heights.len()==1)
-}
-pub(crate) fn height_mm(contents:&[Block],width:f64,metrics:&impl PrintMetrics,conservative:bool)->Option<f64>{
-    let units=blocks(contents,width,Spacing::new(false),1.,metrics,conservative)?;
-    let(mut height,mut gap)=(0f64,0f64);
-    for unit in units{if unit.page_break{return None;}if unit.space{gap=gap.max(unit.height);}else{height+=gap+unit.height;gap=0.;}}
-    Some(height)
-}
-fn height_mm_of_content(contents:&[Block],width:f64,metrics:&impl PrintMetrics,conservative:bool,spacing:Spacing)->Option<f64>{
-    // A frozen band keeps its spacing and dimensions, but its live text still
-    // uses this reader's line/caption metrics rather than falling back to CSS.
-    let units=blocks(contents,width,Spacing{side_panel:spacing.side_panel,flow_text:spacing.flow_text,reserve_flow_reference:spacing.reserve_flow_reference,..Spacing::reduced(0,spacing.office)},1.,metrics,conservative)?;
-    let(mut height,mut gap)=(0f64,0f64);
-    for unit in units{if unit.page_break{return None;}if unit.space{gap=gap.max(unit.height);}else{height+=gap+unit.height;gap=0.;}}
-    Some(height)
-}
-fn flow_box_height(content:&[Block],width:f64,reference:f64,spacing:Spacing,metrics:&impl PrintMetrics,conservative:bool)->Option<f64>{
-    // Both DOCX and HTML use natural text/OMML height for a nonempty box.
-    // Only an explicitly empty spacer reserves its stored height.
-    if content.is_empty(){return finite(reference);}
-    // Layout selection deliberately retains its conservative borrowing reserve.
-    // Once selected, page-tail fitting measures what DOCX/HTML actually emit.
-    let measured=height_mm_of_content(content,width,metrics,conservative,Spacing{flow_text:!spacing.reserve_flow_reference,..spacing})?;
-    if spacing.reserve_flow_reference{Some(measured.max(finite(reference)?))}else{Some(measured)}
-}
-/// Conservative baseline pages bound neighbour searches without a question cap.
-pub(crate) fn baseline_pages(document:&ExportDocument,metrics:&impl PrintMetrics)->Vec<Option<usize>>{
-    let mut cursor=Cursor{page:1,used:0.,space:0.,known:true};
-    let title=vec![Inline::Text{text:document.title.clone(),style:crate::TextStyle::Normal}];
-    let mut header=lines(&title,175.,16.,metrics,true).map(|h|vec![Unit::body(h.iter().sum(),false),Unit::space(5.)]);
-    if !document.teacher {
-        let student=vec![Inline::Text{text:"姓名：____________　班级：____________　日期：____________".into(),style:crate::TextStyle::Normal}];
-        header=header.and_then(|mut units|{let h=lines(&student,175.,10.5,metrics,true)?;units.extend([Unit::body(h.iter().sum(),false),Unit::space(5.)]);Some(units)});
+    let measured_str = |text: &str, size: f64| {
+        let height = if conservative {
+            metrics.text_height_with_baseline_pt(text, size)
+        } else {
+            metrics.text_height_pt(text, size)
+        }?;
+        Some(if office && text.chars().any(east_asian) {
+            height + (height - size).max(0.)
+        } else {
+            height
+        })
+    };
+    let measured_char = |ch: char, size: f64| {
+        let height = metrics.char_height_pt(ch, size, conservative)?;
+        Some(if office && east_asian(ch) {
+            height + (height - size).max(0.)
+        } else {
+            height
+        })
+    };
+    let base = finite(measured_str(if office && !asian { "Ag" } else { "国Ag" }, font)?)?.max(font)
+        * line_spacing
+        * PT_MM;
+
+    struct LineAcc {
+        result: Vec<f64>,
+        used: f64,
+        height: f64,
+        width: f64,
+        base: f64,
     }
-    if header.and_then(|h|cursor.advance(&h)).is_none(){cursor.known=false;}
-    document.questions.iter().enumerate().map(|(i,q)|{
-        let before=cursor.page;
-        let known=group(std::slice::from_ref(q),i,false,1.,document.teacher,metrics,true).and_then(|u|cursor.advance(&u)).is_some();
-        if !known{cursor.known=false;}
-        (known&&cursor.page==before).then_some(cursor.page)
-    }).collect()
-}
-fn paragraph(out:&mut Vec<Unit>,heights:Vec<f64>){
-    if heights.len()<=3{out.push(Unit::body(heights.iter().sum(),false));return;}
-    out.push(Unit::body(heights[..2].iter().sum(),false));
-    for height in &heights[2..heights.len()-2]{out.push(Unit::body(*height,false));}
-    out.push(Unit::body(heights[heights.len()-2..].iter().sum(),false));
-}
-fn blocks(contents:&[Block],width:f64,spacing:Spacing,scale:f64,metrics:&impl PrintMetrics,conservative:bool)->Option<Vec<Unit>>{
-    blocks_with_cell_leading(contents,width,spacing,scale,metrics,conservative,0.)
-}
-fn caption_font(content:&[Inline],office:bool)->f64{
-    if office&&content.iter().all(|i|matches!(i,Inline::StyledText{formatting,..} if formatting.size_pt.is_some_and(|s|s<=9.))||matches!(i,Inline::Break)){9.}else{10.5}
-}
-fn blocks_with_cell_leading(contents:&[Block],width:f64,spacing:Spacing,scale:f64,metrics:&impl PrintMetrics,conservative:bool,first_cell_leading:f64)->Option<Vec<Unit>>{
-    let mut out=vec![];let mut index=0;
-    while index<contents.len(){
-        let block=&contents[index];let next=contents.get(index+1);
-        match block{
-            Block::FlowBox{content,height_mm,gap_before_mm}=>{
-                let measured=flow_box_height(content,width,*height_mm,spacing,metrics,conservative)?;
-                out.push(Unit::space(*gap_before_mm));out.push(Unit::with_pictures(measured,picture_count(content)));
+    impl LineAcc {
+        #[inline]
+        fn push_box(&mut self, w: f64, h: f64) -> bool {
+            if w > self.width {
+                return false;
             }
-            Block::Paragraph{content}=>{
-                let line_spacing=if spacing.tight_line_spacing {1.0} else {1.2};
-                paragraph(&mut out,reader_lines_with_spacing(content,width,10.5,metrics,conservative,spacing.office,line_spacing)?);
-                let before_figure=matches!(next,Some(Block::Figure{..}))||matches!(next,Some(Block::Table{value}) if value.uses_figure_rows() || matches!(value.role,TableRole::Layout|TableRole::DataRow));
-                if !before_figure&&!spacing.flow_text{out.push(Unit::space(spacing.paragraph_mm));}
+            if self.used > 0. && self.used + w > self.width {
+                self.result.push(self.height);
+                self.used = 0.;
+                self.height = self.base;
             }
-            // Adapter captions have explicit 9pt runs; unstyled captions inherit Normal.
-            Block::Caption{content}=>{paragraph(&mut out,reader_lines(content,width,caption_font(content,spacing.office),metrics,conservative,spacing.office)?);out.push(Unit::space(spacing.figure_after));}
-            Block::Formula{value}=>{let items=vec![Inline::Formula{value:value.clone()}];paragraph(&mut out,reader_lines(&items,width,10.5,metrics,conservative,spacing.office)?);out.push(Unit::space(spacing.after_pt*PT_MM));}
-            Block::Figure{value}=>{
-                let mut height=value.height_mm*scale+spacing.figure_before;
-                if let Some(Block::Caption{content})=next{height+=spacing.caption_gap+reader_lines(content,width,caption_font(content,spacing.office),metrics,conservative,spacing.office)?.iter().sum::<f64>();index+=1;}
-                out.push(Unit::body(height,true));out.push(Unit::space(if spacing.office&&spacing.side_panel&&index+1==contents.len(){0.}else{spacing.figure_after}));
+            self.used += w;
+            self.height = self.height.max(h);
+            true
+        }
+        #[inline]
+        fn break_line(&mut self) {
+            self.result.push(self.height);
+            self.used = 0.;
+            self.height = self.base;
+        }
+    }
+
+    let mut acc = LineAcc {
+        result: Vec::with_capacity(4),
+        used: 0.0_f64,
+        height: base,
+        width,
+        base,
+    };
+
+    for item in items {
+        match item {
+            Inline::Break => {
+                acc.break_line();
             }
-            Block::PageBreak=>out.push(Unit::page_break()),
-            Block::AnswerSpace{lines}=>out.extend((0..*lines).map(|_|Unit::body(5.5,false))),
-            Block::Table{value}=>{
-                let cell_spacing=Spacing{side_panel:spacing.side_panel||matches!(value.role,TableRole::Layout|TableRole::ShortFlow|TableRole::FlowGrid),..spacing};
-                let text_options_before_figure = spacing.office && value.is_text_options()
-                    && (matches!(next, Some(Block::Figure { .. }))
-                        || matches!(next, Some(Block::Table { value }) if value.uses_figure_rows() || matches!(value.role, TableRole::Layout | TableRole::DataRow)));
-                if value.role==TableRole::FlowGrid {
-                    let mut height=0f64;let mut picture=0f64;
+            Inline::Blank { width_mm } => {
+                if !acc.push_box(*width_mm, base) {
+                    return None;
+                }
+            }
+            Inline::AnswerSlot {
+                width_mm,
+                fence_width_mm,
+                ..
+            } => {
+                if !acc.push_box(width_mm + fence_width_mm, base) {
+                    return None;
+                }
+            }
+            Inline::Formula { value } => {
+                let ast_hash = value.ast_hash64();
+                let mut build_node = || {
+                    let tree = export_tree::parse(&value.to_mathml().ok()?);
+                    tree.children.iter().find_map(|child| child.element()).cloned()
+                };
+                let (w, h) = if office {
+                    metrics.office_math_ast_size_pt(ast_hash, &mut build_node, font)?
+                } else {
+                    metrics.math_ast_size_pt(ast_hash, &mut build_node, font)?
+                };
+                let h = finite(h)?;
+                let h = if office && line_spacing == 1. && fits_compact_word_line(value, 2) {
+                    h.min(font * 1.2)
+                } else {
+                    h
+                };
+                let formula_w = finite(w)? * PT_MM;
+                let formula_h = (h * PT_MM).max(base);
+                if formula_w > acc.width {
+                    if !allow_formula_wrap || acc.width <= 0. {
+                        return None;
+                    }
+                    if acc.used > 0. {
+                        acc.break_line();
+                    }
+                    let lines = (formula_w / acc.width).ceil().max(1.0) as usize;
+                    for _ in 1..lines {
+                        acc.result.push(formula_h);
+                    }
+                    acc.used = (formula_w - (lines - 1) as f64 * acc.width)
+                        .clamp(f64::EPSILON, acc.width);
+                    acc.height = acc.base.max(formula_h);
+                } else if !acc.push_box(formula_w, formula_h) {
+                    return None;
+                }
+            }
+            Inline::Text { text, .. } | Inline::StyledText { text, .. } => {
+                let size = if let Inline::StyledText { formatting, .. } = item {
+                    formatting.size_pt.unwrap_or(font)
+                } else {
+                    font
+                };
+                let (bold, italic) = match item {
+                    Inline::StyledText { formatting, .. } => (formatting.bold, formatting.italic),
+                    Inline::Text { style, .. } => (false, *style == crate::TextStyle::Variable),
+                    _ => (false, false),
+                };
+                for character in text.chars() {
+                    let ch_height =
+                        finite(measured_char(character, size)?)?.max(size) * line_spacing * PT_MM;
+                    let ch_width =
+                        finite(metrics.char_width_pt(character, size, bold, italic)?)? * PT_MM;
+                    if !acc.push_box(ch_width, ch_height) {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    acc.result.push(acc.height);
+    Some(acc.result)
+}
+
+pub(crate) fn single_line(
+    items: &[Inline],
+    width: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
+) -> bool {
+    width > 0.
+        && lines(items, width, 10.5, metrics, true).is_some_and(|heights| heights.len() == 1)
+}
+
+pub(crate) fn height_mm(
+    contents: &[Block],
+    width: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
+    conservative: bool,
+) -> Option<f64> {
+    let units = blocks(contents, width, Spacing::new(false), 1., metrics, conservative)?;
+    let (mut height, mut gap) = (0f64, 0f64);
+    for unit in units {
+        if unit.page_break {
+            return None;
+        }
+        if unit.space {
+            gap = gap.max(unit.height);
+        } else {
+            height += gap + unit.height;
+            gap = 0.;
+        }
+    }
+    Some(height)
+}
+
+fn height_mm_of_content(
+    contents: &[Block],
+    width: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
+    conservative: bool,
+    spacing: Spacing,
+    spec: &PrintLayoutSpec,
+) -> Option<f64> {
+    let units = blocks_with_cell_leading_and_spec(
+        contents,
+        width,
+        Spacing {
+            side_panel: spacing.side_panel,
+            flow_text: spacing.flow_text,
+            reserve_flow_reference: spacing.reserve_flow_reference,
+            ..Spacing::reduced(0, spacing.office)
+        },
+        1.,
+        metrics,
+        conservative,
+        0.,
+        spec,
+    )?;
+    let (mut height, mut gap) = (0f64, 0f64);
+    for unit in units {
+        if unit.page_break {
+            return None;
+        }
+        if unit.space {
+            gap = gap.max(unit.height);
+        } else {
+            height += gap + unit.height;
+            gap = 0.;
+        }
+    }
+    Some(height)
+}
+
+fn flow_box_height(
+    content: &[Block],
+    width: f64,
+    reference: f64,
+    spacing: Spacing,
+    metrics: &(impl PrintMetrics + ?Sized),
+    conservative: bool,
+    spec: &PrintLayoutSpec,
+) -> Option<f64> {
+    if content.is_empty() {
+        return finite(reference);
+    }
+    let measured = height_mm_of_content(
+        content,
+        width,
+        metrics,
+        conservative,
+        Spacing {
+            flow_text: !spacing.reserve_flow_reference,
+            ..spacing
+        },
+        spec,
+    )?;
+    if spacing.reserve_flow_reference {
+        Some(measured.max(finite(reference)?))
+    } else {
+        Some(measured)
+    }
+}
+
+/// Conservative baseline pages bound neighbour searches without a question cap.
+pub(crate) fn baseline_pages(
+    document: &ExportDocument,
+    metrics: &(impl PrintMetrics + ?Sized),
+) -> Vec<Option<usize>> {
+    let spec = &document.layout_spec;
+    let body_width = spec.body_width_mm();
+    let usable_height = spec.usable_height_mm();
+    let mut cursor = Cursor {
+        page: 1,
+        used: 0.,
+        space: 0.,
+        known: true,
+    };
+    let title = vec![Inline::Text {
+        text: document.title.clone(),
+        style: crate::TextStyle::Normal,
+    }];
+    let mut header = lines(&title, body_width, spec.title_font_pt, metrics, true)
+        .map(|h| vec![Unit::body(h.iter().sum(), false), Unit::space(5.)]);
+    if !document.teacher {
+        let student = vec![Inline::Text {
+            text: "姓名：____________　班级：____________　日期：____________".into(),
+            style: crate::TextStyle::Normal,
+        }];
+        header = header.and_then(|mut units| {
+            let h = lines(&student, body_width, spec.body_font_pt, metrics, true)?;
+            units.extend([Unit::body(h.iter().sum(), false), Unit::space(5.)]);
+            Some(units)
+        });
+    }
+    if header
+        .and_then(|h| cursor.advance_in_page(&h, usable_height, SAFE_BOTTOM))
+        .is_none()
+    {
+        cursor.known = false;
+    }
+    document
+        .questions
+        .iter()
+        .enumerate()
+        .map(|(i, q)| {
+            let before = cursor.page;
+            let known = group(
+                std::slice::from_ref(q),
+                i,
+                false,
+                1.,
+                document.teacher,
+                metrics,
+                true,
+                spec,
+            )
+            .and_then(|u| cursor.advance_in_page(&u, usable_height, SAFE_BOTTOM))
+            .is_some();
+            if !known {
+                cursor.known = false;
+            }
+            (known && cursor.page == before).then_some(cursor.page)
+        })
+        .collect()
+}
+
+fn paragraph(out: &mut Vec<Unit>, heights: Vec<f64>) {
+    if heights.len() <= 3 {
+        out.push(Unit::body(heights.iter().sum(), false));
+        return;
+    }
+    out.push(Unit::body(heights[..2].iter().sum(), false));
+    for height in &heights[2..heights.len() - 2] {
+        out.push(Unit::body(*height, false));
+    }
+    out.push(Unit::body(heights[heights.len() - 2..].iter().sum(), false));
+}
+
+fn blocks(
+    contents: &[Block],
+    width: f64,
+    spacing: Spacing,
+    scale: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
+    conservative: bool,
+) -> Option<Vec<Unit>> {
+    blocks_with_cell_leading_and_spec(
+        contents,
+        width,
+        spacing,
+        scale,
+        metrics,
+        conservative,
+        0.,
+        &PrintLayoutSpec::standard_a4(),
+    )
+}
+
+#[cfg(test)]
+fn caption_font(content: &[Inline], office: bool) -> f64 {
+    caption_font_with_spec(content, office, &PrintLayoutSpec::standard_a4())
+}
+
+fn caption_font_with_spec(content: &[Inline], office: bool, spec: &PrintLayoutSpec) -> f64 {
+    if office
+        && content.iter().all(|i| {
+            matches!(i, Inline::StyledText { formatting, .. } if formatting.size_pt.is_some_and(|s| s <= spec.caption_font_pt))
+                || matches!(i, Inline::Break)
+        })
+    {
+        spec.caption_font_pt
+    } else {
+        spec.body_font_pt
+    }
+}
+
+#[allow(dead_code, clippy::too_many_arguments)]
+pub(crate) fn blocks_with_cell_leading(
+    contents: &[Block],
+    width: f64,
+    spacing: Spacing,
+    scale: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
+    conservative: bool,
+    first_cell_leading: f64,
+) -> Option<Vec<Unit>> {
+    blocks_with_cell_leading_and_spec(
+        contents,
+        width,
+        spacing,
+        scale,
+        metrics,
+        conservative,
+        first_cell_leading,
+        &PrintLayoutSpec::standard_a4(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn blocks_with_cell_leading_and_spec(
+    contents: &[Block],
+    width: f64,
+    spacing: Spacing,
+    scale: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
+    conservative: bool,
+    first_cell_leading: f64,
+    spec: &PrintLayoutSpec,
+) -> Option<Vec<Unit>> {
+    let body_width = spec.body_width_mm();
+    let body_font_pt = spec.body_font_pt;
+    let mut out = vec![];
+    let mut index = 0;
+    while index < contents.len() {
+        let block = &contents[index];
+        let next = contents.get(index + 1);
+        match block {
+            Block::FlowBox {
+                content,
+                height_mm,
+                gap_before_mm,
+            } => {
+                let measured = flow_box_height(
+                    content,
+                    width,
+                    *height_mm,
+                    spacing,
+                    metrics,
+                    conservative,
+                    spec,
+                )?;
+                out.push(Unit::space(*gap_before_mm));
+                out.push(Unit::with_pictures(measured, picture_count(content)));
+            }
+            Block::Paragraph { content } => {
+                let line_spacing = if spacing.tight_line_spacing {
+                    spec.tight_line_spacing
+                } else {
+                    spec.normal_line_spacing
+                };
+                let allow_formula_wrap = !spacing.side_panel && width + 1e-6 >= body_width;
+                paragraph(
+                    &mut out,
+                    reader_lines_with_spacing_and_wrap(
+                        content,
+                        width,
+                        body_font_pt,
+                        metrics,
+                        conservative,
+                        spacing.office,
+                        line_spacing,
+                        allow_formula_wrap,
+                    )?,
+                );
+                let before_figure = precedes_figure_band(next);
+                if !before_figure && !spacing.flow_text {
+                    out.push(Unit::space(spacing.paragraph_mm));
+                }
+            }
+            Block::Caption { content } => {
+                paragraph(
+                    &mut out,
+                    reader_lines(
+                        content,
+                        width,
+                        caption_font_with_spec(content, spacing.office, spec),
+                        metrics,
+                        conservative,
+                        spacing.office,
+                    )?,
+                );
+                out.push(Unit::space(spacing.figure_after));
+            }
+            Block::Formula { value } => {
+                let items = [Inline::Formula {
+                    value: value.clone(),
+                }];
+                let allow_formula_wrap = !spacing.side_panel && width + 1e-6 >= body_width;
+                paragraph(
+                    &mut out,
+                    reader_lines_with_spacing_and_wrap(
+                        &items,
+                        width,
+                        body_font_pt,
+                        metrics,
+                        conservative,
+                        spacing.office,
+                        1.2,
+                        allow_formula_wrap,
+                    )?,
+                );
+                out.push(Unit::space(spacing.after_pt * PT_MM));
+            }
+            Block::Figure { value } => {
+                let mut height = value.height_mm * scale + spacing.figure_before;
+                if let Some(Block::Caption { content }) = next {
+                    height += spacing.caption_gap
+                        + reader_lines(
+                            content,
+                            width,
+                            caption_font_with_spec(content, spacing.office, spec),
+                            metrics,
+                            conservative,
+                            spacing.office,
+                        )?
+                        .iter()
+                        .sum::<f64>();
+                    index += 1;
+                }
+                out.push(Unit::body(height, true));
+                out.push(Unit::space(
+                    if spacing.office && spacing.side_panel && index + 1 == contents.len() {
+                        0.
+                    } else {
+                        spacing.figure_after
+                    },
+                ));
+            }
+            Block::PageBreak => out.push(Unit::page_break()),
+            Block::AnswerSpace { lines } => {
+                out.extend((0..*lines).map(|_| Unit::body(spec.answer_line_height_mm, false)));
+            }
+            Block::Table { value } => {
+                let cell_spacing = Spacing {
+                    side_panel: spacing.side_panel || is_side_panel_container(value.role),
+                    ..spacing
+                };
+                let text_options_before_figure =
+                    spacing.office && value.is_text_options() && precedes_figure_band(next);
+                if value.role == TableRole::FlowGrid {
+                    let mut height = 0f64;
+                    let mut picture = 0f64;
                     for row in value.grid().ok()? {
-                        let mut line=0f64;
-                        let mut column=0usize;
+                        let mut line = 0f64;
+                        let mut column = 0usize;
                         for slot in row {
-                            let cell=match slot{crate::model::GridCell::Start(cell)=>cell,crate::model::GridCell::Continuation{column_span}=>{column+=column_span as usize;continue;}};
-                            let span=cell.column_span as usize;
-                            let cell_width=value.columns_mm.get(column..column+span)?.iter().sum::<f64>();column+=span;
+                            let cell = match slot {
+                                crate::model::GridCell::Start(cell) => cell,
+                                crate::model::GridCell::Continuation { column_span } => {
+                                    column += column_span as usize;
+                                    continue;
+                                }
+                            };
+                            let span = cell.column_span as usize;
+                            let cell_width = value
+                                .columns_mm
+                                .get(column..column + span)?
+                                .iter()
+                                .sum::<f64>();
+                            column += span;
                             if crate::short_flow::picture_height(&cell.content).is_some() {
-                                picture=picture.max(height_mm_of_content(&cell.content,*value.columns_mm.last()?,metrics,conservative,cell_spacing)?);
-                            } else if cell.content.iter().any(|b|matches!(b,Block::FlowBox{..})) {
-                                for b in &cell.content {if let Block::FlowBox{content,height_mm,gap_before_mm}=b{
-                                    let measured=flow_box_height(content,cell_width,*height_mm,cell_spacing,metrics,conservative)?;
-                                    line=line.max(measured+gap_before_mm);
-                                }}
-                            } else if cell.row_span>1 || cell.content.iter().any(|b|matches!(b,Block::Figure{..})) {
-                                picture=picture.max(height_mm_of_content(&cell.content,*value.columns_mm.last()?,metrics,conservative,cell_spacing)?);
+                                picture = picture.max(height_mm_of_content(
+                                    &cell.content,
+                                    *value.columns_mm.last()?,
+                                    metrics,
+                                    conservative,
+                                    cell_spacing,
+                                    spec,
+                                )?);
+                            } else if cell
+                                .content
+                                .iter()
+                                .any(|b| matches!(b, Block::FlowBox { .. }))
+                            {
+                                for b in &cell.content {
+                                    if let Block::FlowBox {
+                                        content,
+                                        height_mm,
+                                        gap_before_mm,
+                                    } = b
+                                    {
+                                        let measured = flow_box_height(
+                                            content,
+                                            cell_width,
+                                            *height_mm,
+                                            cell_spacing,
+                                            metrics,
+                                            conservative,
+                                            spec,
+                                        )?;
+                                        line = line.max(measured + gap_before_mm);
+                                    }
+                                }
+                            } else if cell.row_span > 1
+                                || cell
+                                    .content
+                                    .iter()
+                                    .any(|b| matches!(b, Block::Figure { .. }))
+                            {
+                                picture = picture.max(height_mm_of_content(
+                                    &cell.content,
+                                    *value.columns_mm.last()?,
+                                    metrics,
+                                    conservative,
+                                    cell_spacing,
+                                    spec,
+                                )?);
                             }
                         }
-                        height+=line;
+                        height += line;
                     }
-                    let count=value.rows.iter().flatten().map(|c|picture_count(&c.content)).sum();
-                    out.push(Unit::with_pictures(height.max(picture),count));index+=1;continue;
+                    let count = value
+                        .rows
+                        .iter()
+                        .flatten()
+                        .map(|c| picture_count(&c.content))
+                        .sum();
+                    out.push(Unit::with_pictures(height.max(picture), count));
+                    index += 1;
+                    continue;
                 }
-                if value.rows.iter().flatten().any(|cell|cell.row_span!=1){return None;}
-                let table_start=out.len();
-                for (row_index,row) in value.rows.iter().enumerate(){
-                    if value.role==TableRole::QuestionStack&&row_index>0{out.push(Unit::space(spacing.leading_pt*PT_MM));}
-                    if value.uses_figure_rows()&&row.iter().all(|cell|!cell.header&&matches!(cell.content.as_slice(),[]|[Block::Figure{..}]|[Block::Figure{..},Block::Caption{..}])){
-                        // Both outputs share a highest-picture area and a separate
-                        // highest-caption area; those maxima may be in different cells.
-                        let(mut picture_height,mut caption_height,mut column)=(0f64,0f64,0usize);
-                        let mut has_caption=false;
-                        for cell in row{
-                            let span=cell.column_span as usize;
-                            let cell_width=value.columns_mm.get(column..column+span)?.iter().sum::<f64>();column+=span;
-                            if let Some(Block::Figure{value})=cell.content.first(){picture_height=picture_height.max(value.height_mm*scale);}
-                            if let Some(Block::Caption{content})=cell.content.get(1){has_caption=true;caption_height=caption_height.max(reader_lines(content,cell_width,caption_font(content,spacing.office),metrics,conservative,spacing.office)?.iter().sum());}
+                if value.rows.iter().flatten().any(|cell| cell.row_span != 1) {
+                    return None;
+                }
+                let table_start = out.len();
+                for (row_index, row) in value.rows.iter().enumerate() {
+                    if value.role == TableRole::QuestionStack && row_index > 0 {
+                        out.push(Unit::space(spacing.leading_pt * PT_MM));
+                    }
+                    if value.uses_figure_rows()
+                        && row.iter().all(|cell| {
+                            !cell.header
+                                && matches!(
+                                    cell.content.as_slice(),
+                                    []
+                                        | [Block::Figure { .. }]
+                                        | [Block::Figure { .. }, Block::Caption { .. }]
+                                )
+                        })
+                    {
+                        let (mut picture_height, mut caption_height, mut column) =
+                            (0f64, 0f64, 0usize);
+                        let mut has_caption = false;
+                        for cell in row {
+                            let span = cell.column_span as usize;
+                            let cell_width = value
+                                .columns_mm
+                                .get(column..column + span)?
+                                .iter()
+                                .sum::<f64>();
+                            column += span;
+                            if let Some(Block::Figure { value }) = cell.content.first() {
+                                picture_height = picture_height.max(value.height_mm * scale);
+                            }
+                            if let Some(Block::Caption { content }) = cell.content.get(1) {
+                                has_caption = true;
+                                caption_height = caption_height.max(
+                                    reader_lines(
+                                        content,
+                                        cell_width,
+                                        caption_font_with_spec(content, spacing.office, spec),
+                                        metrics,
+                                        conservative,
+                                        spacing.office,
+                                    )?
+                                    .iter()
+                                    .sum(),
+                                );
+                            }
                         }
-                        let sequence_after=((!has_caption||spacing.office&&spacing.side_panel)&&width<175.).then(||figure_sequence_after(next,spacing)).flatten();
-                        if picture_height>0.{out.push(Unit::with_pictures(picture_height+spacing.figure_before+if has_caption{spacing.caption_gap+caption_height}else{0.}+sequence_after.unwrap_or(if spacing.office&&!spacing.side_panel{spacing.figure_after}else{0.}),row.iter().map(|c|picture_count(&c.content)).sum()));}
-                        if !spacing.office&&sequence_after.is_none(){out.push(Unit::space(spacing.figure_after));}
+                        let sequence_after = ((!has_caption
+                            || spacing.office && spacing.side_panel)
+                            && width < body_width)
+                            .then(|| figure_sequence_after(next, spacing))
+                            .flatten();
+                        if picture_height > 0. {
+                            out.push(Unit::with_pictures(
+                                picture_height
+                                    + spacing.figure_before
+                                    + if has_caption {
+                                        spacing.caption_gap + caption_height
+                                    } else {
+                                        0.
+                                    }
+                                    + sequence_after.unwrap_or(
+                                        if spacing.office && !spacing.side_panel {
+                                            spacing.figure_after
+                                        } else {
+                                            0.
+                                        },
+                                    ),
+                                row.iter().map(|c| picture_count(&c.content)).sum(),
+                            ));
+                        }
+                        if !spacing.office && sequence_after.is_none() {
+                            out.push(Unit::space(spacing.figure_after));
+                        }
                         continue;
                     }
-                    let(mut height,mut column,mut pictures)=(0f64,0usize,0usize);
-                    for cell in row{
-                        let first_column=column==0;
-                        let span=cell.column_span as usize;
-                        let cell_width=value.columns_mm.get(column..column+span)?.iter().sum::<f64>();column+=span;
-                        if cell.content.is_empty(){continue;}
-                        // Word emits ordinary choices as a tabbed paragraph.
-                        // Only actual option tables and CSS cells have padding.
-                        let padding = if value.role == TableRole::Options && !(spacing.office && value.is_text_options()) { 4. } else { 0. };
-                        let units=blocks(&cell.content,cell_width-padding,cell_spacing,scale,metrics,conservative)?;
-                        if units.iter().any(|unit|unit.page_break){return None;}
-                        let(mut cell_height,mut gap)=(0f64,0f64);
-                        for unit in &units{if unit.space{gap=gap.max(unit.height);}else{cell_height+=gap+unit.height;gap=0.;}}
-                        if spacing.office&&matches!(value.role,TableRole::Layout|TableRole::ShortFlow|TableRole::QuestionStack){cell_height+=gap;}
-                        if spacing.office&&value.role==TableRole::Calculations
-                            &&value.rows.get(row_index+1).is_some_and(|row|row.iter().all(|c|c.content.iter().all(|b|matches!(b,Block::AnswerSpace{..})))){cell_height+=gap;}
-                        if spacing.office&&index==0&&row_index==0&&first_column&&value.role==TableRole::Layout{cell_height+=first_cell_leading;}
-                        if spacing.office && cell.content.last().is_some_and(|b|matches!(b,Block::Table{value}if value.role!=TableRole::Options)){cell_height+=if cell_spacing.side_panel{PT_MM/20.}else{PT_MM};}
-                        pictures+=units.iter().map(|unit|unit.pictures).sum::<usize>();
-                        height=height.max(cell_height);
+                    let (mut height, mut column, mut pictures) = (0f64, 0usize, 0usize);
+                    for cell in row {
+                        let first_column = column == 0;
+                        let span = cell.column_span as usize;
+                        let cell_width = value
+                            .columns_mm
+                            .get(column..column + span)?
+                            .iter()
+                            .sum::<f64>();
+                        column += span;
+                        if cell.content.is_empty() {
+                            continue;
+                        }
+                        let padding = measured_cell_horizontal_inset_mm(value, spacing.office);
+                        let units = blocks_with_cell_leading_and_spec(
+                            &cell.content,
+                            cell_width - padding,
+                            cell_spacing,
+                            scale,
+                            metrics,
+                            conservative,
+                            0.,
+                            spec,
+                        )?;
+                        if units.iter().any(|unit| unit.page_break) {
+                            return None;
+                        }
+                        let (mut cell_height, mut gap) = (0f64, 0f64);
+                        for unit in &units {
+                            if unit.space {
+                                gap = gap.max(unit.height);
+                            } else {
+                                cell_height += gap + unit.height;
+                                gap = 0.;
+                            }
+                        }
+                        if spacing.office && office_cell_retains_trailing_gap(value, row_index) {
+                            cell_height += gap;
+                        }
+                        if spacing.office
+                            && index == 0
+                            && row_index == 0
+                            && first_column
+                            && value.role == TableRole::Layout
+                        {
+                            cell_height += first_cell_leading;
+                        }
+                        if spacing.office
+                            && cell.content.last().is_some_and(
+                                |b| matches!(b, Block::Table { value } if value.role != TableRole::Options),
+                            )
+                        {
+                            cell_height += if cell_spacing.side_panel {
+                                PT_MM / 20.
+                            } else {
+                                PT_MM
+                            };
+                        }
+                        pictures += units.iter().map(|unit| unit.pictures).sum::<usize>();
+                        height = height.max(cell_height);
                     }
-                    if value.role==TableRole::Data{height+=2.;}
-                    if height>0.{out.push(Unit::with_pictures(height,pictures));}
-                    if spacing.office&&!spacing.flow_text&&value.role==TableRole::Options
+                    height += data_row_vertical_padding_mm(value.role);
+                    if height > 0. {
+                        out.push(Unit::with_pictures(height, pictures));
+                    }
+                    if spacing.office
+                        && !spacing.flow_text
+                        && value.role == TableRole::Options
                         && !(text_options_before_figure && row_index + 1 == value.rows.len())
-                    {out.push(Unit::space(spacing.after_pt*PT_MM));}
+                    {
+                        out.push(Unit::space(spacing.after_pt * PT_MM));
+                    }
                 }
-                if let Some(content)=&value.caption {
-                    let height=reader_lines(content,value.columns_mm.iter().sum(),9.,metrics,conservative,spacing.office)?.iter().sum::<f64>()+1.;
-                    if out.len()>table_start {
-                        out.last_mut().unwrap().height+=height;
-                    } else { out.push(Unit::body(height,false)); }
+                if let Some(content) = &value.caption {
+                    let height = reader_lines(
+                        content,
+                        value.columns_mm.iter().sum(),
+                        spec.caption_font_pt,
+                        metrics,
+                        conservative,
+                        spacing.office,
+                    )?
+                    .iter()
+                    .sum::<f64>()
+                        + 1.;
+                    if out.len() > table_start {
+                        out.last_mut().unwrap().height += height;
+                    } else {
+                        out.push(Unit::body(height, false));
+                    }
                 }
-                if value.uses_figure_rows()&&!spacing.office&&!(width<175.&&figure_sequence_after(next,spacing).is_some()){out.push(Unit::space(spacing.figure_after));}
+                if value.uses_figure_rows()
+                    && !spacing.office
+                    && !(width < body_width && figure_sequence_after(next, spacing).is_some())
+                {
+                    out.push(Unit::space(spacing.figure_after));
+                }
             }
         }
-        index+=1;
+        index += 1;
     }
     Some(out)
 }
-fn group(questions:&[ExportQuestion],first:usize,compact:bool,scale:f64,teacher:bool,metrics:&impl PrintMetrics,conservative:bool)->Option<Vec<Unit>>{
-    let spacing=Spacing::new(compact);let mut units=vec![];
-    for (offset,question) in questions.iter().enumerate(){
-        if question.starts_new_page(){units.push(Unit::page_break());}
-        units.push(Unit::space(spacing.leading_pt*PT_MM));
-        let body=question.numbered_body_blocks(first+offset+1);
-        units.extend(blocks(&body,175.,spacing,scale,metrics,conservative)?);
-        if teacher{if let Some(answer)=question.answer.as_ref().filter(|answer|answer.reviewed){units.extend(blocks(&answer.blocks,175.,spacing,1.,metrics,conservative)?);}}
-        else if question.kind==crate::QuestionKind::Solution{units.extend((0..question.answer_lines).map(|_|Unit::body(5.5,false)));}
+
+#[allow(clippy::too_many_arguments)]
+fn group(
+    questions: &[ExportQuestion],
+    first: usize,
+    compact: bool,
+    scale: f64,
+    teacher: bool,
+    metrics: &(impl PrintMetrics + ?Sized),
+    conservative: bool,
+    spec: &PrintLayoutSpec,
+) -> Option<Vec<Unit>> {
+    let body_width = spec.body_width_mm();
+    let spacing = Spacing::new(compact);
+    let mut units = vec![];
+    for (offset, question) in questions.iter().enumerate() {
+        if question.starts_new_page() {
+            units.push(Unit::page_break());
+        }
+        units.push(Unit::space(spacing.leading_pt * PT_MM));
+        let body = question.numbered_body_blocks(first + offset + 1);
+        units.extend(blocks_with_cell_leading_and_spec(
+            &body,
+            body_width,
+            spacing,
+            scale,
+            metrics,
+            conservative,
+            0.,
+            spec,
+        )?);
+        if teacher {
+            if let Some(answer) = question.answer.as_ref().filter(|answer| answer.reviewed) {
+                units.extend(blocks_with_cell_leading_and_spec(
+                    &answer.blocks,
+                    body_width,
+                    spacing,
+                    1.,
+                    metrics,
+                    conservative,
+                    0.,
+                    spec,
+                )?);
+            }
+        } else if question.kind == crate::QuestionKind::Solution {
+            units.extend(
+                (0..question.answer_lines)
+                    .map(|_| Unit::body(spec.answer_line_height_mm, false)),
+            );
+        }
     }
     Some(units)
 }
-fn scale_figures(blocks:&mut [Block],scale:f64){for block in blocks{match block{
-    Block::Figure{value}=>{value.width_mm*=scale;value.height_mm*=scale;},
-    Block::Table{value}=>for cell in value.rows.iter_mut().flatten(){scale_figures(&mut cell.content,scale);},
-    _=>{},
-}}}
+
+fn scale_figures(blocks: &mut [Block], scale: f64) {
+    for block in blocks {
+        match block {
+            Block::Figure { value } => {
+                value.width_mm *= scale;
+                value.height_mm *= scale;
+            }
+            Block::Table { value } => {
+                for cell in value.rows.iter_mut().flatten() {
+                    scale_figures(&mut cell.content, scale);
+                }
+            }
+            _ => {}
+        }
+    }
+}
 
 /// Shared conservative selection followed by restoration for the actual output
 /// reader. `office` is true for Word, false for the native PDF/CSS renderer.
-pub fn fit_print_pages_for_output(document:&mut ExportDocument,metrics:&impl PrintMetrics,office:bool)->Value{
-    fit_print_pages_for_output_with_progress(document,metrics,office,&mut |_|{})
+pub fn fit_print_pages_for_output(
+    document: &mut ExportDocument,
+    metrics: &impl PrintMetrics,
+    office: bool,
+) -> Value {
+    fit_print_pages_for_output_with_progress(document, metrics, office, &mut |_| {})
 }
-pub struct LayoutProgress{pub stage:&'static str,pub percent:u8,pub done:usize,pub total:usize}
-pub(crate) fn layout_audit(document:&ExportDocument,metrics:&impl PrintMetrics)->Value{page_tail::audit(document,metrics)}
-pub fn fit_print_pages_for_output_with_progress(document:&mut ExportDocument,metrics:&impl PrintMetrics,office:bool,progress:&mut dyn FnMut(LayoutProgress))->Value{
-    let preexisting=document.questions.iter().any(|q|q.compact_spacing||q.spacing_reduction>0||q.tight_line_spacing);
-    let original=document.clone();
-    let mut report=fit_reporting(document,metrics,progress);
-    if !preexisting{
-        // Joint recovery already restored each contributing row and gap under
-        // both budgets. Keep that completed contract when the looser reader's
-        // estimate alone cannot distinguish the original and recovered page.
-        let reserved=report["joint_page_tail"]["adjustments"].as_array().into_iter().flatten().filter_map(|a|Some((a["first_question"].as_u64()? as usize-1,a["last_question"].as_u64()? as usize))).collect::<Vec<_>>();
-        progress(LayoutProgress{stage:"恢复无效压缩",percent:95,done:0,total:0});report["unused_tightening_restoration"]=page_tail::restore_after_joint(document,&original,metrics,office,&reserved);
-        report["shared_group_pagination"]=page_tail::keep_shared_groups(document,metrics,office);
-        report["output_tail_recovery"] = page_tail::recover_output_tail(document, &original, metrics, office);
-        progress(LayoutProgress{stage:"均衡页面题图",percent:97,done:0,total:0});
-        report["page_picture_balance"] = page_tail::balance_tail(document, &original, metrics, office);
+
+pub struct LayoutProgress {
+    pub stage: &'static str,
+    pub percent: u8,
+    pub done: usize,
+    pub total: usize,
+}
+
+pub(crate) fn layout_audit(
+    document: &ExportDocument,
+    metrics: &(impl PrintMetrics + ?Sized),
+) -> Value {
+    let pass_metrics = PassMetrics::new(metrics);
+    page_tail::audit(document, &pass_metrics)
+}
+
+pub fn fit_print_pages_for_output_with_progress(
+    document: &mut ExportDocument,
+    metrics: &impl PrintMetrics,
+    office: bool,
+    progress: &mut dyn FnMut(LayoutProgress),
+) -> Value {
+    let pass_metrics = PassMetrics::new(metrics);
+    let metrics = &pass_metrics;
+    let preexisting = document
+        .questions
+        .iter()
+        .any(|q| q.compact_spacing || q.spacing_reduction > 0 || q.tight_line_spacing);
+    let original = document.clone();
+    let mut report = fit_reporting(document, metrics, progress);
+    if !preexisting {
+        let reserved = report["joint_page_tail"]["adjustments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| {
+                Some((
+                    a["first_question"].as_u64()? as usize - 1,
+                    a["last_question"].as_u64()? as usize,
+                ))
+            })
+            .collect::<Vec<_>>();
+        progress(LayoutProgress {
+            stage: "恢复无效压缩",
+            percent: 95,
+            done: 0,
+            total: 0,
+        });
+        report["unused_tightening_restoration"] =
+            page_tail::restore_after_joint(document, &original, metrics, office, &reserved);
+        report["shared_group_pagination"] = page_tail::keep_shared_groups(document, metrics, office);
+        report["output_tail_recovery"] =
+            page_tail::recover_output_tail(document, &original, metrics, office);
+        progress(LayoutProgress {
+            stage: "均衡页面题图",
+            percent: 97,
+            done: 0,
+            total: 0,
+        });
+        report["page_picture_balance"] =
+            page_tail::balance_tail(document, &original, metrics, office);
     }
-    if preexisting{report["shared_group_pagination"]=page_tail::keep_shared_groups(document,metrics,office);}
-    progress(LayoutProgress{stage:"排版完成",percent:100,done:document.questions.len(),total:document.questions.len()});
+    if preexisting {
+        report["shared_group_pagination"] = page_tail::keep_shared_groups(document, metrics, office);
+    }
+    report["solution_text_preference"] = figure_choices::relax_solutions(document, metrics, office);
+    progress(LayoutProgress {
+        stage: "排版完成",
+        percent: 100,
+        done: document.questions.len(),
+        total: document.questions.len(),
+    });
     report
 }
-pub fn fit_print_pages(document:&mut ExportDocument,metrics:&impl PrintMetrics)->Value{
-    fit_reporting(document,metrics,&mut |_|{})
+
+pub fn fit_print_pages(document: &mut ExportDocument, metrics: &impl PrintMetrics) -> Value {
+    let pass_metrics = PassMetrics::new(metrics);
+    fit_reporting(document, &pass_metrics, &mut |_| {})
 }
-fn fit_reporting(document:&mut ExportDocument,metrics:&impl PrintMetrics,progress:&mut dyn FnMut(LayoutProgress))->Value{
-    let mut report=json!({"adjustments":[],"unknown_groups":0,"uncertain_groups":0,"estimated_geometry":true});
-    report["font_geometry"]=json!({"body_natural_pt":metrics.text_height_pt("国Ag",10.5),"body_with_baseline_pt":metrics.text_height_with_baseline_pt("国Ag",10.5)});
-    if document.questions.iter().any(|question|question.compact_spacing||question.spacing_reduction>0||question.tight_line_spacing){crate::solution_intro::plan(document,metrics);return report;}
-    let automatic=document.questions.iter().enumerate().filter_map(|(i,q)|(q.tail_policy==crate::TailPolicy::AutoFigures).then_some(i)).collect();
-    let original_choices=document.clone();
-    progress(LayoutProgress{stage:"比较图文布局",percent:0,done:0,total:0});
-    if let Some(selection)=figure_choices::select_with_progress(document,metrics,&mut |done,total|progress(LayoutProgress{stage:"比较图文布局",percent:(done*35/total.max(1))as u8,done,total})){report["figure_layout"]=selection;}
-    if !document.figure_choices_done{crate::short_flow::arrange(document,metrics);}
-    report["whole_page_tail"]=page_tail::arrange_with_progress(document,metrics,&automatic,false,false,&mut |done,total|progress(LayoutProgress{stage:"检查图片分页",percent:35+(done*20/total.max(1))as u8,done,total}));
-    let mut seen=std::collections::HashSet::new();
-    let exhausted=report["whole_page_tail"]["trials"].as_array().map(|ts|ts.iter().filter(|t|t["picture_scale_percent"]==90&&t["fits"]==false&&seen.insert(t["last_question"].as_u64())).cloned().collect::<Vec<_>>()).unwrap_or_default();
-    let mut reselections=vec![];
-    for failed in exhausted{
-        progress(LayoutProgress{stage:"复核页尾排版方案",percent:55,done:0,total:0});
-        let mut diagnostic=Value::Null;
-        if let Some((alternative,selection,tail))=page_tail::reselect(&original_choices,document,metrics,&automatic,&mut diagnostic,&failed){
-            let prior=report["whole_page_tail"].clone();
-            *document=alternative;report["figure_layout"]=selection;report["whole_page_tail"]=tail;
-            report["whole_page_tail"]["prior_page_tail"]=prior;
+
+fn fit_reporting(
+    document: &mut ExportDocument,
+    metrics: &(impl PrintMetrics + ?Sized),
+    progress: &mut dyn FnMut(LayoutProgress),
+) -> Value {
+    let body_font_pt = document.layout_spec.body_font_pt;
+    let floor_scale = document.layout_spec.auto_picture_scale_range.0;
+    let mut report = json!({
+        "adjustments": [],
+        "unknown_groups": 0,
+        "uncertain_groups": 0,
+        "estimated_geometry": true
+    });
+    report["font_geometry"] = json!({
+        "body_natural_pt": metrics.text_height_pt("国Ag", body_font_pt),
+        "body_with_baseline_pt": metrics.text_height_with_baseline_pt("国Ag", body_font_pt)
+    });
+    if document
+        .questions
+        .iter()
+        .any(|question| question.compact_spacing || question.spacing_reduction > 0 || question.tight_line_spacing)
+    {
+        crate::solution_intro::plan(document, metrics);
+        return report;
+    }
+    let automatic = document
+        .questions
+        .iter()
+        .enumerate()
+        .filter_map(|(i, q)| (q.tail_policy == crate::TailPolicy::AutoFigures).then_some(i))
+        .collect();
+    let original_choices = document.clone();
+    progress(LayoutProgress {
+        stage: "比较图文布局",
+        percent: 0,
+        done: 0,
+        total: 0,
+    });
+    if let Some(selection) = figure_choices::select_with_progress(
+        document,
+        metrics,
+        &mut |done, total| {
+            progress(LayoutProgress {
+                stage: "比较图文布局",
+                percent: (done * 35 / total.max(1)) as u8,
+                done,
+                total,
+            });
+        },
+    ) {
+        report["figure_layout"] = selection;
+    }
+    if !document.figure_choices_done {
+        crate::short_flow::arrange(document, metrics);
+    }
+    report["whole_page_tail"] = page_tail::arrange_with_progress(
+        document,
+        metrics,
+        &automatic,
+        false,
+        false,
+        &mut |done, total| {
+            progress(LayoutProgress {
+                stage: "检查图片分页",
+                percent: 35 + (done * 20 / total.max(1)) as u8,
+                done,
+                total,
+            });
+        },
+    );
+    let mut seen = std::collections::HashSet::new();
+    let exhausted = report["whole_page_tail"]["trials"]
+        .as_array()
+        .map(|ts| {
+            ts.iter()
+                .filter(|t| {
+                    t["picture_scale_percent"] == u64::from(floor_scale)
+                        && t["fits"] == false
+                        && seen.insert(t["last_question"].as_u64())
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let mut reselections = vec![];
+    for failed in exhausted {
+        progress(LayoutProgress {
+            stage: "复核页尾排版方案",
+            percent: 55,
+            done: 0,
+            total: 0,
+        });
+        let mut diagnostic = Value::Null;
+        if let Some((alternative, selection, tail)) = page_tail::reselect(
+            &original_choices,
+            document,
+            metrics,
+            &automatic,
+            &mut diagnostic,
+            &failed,
+        ) {
+            let prior = report["whole_page_tail"].clone();
+            *document = alternative;
+            report["figure_layout"] = selection;
+            report["whole_page_tail"] = tail;
+            report["whole_page_tail"]["prior_page_tail"] = prior;
         }
         reselections.push(diagnostic);
     }
-    if let Some(first)=reselections.first(){report["whole_page_tail"]["layout_reselection_attempt"]=first.clone();}
-    report["whole_page_tail"]["layout_reselection_attempts"]=reselections.into();
-    report["individual_solution_recovery"]=figure_choices::recover_solutions(document,metrics);
-    report["additional_page_tail"]=page_tail::arrange_with_progress(document,metrics,&automatic,true,false,&mut |done,total|progress(LayoutProgress{stage:"检查正文分页",percent:60+(done*15/total.max(1))as u8,done,total}));
-    report["single_reader_page_tail"]=page_tail::arrange_with_progress(document,metrics,&automatic,false,true,&mut |done,total|progress(LayoutProgress{stage:"复核页尾空间",percent:75+(done*8/total.max(1))as u8,done,total}));
-    report["combined_page_tail"]=page_tail::combine_with_progress(document,metrics,&automatic,&mut |done,total|progress(LayoutProgress{stage:"组合检查页尾空间",percent:83+(done*10/total.max(1))as u8,done,total}));
-    let free_automatic=original_choices.auto_figures.iter().map(|a|a.question).collect();
-    report["joint_page_tail"]=page_tail::joint_reselect(document,metrics,&free_automatic,&original_choices,&mut |done,total|progress(LayoutProgress{stage:"联合调整页面题图",percent:93+(done/total.max(1))as u8,done,total}));
-    // Every page, including solution pages, has already passed the same reader
-    // budgets and bounded adjustment loop. Do not run a second legacy planner.
-    let trace=report["whole_page_tail"]["trace"].clone();
-    crate::answer_alignment::plan(document,metrics);
-    crate::solution_intro::plan(document,metrics);
-    report["page_tail_trace"]=trace;
-    report["short_question_flows"]=document.short_flows.iter().map(|f|json!({"first_question":f.first+1,"last_question":f.first+f.count})).collect::<Vec<_>>().into();
+    if let Some(first) = reselections.first() {
+        report["whole_page_tail"]["layout_reselection_attempt"] = first.clone();
+    }
+    report["whole_page_tail"]["layout_reselection_attempts"] = reselections.into();
+    report["individual_solution_recovery"] = figure_choices::recover_solutions(document, metrics);
+    report["additional_page_tail"] = page_tail::arrange_with_progress(
+        document,
+        metrics,
+        &automatic,
+        true,
+        false,
+        &mut |done, total| {
+            progress(LayoutProgress {
+                stage: "检查正文分页",
+                percent: 60 + (done * 15 / total.max(1)) as u8,
+                done,
+                total,
+            });
+        },
+    );
+    report["single_reader_page_tail"] = page_tail::arrange_with_progress(
+        document,
+        metrics,
+        &automatic,
+        false,
+        true,
+        &mut |done, total| {
+            progress(LayoutProgress {
+                stage: "复核页尾空间",
+                percent: 75 + (done * 8 / total.max(1)) as u8,
+                done,
+                total,
+            });
+        },
+    );
+    report["combined_page_tail"] = page_tail::combine_with_progress(
+        document,
+        metrics,
+        &automatic,
+        &mut |done, total| {
+            progress(LayoutProgress {
+                stage: "组合检查页尾空间",
+                percent: 83 + (done * 10 / total.max(1)) as u8,
+                done,
+                total,
+            });
+        },
+    );
+    let free_automatic = original_choices
+        .auto_figures
+        .iter()
+        .map(|a| a.question)
+        .collect();
+    report["joint_page_tail"] = page_tail::joint_reselect(
+        document,
+        metrics,
+        &free_automatic,
+        &original_choices,
+        &mut |done, total| {
+            progress(LayoutProgress {
+                stage: "联合调整页面题图",
+                percent: 93 + (done / total.max(1)) as u8,
+                done,
+                total,
+            });
+        },
+    );
+    let trace = report["whole_page_tail"]["trace"].clone();
+    crate::answer_alignment::plan(document, metrics);
+    crate::solution_intro::plan(document, metrics);
+    report["page_tail_trace"] = trace;
+    report["short_question_flows"] = document
+        .short_flows
+        .iter()
+        .map(|f| json!({"first_question": f.first + 1, "last_question": f.first + f.count}))
+        .collect::<Vec<_>>()
+        .into();
     report
 }

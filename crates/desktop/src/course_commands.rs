@@ -69,7 +69,7 @@ pub(crate) async fn package_cancel(window:tauri::WebviewWindow,imports:tauri::St
 #[tauri::command]
 pub(crate) async fn catalog_get(window:tauri::WebviewWindow,workspace:tauri::State<'_,Arc<Workspace>>)->Result<Value,CommandError> {
     require_main(&window)?;
-    query(workspace.inner().clone(),Workspace::catalog_get).await
+    query(workspace.inner().clone(),Workspace::catalog_ui_get).await
 }
 
 #[tauri::command]

@@ -41,7 +41,7 @@ fn table_content_sizes_and_shared_chart_preserve_merged_headers(){
     let bounded=table_layout::widths(table,20.).unwrap();assert!((bounded.iter().sum::<f64>()-20.).abs()<0.001);
     let raw=prototype_document();let png=raw.questions[0].blocks.iter().find_map(|b|if let Block::Figure{value}=b{Some(value.png.clone())}else{None}).unwrap();
     let input=ExportInput{request:ExportRequest{source:ExportSource::Catalog{question_ids:vec![72]},format:ExportFormat::Docx,teacher:false,title:None,settings:None},title:"独立表图验收".into(),filename:"table.docx".into(),settings:json!({}),questions:vec![q.clone()]};
-    let doc=ExportDocument::from_prepared(&input,&[q],"test",&mut |_|Ok(png.clone())).unwrap();
+    let doc=ExportDocument::from_prepared(&input,&[q],"test",&mut |_|Ok(png.to_vec())).unwrap();
     fn has_span(blocks:&[Block])->bool{blocks.iter().any(|b|if let Block::Table{value}=b{value.role==TableRole::Data&&value.rows[0][0].column_span==3||value.rows.iter().flatten().any(|c|has_span(&c.content))}else{false})}
     assert!(has_span(&doc.questions[0].blocks));
     assert!(print_html(&doc).unwrap().contains("<thead>"));

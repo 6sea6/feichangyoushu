@@ -13,9 +13,17 @@ fn collect(root:&Node,path:&mut Vec<usize>,ancestors:&mut Vec<Vec<usize>>,tape:&
 }
 fn mark(current:&mut Node){current.set_attr("data-math-role","abbreviation");current.set_attr("mathvariant","normal");let mut classes=current.attr("class").unwrap_or("").split_whitespace().filter(|class|*class!="math-letter").map(str::to_owned).collect::<Vec<_>>();classes.sort();classes.dedup();if classes.is_empty(){current.attrs.retain(|(key,_)|key!="class");}else{current.set_attr("class",classes.join(" "));}}
 pub(super) fn normalize(root:&mut Node){
-    let reference=r"[Pp]{1,2}\.?\s*\d+(?:\s*[–—\-~～至、,，]\s*\d+)*";
-    let pattern=Regex::new(&format!(r"(?P<marker>[Pp]{{1,2}}\.?)\s*\d+(?:\s*[–—\-~～至、,，]\s*\d+)*")).unwrap();
-    let full=Regex::new(&format!("^(?:{reference})$")).unwrap();let fragment=Regex::new(r"^(?:[Pp]{1,2}\.?|\d+|[.\s]+)$").unwrap();let marker_only=Regex::new(r"^[Pp]{1,2}\.?\s*\d*$").unwrap();let cue=Regex::new(r"(?:教+材+|课+本+|教+科+书+|参考书|参见|参考|见)\s*$").unwrap();
+    static REFS:std::sync::OnceLock<(Regex,Regex,Regex,Regex,Regex)>=std::sync::OnceLock::new();
+    let (pattern,full,fragment,marker_only,cue)=REFS.get_or_init(||{
+        let reference=r"[Pp]{1,2}\.?\s*\d+(?:\s*[–—\-~～至、,，]\s*\d+)*";
+        (
+            Regex::new(r"(?P<marker>[Pp]{1,2}\.?)\s*\d+(?:\s*[–—\-~～至、,，]\s*\d+)*").unwrap(),
+            Regex::new(&format!("^(?:{reference})$")).unwrap(),
+            Regex::new(r"^(?:[Pp]{1,2}\.?|\d+|[.\s]+)$").unwrap(),
+            Regex::new(r"^[Pp]{1,2}\.?\s*\d*$").unwrap(),
+            Regex::new(r"(?:教+材+|课+本+|教+科+书+|参考书|参见|参考|见)\s*$").unwrap(),
+        )
+    });
     let mut tape=String::new();let mut leaves=vec![];collect(root,&mut vec![],&mut vec![],&mut tape,&mut leaves);
     let mut edits:HashMap<Vec<usize>,Vec<(usize,usize)>>=HashMap::new();let mut marks=HashSet::new();
     for matched in pattern.captures_iter(&tape){let found=matched.get(0).unwrap();let ascii_word=|character:char|character.is_ascii_alphanumeric()||character=='_';if tape[..found.start()].chars().next_back().is_some_and(ascii_word)||tape[found.end()..].chars().next().is_some_and(ascii_word){continue;}

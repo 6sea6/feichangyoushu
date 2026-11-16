@@ -1,0 +1,170 @@
+//! Equivalent effective inputs must not depend on the UI that selected them.
+use math_bank_core::{
+    Workspace, WorkspaceConfig,
+    export_input::{ExportFormat, ExportRequest, ExportSource},
+    export_tree::Node,
+    print_rules::PrintMetrics,
+};
+use math_bank_render::{ExportDocument, LayoutEngine};
+use serde_json::{Value, json};
+
+struct Metrics;
+impl PrintMetrics for Metrics {
+    fn text_width_pt(&self, t: &str, f: f64) -> Option<f64> {
+        Some(
+            t.chars()
+                .map(|c| if c.is_ascii() { f * 0.5 } else { f })
+                .sum(),
+        )
+    }
+    fn text_height_pt(&self, _: &str, f: f64) -> Option<f64> {
+        Some(f * 1.3)
+    }
+    fn math_size_pt(&self, _: &Node, f: f64) -> Option<(f64, f64)> {
+        Some((f * 2., f * 1.5))
+    }
+    fn image_size_px(&self, _: &str) -> Option<(f64, f64)> {
+        Some((240., 160.))
+    }
+}
+fn png() -> Vec<u8> {
+    let image = image::RgbImage::from_pixel(240, 160, image::Rgb([255, 255, 255]));
+    let mut bytes = std::io::Cursor::new(vec![]);
+    image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    bytes.into_inner()
+}
+fn planned(input: &math_bank_core::export_input::ExportInput) -> Value {
+    let bytes = png();
+    let mut prepared = math_bank_core::print_content::prepare_print_questions(
+        &input.questions,
+        &input.settings,
+        &Metrics,
+        &mut |_| Ok(bytes.clone()),
+    )
+    .unwrap();
+    math_bank_core::print_rules::short_figure_rows::defer_auto_figure_rows(
+        &mut prepared.questions,
+        &input.questions,
+        input.request.teacher,
+    )
+    .unwrap();
+    let mut document =
+        ExportDocument::from_prepared(input, &prepared.questions, "parity", &mut |_| {
+            Ok(bytes.clone())
+        })
+        .unwrap();
+    LayoutEngine::default()
+        .layout(
+            &mut document,
+            &Metrics,
+            None,
+            input.request.format == ExportFormat::Docx,
+            &mut |_| {},
+        )
+        .unwrap();
+    serde_json::to_value(document).unwrap()
+}
+fn without_identity(mut value: Value) -> Value {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                map.remove("stable_id");
+                for child in map.values_mut() {
+                    strip(child);
+                }
+            }
+            Value::Array(items) => {
+                for child in items {
+                    strip(child);
+                }
+            }
+            _ => {}
+        }
+    }
+    strip(&mut value);
+    value
+}
+
+#[test]
+fn equivalent_catalog_and_basket_inputs_share_print_and_classroom_layout() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace =
+        Workspace::open(WorkspaceConfig::new(temp.path().join("independent")).unwrap()).unwrap();
+    let figure = "<div class=\"figure-group\"><img src=\"/assets/test.png\"><div class=\"figure-caption\">图1</div></div>";
+    let bodies=[format!("<p>选择正确结论.</p>{figure}"),format!("<p>填写结果_____.</p>{figure}"),
+        format!("<p>{}</p>{figure}{figure}","根据条件分析图中关系，说明理由.".repeat(25)),
+        "<p>求 <math><mfrac><mi>x</mi><mn>2</mn></mfrac></math> 的值.</p><table><tr><td>数量</td><td>2</td></tr></table>".into()];
+    let mut ids = vec![];
+    for (i, body) in bodies.iter().enumerate() {
+        let q=workspace.question_insert(json!({"source_key":format!("arbitrary:{i}"),"number":(i+1).to_string(),
+            "question_type":if i==0{"选择题"}else if i==1{"填空题"}else{"解答题"},
+            "stem_html":body,"pages":[{"id":format!("p{i}"),"html":body}],"score":5,"answer_space":if i==3{2}else{0},
+            "answer_html":"<p>已核验答案.</p>","answer_reviewed":true})).unwrap();
+        ids.push(q["id"].as_i64().unwrap());
+    }
+    let before = ids
+        .iter()
+        .map(|id| workspace.question_get(*id).unwrap())
+        .collect::<Vec<_>>();
+    for mode in ["auto", "manual"] {
+        let settings =
+            json!({"space_mode":mode,"answer_space":3,"default_score":5,"answer_placeholder":true});
+        let items=before.iter().map(|q|json!({"question_id":q["id"],"score":q["score"],"answer_space":q["answer_space"]})).collect::<Vec<_>>();
+        let basket = workspace
+            .basket_create(&json!({"name":"一致性验收","items":items,"settings":settings}))
+            .unwrap();
+        for teacher in [false, true] {
+            for format in [ExportFormat::Docx, ExportFormat::Pdf, ExportFormat::Html] {
+                let request = ExportRequest {
+                    source: ExportSource::Catalog {
+                        question_ids: ids.clone(),
+                    },
+                    format: format.clone(),
+                    teacher,
+                    title: Some("一致性验收".into()),
+                    settings: Some(settings.clone()),
+                };
+                let catalog = workspace.export_input(&request).unwrap();
+                let mut request = request;
+                request.source = ExportSource::Basket {
+                    basket_id: basket["id"].as_i64().unwrap(),
+                    draft: None,
+                };
+                let basket = workspace.export_input(&request).unwrap();
+                if format == ExportFormat::Html {
+                    let doc = |input| {
+                        serde_json::to_value(
+                            math_bank_render::classroom::ClassroomDocument::from_input(
+                                input,
+                                "parity",
+                                "same-course",
+                            )
+                            .unwrap(),
+                        )
+                        .unwrap()
+                    };
+                    assert_eq!(doc(&catalog), doc(&basket));
+                } else {
+                    let layout = planned(&catalog);
+                    assert_eq!(layout, planned(&basket), "{mode} {teacher} {format:?}");
+                    let mut renamed = catalog.clone();
+                    for (i, q) in renamed.questions.iter_mut().enumerate() {
+                        q["id"] = (9000 + i).into();
+                        q["source_key"] = format!("renamed:{i}").into();
+                        q["pages"][0]["id"] = format!("different-page-{i}").into();
+                    }
+                    assert_eq!(
+                        without_identity(layout),
+                        without_identity(planned(&renamed))
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(
+        ids.iter()
+            .map(|id| workspace.question_get(*id).unwrap())
+            .collect::<Vec<_>>(),
+        before
+    );
+}

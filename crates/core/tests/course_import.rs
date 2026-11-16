@@ -190,7 +190,7 @@ fn first_repeat_and_backup_are_real_database_transactions_without_preview_writes
     assert_eq!(saved["new"],2);
     let identity = saved["question_ids"][0].as_i64().unwrap();
     assert_eq!(workspace.question_get(identity).unwrap()["revision"],1);
-    let backup_path = workspace.config().exports_path().join(saved["previous_backup"]["filename"].as_str().unwrap());
+    let backup_path = workspace.config().recovery_path().join(saved["previous_backup"]["filename"].as_str().unwrap());
     let stage = directory.path().join("backup-readback");
     math_bank_core::archive::extract_to_new_directory(&mut AbsoluteFile::open(backup_path).unwrap(),&stage,math_bank_core::archive::ArchiveLimits::backup(),||false).unwrap();
     let backup = math_bank_core::backup_validation::validate_staged_v1(&stage,&Default::default()).unwrap();

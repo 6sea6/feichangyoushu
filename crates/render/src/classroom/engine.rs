@@ -263,6 +263,15 @@ impl Builder<'_> {
                 ]
                 .contains(&key.as_str())
                     || in_math && key == "stretchy" && ["true", "false"].contains(&value)
+                    || in_math
+                        && matches!(key.as_str(), "fence" | "separator")
+                        && ["true", "false"].contains(&value)
+                    || in_math
+                        && key == "columnalign"
+                        && !value.trim().is_empty()
+                        && value
+                            .split_whitespace()
+                            .all(|align| ["left", "center", "right"].contains(&align))
                     || ["data-print-role","data-print-complexity","data-print-panel-rows","data-print-panel-columns"].contains(&key.as_str())
                     || allow_layout && key == "style"
                     || allow_layout && (["data-figure-id","data-original","data-layout-revision","data-asset-id","data-text-gap"].contains(&key.as_str()) || key.starts_with("data-auto-") || key.starts_with("data-base-"))
@@ -283,6 +292,9 @@ impl Builder<'_> {
                     .children
                     .extend(self.safe(child, allow_layout, in_math)?);
             }
+        }
+        if in_math && output.tag == "mtable" {
+            align_mtable_equation_labels(&mut output);
         }
         if blank {
             if !output.has_class("blank") {
@@ -1241,4 +1253,403 @@ pub(super) fn export(
         include_str!("../../resources/classroom/arrows.html"),
         concat!(include_str!("../../resources/classroom/layout.js"),"\n",include_str!("../../resources/classroom/runtime.js"))
     ))
+}
+
+fn trim_tree_outer_ws(slice: &[Tree]) -> &[Tree] {
+    let mut start = 0;
+    let mut end = slice.len();
+    while start < end && matches!(&slice[start], Tree::Text(text) if text.trim().is_empty()) {
+        start += 1;
+    }
+    while end > start && matches!(&slice[end - 1], Tree::Text(text) if text.trim().is_empty()) {
+        end -= 1;
+    }
+    &slice[start..end]
+}
+
+fn unwrap_tree_transparent(mut node: &Tree) -> &Tree {
+    while let Some(element) = node.element() {
+        if matches!(element.tag.as_str(), "mrow" | "mstyle") {
+            let inner = trim_tree_outer_ws(&element.children);
+            if inner.len() == 1 {
+                node = &inner[0];
+                continue;
+            }
+        }
+        break;
+    }
+    node
+}
+
+fn parse_math_length_em(value: Option<&str>) -> Option<f64> {
+    let value = value?.trim();
+    if value == "0" {
+        return Some(0.0);
+    }
+    let (number, factor) = if let Some(n) = value.strip_suffix("em") {
+        (n, 1.0)
+    } else if let Some(n) = value.strip_suffix("ex") {
+        (n, 0.5)
+    } else if let Some(n) = value.strip_suffix("pt") {
+        (n, 1.0 / 10.5)
+    } else if let Some(n) = value.strip_suffix("px") {
+        (n, 0.75 / 10.5)
+    } else {
+        return None;
+    };
+    number
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .map(|n| n * factor)
+        .filter(|n| n.is_finite() && *n >= 0.0)
+}
+
+fn is_tree_enclosed_label_char(text: &str) -> bool {
+    let mut chars = text.trim().chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some(c), None)
+            if ('\u{2460}'..='\u{2473}').contains(&c) || ('\u{2474}'..='\u{2487}').contains(&c)
+    )
+}
+
+fn is_tree_label_digits(text: &str) -> bool {
+    let trimmed = text.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 2
+        && trimmed.starts_with(|c: char| ('1'..='9').contains(&c))
+        && trimmed.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_tree_horizontal_separator(item: &Tree) -> bool {
+    match unwrap_tree_transparent(item) {
+        Tree::Text(text) => text.chars().all(char::is_whitespace),
+        Tree::Element(element) if element.tag == "mspace" => {
+            parse_math_length_em(element.attr("width")).is_some_and(|em| em > 0.0)
+        }
+        Tree::Element(element)
+            if matches!(element.tag.as_str(), "mi" | "mn" | "mo" | "mtext" | "ms") =>
+        {
+            let text = element.text();
+            !text.is_empty() && text.chars().all(char::is_whitespace)
+        }
+        _ => false,
+    }
+}
+
+fn is_tree_explicit_gap(item: &Tree) -> bool {
+    match unwrap_tree_transparent(item) {
+        Tree::Text(text) => !text.is_empty() && text.chars().all(char::is_whitespace),
+        Tree::Element(element) if element.tag == "mspace" => {
+            parse_math_length_em(element.attr("width")).is_some_and(|em| em >= 0.25)
+        }
+        Tree::Element(element)
+            if matches!(element.tag.as_str(), "mi" | "mn" | "mo" | "mtext" | "ms") =>
+        {
+            let text = element.text();
+            !text.is_empty() && text.chars().all(char::is_whitespace)
+        }
+        _ => false,
+    }
+}
+
+fn has_tree_semantic_math(items: &[Tree]) -> bool {
+    items.iter().any(|item| match item {
+        Tree::Text(text) => text.chars().any(|c| !c.is_whitespace()),
+        Tree::Element(element) if element.tag == "mspace" => false,
+        Tree::Element(element) if matches!(element.tag.as_str(), "mrow" | "mstyle") => {
+            has_tree_semantic_math(&element.children)
+        }
+        Tree::Element(element) => element.text().chars().any(|c| !c.is_whitespace()) || !element.children.is_empty(),
+    })
+}
+
+fn is_tree_trailing_punctuation(item: &Tree) -> Option<Tree> {
+    match unwrap_tree_transparent(item) {
+        Tree::Text(text) if matches!(text.trim(), "," | "，" | ";" | "；") => {
+            Some(Tree::Text(text.trim().to_owned()))
+        }
+        Tree::Element(element)
+            if matches!(element.tag.as_str(), "mo" | "mtext")
+                && element.attr("form").is_none()
+                && matches!(element.text().trim(), "," | "，" | ";" | "；") =>
+        {
+            Some(Tree::Element(element.clone()))
+        }
+        _ => None,
+    }
+}
+
+fn normalize_label_element(node: &Node) -> Node {
+    let mut cloned = node.clone();
+    if matches!(cloned.tag.as_str(), "mi" | "mo" | "mn" | "mtext" | "ms") {
+        cloned.set_attr("mathvariant", "normal");
+        let trimmed = cloned.text().trim().to_owned();
+        cloned.children = vec![Tree::Text(trimmed)];
+    } else {
+        for child in &mut cloned.children {
+            if let Some(el) = child.element_mut() {
+                *el = normalize_label_element(el);
+            }
+        }
+    }
+    cloned
+}
+
+fn parse_tree_paren_number_token(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if let Some(inner) = trimmed.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+        if is_tree_label_digits(inner) {
+            return Some(format!("({})", inner.trim()));
+        }
+    }
+    if let Some(inner) = trimmed.strip_prefix('（').and_then(|s| s.strip_suffix('）')) {
+        if is_tree_label_digits(inner) {
+            return Some(format!("（{}）", inner.trim()));
+        }
+    }
+    None
+}
+
+fn tree_token_text(item: &Tree) -> Option<(&Node, String)> {
+    match unwrap_tree_transparent(item) {
+        Tree::Element(element)
+            if matches!(element.tag.as_str(), "mi" | "mn" | "mo" | "mtext" | "ms") =>
+        {
+            Some((element, element.text()))
+        }
+        _ => None,
+    }
+}
+
+fn match_tree_three_item_paren(open: &Tree, num: &Tree, close: &Tree) -> Option<Vec<Tree>> {
+    let (open_el, open_text) = tree_token_text(open)?;
+    let (num_el, num_text) = tree_token_text(num)?;
+    let (close_el, close_text) = tree_token_text(close)?;
+    if !matches!((open_text.trim(), close_text.trim()), ("(", ")") | ("（", "）")) {
+        return None;
+    }
+    if open_el.attr("form").is_some_and(|v| !v.eq_ignore_ascii_case("prefix"))
+        || close_el.attr("form").is_some_and(|v| !v.eq_ignore_ascii_case("postfix"))
+    {
+        return None;
+    }
+    if !is_tree_label_digits(&num_text) {
+        return None;
+    }
+    Some(vec![
+        Tree::Element(normalize_label_element(open_el)),
+        Tree::Element(normalize_label_element(num_el)),
+        Tree::Element(normalize_label_element(close_el)),
+    ])
+}
+
+fn match_tree_single_paren_label(item: &Tree) -> Option<Vec<Tree>> {
+    let inner = unwrap_tree_transparent(item);
+    let Tree::Element(element) = inner else {
+        if let Tree::Text(text) = inner {
+            if let Some(formatted) = parse_tree_paren_number_token(text) {
+                let mut mtext = Node::new("mtext");
+                mtext.set_attr("mathvariant", "normal");
+                mtext.children.push(Tree::Text(formatted));
+                return Some(vec![Tree::Element(mtext)]);
+            }
+        }
+        return None;
+    };
+    if element.tag == "mfenced" {
+        let open = element.attr("open").unwrap_or("(");
+        let close = element.attr("close").unwrap_or(")");
+        let inner_items = trim_tree_outer_ws(&element.children);
+        if matches!((open, close), ("(", ")") | ("（", "）")) && inner_items.len() == 1 {
+            if let Some((_, num_text)) = tree_token_text(&inner_items[0]) {
+                if is_tree_label_digits(&num_text) {
+                    return Some(vec![Tree::Element(normalize_label_element(element))]);
+                }
+            } else if let Tree::Text(t) = unwrap_tree_transparent(&inner_items[0]) {
+                if is_tree_label_digits(t) {
+                    return Some(vec![Tree::Element(normalize_label_element(element))]);
+                }
+            }
+        }
+    }
+    if matches!(element.tag.as_str(), "mi" | "mn" | "mo" | "mtext" | "ms")
+        && element.attr("form").is_none()
+    {
+        if let Some(formatted) = parse_tree_paren_number_token(&element.text()) {
+            let mut cloned = element.clone();
+            cloned.set_attr("mathvariant", "normal");
+            cloned.children = vec![Tree::Text(formatted)];
+            return Some(vec![Tree::Element(cloned)]);
+        }
+    }
+    if matches!(element.tag.as_str(), "mrow" | "mstyle") {
+        let children = trim_tree_outer_ws(&element.children);
+        if children.len() == 3 {
+            return match_tree_three_item_paren(&children[0], &children[1], &children[2]);
+        }
+    }
+    None
+}
+
+fn extract_tree_trailing_equation_label(mtd: &Node) -> Option<(Vec<Tree>, Vec<Tree>)> {
+    let mut items = trim_tree_outer_ws(&mtd.children);
+    while items.len() == 1 {
+        if let Some(el) = items[0].element() {
+            if matches!(el.tag.as_str(), "mrow" | "mstyle") {
+                items = trim_tree_outer_ws(&el.children);
+                continue;
+            }
+        }
+        break;
+    }
+    let mut end = items.len();
+    while end > 0 && is_tree_horizontal_separator(&items[end - 1]) {
+        end -= 1;
+    }
+    let mut trailing_punct = None;
+    if end > 0 {
+        if let Some(punct) = is_tree_trailing_punctuation(&items[end - 1]) {
+            trailing_punct = Some(punct);
+            end -= 1;
+            while end > 0 && is_tree_horizontal_separator(&items[end - 1]) {
+                end -= 1;
+            }
+        }
+    }
+    if end < 2 {
+        return None;
+    }
+    let enclosed_label = match unwrap_tree_transparent(&items[end - 1]) {
+        Tree::Element(el)
+            if matches!(el.tag.as_str(), "mi" | "mo" | "mn" | "mtext" | "ms")
+                && el.attr("form").is_none()
+                && is_tree_enclosed_label_char(&el.text()) =>
+        {
+            Some((end - 1, vec![Tree::Element(normalize_label_element(el))]))
+        }
+        Tree::Text(text) if is_tree_enclosed_label_char(text) => {
+            let mut mtext = Node::new("mtext");
+            mtext.set_attr("mathvariant", "normal");
+            mtext.children.push(Tree::Text(text.trim().to_owned()));
+            Some((end - 1, vec![Tree::Element(mtext)]))
+        }
+        _ => None,
+    };
+    let (label_start, mut label_nodes, require_explicit_gap) =
+        if let Some((idx, nodes)) = enclosed_label {
+            (idx, nodes, false)
+        } else if let Some(nodes) = match_tree_single_paren_label(&items[end - 1]) {
+            (end - 1, nodes, true)
+        } else if end >= 4 {
+            let nodes = match_tree_three_item_paren(&items[end - 3], &items[end - 2], &items[end - 1])?;
+            (end - 3, nodes, true)
+        } else {
+            return None;
+        };
+    let mut body_end = label_start;
+    let mut has_explicit_gap = false;
+    while body_end > 0 && is_tree_horizontal_separator(&items[body_end - 1]) {
+        has_explicit_gap |= is_tree_explicit_gap(&items[body_end - 1]);
+        body_end -= 1;
+    }
+    if require_explicit_gap && !has_explicit_gap {
+        return None;
+    }
+    let body_slice = &items[..body_end];
+    if !has_tree_semantic_math(body_slice) {
+        return None;
+    }
+    if let Some(punct) = trailing_punct {
+        label_nodes.push(punct);
+    }
+    Some((body_slice.to_vec(), label_nodes))
+}
+
+fn align_mtable_equation_labels(mtable: &mut Node) {
+    if !mtable.children.iter().all(|child| match child {
+        Tree::Text(text) => text.trim().is_empty(),
+        Tree::Element(el) => el.tag == "mtr",
+    }) {
+        return;
+    }
+    let mut row_mtds = Vec::new();
+    for child in &mtable.children {
+        if let Some(mtr) = child.element() {
+            if !mtr.children.iter().all(|c| match c {
+                Tree::Text(text) => text.trim().is_empty(),
+                Tree::Element(el) => el.tag == "mtd",
+            }) {
+                return;
+            }
+            let cells: Vec<&Node> = mtr.children.iter().filter_map(Tree::element).collect();
+            if cells.len() != 1 {
+                return;
+            }
+            row_mtds.push(cells[0]);
+        }
+    }
+    if row_mtds.len() < 2 {
+        return;
+    }
+    let specified_first = mtable
+        .attr("columnalign")
+        .and_then(|value| value.split_whitespace().next());
+    if specified_first.is_some_and(|v| !matches!(v, "left" | "center" | "right")) {
+        return;
+    }
+    let mut col0_explicit = specified_first;
+    let mut has_explicit = specified_first.is_some();
+    for mtd in &row_mtds {
+        if let Some(align) = mtd.attr("columnalign") {
+            if !matches!(align, "left" | "center" | "right") {
+                return;
+            }
+            has_explicit = true;
+            if let Some(prev) = col0_explicit {
+                if prev != align {
+                    return;
+                }
+            } else {
+                col0_explicit = Some(align);
+            }
+        }
+    }
+    let resolved_col0 = col0_explicit.unwrap_or("center");
+    if resolved_col0 == "right" {
+        return;
+    }
+    let col0_align = if has_explicit { resolved_col0 } else { "left" }.to_owned();
+    let extracted: Vec<Option<(Vec<Tree>, Vec<Tree>)>> = row_mtds
+        .iter()
+        .map(|mtd| extract_tree_trailing_equation_label(mtd))
+        .collect();
+    if extracted.iter().filter(|entry| entry.is_some()).count() < 2 {
+        return;
+    }
+    mtable.set_attr("columnalign", format!("{col0_align} left"));
+    let mut split_iter = extracted.into_iter();
+    for child in &mut mtable.children {
+        let Some(mtr) = child.element_mut() else {
+            continue;
+        };
+        let Some(split) = split_iter.next() else {
+            break;
+        };
+        let mut original_mtd = mtr
+            .children
+            .iter()
+            .filter_map(|c| c.element().cloned())
+            .next()
+            .unwrap();
+        original_mtd.set_attr("columnalign", &col0_align);
+        let mut label_mtd = Node::new("mtd");
+        label_mtd.set_attr("columnalign", "left");
+        if let Some((body_nodes, label_nodes)) = split {
+            original_mtd.children = body_nodes;
+            label_mtd.children = label_nodes;
+        }
+        mtr.children = vec![Tree::Element(original_mtd), Tree::Element(label_mtd)];
+    }
 }

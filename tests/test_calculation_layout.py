@@ -5,9 +5,13 @@ import zipfile
 from pathlib import Path
 from lxml import etree
 
-from backend.exports import Node, TreeParser, export_questions
-from backend.print_content import normalize_print_html, prepare_print_questions
-from backend.paper_export import build_paper_html
+from backend.content_tree import Node, TreeParser, serialize_print_node
+from backend.calculation_semantics import normalize_numbered_exercises
+
+def normalize_print_html(markup):
+    root=TreeParser(markup).root
+    normalize_numbered_exercises(root)
+    return serialize_print_node(root)
 
 
 def split_item(number, formula):
@@ -43,61 +47,9 @@ class CalculationLayoutTests(unittest.TestCase):
             self.assertNotIn('calculation-items',out)
             self.assertEqual(TreeParser(original).root.text().replace('（','(').replace('）',')'),TreeParser(out).root.text().replace('（','(').replace('）',')'))
 
-    def test_per_item_answer_space_columns_and_identity_independence(self):
-        q={'id':7,'source_key':'original','question_type':'解答题','stem_html':exercise()}
-        original=copy.deepcopy(q)
-        for lines in (0,2,3):
-            prepared,_=prepare_print_questions([q],Path('.'),{'space_mode':'auto','answer_space':lines})
-            h=prepared[0]['stem_html']
-            self.assertIn('cols2 calculation-items',h)
-            self.assertEqual(h.count('class="calculation-space"'),4 if lines else 0)
-            if lines:self.assertEqual(h.count(f'data-answer-lines="{lines}"'),4)
-            self.assertEqual(prepared[0]['answer_space'],0)
-            renamed={**q,'id':987654,'source_key':'unrelated','title':'另一来源'}
-            other,_=prepare_print_questions([renamed],Path('.'),{'space_mode':'auto','answer_space':lines})
-            self.assertEqual(h,other[0]['stem_html'])
-        self.assertEqual(q,original)
-        long=exercise(2,'<mi>x</mi><mo>+</mo>'*22+'<mn>1</mn>')
-        out,_=prepare_print_questions([{**q,'stem_html':long}],Path('.'))
-        self.assertIn('cols1 calculation-items',out[0]['stem_html'])
 
-    def test_fill_in_calculations_do_not_get_working_area(self):
-        # Real blank sites in each item, rather than an introduction-only blank.
-        h=exercise(2,'<mi>x</mi>').replace('</math>;','</math><span class="blank">________</span>;')
-        out,_=prepare_print_questions([{'stem_html':h}],Path('.'))
-        self.assertNotIn('calculation-space',out[0]['stem_html'])
-        self.assertEqual(out[0]['answer_space'],0)
 
-    def test_blank_is_one_geometry_not_text_plus_border_in_both_formats(self):
-        raw='<p>结果<span class="blank">___________</span>；另一结果____________。</p>'
-        q={'stem_html':raw,'question_type':'填空题'}
-        prepared,_=prepare_print_questions([q],Path('.'))
-        h=prepared[0]['stem_html'];self.assertNotIn('_',h);self.assertEqual(h.count('class="blank"'),2)
-        html=build_paper_html(prepared,False,Path('.'),'blank')
-        self.assertIn('width:20.35mm',html)
-        with tempfile.TemporaryDirectory() as directory:
-            out=Path(directory)/'sample.docx';export_questions([q],'docx',False,out,Path('.'))
-            with zipfile.ZipFile(out) as z:
-                root=etree.fromstring(z.read('word/document.xml'))
-                ns={'w':'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
-                self.assertEqual(len(root.xpath('.//w:r[w:rPr/w:u[@w:val="single"]]',namespaces=ns)),2)
-        self.assertEqual(q['stem_html'],raw)
 
-    def test_word_has_real_cells_and_teacher_hides_working_area(self):
-        q={'stem_html':exercise(),'question_type':'解答题'}
-        with tempfile.TemporaryDirectory() as directory:
-            out=Path(directory)/'sample.docx';export_questions([q],'docx',False,out,Path('.'))
-            with zipfile.ZipFile(out) as z:
-                xml=z.read('word/document.xml');root=etree.fromstring(xml)
-                ns={'w':'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
-                self.assertEqual(len(root.xpath('.//w:tbl[1]/w:tr',namespaces=ns)),2)
-                self.assertEqual(len(root.xpath('.//w:tbl[1]/w:tr/w:tc',namespaces=ns)),4)
-                self.assertNotIn(b'  ',b''.join(root.xpath('.//w:t/text()',namespaces=ns)[i].encode() for i in range(len(root.xpath('.//w:t/text()',namespaces=ns)))))
-                self.assertEqual(len(root.xpath('.//w:tbl//w:spacing[@w:line="935"]',namespaces=ns)),4)
-            teacher=Path(directory)/'teacher.docx';export_questions([q],'docx',True,teacher,Path('.'))
-            with zipfile.ZipFile(teacher) as z:
-                root=etree.fromstring(z.read('word/document.xml'))
-                self.assertFalse(root.xpath('.//w:tbl//w:spacing[@w:line="935"]',namespaces=ns))
 
 
 if __name__=='__main__':unittest.main()

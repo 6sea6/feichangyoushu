@@ -3,6 +3,8 @@ use crate::CoreError;
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
+pub(crate) const SCHEMA_MIGRATION_VERSION: &str = "2";
+
 pub(crate) fn strip_title(question: &mut Value) {
     if let Some(record) = question.as_object_mut() {
         record.remove("title");
@@ -72,7 +74,12 @@ pub(crate) fn migrate_database(connection: &Connection) -> Result<bool, CoreErro
         let exists: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)", [table], |row| row.get(0))?;
         if !exists { continue; }
         let rows = {
-            let mut statement = connection.prepare(&format!("SELECT {key},payload FROM {table} WHERE instr(payload,'\"title\"')>0"))?;
+            let filter = if table == "questions" {
+                "instr(payload,'\"title\"')>0 AND (NOT json_valid(payload) OR json_type(payload,'$.title') IS NOT NULL OR json_type(payload,'$.package_baseline.title') IS NOT NULL OR instr(payload,'\"package_pending\"')>0)"
+            } else {
+                "instr(payload,'\"title\"')>0 AND (instr(payload,'\"questions\"')>0 OR instr(payload,'\"question\"')>0) AND (NOT json_valid(payload) OR EXISTS (SELECT 1 FROM json_tree(payload) AS jt WHERE (jt.key='question' AND jt.type='object' AND (json_type(jt.value,'$.title') IS NOT NULL OR json_type(jt.value,'$.package_baseline.title') IS NOT NULL OR instr(jt.value,'\"package_pending\"')>0)) OR (jt.key='questions' AND jt.type='array' AND EXISTS (SELECT 1 FROM json_each(jt.value) AS q WHERE json_type(q.value,'$.title') IS NOT NULL OR json_type(q.value,'$.package_baseline.title') IS NOT NULL OR instr(q.value,'\"package_pending\"')>0))))"
+            };
+            let mut statement = connection.prepare(&format!("SELECT {key},payload FROM {table} WHERE {filter}"))?;
             statement.query_map([], |row| Ok((row.get::<_,rusqlite::types::Value>(0)?, row.get::<_,String>(1)?)))?.collect::<Result<Vec<_>,_>>()?
         };
         for (identity, payload) in rows {

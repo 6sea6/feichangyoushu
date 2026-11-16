@@ -11,6 +11,18 @@ export default defineConfig({
   plugins: [react(), {
     name: 'math-bank-development-identity',
     configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const url = request.url || '';
+        const immutableDep = url.startsWith('/node_modules/.vite/deps/') && url.includes('v=');
+        const cacheControl = immutableDep ? 'public, max-age=31536000, immutable' : 'no-store';
+        const originalWriteHead = response.writeHead.bind(response);
+        response.writeHead = (...args) => {
+          if (!response.headersSent) response.setHeader('Cache-Control', cacheControl);
+          return originalWriteHead(...args);
+        };
+        response.setHeader('Cache-Control', cacheControl);
+        next();
+      });
       server.middlewares.use('/__math_bank_dev__', (_request, response) => {
         response.setHeader('Content-Type', 'application/json; charset=utf-8');
         response.setHeader('Cache-Control', 'no-store');
@@ -22,6 +34,5 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    headers: { 'Cache-Control': 'no-store' },
   },
 });

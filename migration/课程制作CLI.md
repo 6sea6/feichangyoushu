@@ -18,7 +18,7 @@ $courseApp = 'D:\实验\1\dev-runtime\feichang-math.exe'
 
 上述 EXE 由根目录 `启动斐常有数.cmd` 增量更新，日常开发不制作安装包。`--overwrite` 明确允许覆盖已有构建或预览成果。冲突导入默认保留本地内容；`--use-incoming` 只能提供当前预览确有冲突的稳定来源键。各命令支持 `--report <绝对JSON路径>`；预览还保存 `preview-result.json`，错误会以非零退出码报告。PowerShell 调用 GUI 子系统 EXE 时可用 `Start-Process -Wait -PassThru` 等待并检查退出码。
 
-旧命令 `python -m backend.course_package ...` 现在只转发新 EXE；可用 `MATH_BANK_DESKTOP_EXE` 指定绝对 EXE 路径。它不再调用 Python 导出器，也不用于证明最终程序依赖 Python。旧函数仍留作开发差异基准，普通桌面与 CLI 不调用它们。
+旧命令 `python -m backend.course_package ...` 现在只转发新 EXE；可用 `MATH_BANK_DESKTOP_EXE` 指定绝对 EXE 路径。它不再调用 Python 导出器，也不用于证明最终程序依赖 Python。旧排版实现已删除。模块级 export_package_preview 同样转发 Rust；原始题目列表的 Python export_questions 已停用。历史静态回归样本继续由 Rust 测试读取。
 
 构建复用批准记录的当前候选，核对批准版本和选用字节；PNG/WEBP/SVG 保留原字节，静态 JPEG/GIF 转为 PNG 并核对尺寸、RGBA、ICC，动画拒绝。三格式预览与目录、题篮调用同一导出服务。数学题句号统一使用英文 `.`，只修改导出文本副本。
 

@@ -274,7 +274,110 @@ impl LegacyCatalog {
                 }
             }
         }
+        self.reorder_weekly_homework_chapters(&mut ordered)?;
         Ok(ordered)
+    }
+
+    /// Within chapters that contain weekly homework (`第N周...`), place formal
+    /// exams first (`月考` #1 -> `期中` -> `月考` #2+ -> `期末` -> other `试卷`)
+    /// followed by weekly lessons in ascending week order, preserving intra-lesson order.
+    fn reorder_weekly_homework_chapters(
+        &self,
+        ordered: &mut Vec<Value>,
+    ) -> Result<(), CoreError> {
+        #[derive(Eq, Hash, PartialEq)]
+        struct ChapterKey {
+            course_id: String,
+            chapter_id: String,
+        }
+        struct LessonBucket {
+            title: String,
+            first_pos: usize,
+            indices: Vec<usize>,
+        }
+        struct ChapterGroup {
+            slot_indices: Vec<usize>,
+            has_weekly_lesson: bool,
+            lesson_positions: HashMap<String, usize>,
+            lessons: Vec<LessonBucket>,
+        }
+
+        let mut slots: Vec<Option<Value>> = ordered.drain(..).map(Some).collect();
+        let mut group_positions: HashMap<ChapterKey, usize> = HashMap::new();
+        let mut groups: Vec<ChapterGroup> = Vec::new();
+
+        for (index, slot) in slots.iter().enumerate() {
+            let question = slot.as_ref().unwrap();
+            let path = self.navigation_path(question)?;
+            let nodes = path.as_array().unwrap();
+            if nodes.len() < 3
+                || nodes[0]["kind"] != "course"
+                || nodes[1]["kind"] != "chapter"
+                || nodes[2]["kind"] != "lesson"
+            {
+                continue;
+            }
+            let chapter_key = ChapterKey {
+                course_id: nodes[0]["id"].as_str().unwrap().to_owned(),
+                chapter_id: nodes[1]["id"].as_str().unwrap().to_owned(),
+            };
+            let lesson_id = nodes[2]["id"].as_str().unwrap().to_owned();
+            let lesson_title = nodes[2]["title"].as_str().unwrap().to_owned();
+
+            let group_idx = match group_positions.get(&chapter_key) {
+                Some(&existing) => existing,
+                None => {
+                    let next = groups.len();
+                    group_positions.insert(chapter_key, next);
+                    groups.push(ChapterGroup {
+                        slot_indices: Vec::new(),
+                        has_weekly_lesson: false,
+                        lesson_positions: HashMap::new(),
+                        lessons: Vec::new(),
+                    });
+                    next
+                }
+            };
+            let group = &mut groups[group_idx];
+            group.slot_indices.push(index);
+            if parse_week_number(&lesson_title).is_some() {
+                group.has_weekly_lesson = true;
+            }
+            match group.lesson_positions.get(&lesson_id) {
+                Some(&lesson_idx) => group.lessons[lesson_idx].indices.push(index),
+                None => {
+                    let lesson_idx = group.lessons.len();
+                    group.lesson_positions.insert(lesson_id, lesson_idx);
+                    group.lessons.push(LessonBucket {
+                        title: lesson_title,
+                        first_pos: index,
+                        indices: vec![index],
+                    });
+                }
+            }
+        }
+
+        for mut group in groups {
+            if !group.has_weekly_lesson || group.lessons.len() <= 1 {
+                continue;
+            }
+            group.lessons.sort_by(|left, right| {
+                weekly_chapter_lesson_rank(&left.title, left.first_pos)
+                    .cmp(&weekly_chapter_lesson_rank(&right.title, right.first_pos))
+            });
+            let mut sorted_values = Vec::with_capacity(group.slot_indices.len());
+            for lesson in group.lessons {
+                for index in lesson.indices {
+                    sorted_values.push(slots[index].take().unwrap());
+                }
+            }
+            for (&slot_idx, value) in group.slot_indices.iter().zip(sorted_values.into_iter()) {
+                slots[slot_idx] = Some(value);
+            }
+        }
+
+        *ordered = slots.into_iter().map(Option::unwrap).collect();
+        Ok(())
     }
 
     fn tree(
@@ -334,17 +437,19 @@ impl LegacyCatalog {
                         bucket["question_ids"] = json!([]);
                         bucket["originals"] = json!([]);
                         node.sources.push(bucket);
+                        node.seen_source_originals.push(HashSet::new());
                         node.sources.len()-1
                     });
                 let bucket = &mut node.sources[source_index];
                 bucket["question_ids"].as_array_mut().unwrap().push(question_id.value());
+                let seen_source_originals = &mut node.seen_source_originals[source_index];
                 for original in original_records {
-                    if !node.originals.contains(original) {
+                    let key = serde_json::to_string(original)?;
+                    if node.seen_originals.insert(key.clone()) {
                         node.originals.push(original.clone());
                     }
-                    let bucket_originals = bucket["originals"].as_array_mut().unwrap();
-                    if !bucket_originals.contains(original) {
-                        bucket_originals.push(original.clone());
+                    if seen_source_originals.insert(key) {
+                        bucket["originals"].as_array_mut().unwrap().push(original.clone());
                     }
                 }
                 prefix = identity;
@@ -366,6 +471,18 @@ impl LegacyCatalog {
             "uncatalogued_count":uncatalogued
         }))
     }
+
+    pub fn catalog_ui_tree(
+        &self,
+        questions: &[Value],
+        originals: &HashMap<i64, Vec<Value>>,
+    ) -> Result<Value, CoreError> {
+        let (nodes, uncatalogued) = self.tree(questions, originals)?;
+        Ok(json!({
+            "sources":nodes.iter().map(CatalogNode::ui_value).collect::<Vec<_>>(),
+            "uncatalogued_count":uncatalogued
+        }))
+    }
 }
 
 fn python_decimal_digit(character: char) -> bool {
@@ -382,6 +499,134 @@ fn python_decimal_digit(character: char) -> bool {
     let codepoint = character as u32;
     (0x1d7ce..=0x1d7ff).contains(&codepoint)
         || STARTS.iter().any(|start| (*start..=*start + 9).contains(&codepoint))
+}
+
+fn chinese_numeral_digit(character: char) -> Option<u32> {
+    match character {
+        '零' | '〇' => Some(0),
+        '一' => Some(1),
+        '二' | '两' => Some(2),
+        '三' => Some(3),
+        '四' => Some(4),
+        '五' => Some(5),
+        '六' => Some(6),
+        '七' => Some(7),
+        '八' => Some(8),
+        '九' => Some(9),
+        _ => None,
+    }
+}
+
+fn is_numeral_char(character: char) -> bool {
+    character.is_ascii_digit()
+        || chinese_numeral_digit(character).is_some()
+        || matches!(character, '十' | '百')
+}
+
+fn parse_chinese_or_arabic_u32(token: &str) -> Option<u32> {
+    if token.is_empty() {
+        return None;
+    }
+    if token.chars().all(|character| character.is_ascii_digit()) {
+        return token.parse::<u32>().ok();
+    }
+    let mut total = 0u32;
+    let mut current = 0u32;
+    for character in token.chars() {
+        if let Some(digit) = chinese_numeral_digit(character) {
+            current = digit;
+        } else if character == '十' {
+            let factor = if current == 0 { 1 } else { current };
+            total = total.checked_add(factor.checked_mul(10)?)?;
+            current = 0;
+        } else if character == '百' {
+            let factor = if current == 0 { 1 } else { current };
+            total = total.checked_add(factor.checked_mul(100)?)?;
+            current = 0;
+        } else {
+            return None;
+        }
+    }
+    total.checked_add(current)
+}
+
+fn leading_numeral_token(source: &str) -> &str {
+    let trimmed = source.trim_start();
+    let len = trimmed
+        .char_indices()
+        .take_while(|&(_, character)| is_numeral_char(character))
+        .last()
+        .map(|(index, character)| index + character.len_utf8())
+        .unwrap_or(0);
+    &trimmed[..len]
+}
+
+fn parse_week_number(title: &str) -> Option<u32> {
+    let mut rest = title;
+    while let Some(pos) = rest.find('第') {
+        let after_di = &rest[pos + '第'.len_utf8()..];
+        let trimmed = after_di.trim_start();
+        let token = leading_numeral_token(trimmed);
+        if !token.is_empty() {
+            let after_token = trimmed[token.len()..].trim_start();
+            if after_token.starts_with('周') {
+                if let Some(week) = parse_chinese_or_arabic_u32(token).filter(|&w| w > 0) {
+                    return Some(week);
+                }
+            }
+        }
+        rest = after_di;
+    }
+    None
+}
+
+fn parse_monthly_exam_ordinal(title: &str) -> u32 {
+    let mut rest = title;
+    while let Some(pos) = rest.find('第') {
+        let after_di = &rest[pos + '第'.len_utf8()..];
+        let trimmed = after_di.trim_start();
+        let token = leading_numeral_token(trimmed);
+        if !token.is_empty() {
+            let after_token = trimmed[token.len()..].trim_start();
+            if after_token.starts_with('次') || after_token.starts_with('月') {
+                if let Some(ordinal) = parse_chinese_or_arabic_u32(token).filter(|&n| n > 0) {
+                    return ordinal;
+                }
+            }
+        }
+        rest = after_di;
+    }
+    if let Some(pos) = title.find("月考") {
+        let token = leading_numeral_token(&title[pos + "月考".len()..]);
+        if !token.is_empty() {
+            if let Some(ordinal) = parse_chinese_or_arabic_u32(token).filter(|&n| n > 0) {
+                return ordinal;
+            }
+        }
+    }
+    1
+}
+
+fn weekly_chapter_lesson_rank(title: &str, first_pos: usize) -> (u8, u32, u32, usize) {
+    let week = parse_week_number(title);
+    if title.contains("月考") {
+        let ordinal = parse_monthly_exam_ordinal(title);
+        let stage = if ordinal <= 1 { 10 } else { 60 };
+        return (0, stage, ordinal, first_pos);
+    }
+    if title.contains("期中") {
+        return (0, 50, 0, first_pos);
+    }
+    if title.contains("期末") {
+        return (0, 100, 0, first_pos);
+    }
+    if week.is_none() && title.contains("试卷") {
+        return (0, 150, 0, first_pos);
+    }
+    if let Some(week) = week {
+        return (1, week, 0, first_pos);
+    }
+    (2, 0, 0, first_pos)
 }
 
 fn append_question(
@@ -439,6 +684,8 @@ struct CatalogNode {
     children: Vec<CatalogNode>,
     sources: Vec<Value>,
     originals: Vec<Value>,
+    seen_originals: HashSet<String>,
+    seen_source_originals: Vec<HashSet<String>>,
     question_id: Option<Identity>,
 }
 
@@ -453,6 +700,8 @@ impl CatalogNode {
             children: Vec::new(),
             sources: Vec::new(),
             originals: Vec::new(),
+            seen_originals: HashSet::new(),
+            seen_source_originals: Vec::new(),
             question_id: None,
         }
     }
@@ -467,17 +716,40 @@ impl CatalogNode {
             children: Vec::new(),
             sources: Vec::new(),
             originals: Vec::new(),
+            seen_originals: HashSet::new(),
+            seen_source_originals: Vec::new(),
             question_id: Some(identity),
         })
     }
 
     fn value(&self) -> Value {
-        let mut node = json!({
-            "id":self.id,"title":self.title,"kind":self.kind,
-            "question_ids":self.question_ids.iter().map(Identity::value).collect::<Vec<_>>(),
-            "children":self.children.iter().map(Self::value).collect::<Vec<_>>(),
-            "sources":self.sources,"originals":self.originals,
-        });
+        self.to_value(true)
+    }
+
+    fn ui_value(&self) -> Value {
+        self.to_value(false)
+    }
+
+    fn to_value(&self, include_sources: bool) -> Value {
+        let mut node = if include_sources {
+            json!({
+                "id": self.id,
+                "title": self.title,
+                "kind": self.kind,
+                "question_ids": self.question_ids.iter().map(Identity::value).collect::<Vec<_>>(),
+                "children": self.children.iter().map(|child| child.to_value(true)).collect::<Vec<_>>(),
+                "sources": self.sources,
+                "originals": self.originals,
+            })
+        } else {
+            json!({
+                "id": self.id,
+                "title": self.title,
+                "kind": self.kind,
+                "question_ids": self.question_ids.iter().map(Identity::value).collect::<Vec<_>>(),
+                "children": self.children.iter().map(|child| child.to_value(false)).collect::<Vec<_>>(),
+            })
+        };
         if let Some(identity) = &self.question_id {
             node["question_id"] = identity.value();
             node["number"] = self.title.clone();
@@ -775,5 +1047,143 @@ mod tests {
         assert!(catalog.catalog_tree(&[json!({"id":null,"title":"无效"})],&HashMap::new()).is_err());
         assert!(preview_structure(&[],&[json!({"key":"new","incoming":null})]).is_err());
         assert!(catalog.alias_target("course:same-title:q1").is_none());
+    }
+
+    #[test]
+    fn weekly_homework_chapter_places_exams_before_numeric_weeks() {
+        let catalog = LegacyCatalog::bundled().unwrap();
+        let mut questions = Vec::new();
+        let mut datasets = Vec::new();
+
+        let entries = [
+            ("d1", "w1", "第1周周末作业", 101, 102),
+            ("d1", "w2", "第2周周末作业", 103, 104),
+            ("d1", "m1", "八上第1次月考", 105, 106),
+            ("d4", "w9", "第9周周末作业", 107, 108),
+            ("d3", "w8", "第8周周末作业", 109, 110),
+            ("d2", "mid", "八上期中试卷", 111, 112),
+            ("d2", "w11", "第11周周末作业", 113, 114),
+            ("d2", "w10", "第10周周末作业", 115, 116),
+            ("d5", "m2", "八上第2次月考", 117, 118),
+            ("d5", "fin", "八上期末试卷", 119, 120),
+        ];
+
+        let mut by_dataset: HashMap<&str, Vec<Value>> = HashMap::new();
+        for (ds, lid, ltitle, q1, q2) in entries {
+            let mut lesson_qids = Vec::new();
+            for (offset, qid) in [q1, q2].into_iter().enumerate() {
+                let sq = format!("{lid}-q{}", offset + 1);
+                let sk = format!("course:{ds}:{sq}");
+                let sid = format!("{lid}-sec");
+                questions.push(json!({
+                    "id": qid,
+                    "source_key": sk,
+                    "package_source_key": sk,
+                    "course_id": ds,
+                    "number": format!("{}", offset + 1),
+                    "catalog_path": [
+                        {"id": "weekend", "kind": "course", "title": "周末作业"},
+                        {"id": "week1", "kind": "chapter", "title": "周末作业"},
+                        {"id": lid, "kind": "lesson", "title": ltitle},
+                        {"id": sid, "kind": "section", "title": "选择题"}
+                    ],
+                    "catalog_source": {"id": "orig", "title": "原卷"}
+                }));
+                lesson_qids.push(json!(sq));
+            }
+            by_dataset.entry(ds).or_default().push(json!({
+                "id": lid,
+                "sections": [{"id": format!("{lid}-sec"), "question_ids": lesson_qids}]
+            }));
+        }
+        for ds in ["d1", "d2", "d3", "d4", "d5"] {
+            datasets.push(json!({
+                "id": ds,
+                "chapters": [{"id": "week1", "lessons": by_dataset.remove(ds).unwrap()}]
+            }));
+        }
+
+        let ordered = catalog.ordered_questions(&questions, &datasets).unwrap();
+        let tree = catalog.catalog_ui_tree(&ordered, &HashMap::new()).unwrap();
+        let lessons = tree["sources"][0]["children"][0]["children"].as_array().unwrap();
+        let titles: Vec<_> = lessons.iter().map(|n| n["title"].as_str().unwrap()).collect();
+        assert_eq!(
+            titles,
+            vec![
+                "八上第1次月考",
+                "八上期中试卷",
+                "八上第2次月考",
+                "八上期末试卷",
+                "第1周周末作业",
+                "第2周周末作业",
+                "第8周周末作业",
+                "第9周周末作业",
+                "第10周周末作业",
+                "第11周周末作业",
+            ]
+        );
+        // Intra-lesson question order and parent question_ids both match the new sequence.
+        let ordered_ids: Vec<_> = ordered.iter().map(|q| q["id"].as_i64().unwrap()).collect();
+        assert_eq!(
+            ordered_ids,
+            vec![105, 106, 111, 112, 117, 118, 119, 120, 101, 102, 103, 104, 109, 110, 107, 108, 115, 116, 113, 114]
+        );
+        let parent_qids: Vec<_> = tree["sources"][0]["question_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect();
+        assert_eq!(parent_qids, ordered_ids);
+    }
+
+    #[test]
+    fn textbook_chapter_keeps_chapter_test_at_end() {
+        let catalog = LegacyCatalog::bundled().unwrap();
+        let lessons_spec = [
+            ("l1", "14.1 全等三角形", 1),
+            ("l2", "14.2 判定方法", 2),
+            ("l3", "复习题14", 3),
+            ("l4", "第14章全等三角形学业水平测试", 4),
+        ];
+        let mut questions = Vec::new();
+        let mut ds_lessons = Vec::new();
+        for (lid, ltitle, qid) in lessons_spec {
+            let sq = format!("{lid}-q1");
+            let sk = format!("course:tb:{sq}");
+            questions.push(json!({
+                "id": qid,
+                "source_key": sk,
+                "package_source_key": sk,
+                "course_id": "tb",
+                "number": "1",
+                "catalog_path": [
+                    {"id": "lesson-practice", "kind": "course", "title": "课时练习"},
+                    {"id": "ch14", "kind": "chapter", "title": "第14章"},
+                    {"id": lid, "kind": "lesson", "title": ltitle},
+                    {"id": format!("{lid}-s"), "kind": "section", "title": "习题"}
+                ],
+                "catalog_source": {"id": "tb", "title": "原有练习"}
+            }));
+            ds_lessons.push(json!({"id": lid, "sections": [{"id": format!("{lid}-s"), "question_ids": [sq]}]}));
+        }
+        let datasets = vec![json!({"id": "tb", "chapters": [{"id": "ch14", "lessons": ds_lessons}]})];
+        let ordered = catalog.ordered_questions(&questions, &datasets).unwrap();
+        let tree = catalog.catalog_ui_tree(&ordered, &HashMap::new()).unwrap();
+        let titles: Vec<_> = tree["sources"][0]["children"][0]["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["title"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            titles,
+            vec![
+                "14.1 全等三角形",
+                "14.2 判定方法",
+                "复习题14",
+                "第14章全等三角形学业水平测试",
+            ]
+        );
     }
 }

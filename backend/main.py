@@ -189,20 +189,8 @@ def snapshot(identity:int):
 def get_snapshot(identity:int):return required('snapshots',identity)
 @app.post('/api/baskets/{identity}/export')
 def export(identity:int,patch:dict):
-    b=required('baskets',identity);format=patch.get('format','html');teacher=bool(patch.get('teacher',False))
-    if format not in ('html','docx','pdf'):raise HTTPException(422,'导出格式须为html/docx/pdf')
-    if patch.get('snapshot_id'):
-        snap=required('snapshots',int(patch['snapshot_id']))
-        if snap['basket_id']!=identity:raise HTTPException(422,'快照不属于当前选题篮')
-        items=snap['questions'];title=snap['title'];settings=snap.get('settings',{})
-    else:items=basket_questions(b);title=b['name'];settings=b.get('settings',{})
-    if not items:raise HTTPException(422,'请先添加题目')
-    from .exports import export_questions
-    filename='练习-'+str(identity)+'-'+uuid.uuid4().hex[:8]+('-教师' if teacher else '-学生')+'.'+format
-    path=s.EXPORTS/filename
-    try:report=export_questions(items,format,teacher,path,s.ASSETS,title,settings=settings)
-    except Exception as exc:raise HTTPException(500,'导出失败：'+str(exc))
-    return {'download_url':'/api/downloads/'+filename,'filename':filename,'questions':len(items),**report}
+    from .exports import RETIRED_EXPORT_MESSAGE
+    raise HTTPException(410, RETIRED_EXPORT_MESSAGE)
 
 @app.get('/api/mistakes')
 def mistakes(status:str=''):
@@ -315,24 +303,8 @@ def original_pdf(course_id:str,original_id:str):
 
 @app.post('/api/catalog/export')
 def catalog_export(patch:dict):
-    settings=patch.get('settings',{})
-    if not isinstance(settings,dict):raise HTTPException(422,'导出设置无效')
-    mode=settings.get('space_mode','auto')
-    if mode not in ('auto','manual'):raise HTTPException(422,'答题空间模式无效')
-    settings={'space_mode':mode,'answer_space':answer_space_value(settings.get('answer_space',3))}
-    ids=patch.get('question_ids',[]);fmt=patch.get('format','html')
-    if not isinstance(ids,list) or not ids or not all(type(value) is int and value>0 for value in ids):raise HTTPException(422,'请选择有效题目')
-    if fmt not in ('html','pdf','docx'):raise HTTPException(422,'目录导出格式须为html/pdf/docx')
-    items=[required('questions',identity) for identity in dict.fromkeys(ids)]
-    from .exports import export_questions
-    from .export_naming import catalog_title, download_stem
-    title=str(patch.get('title') or catalog_title(items))[:200]
-    filename=download_stem(title)+'.'+fmt
-    token=uuid.uuid4().hex
-    path=s.EXPORTS/token/filename
-    try:report=export_questions(items,fmt,bool(patch.get('teacher',False)),path,s.ASSETS,title,settings)
-    except Exception as exc:raise HTTPException(500,'导出失败：'+str(exc))
-    return {'download_url':'/api/downloads/'+token+'/'+quote(filename),'filename':filename,'questions':len(items),**report}
+    from .exports import RETIRED_EXPORT_MESSAGE
+    raise HTTPException(410, RETIRED_EXPORT_MESSAGE)
 @app.get('/api/jobs')
 def jobs():return [job for job in s.all_items('jobs') if job.get('type') in ('import_html','source_preview')]
 @app.get('/api/jobs/{identity}')

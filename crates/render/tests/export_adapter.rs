@@ -28,12 +28,32 @@ fn png() -> Vec<u8> {
         .iter()
         .find_map(|block| {
             if let Block::Figure { value } = block {
-                Some(value.png.clone())
+                Some(value.png.to_vec())
             } else {
                 None
             }
         })
         .unwrap()
+}
+
+#[test]fn automatic_solution_budget_is_export_only_and_manual_teacher_material_boundaries_are_retained(){
+    use math_bank_core::{export_tree::Node,print_rules::PrintMetrics,print_content::prepare_print_questions};
+    struct Metrics;
+    impl PrintMetrics for Metrics{
+        fn text_width_pt(&self,t:&str,f:f64)->Option<f64>{Some(t.chars().count()as f64*f*0.5)}
+        fn math_size_pt(&self,_:&Node,f:f64)->Option<(f64,f64)>{Some((f,f))}
+        fn image_size_px(&self,_:&str)->Option<(f64,f64)>{Some((200.,100.))}
+    }
+    for mode in ["automatic","manual-space","manual-width","material","teacher"]{
+        let mut input=input();input.settings=json!({"space_mode":if mode=="manual-space"{"manual"}else{"auto"},"answer_space":3});input.request.teacher=mode=="teacher";
+        let class=if mode=="material"{"figure-group anchored-figure"}else{"figure-group"};
+        let width=if mode=="manual-width"{" data-print-width-mm=\"40\""}else{""};
+        input.questions[0]["pages"]=json!([{"id":"page","html":format!("<p>条件.</p><p>说明理由.</p><div class=\"{class}\"{width}><img src=\"/assets/approved.png\"></div>")}]);
+        let before=input.questions.clone();let prepared=prepare_print_questions(&input.questions,&input.settings,&Metrics,&mut |_|panic!()).unwrap();
+        let doc=ExportDocument::from_prepared(&input,&prepared.questions,"budget-test",&mut |_|Ok(png())).unwrap();
+        assert_eq!(input.questions,before);assert_eq!(doc.auto_solutions.len(),usize::from(mode=="automatic"),"{mode}");
+        if mode=="automatic"{assert_eq!(doc.auto_solutions[0].target_lines,3);let mut old=serde_json::to_value(&doc).unwrap();old.as_object_mut().unwrap().remove("auto_solutions");let restored:ExportDocument=serde_json::from_value(old).unwrap();assert!(restored.auto_solutions.is_empty());restored.validate().unwrap();}
+    }
 }
 
 #[test]
@@ -267,9 +287,9 @@ fn common_preparation_keeps_physical_prose_and_figure_columns_in_the_document() 
             }
         })
         .unwrap();
-    assert_eq!(table.columns_mm, vec![132., 3., 40.]);
+    assert!(table.columns_mm.iter().zip([126.,3.,46.]).all(|(a,b)|(a-b).abs()<1e-6));
     assert_eq!(table.role,TableRole::Layout);
-    assert!(print_html(&document).unwrap().contains("width:132mm"));
+    assert!(print_html(&document).unwrap().contains(&format!("width:{}mm",table.columns_mm[0])));
     assert!(!docx_bytes(&document).unwrap().is_empty());
     input.questions[0]["pages"] = json!([{"html":"<div class=\"print-figure-line\"><div class=\"figure-group\" data-print-width-mm=\"30\"><img src=\"/assets/a\" data-print-width-mm=\"30\"></div><div class=\"figure-group\" data-print-width-mm=\"44\"><img src=\"/assets/b\" data-print-width-mm=\"44\"></div></div>"}]);
     let document =

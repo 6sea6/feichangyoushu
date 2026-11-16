@@ -32,7 +32,6 @@ class PackageV2Tests(unittest.TestCase):
     def test_composite_panel_grid_build_import_edit_and_backup_restore(self):
         from fastapi.testclient import TestClient
         from backend.main import app
-        from backend.print_content import prepare_print_questions
         source=json.loads(self.manifest.read_text('utf-8'))
         source['chapters'][0]['lessons'][0]['sections'][0]['questions'][0]['print_layout']={
             'figures':[{'id':'f','role':'composite','complexity':'standard','panel_grid':{'rows':1,'columns':2}}]}
@@ -45,9 +44,6 @@ class PackageV2Tests(unittest.TestCase):
         q=s.get('questions',identity)
         self.assertEqual(q['print_layout']['figures'][0]['panel_grid'],{'rows':1,'columns':2})
         old=copy.deepcopy(q);old['print_layout']['figures'][0].pop('panel_grid')
-        actual,_=prepare_print_questions([q],s.ASSETS);previous,_=prepare_print_questions([old],s.ASSETS)
-        self.assertIn('data-print-panel-columns="2"',actual[0]['stem_html'])
-        self.assertNotIn('data-print-panel-columns',previous[0]['stem_html'])
         client=TestClient(app)
         response=client.patch('/api/questions/'+str(identity),json={'print_layout':q['print_layout']})
         self.assertEqual(response.status_code,200,response.text)
@@ -189,38 +185,17 @@ class PackageV2Tests(unittest.TestCase):
         self.assertNotIn('html',document['questions'][0]['print_layout'])
         self.assertNotIn('width_mm',document['questions'][0]['print_layout']['figures'][0])
         identity=self.apply(document,binaries)['question_ids'][0]
-        from backend.print_content import prepare_print_questions
-        printed,_=prepare_print_questions([s.get('questions',identity)],s.ASSETS)
-        html=printed[0]['stem_html']
-        self.assertIn('原条件',html);self.assertNotIn('连续打印正文',html)
-        self.assertIn('data-print-width-mm="44"',html)
-        self.assertIn('print-layout-right',html);self.assertNotIn('figure-caption',html)
+        self.assertEqual(s.get('questions',identity)['print_layout'],document['questions'][0]['print_layout'])
 
     def test_omitted_print_plan_and_empty_hints_use_program_defaults(self):
-        from backend.print_content import prepare_print_questions
         for hints in (None,{}, {'layout':'auto'}):
             doc=copy.deepcopy(self.doc)
             if hints is None:doc['questions'][0].pop('print_layout')
             else:doc['questions'][0]['print_layout']=hints
             validate_document(doc,self.binaries)
             q=package_import.records(doc)[0]
-            out,_=prepare_print_questions([q],Path('.'))
-            self.assertIn('原条件',out[0]['stem_html'])
-            self.assertIn('data-print-width-mm="40"',out[0]['stem_html'])
+            self.assertIn('原条件',q['stem_html'])
 
-    def test_maker_preview_cli_does_not_initialize_a_question_bank(self):
-        import subprocess,sys
-        document=copy.deepcopy(self.doc);document['questions'][0]['print_layout']={}
-        source=self.root/'preview-input.zip';source.write_bytes(packed(document,self.binaries))
-        data=self.root/'must-not-be-created'
-        completed=subprocess.run([sys.executable,'-m','backend.course_package','preview',str(source),'--output',str(self.root/'preview'),'--formats','docx','html'],
-            cwd=Path(__file__).resolve().parents[1],env={**os.environ,'MATH_BANK_DATA_DIR':str(data)},capture_output=True,text=True,timeout=60)
-        self.assertEqual(completed.returncode,0,completed.stderr)
-        self.assertFalse(data.exists())
-        self.assertTrue(completed.stdout.lstrip().startswith('{'),repr(completed.stdout))
-        report=json.loads(completed.stdout)
-        self.assertTrue(Path(report['exports']['docx']['file']).is_file())
-        self.assertIn('原条件',Path(report['exports']['html']['file']).read_text(encoding='utf-8'))
 
     def test_originals_deduplicate_and_restore_exact_bytes(self):
         self.assertEqual(self.doc['version'], 2)

@@ -296,6 +296,22 @@ fn final_shared_rows_preserve_recovered_pages_and_protected_working_budgets(){
         assert!(pictures(&d).iter().zip(pictures(&original)).all(|(p,r)|p.width_mm<=r.width_mm*1.15+1e-6&&p.height_mm<=r.height_mm*1.15+1e-6));
         let mut renamed=original.clone();for q in &mut renamed.questions{q.stable_id="another identity".into();q.original_number="904".into();}assert_eq!(balance_rows(&mut renamed,&original,&Metrics(true),office),r);
         for protected in [true,false]{let mut d=original.clone();if protected{d.questions[0].tail_policy=crate::TailPolicy::SpacingOnly;}else{d.questions[0].answer_lines=3;}let before=d.clone();balance_rows(&mut d,&original,&Metrics(true),office);assert_eq!(d,before);}
+        let mut bridged=original.clone();
+        let mut plain=bridged.questions[0].clone();
+        plain.blocks=vec![p("Plain short question between two automatic diagrams.")];
+        bridged.questions.insert(1,plain);
+        bridged.auto_figures=vec![crate::AutoFigure{question:0,horizontal_units:1},crate::AutoFigure{question:2,horizontal_units:1}];
+        let (bridged_row,bridged_cap)=crate::page_fit::figure_choices::page_row_candidate(&bridged,&bridged,0,3,&Metrics(true)).unwrap();
+        assert_eq!(bridged_cap,115);
+        assert!(bridged_row.questions[0].keep_figure_group&&bridged_row.questions[2].figure_group_end);
+        assert_eq!(pictures(&bridged_row).len(),pictures(&bridged).len());
+        assert_eq!(super::figures(&bridged_row.questions[1].blocks),0);
+        assert_eq!(super::figures(&bridged_row.questions[2].blocks),2);
+        let mut bridged_run=bridged.clone();
+        let bridged_report=balance_rows(&mut bridged_run,&bridged,&Metrics(true),office);
+        let mut bridged_renamed=bridged.clone();
+        for q in &mut bridged_renamed.questions{q.stable_id="bridged-id".into();q.original_number="606".into();}
+        assert_eq!(balance_rows(&mut bridged_renamed,&bridged,&Metrics(true),office),bridged_report);
     }
 }
 #[test]
@@ -1323,4 +1339,287 @@ fn restoration_respects_preexisting_choices_frozen_bands_and_column_width(){
         let once=output.clone();super::super::fit_print_pages_for_output(&mut output,&Metrics(true),office);
         assert_eq!(once,output,"Repeated output planning, office={office}, height={h}");
     }}
+}
+
+#[test]
+fn pass_unit_cache_distinguishes_conservative_and_inline_office_metrics() {
+    struct ProbeMetrics;
+    impl PrintMetrics for ProbeMetrics {
+        fn text_width_pt(&self, text: &str, font: f64) -> Option<f64> {
+            Metrics(true).text_width_pt(text, font)
+        }
+        fn text_height_pt(&self, _: &str, font: f64) -> Option<f64> {
+            Some(font)
+        }
+        fn text_height_with_baseline_pt(&self, _: &str, font: f64) -> Option<f64> {
+            Some(font * 1.1)
+        }
+        fn math_size_pt(&self, _: &export_tree::Node, font: f64) -> Option<(f64, f64)> {
+            Some((font * 2.0, font * 2.5))
+        }
+        fn office_math_size_pt(&self, _: &export_tree::Node, font: f64) -> Option<(f64, f64)> {
+            Some((font * 2.2, font * 3.4))
+        }
+        fn office_inline_math_size_pt(&self, _: &export_tree::Node, font: f64) -> Option<(f64, f64)> {
+            Some((font * 1.0, font * 1.8))
+        }
+        fn image_size_px(&self, _: &str) -> Option<(f64, f64)> {
+            None
+        }
+    }
+
+    let build = |stable_id: &str, original_number: &str| {
+        let mut d = fixture(20.);
+        d.questions.truncate(1);
+        d.questions[0].stable_id = stable_id.into();
+        d.questions[0].original_number = original_number.into();
+        d.questions[0].blocks = vec![Block::Paragraph {
+            content: vec![
+                Inline::Text {
+                    text: "已知表达式的值满足".into(),
+                    style: TextStyle::Normal,
+                },
+                Inline::Formula {
+                    value: crate::Math::Fraction {
+                        numerator: Box::new(crate::Math::Script {
+                            base: Box::new(crate::Math::identifier("x")),
+                            subscript: None,
+                            superscript: Some(Box::new(crate::Math::upright("2"))),
+                        }),
+                        denominator: Box::new(crate::Math::upright("2")),
+                    },
+                },
+                Inline::Formula {
+                    value: crate::Math::Token {
+                        text: "=".into(),
+                        style: crate::MathStyle::Upright,
+                        role: crate::MathTokenKind::Operator,
+                        form: None,
+                    },
+                },
+                Inline::Text {
+                    text: "1。".into(),
+                    style: TextStyle::Normal,
+                },
+            ],
+        }];
+        d
+    };
+
+    let measure_pair = |d: &ExportDocument| {
+        let pass = PassMetrics::new(&ProbeMetrics);
+        let inline = balance::InlineMetrics(&pass);
+        let e = entries(d)[0];
+        let u_conservative = units(d, e, true, &pass).unwrap();
+        let u_inline = units(d, e, true, &inline).unwrap();
+        (u_conservative, u_inline)
+    };
+
+    let d1 = build("q-cache-1", "1");
+    let (u_cons, u_inl) = measure_pair(&d1);
+    let cons_h: f64 = u_cons.iter().map(|u| u.height).sum();
+    let inl_h: f64 = u_inl.iter().map(|u| u.height).sum();
+    assert!(
+        inl_h + 1.0 < cons_h,
+        "PASS_UNIT_CACHES must not return conservative heights ({cons_h}) for InlineMetrics ({inl_h})"
+    );
+
+    let d2 = build("renamed-q", "999");
+    let (u_cons2, u_inl2) = measure_pair(&d2);
+    let cons_h2: f64 = u_cons2.iter().map(|u| u.height).sum();
+    let inl_h2: f64 = u_inl2.iter().map(|u| u.height).sum();
+    assert!((cons_h - cons_h2).abs() < 1e-8);
+    assert!((inl_h - inl_h2).abs() < 1e-8);
+}
+
+#[test]
+fn full_width_overwide_formula_wraps_without_disabling_audit_while_narrow_columns_reject() {
+    struct WideFormulaMetrics;
+    impl PrintMetrics for WideFormulaMetrics {
+        fn text_width_pt(&self, text: &str, font: f64) -> Option<f64> {
+            Metrics(true).text_width_pt(text, font)
+        }
+        fn text_height_pt(&self, _: &str, font: f64) -> Option<f64> {
+            Some(font)
+        }
+        fn text_height_with_baseline_pt(&self, _: &str, font: f64) -> Option<f64> {
+            Some(font * 1.1)
+        }
+        fn math_size_pt(&self, _: &export_tree::Node, font: f64) -> Option<(f64, f64)> {
+            Some((680., font * 1.4))
+        }
+        fn image_size_px(&self, _: &str) -> Option<(f64, f64)> {
+            None
+        }
+    }
+
+    let wide_formula = vec![Inline::Formula {
+        value: crate::Math::identifier("abcdefghijklmnopqrstuvwxyz"),
+    }];
+    let wrapped = reader_lines_with_spacing_and_wrap(
+        &wide_formula,
+        175.,
+        10.5,
+        &WideFormulaMetrics,
+        false,
+        true,
+        1.2,
+        true,
+    );
+    assert!(
+        wrapped.as_ref().is_some_and(|lines| lines.len() >= 2),
+        "Full-width over-wide inline formula must wrap naturally: {wrapped:?}"
+    );
+    assert!(
+        reader_lines_with_spacing_and_wrap(
+            &wide_formula,
+            175.,
+            10.5,
+            &WideFormulaMetrics,
+            false,
+            true,
+            1.2,
+            false,
+        )
+        .is_none(),
+        "Disallow formula wrap when allow_formula_wrap=false"
+    );
+    assert!(
+        reader_lines_with_spacing_and_wrap(
+            &wide_formula,
+            120.,
+            10.5,
+            &WideFormulaMetrics,
+            false,
+            true,
+            1.2,
+            false,
+        )
+        .is_none(),
+        "Narrow side panels / option columns must remain conservative"
+    );
+
+    let build = |stable_id: &str, original_number: &str| {
+        let mut d = fixture(35.);
+        d.questions[0].stable_id = stable_id.into();
+        d.questions[0].original_number = original_number.into();
+        d.questions[0].blocks[0] = Block::Paragraph {
+            content: wide_formula.clone(),
+        };
+        d
+    };
+    let mut d = build("wide-formula", "16");
+    let before = d.clone();
+    super::super::fit_print_pages_for_output(&mut d, &WideFormulaMetrics, true);
+    let report = audit(&d, &WideFormulaMetrics);
+    assert!(
+        report["profiles"][0]["estimated_pages"].as_u64().is_some(),
+        "wps-font-budget audit must remain populated: {report}"
+    );
+    assert!(
+        report["profiles"][1]["estimated_pages"].as_u64().is_some(),
+        "pdf-css-budget audit must remain populated: {report}"
+    );
+
+    let mut renamed = build("other-formula", "901");
+    super::super::fit_print_pages_for_output(&mut renamed, &WideFormulaMetrics, true);
+    let renamed_report = audit(&renamed, &WideFormulaMetrics);
+    assert_eq!(report, renamed_report);
+    assert_eq!(pictures(&d), pictures(&before));
+}
+
+#[test]
+fn split_choice_options_recover_even_when_safe_bottom_gap_is_within_five_mm() {
+    let metrics = Metrics(true);
+    let mut checked = false;
+    let cell = |label: &str| TableCell {
+        content: vec![p(label)],
+        column_span: 1,
+        row_span: 1,
+        header: false,
+    };
+    for count in 20..=45 {
+        let mut original = fixture(1.);
+        original.questions[0].kind = QuestionKind::Choice;
+        original.questions[0].tail_policy = crate::TailPolicy::SpacingOnly;
+        original.questions[0].blocks = vec![p("Ordinary condition line."); count];
+
+        original.questions[1].kind = QuestionKind::Choice;
+        original.questions[1].tail_policy = crate::TailPolicy::SpacingOnly;
+        original.questions[1].blocks = vec![
+            p("Which value equals two? ( )"),
+            Block::Table {
+                value: Table {
+                    role: TableRole::Options,
+                    caption: None,
+                    columns_mm: vec![87.5, 87.5],
+                    rows: vec![
+                        vec![cell("A. 1"), cell("B. 2")],
+                        vec![cell("C. 3"), cell("D. 4")],
+                    ],
+                },
+            },
+        ];
+        // Verify the opening prompt + first option row merges into one unit matching keepNext.
+        let body_units = units(&original, Entry { first: 1, end: 2 }, true, &metrics).unwrap();
+        let non_space_count = body_units.iter().filter(|u| !u.space).count();
+        assert_eq!(
+            non_space_count, 2,
+            "Choice stem must merge with first Options row into 1 unit + 1 trailing row unit"
+        );
+
+        let before = audit(&original, &metrics);
+        if before["profiles"][0]["question_pages"][1] != json!([1, 2, 2]) {
+            continue;
+        }
+        let gap = before["profiles"][0]["nonfinal_page_tails"][0]["blank_mm"]
+            .as_f64()
+            .unwrap();
+        if gap > 5.0 {
+            continue;
+        }
+
+        let mut d = original.clone();
+        let report = balance::recover_output_tail(&mut d, &original, &metrics, true);
+        let recovered = report
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["question"] == 2 && a["status"] == "recovered");
+        if !recovered {
+            continue;
+        }
+        let after = audit(&d, &metrics);
+        assert_eq!(
+            after["profiles"][0]["question_pages"][1],
+            json!([1, 1, 1]),
+            "Started split Choice options must finish on page 1 even with gap={gap:.2}mm <= 5mm"
+        );
+        assert!(
+            after["profiles"][0]["estimated_pages"].as_u64().unwrap()
+                <= before["profiles"][0]["estimated_pages"].as_u64().unwrap()
+        );
+        assert!(d.questions.iter().all(|q| q.spacing_reduction <= 20));
+
+        let mut renamed = original.clone();
+        for q in &mut renamed.questions {
+            q.stable_id = "renamed-choice".into();
+            q.original_number = "888".into();
+        }
+        let mut renamed_out = renamed.clone();
+        let renamed_report =
+            balance::recover_output_tail(&mut renamed_out, &renamed, &metrics, true);
+        assert_eq!(report, renamed_report);
+        assert_eq!(
+            audit(&renamed_out, &metrics),
+            after,
+            "Layout decision must be invariant to stable_id and original_number"
+        );
+        checked = true;
+        break;
+    }
+    assert!(
+        checked,
+        "Expected a split Choice options fixture with page-1 gap <= 5mm to recover"
+    );
 }

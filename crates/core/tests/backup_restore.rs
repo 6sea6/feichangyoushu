@@ -244,20 +244,33 @@ fn live_workspace_restore_reopens_same_object_and_retains_exclusive_lock_and_pre
     let _=workspace.catalog_get().unwrap();
     let (path,_,_,_)=package(directory.path(),None,b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
     let stage=directory.path().join("validation");std::fs::create_dir(&stage).unwrap();
-    let backup=ValidatedBackup::open(&mut AbsoluteFile::open(path).unwrap(),&stage,&Validator::default(),||false).unwrap();
+    let backup=ValidatedBackup::open(&mut AbsoluteFile::open(&path).unwrap(),&stage,&Validator::default(),||false).unwrap();
     let result=workspace.backup_restore(&backup,||false).unwrap();
     assert_eq!(result["ok"],true);
     assert_eq!(workspace.question_get(7).unwrap()["notes"],"个人笔记");
     assert!(workspace.question_get(old["id"].as_i64().unwrap()).is_err());
     assert_eq!(workspace.metadata().unwrap()["counts"]["questions"],1);
     assert!(matches!(Workspace::open(config.clone()),Err(CoreError::WorkspaceInUse)));
-    let previous=config.exports_path().join(result["previous_backup"]["filename"].as_str().unwrap());
+    let previous=config.recovery_path().join(result["previous_backup"]["filename"].as_str().unwrap());
     assert!(previous.is_file());
     let mut updated=serde_json::Map::new();updated.insert("notes".into(),json!("恢复后可继续编辑"));
     workspace.question_update(7,4,updated).unwrap();
     drop(workspace);
-    let reopened=Workspace::open(config).unwrap();
+    let reopened=Workspace::open(config.clone()).unwrap();
     assert_eq!(reopened.question_get(7).unwrap()["notes"],"恢复后可继续编辑");
+    for _ in 0..2 {
+        let stage_more = directory.path().join("validation-more");
+        let _ = std::fs::remove_dir_all(&stage_more);
+        std::fs::create_dir(&stage_more).unwrap();
+        let backup_more = ValidatedBackup::open(&mut AbsoluteFile::open(&path).unwrap(), &stage_more, &Validator::default(), || false).unwrap();
+        reopened.backup_restore(&backup_more, || false).unwrap();
+    }
+    let recovery_zips: Vec<_> = std::fs::read_dir(config.recovery_path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("before-restore-") && name.ends_with(".zip"))
+        .collect();
+    assert_eq!(recovery_zips.len(), 2);
 }
 
 #[test]
@@ -357,7 +370,7 @@ fn failed_live_directory_switch_reopens_complete_old_workspace_and_can_retry() {
     let pin=AbsoluteFile::open(&old_asset).unwrap();
     let (path,_,_,_)=package(directory.path(),None,b"<svg/>");
     let stage=directory.path().join("validation");std::fs::create_dir(&stage).unwrap();
-    let backup=ValidatedBackup::open(&mut AbsoluteFile::open(path).unwrap(),&stage,&Validator::default(),||false).unwrap();
+    let backup=ValidatedBackup::open(&mut AbsoluteFile::open(&path).unwrap(),&stage,&Validator::default(),||false).unwrap();
     // Use a managed hash name so the pre-restore v1 snapshot is itself valid.
     drop(pin);
     let valid_name=config.assets_path().join(format!("{}.svg",hex::encode(Sha256::digest(b"original approved byte input"))));

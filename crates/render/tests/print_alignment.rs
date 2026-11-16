@@ -34,7 +34,7 @@ fn single_short_question_picture_keeps_a_centered_row_and_explicit_alignment() {
         }}None
     }
     fn collect(blocks:&[Block],out:&mut Vec<(f64,f64,Vec<u8>)>){for block in blocks{match block{
-        Block::Figure{value}=>out.push((value.width_mm,value.height_mm,value.png.clone())),
+        Block::Figure{value}=>out.push((value.width_mm,value.height_mm,value.png.to_vec())),
         Block::Table{value}=>for cell in value.rows.iter().flatten(){collect(&cell.content,out)},
         _=>{}
     }}}

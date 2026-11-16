@@ -241,6 +241,80 @@ fn equal_height_side_choices_restore_terminal_paragraph_and_options_to_full_widt
     let Block::Table{value:before}=&original.questions[0].blocks[0]else{panic!()};
     assert_eq!(flow_picture(&d.short_flows[0].table),flow_picture(before));
 }
+#[test]
+fn unborrowed_single_figure_without_released_prose_stays_layout_and_keeps_following_gap() {
+    let mut original = fixture(&[21.6], &[1], 0.);
+    original.questions[0].figure_group_start = false;
+    original.questions[0].figure_group_end = false;
+    let stem = p("独立几何条件说明文字".repeat(8));
+    let opts = Block::Table {
+        value: Table {
+            role: TableRole::Options,
+            caption: None,
+            columns_mm: vec![32.5; 4],
+            rows: vec!["ABCD".chars().map(|s| c(vec![p(format!("{s}. 结论"))])).collect()],
+        },
+    };
+    let Block::Table { value } = &mut original.questions[0].blocks[0] else {
+        panic!()
+    };
+    value.columns_mm = vec![130.9, 3.0, 41.1];
+    value.rows[0][0].content = vec![opts.clone()];
+    if let Block::Figure { value: fig } = &mut value.rows[0][2].content[0] {
+        fig.width_mm = 41.1;
+        fig.height_mm = 24.0;
+    }
+    original.questions[0].blocks.insert(0, stem);
+    let mut follower = original.questions[0].clone();
+    follower.blocks = vec![p("FOLLOWING_SHORT_QUESTION".into()), opts];
+    original.questions.push(follower);
+    original.auto_figures = vec![AutoFigure {
+        question: 0,
+        horizontal_units: 1,
+    }];
+    for office in [false, true] {
+        let mut d = original.clone();
+        let report = math_bank_render::fit_print_pages_for_output(&mut d, &Metrics(true), office);
+        assert!(
+            selected(&report).contains(&("question-right", 1, 1)),
+            "{report}"
+        );
+        assert!(
+            d.short_flows.is_empty(),
+            "Zero-borrow owner without full-width prefix/suffix must not become a frozen FlowGrid"
+        );
+        let docx = zip::ZipArchive::new(std::io::Cursor::new(
+            math_bank_render::docx_bytes(&d).unwrap(),
+        ))
+        .unwrap()
+        .by_name("word/document.xml")
+        .map(|mut f| {
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut f, &mut s).unwrap();
+            s
+        })
+        .unwrap();
+        let pos = docx.find("FOLLOWING_SHORT_QUESTION").unwrap();
+        let para_start = docx[..pos].rfind("<w:p>").unwrap();
+        let para_end = pos + docx[pos..].find("</w:p>").unwrap();
+        let next_p = &docx[para_start..para_end];
+        assert!(
+            !next_p.contains("w:before=\"0\""),
+            "Following question must retain its leading gap: {next_p}"
+        );
+        let html = math_bank_render::print_html(&d).unwrap();
+        assert!(!html.contains("flow-short flow-tail-join"));
+        let mut renamed = original.clone();
+        for q in &mut renamed.questions {
+            q.stable_id = "other-id".into();
+            q.original_number = "777".into();
+        }
+        let again =
+            math_bank_render::fit_print_pages_for_output(&mut renamed, &Metrics(true), office);
+        assert_eq!(report["figure_layout"], again["figure_layout"]);
+        assert_eq!(d.short_flows, renamed.short_flows);
+    }
+}
 fn flow_picture(table:&Table)->Vec<math_bank_render::Figure>{
     fn visit(blocks:&[Block],out:&mut Vec<math_bank_render::Figure>){for b in blocks{match b{Block::Figure{value}=>out.push(value.clone()),Block::Table{value}=>for cell in value.rows.iter().flatten(){visit(&cell.content,out)},Block::FlowBox{content,..}=>visit(content,out),_=>{}}}}
     let mut out=vec![];for cell in table.rows.iter().flatten(){visit(&cell.content,&mut out);}out
@@ -757,7 +831,7 @@ fn ordinary_solution_diagrams_have_individual_alternatives_without_neighbour_ref
 }
 
 fn effective_pictures(d:&ExportDocument)->Vec<(f64,f64,Vec<u8>)>{
-    fn walk(bs:&[Block],out:&mut Vec<(f64,f64,Vec<u8>)>){for b in bs{match b{Block::Figure{value}=>out.push((value.width_mm,value.height_mm,value.png.clone())),Block::Table{value}=>for c in value.rows.iter().flatten(){walk(&c.content,out)},_=>{}}}}
+    fn walk(bs:&[Block],out:&mut Vec<(f64,f64,Vec<u8>)>){for b in bs{match b{Block::Figure{value}=>out.push((value.width_mm,value.height_mm,value.png.to_vec())),Block::Table{value}=>for c in value.rows.iter().flatten(){walk(&c.content,out)},_=>{}}}}
     let mut out=vec![];let mut i=0;
     while i<d.questions.len(){if let Some(f)=d.short_flows.iter().find(|f|f.first==i){walk(&f.prefix,&mut out);walk(&[Block::Table{value:f.table.clone()}],&mut out);walk(&f.suffix,&mut out);i+=f.count;}else{walk(&d.questions[i].blocks,&mut out);i+=1;}}
     out

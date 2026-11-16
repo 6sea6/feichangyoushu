@@ -1,12 +1,12 @@
 //! Local WPS-baseline planner. Actual office/PDF rendering remains separately
 //! verified; a prediction or a cache hit is never an actual-render certificate.
-use crate::{ExportDocument, Result, RenderError, LayoutProgress};
+use crate::{ExportDocument, LayoutProgress, Result};
 use math_bank_core::print_rules::PrintMetrics;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, sync::Mutex, time::Instant};
 
-pub const LAYOUT_ENGINE_REVISION: &str = "print-profiles-11";
+pub const LAYOUT_ENGINE_REVISION: &str = "print-profiles-17";
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
 struct Entry { key: String, document: ExportDocument, report: Value, bytes: usize }
 #[derive(Default)]
@@ -16,16 +16,17 @@ impl LayoutEngine {
     pub fn layout(&self, document: &mut ExportDocument, metrics: &impl PrintMetrics,
         font_signature: Option<&str>, office: bool, progress: &mut dyn FnMut(LayoutProgress)) -> Result<Value> {
         let started = Instant::now();
-        let input = serde_json::to_vec(document).map_err(|e| RenderError::Invalid(e.to_string()))?;
         let key = font_signature.map(|fonts| {
             let mut hash = Sha256::new();
-            for bytes in [LAYOUT_ENGINE_REVISION.as_bytes(), document.generator_revision.as_bytes(),
-                fonts.as_bytes(), if office { b"word" } else { b"pdf" }, &input] {
-                hash.update((bytes.len() as u64).to_le_bytes()); hash.update(bytes);
+            for bytes in [
+                LAYOUT_ENGINE_REVISION.as_bytes(),
+                fonts.as_bytes(),
+                if office { b"word" } else { b"pdf" },
+            ] {
+                hash.update((bytes.len() as u64).to_le_bytes());
+                hash.update(bytes);
             }
-            // compact_spacing is deliberately absent from the package/JSON
-            // protocol, but it is a real layout input for in-memory callers.
-            hash.update(document.questions.iter().map(|q|u8::from(q.compact_spacing)).collect::<Vec<_>>());
+            document.write_layout_hash(&mut hash);
             hex::encode(hash.finalize())
         });
         if let Some(key) = &key {
@@ -49,8 +50,7 @@ impl LayoutEngine {
             "cache_enabled":key.is_some(),"layout_ms":started.elapsed().as_millis()});
         report["layout_audit"] = crate::page_fit::layout_audit(document, metrics);
         if let Some(key) = key {
-            let bytes = serde_json::to_vec(document).map_err(|e|RenderError::Invalid(e.to_string()))?.len()
-                + serde_json::to_vec(&report).map_err(|e|RenderError::Invalid(e.to_string()))?.len();
+            let bytes = document.estimated_bytes() + json_value_bytes(&report);
             if bytes <= CACHE_BYTES {
                 let mut cache = self.cache.lock().unwrap_or_else(|e|e.into_inner());
                 while !cache.is_empty() && (cache.len() >= 4 || cache.iter().map(|e|e.bytes).sum::<usize>() + bytes > CACHE_BYTES) { cache.pop_front(); }
@@ -59,6 +59,20 @@ impl LayoutEngine {
             }
         }
         Ok(report)
+    }
+}
+
+fn json_value_bytes(value: &Value) -> usize {
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) => 16,
+        Value::String(s) => 24 + s.len(),
+        Value::Array(items) => 24 + items.iter().map(json_value_bytes).sum::<usize>(),
+        Value::Object(map) => {
+            32 + map
+                .iter()
+                .map(|(k, v)| 24 + k.len() + json_value_bytes(v))
+                .sum::<usize>()
+        }
     }
 }
 

@@ -53,36 +53,93 @@ pub(crate) fn asset_bytes(mut file: File) -> Result<Vec<u8>,CoreError> {
     Ok(bytes)
 }
 
+const MAX_VERIFIED_WORKSPACE_ASSETS: usize = 4096;
+
+#[derive(Hash, Eq, PartialEq)]
+struct VerifiedAssetKey {
+    path: PathBuf,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+static VERIFIED_WORKSPACE_ASSETS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashSet<VerifiedAssetKey>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+
+fn asset_cache_key(path: PathBuf, file: &File) -> Option<VerifiedAssetKey> {
+    let metadata = file.metadata().ok()?;
+    Some(VerifiedAssetKey {
+        path,
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
+}
+
+fn is_verified_workspace_asset(key: &VerifiedAssetKey) -> bool {
+    VERIFIED_WORKSPACE_ASSETS
+        .lock()
+        .is_ok_and(|cache| cache.contains(key))
+}
+
+fn remember_verified_workspace_asset(key: VerifiedAssetKey) {
+    if let Ok(mut cache) = VERIFIED_WORKSPACE_ASSETS.lock() {
+        if cache.len() >= MAX_VERIFIED_WORKSPACE_ASSETS {
+            cache.clear();
+        }
+        cache.insert(key);
+    }
+}
+
+fn cache_control_header(is_ok: bool, is_workspace: bool) -> &'static str {
+    if is_ok && is_workspace {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-store"
+    }
+}
+
 pub(crate) fn respond(app:&tauri::AppHandle,label:&str,request:&tauri::http::Request<Vec<u8>>)->tauri::http::Response<Vec<u8>> {
-    let result=(|| -> Result<(String,Vec<u8>),CoreError> {
+    let result=(|| -> Result<(String,Vec<u8>,bool),CoreError> {
         if label!="main" || request.method()!=tauri::http::Method::GET || request.uri().query().is_some() {
             return Err(invalid("素材协议只允许主窗口只读请求"));
         }
         let workspace=app.try_state::<std::sync::Arc<math_bank_core::Workspace>>().ok_or_else(||invalid("工作区尚未就绪"))?;
-        let (name,file)=match resource_path(request.uri().path())? {
+        let (name, file, workspace_key, is_workspace)=match resource_path(request.uri().path())? {
             Resource::Workspace{name} => {
-                let file=math_bank_core::archive::AbsoluteFile::open(workspace.config().assets_path().join(&name)).map_err(invalid)?.reader().map_err(invalid)?;
-                (name,file)
+                let asset_path = workspace.config().assets_path().join(&name);
+                let file=math_bank_core::archive::AbsoluteFile::open(&asset_path).map_err(invalid)?.reader().map_err(invalid)?;
+                let key = asset_cache_key(asset_path, &file);
+                (name, file, key, true)
             },
             Resource::Preview{token,name} => {
                 let imports=app.try_state::<std::sync::Arc<math_bank_core::course_import::CourseImports>>().ok_or_else(||invalid("预览服务尚未就绪"))?;
                 let file=imports.preview_asset(&workspace,&token,&format!("assets/{name}"))?;
-                (name,file)
+                (name, file, None, false)
             },
         };
         let bytes=asset_bytes(file)?;
         let path=format!("assets/{name}");
-        math_bank_render::validate_workspace_asset(&bytes,&path).map_err(invalid)?;
+        if is_workspace {
+            let verified = workspace_key.as_ref().is_some_and(is_verified_workspace_asset);
+            if !verified {
+                math_bank_render::validate_workspace_asset_serving(&bytes, &path).map_err(invalid)?;
+                if let Some(key) = workspace_key {
+                    remember_verified_workspace_asset(key);
+                }
+            }
+        } else {
+            math_bank_render::validate_workspace_asset(&bytes, &path).map_err(invalid)?;
+        }
         let mime=match name.rsplit_once('.').unwrap().1 {"png"=>"image/png","webp"=>"image/webp","svg"=>"image/svg+xml","jpg"=>"image/jpeg","gif"=>"image/gif",_=>unreachable!()};
-        Ok((mime.into(),bytes))
+        Ok((mime.into(), bytes, is_workspace))
     })();
-    let (status,mime,bytes)=match result {
-        Ok((mime,bytes))=>(200,mime,bytes),
-        Err(_)=>(404,"text/plain; charset=utf-8".into(),b"Approved resource unavailable".to_vec()),
+    let (status,mime,bytes,cache_control)=match result {
+        Ok((mime,bytes,is_workspace))=>(200,mime,bytes,cache_control_header(true,is_workspace)),
+        Err(_)=>(404,"text/plain; charset=utf-8".into(),b"Approved resource unavailable".to_vec(),cache_control_header(false,false)),
     };
     tauri::http::Response::builder().status(status)
         .header("Content-Type",mime).header("X-Content-Type-Options","nosniff")
-        .header("Cache-Control","no-store")
+        .header("Cache-Control",cache_control)
         .header("Content-Security-Policy","default-src 'none'; sandbox; base-uri 'none'")
         .body(bytes).unwrap()
 }
@@ -213,5 +270,39 @@ mod tests {
         assert_eq!(result["latex"],"\\frac{x^2}{\\sqrt{2}}\n\\frac");
         assert_eq!(result["answer_reviewed"],false);
         assert_eq!(result["revision"],2);
+    }
+
+    #[test]
+    fn workspace_asset_verification_cache_invalidates_on_file_mutation_and_sets_cache_headers() {
+        assert_eq!(cache_control_header(true, true), "public, max-age=31536000, immutable");
+        assert_eq!(cache_control_header(true, false), "no-store");
+        assert_eq!(cache_control_header(false, true), "no-store");
+        assert_eq!(cache_control_header(false, false), "no-store");
+
+        let dir = tempfile::tempdir().unwrap();
+        let asset_path = dir.path().join("sample.png");
+        std::fs::write(&asset_path, b"first-payload").unwrap();
+        let first_file = File::open(&asset_path).unwrap();
+        let first_key = asset_cache_key(asset_path.clone(), &first_file).unwrap();
+        assert!(!is_verified_workspace_asset(&first_key));
+        remember_verified_workspace_asset(first_key);
+
+        let same_file = File::open(&asset_path).unwrap();
+        let repeat_key = asset_cache_key(asset_path.clone(), &same_file).unwrap();
+        assert!(is_verified_workspace_asset(&repeat_key));
+
+        // Changing length must miss even if mtime has coarse resolution on Windows.
+        std::fs::write(&asset_path, b"mutated-longer-payload").unwrap();
+        let mutated_file = File::open(&asset_path).unwrap();
+        let mutated_key = asset_cache_key(asset_path.clone(), &mutated_file).unwrap();
+        assert!(!is_verified_workspace_asset(&mutated_key));
+
+        // Also verify same-length overwrite with bumped mtime misses.
+        let bumped_key = VerifiedAssetKey {
+            path: asset_path,
+            len: repeat_key.len,
+            modified: repeat_key.modified.map(|t| t + std::time::Duration::from_secs(5)),
+        };
+        assert!(!is_verified_workspace_asset(&bumped_key));
     }
 }

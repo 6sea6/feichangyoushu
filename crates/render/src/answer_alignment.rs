@@ -10,7 +10,7 @@ fn placement(used:Option<f64>,field:f64,width:f64)->AnswerAlignment{
         _=>AnswerAlignment{inset_mm:preferred,new_line:true,..Default::default()},
     }
 }
-fn blocks(body:&mut [Block],width:f64,metrics:&impl PrintMetrics){
+fn blocks(body:&mut [Block],width:f64,metrics:&(impl PrintMetrics + ?Sized)){
     for block in body {match block{
         Block::Paragraph{content}=>{
             let Some(Inline::AnswerSlot{width_mm,fence_width_mm,right_align:Some(_),..})=content.last()else{continue};
@@ -23,7 +23,7 @@ fn blocks(body:&mut [Block],width:f64,metrics:&impl PrintMetrics){
                 let mut column=0;
                 for cell in row {
                     let end=column+cell.column_span as usize;
-                    let local=value.columns_mm[column..end].iter().sum::<f64>()-match value.role{TableRole::Options|TableRole::Calculations=>4.,TableRole::Data=>2.,_=>0.};
+                    let local=value.columns_mm[column..end].iter().sum::<f64>()-crate::box_contract::answer_slot_cell_inset_mm(value.role);
                     blocks(&mut cell.content,local,metrics);column=end;
                 }
             }
@@ -42,7 +42,7 @@ fn column_paragraphs(body:&mut [Block],f:&mut impl FnMut(&mut Vec<Inline>)){
         _=>{},
     }}
 }
-fn share_column(table:&mut crate::Table,metrics:&impl PrintMetrics){
+fn share_column(table:&mut crate::Table,metrics:&(impl PrintMetrics + ?Sized)){
     let Some(&width)=table.columns_mm.first()else{return};
     if table.rows.iter().any(|row|row.first().is_some_and(|c|c.header||c.column_span!=1)){return;}
     let(mut count,mut known,mut inset)=(0,true,AnswerAlignment::default().inset_mm);
@@ -77,19 +77,20 @@ fn slots(body:&mut [Block],f:&mut impl FnMut(&mut Option<AnswerAlignment>)){
         _=>{},
     }}
 }
-pub(crate) fn plan(document:&mut ExportDocument,metrics:&impl PrintMetrics){
+pub(crate) fn plan(document:&mut ExportDocument,metrics:&(impl PrintMetrics + ?Sized)){
+    let body_width = document.layout_spec.body_width_mm();
     for (i,question) in document.questions.iter_mut().enumerate(){
         // Number/score widths must participate without saving a second number.
         let mut numbered=question.numbered_body_blocks(i+1);
-        blocks(&mut numbered,175.,metrics);
+        blocks(&mut numbered,body_width,metrics);
         let mut positions=vec![];slots(&mut numbered,&mut |a|positions.push(*a));
         let mut positions=positions.into_iter();slots(&mut question.blocks,&mut |a|*a=positions.next().unwrap());
     }
     for flow in &mut document.short_flows{
-        blocks(&mut flow.prefix,175.,metrics);
-        let mut table=[Block::Table{value:flow.table.clone()}];blocks(&mut table,175.,metrics);
+        blocks(&mut flow.prefix,body_width,metrics);
+        let mut table=[Block::Table{value:flow.table.clone()}];blocks(&mut table,body_width,metrics);
         if let Block::Table{value}=&table[0]{flow.table=value.clone();}
-        blocks(&mut flow.suffix,175.,metrics);
+        blocks(&mut flow.suffix,body_width,metrics);
     }
 }
 

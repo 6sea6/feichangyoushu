@@ -1,6 +1,38 @@
 use crate::{RenderError, Result};
 use quick_xml::{Reader, events::Event};
 use resvg::{tiny_skia, usvg};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock},
+};
+
+fn cached_fontdb(fonts: &[Vec<u8>]) -> Arc<usvg::fontdb::Database> {
+    static CACHE: OnceLock<Mutex<HashMap<[u8; 32], Arc<usvg::fontdb::Database>>>> = OnceLock::new();
+    let mut hasher = Sha256::new();
+    for font in fonts {
+        hasher.update((font.len() as u64).to_le_bytes());
+        hasher.update(font);
+    }
+    let key: [u8; 32] = hasher.finalize().into();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(found) = guard.get(&key)
+    {
+        return Arc::clone(found);
+    }
+    let mut db = usvg::fontdb::Database::new();
+    for font in fonts {
+        db.load_font_data(font.clone());
+    }
+    let db = Arc::new(db);
+    if let Ok(mut guard) = cache.lock()
+        && guard.len() < 16
+    {
+        guard.insert(key, Arc::clone(&db));
+    }
+    db
+}
 
 fn parsed_tree(source: &[u8], fonts: &[Vec<u8>]) -> Result<usvg::Tree> {
     if source.len() > 16 * 1024 * 1024 {
@@ -55,10 +87,10 @@ fn parsed_tree(source: &[u8], fonts: &[Vec<u8>]) -> Result<usvg::Tree> {
         }
     }
     let mut options = usvg::Options::default();
-    for font in fonts {
-        options.fontdb_mut().load_font_data(font.clone());
+    if !fonts.is_empty() && needs_font {
+        options.fontdb = cached_fontdb(fonts);
     }
-    if needs_font && options.fontdb_mut().faces().next().is_none() {
+    if needs_font && options.fontdb.faces().next().is_none() {
         return Err(RenderError::Unsupported(
             "含文字SVG须显式提供可用字体，原型不静默丢弃文字".into(),
         ));

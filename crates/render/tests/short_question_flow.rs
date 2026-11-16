@@ -122,6 +122,13 @@ fn full_width_prompt_and_options_side_figure_can_use_neighbour_space(){
     assert_eq!(doc.questions,before);
     assert_eq!(doc.short_flows.len(),1,"A full-width prompt must not exclude an options-side picture from local flow");
     assert!(doc.short_flows[0].count>=2);
+    fn text(blocks:&[Block])->String{blocks.iter().map(|b|match b{
+        Block::FlowBox{content,..}=>text(content),
+        Block::Paragraph{content}|Block::Caption{content}=>content.iter().filter_map(|i|match i{Inline::Text{text,..}|Inline::StyledText{text,..}=>Some(text.as_str()),_=>None}).collect(),
+        Block::Table{value}=>value.rows.iter().flatten().map(|c|text(&c.content)).collect(),_=>String::new(),
+    }).collect()}
+    let flow=&doc.short_flows[0];
+    assert!(!text(&flow.prefix).contains("已知图中的条件"),"An owner prefix must not be detached above a low picture shared with the following question");
     let html=math_bank_render::print_html(&doc).unwrap();
     assert_eq!(html.matches("已知图中的条件").count(),4);
     let mut renamed=doc.clone();renamed.short_flows.clear();

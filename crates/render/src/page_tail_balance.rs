@@ -1,34 +1,70 @@
 //! Page-wide automatic picture trials. Every candidate starts from a checkpoint.
 use super::*;
+use std::collections::HashMap;
 
 struct View{pages:usize,questions:Vec<[usize;3]>,body_clearance:Vec<f64>,pictures:Vec<usize>,blank:Vec<(usize,f64,bool)>}
-struct InlineMetrics<'a>(&'a dyn PrintMetrics);
-impl PrintMetrics for InlineMetrics<'_> {
+pub(super) struct InlineMetrics<'a, M: PrintMetrics + ?Sized>(pub(super) &'a M);
+impl<M: PrintMetrics + ?Sized> PrintMetrics for InlineMetrics<'_, M> {
     fn text_width_pt(&self, text: &str, font: f64) -> Option<f64> { self.0.text_width_pt(text, font) }
     fn styled_text_width_pt(&self, text: &str, font: f64, bold: bool, italic: bool) -> Option<f64> {
         self.0.styled_text_width_pt(text, font, bold, italic)
+    }
+    fn char_width_pt(&self, ch: char, font: f64, bold: bool, italic: bool) -> Option<f64> {
+        self.0.char_width_pt(ch, font, bold, italic)
     }
     fn text_height_pt(&self, text: &str, font: f64) -> Option<f64> { self.0.text_height_pt(text, font) }
     fn text_height_with_baseline_pt(&self, text: &str, font: f64) -> Option<f64> {
         self.0.text_height_with_baseline_pt(text, font)
     }
+    fn char_height_pt(&self, ch: char, font: f64, with_baseline: bool) -> Option<f64> {
+        self.0.char_height_pt(ch, font, with_baseline)
+    }
     fn math_size_pt(&self, node: &export_tree::Node, font: f64) -> Option<(f64, f64)> { self.0.math_size_pt(node, font) }
+    fn math_ast_size_pt(
+        &self,
+        ast_hash: u64,
+        build_node: &mut dyn FnMut() -> Option<export_tree::Node>,
+        font: f64,
+    ) -> Option<(f64, f64)> {
+        self.0.math_ast_size_pt(ast_hash, build_node, font)
+    }
     fn office_math_size_pt(&self, node: &export_tree::Node, font: f64) -> Option<(f64, f64)> {
         self.0.office_inline_math_size_pt(node, font)
     }
+    fn office_math_ast_size_pt(
+        &self,
+        ast_hash: u64,
+        build_node: &mut dyn FnMut() -> Option<export_tree::Node>,
+        font: f64,
+    ) -> Option<(f64, f64)> {
+        self.0.office_inline_math_ast_size_pt(ast_hash, build_node, font)
+    }
+    fn office_inline_math_size_pt(&self, node: &export_tree::Node, font: f64) -> Option<(f64, f64)> {
+        self.0.office_inline_math_size_pt(node, font)
+    }
+    fn office_inline_math_ast_size_pt(
+        &self,
+        ast_hash: u64,
+        build_node: &mut dyn FnMut() -> Option<export_tree::Node>,
+        font: f64,
+    ) -> Option<(f64, f64)> {
+        self.0.office_inline_math_ast_size_pt(ast_hash, build_node, font)
+    }
     fn image_size_px(&self, source: &str) -> Option<(f64, f64)> { self.0.image_size_px(source) }
 }
-pub(super) fn audit(d:&ExportDocument,m:&impl PrintMetrics)->Value{
+pub(super) fn audit(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized))->Value{
     let metrics = InlineMetrics(m);
     let m = &metrics;
+    let target_mm = d.layout_spec.page_tail_target_mm;
     let profiles=[true,false].map(|office|view(d,m,office,SAFE_BOTTOM).map(|v|json!({
         "profile":if office{"wps-font-budget"}else{"pdf-css-budget"},"estimated_pages":v.pages,
         "question_pages":v.questions,"picture_pages":v.pictures,
-        "nonfinal_page_tails":v.blank.iter().map(|(page,blank,short)|json!({"page":page,"blank_mm":blank,"short_question_tail":short,"review":*short&&*blank>5.})).collect::<Vec<_>>()
+        "nonfinal_page_tails":v.blank.iter().map(|(page,blank,short)|json!({"page":page,"blank_mm":blank,"short_question_tail":short,"review":*short&&*blank>target_mm})).collect::<Vec<_>>()
     })));
     json!({"estimated_geometry":true,"actual_render_verified":false,"profiles":profiles})
 }
-fn view(d:&ExportDocument,m:&impl PrintMetrics,office:bool,bottom:f64)->Option<View>{
+fn view(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool,bottom:f64)->Option<View>{
+    let usable = d.layout_spec.usable_height_mm();
     let mut c=initial(d,m)?[usize::from(!office)];
     let mut v=View{pages:c.page,questions:vec![[0;3];d.questions.len()],body_clearance:vec![0.;d.questions.len()],pictures:vec![],blank:vec![]};
     let mut last_short=false;
@@ -36,15 +72,15 @@ fn view(d:&ExportDocument,m:&impl PrintMetrics,office:bool,bottom:f64)->Option<V
     let fragments=entries(d).into_iter().flat_map(|e|if d.questions[e.first].keep_figure_group||d.short_flows.iter().any(|f|f.first==e.first){vec![e]}else{(e.first..e.end).map(|first|Entry{first,end:first+1}).collect()}).collect::<Vec<_>>();
     for e in fragments{
         let start=c;let mut body=c;let mut first=None;
-        for u in units_with_tail(d,e,office,m,false)?{body.advance_with_bottom(&[u],bottom)?;if !u.space&&!u.page_break{first.get_or_insert(body.page);}}
+        for u in units_with_tail(d,e,office,m,false)?{body.advance_in_page(&[u],usable,bottom)?;if !u.space&&!u.page_break{first.get_or_insert(body.page);}}
         for u in units(d,e,office,m)?{
-            let before=c;v.pictures.extend(c.advance_with_bottom(&[u],bottom)?);
-            if c.page>before.page&&!u.page_break{v.blank.push((before.page,(PAGE_HEIGHT-bottom-before.used+trailing_after).max(0.),last_short));}
+            let before=c;v.pictures.extend(c.advance_in_page(&[u],usable,bottom)?);
+            if c.page>before.page&&!u.page_break{v.blank.push((before.page,(usable-bottom-before.used+trailing_after).max(0.),last_short));}
             if !u.space&&!u.page_break{last_short=d.questions[e.end-1].kind!=crate::QuestionKind::Solution&&d.questions[e.end-1].answer_lines==0;trailing_after=0.;}
         }
         for index in e.first..e.end {
             v.questions[index]=[first.unwrap_or(start.page),body.page,c.page];
-            v.body_clearance[index]=PAGE_HEIGHT-body.used;
+            v.body_clearance[index]=usable-body.used;
         }
         let last = &d.questions[e.end - 1];
         if office && !last.trim_figure_tail && !d.short_flows.iter().any(|flow| flow.first == e.first)
@@ -68,7 +104,7 @@ fn shared_group_guard(a:&View,b:&View,e:Entry)->bool {
             a[0]==a[1]&&a[1]<=b.questions[e.end-1][1]
         }else{(0..3).all(|j|a[j]<=q[j])})
 }
-pub(super) fn keep_shared_groups(d:&mut ExportDocument,m:&impl PrintMetrics,office:bool)->Value {
+pub(super) fn keep_shared_groups(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value {
     let mut groups=vec![];let mut rejected=vec![];
     if d.teacher{return json!({"groups":groups});}
     for e in entries(d) {
@@ -93,9 +129,19 @@ fn reading_guard(a:&View,b:&View,owners:&[Option<usize>])->bool{
     retains(a,b)&&owners.len()==a.pictures.len()&&owners.iter().enumerate().all(|(i,owner)|owner.is_none_or(|owner|
         a.pictures[i].saturating_sub(a.questions[owner][0])<=b.pictures[i].saturating_sub(b.questions[owner][0])))
 }
+#[cfg(test)]
 fn tail_cost(view: &View) -> f64 {
-    view.blank.iter().filter(|(_, _, short)| *short)
-        .map(|(_, gap, _)| (gap - PAGE_TAIL_TARGET_MM).max(0.).powi(2)).sum()
+    tail_cost_with_target(view, PAGE_TAIL_TARGET_MM)
+}
+fn tail_cost_with_target(view: &View, target_mm: f64) -> f64 {
+    tail_cost_excluding(view, target_mm, None)
+}
+fn tail_cost_excluding(view: &View, target_mm: f64, excluded_page: Option<usize>) -> f64 {
+    view.blank
+        .iter()
+        .filter(|(page, _, short)| *short && Some(*page) != excluded_page)
+        .map(|(_, gap, _)| (gap - target_mm).max(0.).powi(2))
+        .sum()
 }
 #[cfg(test)]
 #[test]
@@ -129,22 +175,52 @@ fn physical_count(f:&crate::ShortQuestionFlow)->usize{let mut p=vec![];collect_p
 fn picture_scales(d:&mut ExportDocument,first:usize,end:usize,scales:&[u8],automatic:&HashSet<usize>){
     for i in first..end{if automatic.contains(&i){scale_figures(&mut d.questions[i].blocks,f64::from(scales[i])/100.);}}
 }
-fn resize_columns(bs:&mut [Block],m:&impl PrintMetrics)->Option<()>{
+fn resize_columns_with_spec(bs:&mut [Block],min_prose_mm:f64,m:&(impl PrintMetrics + ?Sized))->Option<()>{
     for b in bs{if let Block::Table{value}=b{
         if value.role==TableRole::Layout&&value.columns_mm.len()==3&&value.rows.len()==1&&value.rows[0].len()==3&&value.rows[0][1].content.is_empty(){
             let mut p=vec![];collect_pictures(&value.rows[0][2].content,&mut p);
             if p.len()==1{let width=p[0].width_mm;let left=value.columns_mm.iter().sum::<f64>()-value.columns_mm[1]-width;
                 let options_only=value.rows[0][0].content.iter().all(|b|matches!(b,Block::Table{value}if value.role==TableRole::Options));
-                if !options_only&&(left<90.||width>80.){return None;}
+                if !options_only&&(left<min_prose_mm||width>80.){return None;}
                 value.columns_mm[0]=left;value.columns_mm[2]=width;
                 for b in &mut value.rows[0][0].content{if let Block::Table{value}=b{if value.role==TableRole::Options{*value=crate::short_flow::resize_options(value,left,m)?;}}}
                 for b in &mut value.rows[0][2].content{if let Block::Table{value}=b{if value.role==TableRole::Figures&&value.columns_mm.len()==1{value.columns_mm[0]=width;}}}
             }
         }
-        for cell in value.rows.iter_mut().flatten(){resize_columns(&mut cell.content,m)?;}
+        for cell in value.rows.iter_mut().flatten(){resize_columns_with_spec(&mut cell.content,min_prose_mm,m)?;}
     }}Some(())
 }
-fn rebuild(d:&mut ExportDocument,source:&ExportDocument,first:usize,end:usize,m:&impl PrintMetrics)->Option<()>{
+fn rebuild_cached(
+    d:&mut ExportDocument,
+    source:&ExportDocument,
+    first:usize,
+    end:usize,
+    scales:&[u8],
+    flow_cache:&mut HashMap<(usize, Vec<u8>), Option<crate::ShortQuestionFlow>>,
+    m:&(impl PrintMetrics + ?Sized),
+)->Option<()>{
+    let fs=source.short_flows.iter().enumerate().filter(|(_,f)|f.first<end&&f.first+f.count>first).map(|(idx,f)|(idx,f.clone())).collect::<Vec<_>>();
+    d.short_flows.retain(|f|f.first>=end||f.first+f.count<=first);
+    for (idx, f) in fs{
+        if physical_count(&f)==0{d.short_flows.push(f);continue;}
+        let key = (idx, scales[f.first..f.first+f.count].to_vec());
+        let cached = if let Some(existing) = flow_cache.get(&key) {
+            existing.clone()
+        } else {
+            let built = if physical_count(&f)>1 {
+                super::super::figure_choices::rebuild_pair(d,&f,m)
+            } else {
+                crate::short_flow::candidate_including(d,f.first+f.owner_offset,f.first,f.first+f.count,f.first+f.count,m)
+            }
+            .filter(|next| next.first >= f.first && next.first + next.count <= f.first + f.count);
+            flow_cache.insert(key, built.clone());
+            built
+        };
+        d.short_flows.push(cached?);
+    }
+    d.short_flows.sort_by_key(|f|f.first);Some(())
+}
+fn rebuild(d:&mut ExportDocument,source:&ExportDocument,first:usize,end:usize,m:&(impl PrintMetrics + ?Sized))->Option<()>{
     let fs=source.short_flows.iter().filter(|f|f.first<end&&f.first+f.count>first).cloned().collect::<Vec<_>>();
     d.short_flows.retain(|f|f.first>=end||f.first+f.count<=first);
     for f in fs{
@@ -155,31 +231,47 @@ fn rebuild(d:&mut ExportDocument,source:&ExportDocument,first:usize,end:usize,m:
     }
     d.short_flows.sort_by_key(|f|f.first);Some(())
 }
-fn trial(source:&ExportDocument,first:usize,end:usize,scales:&[u8],gaps:&[u8],automatic:&HashSet<usize>,m:&impl PrintMetrics)->Option<ExportDocument>{
+fn trial(
+    source:&ExportDocument,
+    first:usize,
+    end:usize,
+    scales:&[u8],
+    gaps:&[u8],
+    automatic:&HashSet<usize>,
+    flow_cache:&mut HashMap<(usize, Vec<u8>), Option<crate::ShortQuestionFlow>>,
+    m:&(impl PrintMetrics + ?Sized),
+)->Option<ExportDocument>{
+    let min_prose = source.layout_spec.min_side_prose_mm;
     let mut d=source.clone();picture_scales(&mut d,first,end,scales,automatic);
-    for i in first..end{if automatic.contains(&i){resize_columns(&mut d.questions[i].blocks,m)?;}}
+    for i in first..end{if automatic.contains(&i){resize_columns_with_spec(&mut d.questions[i].blocks,min_prose,m)?;}}
     for i in first..end{if !source.short_flows.iter().any(|f|f.first<=i&&i<f.first+f.count){d.questions[i].spacing_reduction=gaps[i];}}
-    rebuild(&mut d,source,first,end,m)?;same_images(source,&d).then_some(d)
+    rebuild_cached(&mut d,source,first,end,scales,flow_cache,m)?;same_images(source,&d).then_some(d)
 }
-fn snapshots(d:&ExportDocument,m:&impl PrintMetrics)->Option<Vec<View>>{[SAFE_BOTTOM,PHYSICAL_BOTTOM].into_iter().flat_map(|bottom|[true,false].into_iter().map(move|office|(bottom,office))).map(|(bottom,office)|view(d,m,office,bottom)).collect()}
-fn guarded(d:&ExportDocument,m:&impl PrintMetrics,before:&[View],target:usize,_goal:[usize;2],owners:&[Option<usize>])->bool{
+fn snapshots(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized))->Option<Vec<View>>{[SAFE_BOTTOM,PHYSICAL_BOTTOM].into_iter().flat_map(|bottom|[true,false].into_iter().map(move|office|(bottom,office))).map(|(bottom,office)|view(d,m,office,bottom)).collect()}
+fn guarded(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized),before:&[View],target:usize,_goal:[usize;2],owners:&[Option<usize>])->bool{
     snapshots(d,m).is_some_and(|after|after.iter().zip(before).all(|(a,b)|reading_guard(a,b,owners))
         &&after.iter().zip(before).any(|(a,b)|a.pictures.iter().zip(&b.pictures).any(|(a,b)|a<b)||a.questions[..=target].iter().zip(&b.questions).any(|(a,b)|a[1]<b[1])))
 }
-fn alternative(source:&ExportDocument,original:&ExportDocument,first:usize,end:usize,m:&impl PrintMetrics,automatic:&HashSet<usize>)->Option<ExportDocument>{
+fn alternative(source:&ExportDocument,original:&ExportDocument,first:usize,end:usize,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>)->Option<ExportDocument>{
+    let min_prose = source.layout_spec.min_side_prose_mm;
+    let max_red = source.layout_spec.max_spacing_reduction_pct;
+    let min_scale = source.layout_spec.auto_picture_scale_range.0;
     let mut d=source.clone();d.questions[first..end].clone_from_slice(&original.questions[first..end]);
     d.short_flows.retain(|f|f.first>=end||f.first+f.count<=first);
     d.auto_figures=original.auto_figures.iter().filter(|a|a.question>=first&&a.question<end).cloned().collect();
     if d.auto_figures.is_empty(){return None;}
-    for (offset,q)in d.questions[first..end].iter_mut().enumerate(){q.figure_group_start=false;q.figure_group_end=false;q.spacing_reduction=20;if automatic.contains(&(first+offset)){scale_figures(&mut q.blocks,0.9);resize_columns(&mut q.blocks,m)?;}}
+    for (offset,q)in d.questions[first..end].iter_mut().enumerate(){q.figure_group_start=false;q.figure_group_end=false;q.spacing_reduction=max_red;if automatic.contains(&(first+offset)){scale_figures(&mut q.blocks,f64::from(min_scale)/100.);resize_columns_with_spec(&mut q.blocks,min_prose,m)?;}}
     d.figure_choices_done=false;super::super::figure_choices::select_scope(&mut d,m,first,end)?;
     // Outside the window is immutable, including previously successful fits.
     d.questions[..first].clone_from_slice(&source.questions[..first]);d.questions[end..].clone_from_slice(&source.questions[end..]);
     same_images(source,&d).then_some(d)
 }
-pub(super) fn recover(d:&mut ExportDocument,m:&impl PrintMetrics,automatic:&HashSet<usize>,original:Option<&ExportDocument>,progress:&mut dyn FnMut(usize,usize))->Value{
+pub(super) fn recover(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,original:Option<&ExportDocument>,progress:&mut dyn FnMut(usize,usize))->Value{
     let mut changes=vec![];let mut rejected=vec![];
     if d.teacher{return json!({"adjustments":changes});}
+    let min_prose = d.layout_spec.min_side_prose_mm;
+    let max_red = d.layout_spec.max_spacing_reduction_pct;
+    let min_scale = d.layout_spec.auto_picture_scale_range.0;
     // Preserve the existing scope: free short-question diagrams have a stem
     // relationship; long solution/material sequences still paginate naturally.
     let owners=original.unwrap_or(d).questions.iter().enumerate().flat_map(|(i,q)|{let mut p=vec![];collect_pictures(&q.blocks,&mut p);std::iter::repeat_n((automatic.contains(&i)&&q.kind!=crate::QuestionKind::Solution).then_some(i),p.len())}).collect::<Vec<_>>();
@@ -194,12 +286,13 @@ pub(super) fn recover(d:&mut ExportDocument,m:&impl PrintMetrics,automatic:&Hash
             let allowed=es.iter().map(|e|can_adjust(d,*e,automatic)).collect::<Vec<_>>();
             let begin=page_begin(d,&es,&history,&allowed,at,true);let first=es[begin].first;
             let Some(before)=snapshots(d,m)else{break;};let mut source=d.clone();let goal=r.before.map(|c|c.page);
-            let mut scales=vec![100;d.questions.len()];let mut gaps=vec![0;d.questions.len()];gaps[first..e.end].fill(20);
+            let mut flow_cache: HashMap<(usize, Vec<u8>), Option<crate::ShortQuestionFlow>> = HashMap::new();
+            let mut scales=vec![100;d.questions.len()];let mut gaps=vec![0;d.questions.len()];gaps[first..e.end].fill(max_red);
             let mut accepted=None;
             let mut reselected=false;
-            for scale in (90..100).rev(){
+            for scale in (min_scale..100).rev(){
                 scales[first..e.end].fill(scale);
-                let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,m)else{continue;};
+                let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,&mut flow_cache,m)else{continue;};
                 if guarded(&candidate,m,&before,e.end-1,goal,&owners){accepted=Some(candidate);break;}
             }
             if accepted.is_none(){
@@ -208,13 +301,14 @@ pub(super) fn recover(d:&mut ExportDocument,m:&impl PrintMetrics,automatic:&Hash
                     // original-size reconstruction is proven equally safe.
                     let mut natural=candidate.clone();
                     let restored=restore_picture_sizes(&source.questions[first..e.end],&mut natural.questions[first..e.end])
-                        &&natural.questions[first..e.end].iter_mut().enumerate().all(|(offset,q)|!automatic.contains(&(first+offset))||resize_columns(&mut q.blocks,m).is_some())
+                        &&natural.questions[first..e.end].iter_mut().enumerate().all(|(offset,q)|!automatic.contains(&(first+offset))||resize_columns_with_spec(&mut q.blocks,min_prose,m).is_some())
                         &&rebuild(&mut natural,&candidate,first,e.end,m).is_some();
-                    let retry=restored.then(||trial(&natural,first,e.end,&scales,&gaps,automatic,m)).flatten().filter(|c|guarded(c,m,&before,e.end-1,goal,&owners));
-                    if let Some(retry)=retry{source=natural;accepted=Some(retry);reselected=true;}
+                    let mut natural_cache = HashMap::new();
+                    let retry=restored.then(||trial(&natural,first,e.end,&scales,&gaps,automatic,&mut natural_cache,m)).flatten().filter(|c|guarded(c,m,&before,e.end-1,goal,&owners));
+                    if let Some(retry)=retry{source=natural;flow_cache=natural_cache;accepted=Some(retry);reselected=true;}
                     else{
                         *d=candidate;
-                        changes.push(json!({"round":round+1,"first_question":first+1,"last_question":e.end,"layout_reselected":true,"spacing_reduction_percent":20,"picture_scale_floor_percent":90,"natural_reconstruction":"unavailable"}));changed=true;at+=1;continue;
+                        changes.push(json!({"round":round+1,"first_question":first+1,"last_question":e.end,"layout_reselected":true,"spacing_reduction_percent":max_red,"picture_scale_floor_percent":min_scale,"natural_reconstruction":"unavailable"}));changed=true;at+=1;continue;
                     }
                 }
                 if accepted.is_none(){rejected.push(json!({"first_question":first+1,"last_question":e.end,"reason":"joint-caps-cannot-recover"}));at+=1;continue;}
@@ -224,13 +318,13 @@ pub(super) fn recover(d:&mut ExportDocument,m:&impl PrintMetrics,automatic:&Hash
                 let old=scales[part.first..part.end].to_vec();
                 for scale in (old.iter().copied().min().unwrap_or(100)..=100).rev(){
                     scales[part.first..part.end].fill(scale);
-                    if let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,m).filter(|c|guarded(c,m,&before,e.end-1,goal,&owners)){accepted=Some(candidate);break;}
+                    if let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,&mut flow_cache,m).filter(|c|guarded(c,m,&before,e.end-1,goal,&owners)){accepted=Some(candidate);break;}
                     scales[part.first..part.end].clone_from_slice(&old);
                 }
             }
-            for part in &es[begin..=at]{for gap in 0..=20{
+            for part in &es[begin..=at]{for gap in 0..=max_red{
                 let old=gaps[part.first..part.end].to_vec();gaps[part.first..part.end].fill(gap);
-                if let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,m).filter(|c|guarded(c,m,&before,e.end-1,goal,&owners)){accepted=Some(candidate);break;}
+                if let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,&mut flow_cache,m).filter(|c|guarded(c,m,&before,e.end-1,goal,&owners)){accepted=Some(candidate);break;}
                 gaps[part.first..part.end].clone_from_slice(&old);
             }}
             *d=accepted.unwrap();changes.push(json!({"round":round+1,"first_question":first+1,"last_question":e.end,"layout_reselected":reselected,"picture_scale_percent":scales[first..e.end],"spacing_reduction_percent":gaps[first..e.end]}));changed=true;at+=1;
@@ -272,14 +366,18 @@ mod tests{
     }
 }
 
+#[cfg(test)]
 fn grow_blocks(bs:&mut [Block],factor:f64,width:f64)->bool{
+    grow_blocks_with_spec(bs,factor,width,90.)
+}
+fn grow_blocks_with_spec(bs:&mut [Block],factor:f64,width:f64,min_prose_mm:f64)->bool{
     for b in bs{match b{
         Block::Figure{value}=>{if value.width_mm*factor>width+1e-6||value.height_mm*factor>55f64.max(value.height_mm)+1e-6{return false;}value.width_mm*=factor;value.height_mm*=factor;},
         Block::Table{value}=>{
             if value.role==TableRole::Layout&&value.rows.len()==1&&value.rows[0].len()==3&&value.columns_mm.len()==3&&value.rows[0][1].content.is_empty(){
                 let mut pictures=vec![];collect_pictures(&value.rows[0][2].content,&mut pictures);
                 if pictures.len()==1{let right=pictures[0].width_mm*factor;let left=value.columns_mm.iter().sum::<f64>()-value.columns_mm[1]-right;
-                    if left<90.||right>80.{return false;}value.columns_mm[0]=left;value.columns_mm[2]=right;
+                    if left<min_prose_mm||right>80.{return false;}value.columns_mm[0]=left;value.columns_mm[2]=right;
                 }
             }
             if value.role==TableRole::Figures&&value.rows.len()==1&&value.rows[0].len()==value.columns_mm.len()&&value.rows[0].iter().all(|c|c.column_span==1&&c.row_span==1){
@@ -291,7 +389,7 @@ fn grow_blocks(bs:&mut [Block],factor:f64,width:f64)->bool{
                 for(i,c)in value.rows[0].iter().enumerate(){value.columns_mm[i]=required[i]+if c.content.is_empty()||cells==0{0.}else{(available-used)/cells as f64};}
             }
             for row in &mut value.rows{let mut column=0;for c in row{
-            let end=column+c.column_span as usize;let w=value.columns_mm.get(column..end).map(|cs|cs.iter().sum()).unwrap_or(width);column=end;if !grow_blocks(&mut c.content,factor,w){return false;}
+            let end=column+c.column_span as usize;let w=value.columns_mm.get(column..end).map(|cs|cs.iter().sum()).unwrap_or(width);column=end;if !grow_blocks_with_spec(&mut c.content,factor,w,min_prose_mm){return false;}
         }}},_=>{}
     }}true
 }
@@ -335,12 +433,12 @@ struct TailChoice {
     total_growth: f64,
 }
 impl TailChoice {
-    fn preferred_to(&self, other: &Self) -> bool {
+    fn preferred_to(&self, other: &Self, target_mm: f64) -> bool {
         if self.complete != other.complete {
             return self.complete > other.complete;
         }
-        let reaches_target = self.blank <= PAGE_TAIL_TARGET_MM;
-        let other_reaches_target = other.blank <= PAGE_TAIL_TARGET_MM;
+        let reaches_target = self.blank <= target_mm;
+        let other_reaches_target = other.blank <= target_mm;
         if reaches_target != other_reaches_target {
             return reaches_target;
         }
@@ -369,22 +467,26 @@ fn tail_choice_keeps_more_content_then_uses_the_smallest_growth_that_meets_the_t
         largest_growth: growth,
         total_growth: growth,
     };
-    assert!(choice(9, 10., 0.).preferred_to(&choice(8, 1., 0.15)));
-    assert!(choice(8, 4.8, 0.).preferred_to(&choice(8, 0.8, 0.15)));
-    assert!(choice(8, 4.8, 0.03).preferred_to(&choice(8, 1.2, 0.10)));
-    assert!(choice(8, 4.8, 0.03).preferred_to(&choice(8, 5.2, 0.)));
+    assert!(choice(9, 10., 0.).preferred_to(&choice(8, 1., 0.15), PAGE_TAIL_TARGET_MM));
+    assert!(choice(8, 4.8, 0.).preferred_to(&choice(8, 0.8, 0.15), PAGE_TAIL_TARGET_MM));
+    assert!(choice(8, 4.8, 0.03).preferred_to(&choice(8, 1.2, 0.10), PAGE_TAIL_TARGET_MM));
+    assert!(choice(8, 4.8, 0.03).preferred_to(&choice(8, 5.2, 0.), PAGE_TAIL_TARGET_MM));
 }
 
 pub(super) fn balance_tail(
     document: &mut ExportDocument,
     original: &ExportDocument,
-    metrics: &impl PrintMetrics,
+    metrics: &(impl PrintMetrics + ?Sized),
     office: bool,
     alternatives: TailAlternatives,
 ) -> Value {
     let guarded_metrics = metrics;
     let inline_metrics = InlineMetrics(metrics);
     let metrics = &inline_metrics;
+    let body_width = document.layout_spec.body_width_mm();
+    let min_prose = document.layout_spec.min_side_prose_mm;
+    let target_mm = document.layout_spec.page_tail_target_mm;
+    let (min_scale, max_scale) = document.layout_spec.auto_picture_scale_range;
     let mut adjustments = Vec::new();
     let Some(initial) = view(document, metrics, office, PHYSICAL_BOTTOM) else {
         return json!({"adjustments":adjustments,"reason":"unknown-geometry"});
@@ -394,7 +496,7 @@ pub(super) fn balance_tail(
     let owners = original.questions.iter().enumerate().flat_map(|(i, q)| {
         std::iter::repeat_n(automatic.contains(&i).then_some(i), picture_count(&q.blocks))
     }).collect::<Vec<_>>();
-    let pages = initial.blank.iter().filter(|(_, gap, short)| *short && *gap > PAGE_TAIL_TARGET_MM)
+    let pages = initial.blank.iter().filter(|(_, gap, short)| *short && *gap > target_mm)
         .map(|(page, _, _)| *page).collect::<Vec<_>>();
     for page in pages {
         let Some(before) = view(document, metrics, office, PHYSICAL_BOTTOM) else { break; };
@@ -402,7 +504,7 @@ pub(super) fn balance_tail(
         let Some(conservative) = [SAFE_BOTTOM, PHYSICAL_BOTTOM].into_iter()
             .map(|bottom| view(document, guarded_metrics, office, bottom)).collect::<Option<Vec<_>>>() else { break; };
         let Some((_, gap, true)) = before.blank.iter().find(|(p, _, _)| *p == page) else { continue; };
-        if *gap <= PAGE_TAIL_TARGET_MM { continue; }
+        if *gap <= target_mm { continue; }
         let Some(old_holes) = holes(document, office, metrics) else { continue; };
         let current = physical(document);
         let old_complete = complete_on_page(&before, page);
@@ -424,7 +526,7 @@ pub(super) fn balance_tail(
             if proposed.len() != reference.len() || proposed.len() != current.len() { return; }
             let mut largest_growth = 0.0_f64;
             let mut total_growth = 0.;
-            let cap = f64::from(MAX_AUTO_PICTURE_SCALE) / 100.;
+            let cap = f64::from(max_scale) / 100.;
             for ((base, old), new) in reference.iter().zip(&current).zip(proposed) {
                 if base.png != new.png || new.width_mm > base.width_mm * cap + 1e-6
                     || new.height_mm > base.height_mm * cap + 1e-6
@@ -436,7 +538,7 @@ pub(super) fn balance_tail(
                 total_growth += growth;
             }
             let choice = TailChoice { document: candidate, entry, row, percent, blank, complete, largest_growth, total_growth };
-            if best.as_ref().is_some_and(|old| !choice.preferred_to(old)) { return; }
+            if best.as_ref().is_some_and(|old| !choice.preferred_to(old, target_mm)) { return; }
             let Some(after_safe) = view(&choice.document, metrics, office, SAFE_BOTTOM) else { return; };
             let reflows_prose = row || choice.document.questions[entry.first..entry.end].iter().any(|q| has_text_columns(&q.blocks));
             if reflows_prose && ![SAFE_BOTTOM, PHYSICAL_BOTTOM].into_iter().zip(&conservative).all(|(bottom, before)|
@@ -447,7 +549,7 @@ pub(super) fn balance_tail(
             let extra_holes = (new_holes - old_holes).max(0.);
             if !reading_guard(&after_safe, &safe, &owners)
                 || trim && (after_safe.pages <= page || after_safe.questions[entry.end..].iter().any(|question| question[0] <= page))
-                || tail_cost(&after_safe) + extra_holes.powi(2) > tail_cost(&safe) + 0.01
+                || tail_cost_with_target(&after_safe, target_mm) + extra_holes.powi(2) > tail_cost_with_target(&safe, target_mm) + 0.01
             {
                 return;
             }
@@ -463,20 +565,21 @@ pub(super) fn balance_tail(
                         continue;
                     }
                     let Some((row, cap)) = super::super::figure_choices::page_row_candidate(document, original, first, end, metrics) else { continue; };
+                    let cap = cap.min(max_scale);
                     let can_trim = office && before.questions[end..].iter().all(|question| question[0] > page);
                     for trim in [false, true] {
                         if trim && !can_trim { continue; }
-                        for percent in 90..=cap {
+                        for percent in min_scale..=cap {
                             let mut candidate = row.clone();
                             candidate.questions[end - 1].trim_figure_tail = trim;
-                            if !grow_blocks(&mut candidate.questions[end - 1].blocks, f64::from(percent) / 100., 175.) { break; }
+                            if !grow_blocks_with_spec(&mut candidate.questions[end - 1].blocks, f64::from(percent) / 100., body_width, min_prose) { break; }
                             consider(candidate, Entry { first, end }, true, percent);
                         }
                     }
                 }
             }
         }
-        if alternatives.existing() {
+        if alternatives.existing() && max_scale > 100 {
             let mut adjustable = Vec::new();
             for entry in entries(document) {
                 if before.questions[entry.first][0] != page || before.questions[entry.end - 1][1] != page
@@ -487,14 +590,14 @@ pub(super) fn balance_tail(
                     continue;
                 }
                 adjustable.push(entry);
-                for percent in 101..=MAX_AUTO_PICTURE_SCALE {
+                for percent in 101..=max_scale {
                     let mut candidate = document.clone();
                     let mut fits = true;
                     for i in entry.first..entry.end {
                         if automatic.contains(&i) {
-                            fits &= grow_blocks(&mut candidate.questions[i].blocks, f64::from(percent) / 100., 175.);
+                            fits &= grow_blocks_with_spec(&mut candidate.questions[i].blocks, f64::from(percent) / 100., body_width, min_prose);
                         }
-                        fits &= resize_columns(&mut candidate.questions[i].blocks, metrics).is_some();
+                        fits &= resize_columns_with_spec(&mut candidate.questions[i].blocks, min_prose, metrics).is_some();
                     }
                     if fits { consider(candidate, entry, false, percent); }
                 }
@@ -503,15 +606,15 @@ pub(super) fn balance_tail(
             // room. Compare a joint candidate from the same checkpoint.
             if adjustable.len() > 1 {
                 let span = Entry { first: adjustable[0].first, end: adjustable.last().unwrap().end };
-                for percent in 101..=MAX_AUTO_PICTURE_SCALE {
+                for percent in 101..=max_scale {
                     let mut candidate = document.clone();
                     let mut fits = true;
                     for entry in &adjustable {
                         for index in entry.first..entry.end {
                             if automatic.contains(&index) {
-                                fits &= grow_blocks(&mut candidate.questions[index].blocks, f64::from(percent) / 100., 175.);
+                                fits &= grow_blocks_with_spec(&mut candidate.questions[index].blocks, f64::from(percent) / 100., body_width, min_prose);
                             }
-                            fits &= resize_columns(&mut candidate.questions[index].blocks, metrics).is_some();
+                            fits &= resize_columns_with_spec(&mut candidate.questions[index].blocks, min_prose, metrics).is_some();
                         }
                     }
                     if fits { consider(candidate, span, false, percent); }
@@ -528,10 +631,11 @@ pub(super) fn balance_tail(
                 "trimmed_caption_after":document.questions[entry.end-1].trim_figure_tail}));
         }
     }
-    json!({"profile":if office{"word"}else{"pdf"},"target_blank_mm":PAGE_TAIL_TARGET_MM,"adjustments":adjustments})
+    json!({"profile":if office{"word"}else{"pdf"},"target_blank_mm":target_mm,"adjustments":adjustments})
 }
-fn holes(d:&ExportDocument,office:bool,m:&impl PrintMetrics)->Option<f64>{
-    entries(d).iter().map(|e|if let Some(f)=d.short_flows.iter().find(|f|f.first==e.first){super::super::figure_choices::text_void(&crate::short_flow::body(f,false),office,m)}else{d.questions[e.first..e.end].iter().map(|q|super::super::figure_choices::text_void(&q.blocks,office,m)).sum()}).sum()
+fn holes(d:&ExportDocument,office:bool,m:&(impl PrintMetrics + ?Sized))->Option<f64>{
+    let spec = &d.layout_spec;
+    entries(d).iter().map(|e|if let Some(f)=d.short_flows.iter().find(|f|f.first==e.first){super::super::figure_choices::text_void_with_spec(&crate::short_flow::body(f,false),office,m,spec)}else{d.questions[e.first..e.end].iter().map(|q|super::super::figure_choices::text_void_with_spec(&q.blocks,office,m,spec)).sum()}).sum()
 }
 
 /// Revisit the first unfinished reading unit in the selected output before
@@ -539,7 +643,7 @@ fn holes(d:&ExportDocument,office:bool,m:&impl PrintMetrics)->Option<f64>{
 pub(super) fn recover_output_tail(
     document: &mut ExportDocument,
     original: &ExportDocument,
-    metrics: &impl PrintMetrics,
+    metrics: &(impl PrintMetrics + ?Sized),
     office: bool,
 ) -> Value {
     let inline_metrics = InlineMetrics(metrics);
@@ -548,6 +652,13 @@ pub(super) fn recover_output_tail(
     if document.teacher {
         return json!(attempts);
     }
+    let body_width = document.layout_spec.body_width_mm();
+    let min_prose = document.layout_spec.min_side_prose_mm;
+    let target_mm = document.layout_spec.page_tail_target_mm;
+    let max_red = document.layout_spec.max_spacing_reduction_pct;
+    let min_scale = document.layout_spec.auto_picture_scale_range.0;
+    let allow_tight = document.layout_spec.allow_tight_line_spacing;
+    let body_font_pt = document.layout_spec.body_font_pt;
     // A recovered unit needs a small margin beyond the normal 1mm reserve.
     // A marginal fit in the looser model is not proof of an actual page fit.
     let recovery_bottom = SAFE_BOTTOM + if office { 2. } else { 4. } * PT_MM;
@@ -568,15 +679,15 @@ pub(super) fn recover_output_tail(
         let Some((_, gap, short)) = before.blank.iter().find(|(number, _, _)| *number == page) else { continue; };
         let entries = entries(document);
         let boundary = entries.iter().position(|entry| before.questions[entry.first][0] > page);
-        let split = if *short && *gap > PAGE_TAIL_TARGET_MM {
+        let split = if *short {
             entries.iter().copied().find(|entry| before.questions[entry.first][0] == page
                 && before.questions[entry.end - 1][1] == page + 1)
         } else { None };
         let (target, marginal) = match (split, boundary) {
             (Some(entry), _) => (entry, false),
-            (None, Some(index)) if *short && *gap > PAGE_TAIL_TARGET_MM
+            (None, Some(index)) if *short && *gap > target_mm
                 && before.questions[entries[index].first][0] == page + 1 => (entries[index], false),
-            (None, Some(index)) if !office && !short && *gap <= PAGE_TAIL_TARGET_MM && index >= 2
+            (None, Some(index)) if !office && !short && *gap <= target_mm && index >= 2
                 && last_recovered_page == Some(page - 1) => {
                 // Immediately after a repair, a first solution panel may be
                 // predicted to fit by less than a line. Recheck the changed
@@ -596,11 +707,11 @@ pub(super) fn recover_output_tail(
         };
         // Mixed MathML and CJK may occupy one more line than the glyph-width
         // estimate. At an affected boundary require room for that line too.
-        let candidate_bottom = recovery_bottom + if marginal { 10.5 * 1.2 * PT_MM } else { 0. };
+        let candidate_bottom = recovery_bottom + if marginal { body_font_pt * 1.2 * PT_MM } else { 0. };
         let question = &document.questions[target.first];
         let solution = question.kind == crate::QuestionKind::Solution;
         let calculation_entry=solution&&matches!(question.body_blocks(),[Block::Paragraph{content},Block::Table{value},..]
-            if value.is_plain_calculation()&&super::super::single_line(content,175.,metrics));
+            if value.is_plain_calculation()&&super::super::single_line(content,body_width,metrics));
         let finish = if split.is_some() { target.end } else { target.first + 1 };
         let resize_target = !solution && automatic.contains(&target.first)
             && (split.is_none() || target.end == target.first + 1 && question.tail_policy == crate::TailPolicy::AutoFigures);
@@ -624,8 +735,15 @@ pub(super) fn recover_output_tail(
         // Reopening the incoming owner need not turn every remaining owner
         // into an independent side layout on the following page.
         let source = if split.is_none() && resize_target && target.end - target.first >= 3 {
-            super::super::figure_choices::page_row_candidate(&source, original, target.first + 1, target.end, metrics)
-                .map_or(source, |(candidate, _)| candidate)
+            let row_first = ((target.first + 1)..target.end)
+                .find(|&i| automatic.contains(&i))
+                .unwrap_or(target.end);
+            if target.end.saturating_sub(row_first) >= 2 {
+                super::super::figure_choices::page_row_candidate(&source, original, row_first, target.end, metrics)
+                    .map_or(source, |(candidate, _)| candidate)
+            } else {
+                source
+            }
         } else { source };
         if !same_images(document, &source) {
             continue;
@@ -645,7 +763,7 @@ pub(super) fn recover_output_tail(
         let rejections=std::cell::RefCell::new(Vec::<Value>::new());
         let reject=|reason:&str,after:&View|{
             if calculation_entry&&!rejections.borrow().iter().any(|r|r["reason"]==reason){
-                rejections.borrow_mut().push(json!({"reason":reason,"target_pages":after.questions[target.first],"page_tails":after.blank,"tail_cost":[tail_cost(&before),tail_cost(after)],"later_questions":after.questions.iter().zip(&before.questions).enumerate().filter_map(|(i,(a,b))|((0..3).any(|j|a[j]>b[j])).then_some(i+1)).collect::<Vec<_>>()}));
+                rejections.borrow_mut().push(json!({"reason":reason,"target_pages":after.questions[target.first],"page_tails":after.blank,"tail_cost":[tail_cost_with_target(&before,target_mm),tail_cost_with_target(after,target_mm)],"later_questions":after.questions.iter().zip(&before.questions).enumerate().filter_map(|(i,(a,b))|((0..3).any(|j|a[j]>b[j])).then_some(i+1)).collect::<Vec<_>>()}));
             }
             None
         };
@@ -674,7 +792,14 @@ pub(super) fn recover_output_tail(
             // improvement: the guards already forbid later text/pictures or
             // extra pages. A different later table break must not veto it by
             // decorative white-space cost alone.
-            if !calculation_entry&&after.pages == before.pages && !restores_separation && tail_cost(&after) > tail_cost(&before) + 0.01 {
+            let tail_cost_ok = if split.is_some() {
+                tail_cost_excluding(&after, target_mm, Some(page))
+                    <= tail_cost_excluding(&before, target_mm, Some(page)) + 0.01
+            } else {
+                tail_cost_with_target(&after, target_mm)
+                    <= tail_cost_with_target(&before, target_mm) + 0.01
+            };
+            if !calculation_entry && after.pages == before.pages && !restores_separation && !tail_cost_ok {
                 return reject("other-short-tails-worsen",&after);
             }
             let remaining = after.blank.iter().find(|(number, _, _)| *number == page).map_or(0., |(_, gap, _)| *gap);
@@ -683,28 +808,30 @@ pub(super) fn recover_output_tail(
             // white space even after a complete row moves up; rejecting it here
             // prevents the restoration pass from putting normal spacing back.
             let improved = calculation_entry&&after.questions[target.first][0]<before.questions[target.first][0]
+                || split.is_some()
                 || if marginal { remaining > *gap } else { remaining < *gap };
             improved.then_some(remaining)
         };
+        let min_ratio = f64::from(min_scale) / 100.0;
         let make_trial = |source: &ExportDocument, scale: u8, reduction: u8, tight: bool| -> Option<(ExportDocument, f64)> {
             let mut candidate = source.clone();
             for index in prefix.iter().flat_map(|entry| entry.first..entry.end).chain(target.first..finish) {
                 let question = &mut candidate.questions[index];
                 question.spacing_reduction = question.spacing_reduction.max(reduction);
-                if tight && question.kind != crate::QuestionKind::Solution {
+                if tight && allow_tight && question.kind != crate::QuestionKind::Solution {
                     question.tight_line_spacing = true;
                 }
             }
             if resize_target {
                 let body = &mut candidate.questions[target.first].blocks;
                 scale_figures(body, f64::from(scale) / 100.);
-                resize_columns(body, metrics)?;
+                resize_columns_with_spec(body, min_prose, metrics)?;
                 if scale < 100 && !target_reference.is_empty() {
                     let mut pictures = Vec::new();
                     collect_pictures(body, &mut pictures);
                     if pictures.len() != target_reference.len() || pictures.iter().zip(&target_reference).any(|(picture, reference)| {
-                        picture.png != reference.png || picture.width_mm + 1e-6 < reference.width_mm * 0.9
-                            || picture.height_mm + 1e-6 < reference.height_mm * 0.9
+                        picture.png != reference.png || picture.width_mm + 1e-6 < reference.width_mm * min_ratio
+                            || picture.height_mm + 1e-6 < reference.height_mm * min_ratio
                     }) {
                         return None;
                     }
@@ -714,11 +841,11 @@ pub(super) fn recover_output_tail(
             Some((candidate, remaining))
         };
         let search = |source: &ExportDocument, tight| {
-            for scale in ((if resize_target { 90 } else { 100 })..=100).rev() {
-                let Some((candidate, gap)) = make_trial(source, scale, 20, tight) else { continue; };
-                return (0..20).find_map(|reduction| {
+            for scale in ((if resize_target { min_scale } else { 100 })..=100).rev() {
+                let Some((candidate, gap)) = make_trial(source, scale, max_red, tight) else { continue; };
+                return (0..max_red).find_map(|reduction| {
                     make_trial(source, scale, reduction, tight).map(|(trial, gap)| (trial, scale, reduction, gap))
-                }).or(Some((candidate, scale, 20, gap)));
+                }).or(Some((candidate, scale, max_red, gap)));
             }
             None
         };
@@ -735,9 +862,18 @@ pub(super) fn recover_output_tail(
                     .into_iter().collect();
             }
             use super::super::figure_choices::{page_options_side_candidate, page_side_candidate};
-            [page_side_candidate, page_options_side_candidate].into_iter()
-                .filter_map(|build| build(document, original, target.first, target.end, metrics))
-                .filter(|candidate| same_images(document, candidate)).collect::<Vec<_>>()
+            let mut out = Vec::new();
+            if let Some(c) = page_side_candidate(document, original, target.first, target.end, metrics)
+                .filter(|candidate| same_images(document, candidate))
+            {
+                out.push(c);
+            }
+            if let Some(c) = page_options_side_candidate(document, original, target.first, target.end, metrics)
+                .filter(|candidate| same_images(document, candidate))
+            {
+                out.push(c);
+            }
+            out
         };
         let mut sides = None;
         let selected = search(&source, false).or_else(|| {
@@ -771,14 +907,15 @@ pub(super) fn recover_output_tail(
                     for question in &mut questions {
                         scale_figures(&mut question.blocks, f64::from(scale) / 100.);
                     }
-                    if questions.iter_mut().any(|question| resize_columns(&mut question.blocks, metrics).is_none()) { continue; }
+                    if questions.iter_mut().any(|question| resize_columns_with_spec(&mut question.blocks, min_prose, metrics).is_none()) { continue; }
                     draft.questions[entry.first..entry.end].clone_from_slice(&questions);
                     changed = true;
                 }
                 changed.then_some(draft)
             };
-            let smallest = with_prefix_scale(90);
-            for tight in [false, true] {
+            let smallest = (min_scale < 100).then(|| with_prefix_scale(min_scale)).flatten();
+            let tight_modes: &[bool] = if allow_tight { &[false, true] } else { &[false] };
+            for &tight in tight_modes {
                 if tight {
                     if let Some(trial) = search(&source, true) {
                         tight_lines = true;
@@ -790,12 +927,12 @@ pub(super) fn recover_output_tail(
                     }
                 }
                 let Some(mut trial) = smallest.as_ref().and_then(|draft| search(draft, tight)) else { continue; };
-                let mut selected_scale = 90;
+                let mut selected_scale = min_scale;
                 // Restore the earlier images as far as the accepted placement
                 // permits, then restore ordinary spacing with that geometry.
-                for percent in (91..=100).rev() {
+                for percent in (min_scale.saturating_add(1)..=100).rev() {
                     let Some(draft) = with_prefix_scale(percent) else { continue; };
-                    if make_trial(&draft, trial.1, 20, tight).is_some() {
+                    if make_trial(&draft, trial.1, max_red, tight).is_some() {
                         if let Some(restored) = search(&draft, tight) {
                             trial = restored;
                             selected_scale = percent;
@@ -829,7 +966,7 @@ pub(super) fn recover_output_tail(
                         for index in changed { candidate.questions[index].tight_line_spacing = true; }
                     }
                 }
-                if remaining > PAGE_TAIL_TARGET_MM {
+                if remaining > target_mm {
                     for entry in std::iter::once(target_body).chain(prefix.iter().rev().copied()) {
                         let saved = candidate.questions[entry.first..entry.end].iter()
                             .map(|question| question.spacing_reduction).collect::<Vec<_>>();
@@ -868,16 +1005,20 @@ pub(super) fn recover_output_tail(
     json!(attempts)
 }
 
-pub(super) fn recover_following_solutions(document: &mut ExportDocument, original: &ExportDocument, metrics: &impl PrintMetrics, office: bool) -> Value {
+pub(super) fn recover_following_solutions(document: &mut ExportDocument, original: &ExportDocument, metrics: &(impl PrintMetrics + ?Sized), office: bool) -> Value {
     let automatic = document.questions.iter().enumerate()
         .filter_map(|(index, q)| (q.tail_policy == crate::TailPolicy::AutoFigures).then_some(index)).collect();
     let mut changes = Vec::new();
     if document.teacher { return json!(changes); }
+    let min_prose = document.layout_spec.min_side_prose_mm;
+    let min_scale = document.layout_spec.auto_picture_scale_range.0;
+    let allow_tight = document.layout_spec.allow_tight_line_spacing;
     let pending = document.questions.iter().enumerate().filter_map(|(index, q)| {
         (q.kind == crate::QuestionKind::Solution && q.tail_policy == crate::TailPolicy::AutoFigures
             && q.answer_lines == 0 && q.spacing_reduction == 0 && !q.compact_spacing && !q.starts_new_page()
             && safe_blocks(&q.blocks) && !visible_heading(&q.blocks) && figures(&q.blocks) > 0).then_some(index)
     }).collect::<Vec<_>>();
+    let tight_modes: &[bool] = if allow_tight { &[false, true] } else { &[false] };
     for target in pending {
         // Earlier recovery can move later questions to a different page or
         // already finish them. Guard each trial against the latest commit.
@@ -886,7 +1027,7 @@ pub(super) fn recover_following_solutions(document: &mut ExportDocument, origina
         if document.questions[target].spacing_reduction != 0
             || before.questions[target][0] >= before.questions[target][1] { continue; }
         let page = before.questions[target][0];
-        for tight in [false, true] {
+        for &tight in tight_modes {
             let mut candidate = document.clone();
             if tight {
                 for entry in entries(document).into_iter().rev().filter(|entry| entry.end <= target) {
@@ -905,11 +1046,11 @@ pub(super) fn recover_following_solutions(document: &mut ExportDocument, origina
             // Finish with the normal output budget, restoring the target from
             // its immutable reference before each absolute 100%..90% trial.
             let mut accepted = None;
-            for scale in (90..=100).rev() {
+            for scale in (min_scale..=100).rev() {
                 let mut trial = candidate.clone();
                 if !restore_picture_sizes(&original.questions[target..target+1], &mut trial.questions[target..target+1]) { break; }
                 scale_figures(&mut trial.questions[target].blocks, f64::from(scale) / 100.);
-                if resize_columns(&mut trial.questions[target].blocks, metrics).is_none() { continue; }
+                if resize_columns_with_spec(&mut trial.questions[target].blocks, min_prose, metrics).is_none() { continue; }
                 let Some(after) = view(&trial, metrics, office, SAFE_BOTTOM) else { continue; };
                 let Some(after_physical) = view(&trial, metrics, office, PHYSICAL_BOTTOM) else { continue; };
                 if after.questions[target][..2] == [page; 2] && retains(&after, &before)

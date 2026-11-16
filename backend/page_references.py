@@ -1,7 +1,7 @@
 """Contextual typography for page citations, without changing their spelling."""
 import re
 
-from .exports import Node
+from .content_tree import Node
 
 REFERENCE = re.compile(r'(?<![A-Za-z0-9_])(?P<marker>[Pp]{1,2}\.?)\s*\d+(?:\s*[–—\-~～至、,，]\s*\d+)*(?![A-Za-z0-9_])')
 CUE = re.compile(r'(?:教+材+|课+本+|教+科+书+|参考书|参见|参考|见)\s*$')

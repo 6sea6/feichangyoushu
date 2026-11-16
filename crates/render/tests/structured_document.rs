@@ -29,7 +29,7 @@ fn one_public_document_writes_editable_table_math_and_original_picture_bytes_for
         .unwrap()
         .clone();
     let image_bytes = match &image {
-        Block::Figure { value } => value.png.clone(),
+        Block::Figure { value } => value.png.to_vec(),
         _ => unreachable!(),
     };
     document.questions[0].blocks = vec![Block::Table {

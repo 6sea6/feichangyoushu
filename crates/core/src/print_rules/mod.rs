@@ -18,15 +18,33 @@ pub const LINE_MM:f64=5.5;
 pub trait PrintMetrics {
     fn text_width_pt(&self,text:&str,font_pt:f64)->Option<f64>;
     fn styled_text_width_pt(&self,text:&str,font_pt:f64,_bold:bool,_italic:bool)->Option<f64>{self.text_width_pt(text,font_pt)}
+    fn char_width_pt(&self,ch:char,font_pt:f64,bold:bool,italic:bool)->Option<f64>{
+        let mut buf=[0u8;4];
+        self.styled_text_width_pt(ch.encode_utf8(&mut buf),font_pt,bold,italic)
+    }
     /// Natural font line box before the document's 1.2 spacing multiplier.
     /// Unknown vertical metrics must not earn page-fit space credit.
     fn text_height_pt(&self,_text:&str,_font_pt:f64)->Option<f64>{None}
     /// Upper bound for readers with additional baseline leading.
     fn text_height_with_baseline_pt(&self,text:&str,font_pt:f64)->Option<f64>{self.text_height_pt(text,font_pt)}
+    fn char_height_pt(&self,ch:char,font_pt:f64,conservative:bool)->Option<f64>{
+        let mut buf=[0u8;4];
+        let s=ch.encode_utf8(&mut buf);
+        if conservative{self.text_height_with_baseline_pt(s,font_pt)}else{self.text_height_pt(s,font_pt)}
+    }
     fn math_size_pt(&self,node:&Node,font_pt:f64)->Option<(f64,f64)>;
     fn office_math_size_pt(&self,node:&Node,font_pt:f64)->Option<(f64,f64)>{self.math_size_pt(node,font_pt)}
     /// Emitted inline Office run, after conservative layout selection.
     fn office_inline_math_size_pt(&self,node:&Node,font_pt:f64)->Option<(f64,f64)>{self.office_math_size_pt(node,font_pt)}
+    fn math_ast_size_pt(&self,_ast_hash:u64,build_node:&mut dyn FnMut()->Option<Node>,font_pt:f64)->Option<(f64,f64)>{
+        let node=build_node()?;self.math_size_pt(&node,font_pt)
+    }
+    fn office_math_ast_size_pt(&self,_ast_hash:u64,build_node:&mut dyn FnMut()->Option<Node>,font_pt:f64)->Option<(f64,f64)>{
+        let node=build_node()?;self.office_math_size_pt(&node,font_pt)
+    }
+    fn office_inline_math_ast_size_pt(&self,_ast_hash:u64,build_node:&mut dyn FnMut()->Option<Node>,font_pt:f64)->Option<(f64,f64)>{
+        let node=build_node()?;self.office_inline_math_size_pt(&node,font_pt)
+    }
     fn image_size_px(&self,source:&str)->Option<(f64,f64)>;
 }
 
@@ -45,11 +63,26 @@ impl<M> CachedMetrics<M>{
 impl<M:PrintMetrics> PrintMetrics for CachedMetrics<M>{
  fn text_width_pt(&self,text:&str,font:f64)->Option<f64>{match self.measured(format!("t:{:x}:{text}",font.to_bits()),||MetricValue::Width(self.inner.text_width_pt(text,font))){MetricValue::Width(value)=>value,_=>unreachable!()}}
  fn styled_text_width_pt(&self,text:&str,font:f64,bold:bool,italic:bool)->Option<f64>{match self.measured(format!("s:{bold}:{italic}:{:x}:{text}",font.to_bits()),||MetricValue::Width(self.inner.styled_text_width_pt(text,font,bold,italic))){MetricValue::Width(value)=>value,_=>unreachable!()}}
+ fn char_width_pt(&self,ch:char,font:f64,bold:bool,italic:bool)->Option<f64>{
+  match self.measured(format!("c:{bold}:{italic}:{:x}:{ch}",font.to_bits()),||MetricValue::Width(self.inner.char_width_pt(ch,font,bold,italic))){MetricValue::Width(value)=>value,_=>unreachable!()}
+ }
  fn text_height_pt(&self,text:&str,font:f64)->Option<f64>{match self.measured(format!("h:{:x}:{text}",font.to_bits()),||MetricValue::Width(self.inner.text_height_pt(text,font))){MetricValue::Width(value)=>value,_=>unreachable!()}}
  fn text_height_with_baseline_pt(&self,text:&str,font:f64)->Option<f64>{match self.measured(format!("H:{:x}:{text}",font.to_bits()),||MetricValue::Width(self.inner.text_height_with_baseline_pt(text,font))){MetricValue::Width(value)=>value,_=>unreachable!()}}
+ fn char_height_pt(&self,ch:char,font:f64,conservative:bool)->Option<f64>{
+  match self.measured(format!("k:{conservative}:{:x}:{ch}",font.to_bits()),||MetricValue::Width(self.inner.char_height_pt(ch,font,conservative))){MetricValue::Width(value)=>value,_=>unreachable!()}
+ }
  fn math_size_pt(&self,node:&Node,font:f64)->Option<(f64,f64)>{match self.measured(format!("m:{:x}:{}",font.to_bits(),node.serialize()),||MetricValue::Size(self.inner.math_size_pt(node,font))){MetricValue::Size(value)=>value,_=>unreachable!()}}
  fn office_math_size_pt(&self,node:&Node,font:f64)->Option<(f64,f64)>{match self.measured(format!("M:{:x}:{}",font.to_bits(),node.serialize()),||MetricValue::Size(self.inner.office_math_size_pt(node,font))){MetricValue::Size(value)=>value,_=>unreachable!()}}
  fn office_inline_math_size_pt(&self,node:&Node,font:f64)->Option<(f64,f64)>{match self.measured(format!("I:{:x}:{}",font.to_bits(),node.serialize()),||MetricValue::Size(self.inner.office_inline_math_size_pt(node,font))){MetricValue::Size(value)=>value,_=>unreachable!()}}
+ fn math_ast_size_pt(&self,ast_hash:u64,build_node:&mut dyn FnMut()->Option<Node>,font:f64)->Option<(f64,f64)>{
+  match self.measured(format!("ma:{:x}:{ast_hash:x}",font.to_bits()),||MetricValue::Size(self.inner.math_ast_size_pt(ast_hash,build_node,font))){MetricValue::Size(value)=>value,_=>unreachable!()}
+ }
+ fn office_math_ast_size_pt(&self,ast_hash:u64,build_node:&mut dyn FnMut()->Option<Node>,font:f64)->Option<(f64,f64)>{
+  match self.measured(format!("Ma:{:x}:{ast_hash:x}",font.to_bits()),||MetricValue::Size(self.inner.office_math_ast_size_pt(ast_hash,build_node,font))){MetricValue::Size(value)=>value,_=>unreachable!()}
+ }
+ fn office_inline_math_ast_size_pt(&self,ast_hash:u64,build_node:&mut dyn FnMut()->Option<Node>,font:f64)->Option<(f64,f64)>{
+  match self.measured(format!("Ia:{:x}:{ast_hash:x}",font.to_bits()),||MetricValue::Size(self.inner.office_inline_math_ast_size_pt(ast_hash,build_node,font))){MetricValue::Size(value)=>value,_=>unreachable!()}
+ }
  fn image_size_px(&self,source:&str)->Option<(f64,f64)>{match self.measured(format!("i:{source}"),||MetricValue::Size(self.inner.image_size_px(source))){MetricValue::Size(value)=>value,_=>unreachable!()}}
 }
 #[cfg(test)]mod tests{

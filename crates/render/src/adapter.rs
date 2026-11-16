@@ -19,6 +19,7 @@ fn protected_figure_slot(node:&Node)->bool {
         || node.children.iter().filter_map(Tree::element).any(protected_figure_slot)
 }
 type Assets<'a> = dyn FnMut(&str) -> Result<Vec<u8>> + 'a;
+type PngAssets<'a> = dyn FnMut(&str) -> Result<crate::PngBytes> + 'a;
 
 fn tail_policy(source:&Value,teacher:bool,answer_lines:u8)->crate::TailPolicy {
     use crate::TailPolicy::*;
@@ -60,10 +61,67 @@ impl ExportDocument {
     ) -> Result<Self> {
         Self::from_prepared_with_progress(input,questions,revision,assets,&mut |_,_|{})
     }
-    pub fn from_prepared_with_progress(input:&ExportInput,questions:&[Value],revision:&str,assets:&mut Assets<'_>,progress:&mut dyn FnMut(usize,usize))->Result<Self>{
+    pub fn from_prepared_with_progress(
+        input:&ExportInput,
+        questions:&[Value],
+        revision:&str,
+        assets:&mut Assets<'_>,
+        progress:&mut dyn FnMut(usize,usize),
+    )->Result<Self>{
+        Self::from_prepared_with_spec_and_progress(input,questions,revision,crate::PrintLayoutSpec::standard_a4(),assets,progress)
+    }
+    pub fn from_prepared_with_spec_and_progress(
+        input:&ExportInput,
+        questions:&[Value],
+        revision:&str,
+        layout_spec:crate::PrintLayoutSpec,
+        assets:&mut Assets<'_>,
+        progress:&mut dyn FnMut(usize,usize),
+    )->Result<Self>{
+        let mut png_pool = std::collections::HashMap::<String, crate::PngBytes>::new();
+        let mut shared_assets = |source: &str| -> Result<crate::PngBytes> {
+            let raw = assets(source)?;
+            if let Some(existing) = png_pool.get(source) {
+                if existing.as_slice() == raw.as_slice() {
+                    return Ok(existing.clone());
+                }
+            }
+            let shared = crate::PngBytes::from(raw);
+            png_pool.insert(source.to_owned(), shared.clone());
+            Ok(shared)
+        };
+        Self::from_prepared_shared_with_spec_and_progress(
+            input,
+            questions,
+            revision,
+            layout_spec,
+            &mut shared_assets,
+            progress,
+        )
+    }
+    pub fn from_prepared_shared_with_spec_and_progress(
+        input:&ExportInput,
+        questions:&[Value],
+        revision:&str,
+        layout_spec:crate::PrintLayoutSpec,
+        assets:&mut PngAssets<'_>,
+        progress:&mut dyn FnMut(usize,usize),
+    )->Result<Self>{
         if questions.is_empty() || questions.len() != input.questions.len() {
             return Err(invalid("打印整理不能增删所选题目"));
         }
+        let body_width = layout_spec.body_width_mm();
+        let mut png_pool = std::collections::HashMap::<String, crate::PngBytes>::new();
+        let mut pooled_assets = |source: &str| -> Result<crate::PngBytes> {
+            let shared = assets(source)?;
+            if let Some(existing) = png_pool.get(source) {
+                if existing == &shared {
+                    return Ok(existing.clone());
+                }
+            }
+            png_pool.insert(source.to_owned(), shared.clone());
+            Ok(shared)
+        };
         let mut result = vec![];
         for (index, (question, source)) in questions.iter().zip(&input.questions).enumerate() {
             progress(index,questions.len());
@@ -86,9 +144,9 @@ impl ExportDocument {
                         body.extend(markup(
                             html,
                             &kind,
-                            175.,
+                            body_width,
                             TextFormatting::default(),
-                            assets,
+                            &mut pooled_assets,
                         ).map_err(context)?);
                     }
                 }
@@ -99,7 +157,7 @@ impl ExportDocument {
                     .and_then(Value::as_str)
                     .filter(|html| !html.is_empty())
                 {
-                    body = markup(html, &kind, 175., TextFormatting::default(), assets).map_err(context)?;
+                    body = markup(html, &kind, body_width, TextFormatting::default(), &mut pooled_assets).map_err(context)?;
                 } else {
                     body.push(Block::Paragraph {
                         content: vec![Inline::StyledText {
@@ -121,7 +179,7 @@ impl ExportDocument {
                 {
                     Some(html) => Some(ReviewedAnswer {
                         reviewed: true,
-                        blocks: markup(html, &kind, 175., Default::default(), assets).map_err(context)?,
+                        blocks: markup(html, &kind, body_width, Default::default(), &mut pooled_assets).map_err(context)?,
                     }),
                     None => None,
                 }
@@ -196,7 +254,22 @@ impl ExportDocument {
             questions: result,
             short_flows: vec![],
             auto_figures: questions.iter().enumerate().filter_map(|(i,q)|q["_print_auto_figure_units"].as_u64().map(|units|crate::AutoFigure{question:i,horizontal_units:units as usize})).collect(),
+            auto_solutions: questions.iter().zip(&input.questions).enumerate().filter_map(|(i,(q,source))|{
+                if math_bank_core::export_input::question_type(q)!="解答题"||tail_policy(source,input.request.teacher,0)!=crate::TailPolicy::AutoFigures{return None;}
+                let target=q["_print_auto_solution_budget"].as_u64().filter(|n|*n<=30)?;
+                let tree=math_bank_core::export_tree::parse(q["stem_html"].as_str()?);
+                fn find(n:&Node,out:&mut Vec<usize>)->Option<()>{
+                    if n.has_class("figure-group"){
+                        if n.attr("data-print-auto-width")!=Some("true"){return None;}
+                        out.push(figure_size::figure_horizontal_units(n));return Some(());
+                    }
+                    for c in n.children.iter().filter_map(Tree::element){find(c,out)?;}Some(())
+                }
+                let mut cols=vec![];find(&tree,&mut cols)?;
+                (cols.len()==1).then(||crate::AutoSolution{question:i,target_lines:target as u8,logical_columns:cols[0]})
+            }).collect(),
             figure_choices_done:false,
+            layout_spec,
         };
         document.validate()?;
         Ok(document)
@@ -222,7 +295,7 @@ fn markup(
     kind: &str,
     width: f64,
     formatting: TextFormatting,
-    assets: &mut Assets<'_>,
+    assets: &mut PngAssets<'_>,
 ) -> Result<Vec<Block>> {
     math_bank_core::course_validation::validate_table_captions(source).map_err(|error| invalid(&error.to_string()))?;
     let mut root = math_bank_core::export_tree::parse(source);
@@ -234,7 +307,7 @@ fn children(
     kind: &str,
     width: f64,
     formatting: TextFormatting,
-    assets: &mut Assets<'_>,
+    assets: &mut PngAssets<'_>,
 ) -> Result<Vec<Block>> {
     let mut output = vec![];
     let mut inline = vec![];
@@ -257,7 +330,7 @@ fn visit(
     kind: &str,
     width: f64,
     mut formatting: TextFormatting,
-    assets: &mut Assets<'_>,
+    assets: &mut PngAssets<'_>,
     inline: &mut Vec<Inline>,
     output: &mut Vec<Block>,
 ) -> Result<()> {
@@ -321,7 +394,7 @@ fn visit(
         return Ok(());
     }
     if node.has_class("blank") || node.attr("data-math-role") == Some("blank") {
-        let maximum = width.clamp(0.1, 175.);
+        let maximum = width.max(0.1);
         let width_mm=math_bank_core::answer_slots::width_mm(node).unwrap_or(16.).clamp(0.1,maximum);
         let marker_width_mm=number(node,"data-marker-width-mm")?.unwrap_or(0.);
         inline.push(if marker_width_mm>0.{Inline::AnswerSlot{width_mm,fence_width_mm:0.,parentheses:None,marker_width_mm,right_align:None}}else{Inline::Blank{width_mm}});
@@ -523,7 +596,7 @@ fn data_table(
     kind: &str,
     width: f64,
     formatting: TextFormatting,
-    assets: &mut Assets<'_>,
+    assets: &mut PngAssets<'_>,
 ) -> Result<Table> {
     let mut source_rows = vec![];
     table_rows(node, &mut source_rows);
@@ -601,7 +674,7 @@ fn group_table(
     kind: &str,
     width: f64,
     formatting: TextFormatting,
-    assets: &mut Assets<'_>,
+    assets: &mut PngAssets<'_>,
 ) -> Result<Option<Table>> {
     let items = node
         .children
@@ -726,7 +799,7 @@ fn side_table(
     kind: &str,
     width: f64,
     formatting: TextFormatting,
-    assets: &mut Assets<'_>,
+    assets: &mut PngAssets<'_>,
 ) -> Result<Option<Table>> {
     let text = node
         .children
@@ -784,7 +857,7 @@ fn figure_row(
     kind: &str,
     width: f64,
     formatting: TextFormatting,
-    assets: &mut Assets<'_>,
+    assets: &mut PngAssets<'_>,
 ) -> Result<Option<Table>> {
     let figures = node
         .children

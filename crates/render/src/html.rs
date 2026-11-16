@@ -1,7 +1,6 @@
 use crate::{Block, ExportDocument, ExportFonts, Inline, QuestionKind, Result, TextStyle};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::BTreeMap;
-use sha2::{Digest,Sha256};
 
 pub fn print_html(document: &ExportDocument) -> Result<String> {
     print_html_with_fonts(document, &ExportFonts::default())
@@ -16,30 +15,55 @@ pub fn print_html_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> 
 pub fn print_html_with_vectors(document:&ExportDocument,fonts:&ExportFonts,vectors:&BTreeMap<String,Vec<u8>>)->Result<String>{
     document.validate()?;
     fonts.validate()?;
+    let spec = &document.layout_spec;
+    let body_width_mm = spec.body_width_mm();
+    let page_size_css = if (spec.page_width_mm - 210.0).abs() < 1e-6 && (spec.page_height_mm - 297.0).abs() < 1e-6 {
+        "A4".to_owned()
+    } else {
+        format!("{}mm {}mm", spec.page_width_mm, spec.page_height_mm)
+    };
+    let page_margin_css = if (spec.margin_left_mm - spec.margin_right_mm).abs() < 1e-6 {
+        format!("{}mm {}mm {}mm", spec.margin_top_mm, spec.margin_right_mm, spec.margin_bottom_mm)
+    } else {
+        format!("{}mm {}mm {}mm {}mm", spec.margin_top_mm, spec.margin_right_mm, spec.margin_bottom_mm, spec.margin_left_mm)
+    };
     let mut html = format!(
         r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="generator-revision" content="{}"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'"><title>{}</title><style>
-@page {{ size:A4; margin:16.5mm 17.5mm 15.5mm; }}
-* {{ box-sizing:border-box; }} body {{ margin:0; width:175mm; color:#000; font-family:"Times New Roman","SimSun",serif; font-size:10.5pt; line-height:1.2; }}
-h1 {{ font-size:16pt; text-align:center; margin:0 0 5mm; }} p {{ margin:0 0 2mm; orphans:2; widows:2; }}
+@page {{ size:{page_size_css}; margin:{page_margin_css}; }}
+* {{ box-sizing:border-box; }} body {{ margin:0; width:{body_width_mm}mm; color:#000; font-family:"Times New Roman","SimSun",serif; font-size:{}pt; line-height:{}; }}
+h1 {{ font-size:{}pt; text-align:center; margin:0 0 5mm; }} p {{ margin:0 0 2mm; orphans:2; widows:2; }}
 .question > .heading + p:has(+ table) {{ break-after:avoid; }}
 .question p:has(+figure),.question p:has(+.table-layout),.question p:has(+.table-data-row) {{ break-after:avoid; }}
 .figure-batch {{ break-inside:auto; }}
 .figure-batch-same-page {{ break-inside:avoid; overflow:clip; }}
 .question.trim-figure-tail>.table-figures:last-child,.question.trim-figure-tail>.table-figures:last-child .figure-caption {{ margin-bottom:0; }}
-.print-table.table-figures {{ margin-left:auto; margin-right:0; }} .table-figures figure {{ text-align:center; }} .figure-caption {{ text-align:center; font-size:9pt; }} figure:has(+ .figure-caption) {{ break-after:avoid; }}
-.student {{ margin-bottom:5mm; }} .question {{ margin-bottom:3mm; }} .heading {{ break-after:avoid; }} .flow-short p {{ break-after:auto; orphans:1; widows:1; }} math {{ font-family:"Cambria Math",math; font-size:10.5pt; }}
+.print-table.table-figures {{ margin-left:auto; margin-right:0; }} .table-figures figure {{ text-align:center; }} .figure-caption {{ text-align:center; font-size:{}pt; }} figure:has(+ .figure-caption) {{ break-after:avoid; }}
+.student {{ margin-bottom:5mm; }} .question {{ margin-bottom:3mm; }} .heading {{ break-after:avoid; }} .flow-short p {{ break-after:auto; orphans:1; widows:1; }} math {{ font-family:"Cambria Math",math; font-size:{}pt; }}
+mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"] {{ text-align:-webkit-left; text-align:left; }} mtable[columnalign="right"]>mtr>mtd,mtd[columnalign="right"] {{ text-align:-webkit-right; text-align:right; }}
 .question.flow-short>p:first-child {{ break-after:auto; orphans:2; }}
 .question.picture-choice-panel {{ break-inside:avoid; }}
 .question p:has(+.table-picture-options) {{ break-inside:avoid; break-after:avoid; }}
 .question.flow-short>p>.fill-stop {{ white-space:nowrap; }}
 .question.flow-short>p>.fill-stop>.fill-stop-mark {{ margin-inline-end:-.5mm; }}
-.question.tight-print-body p:not(.figure-caption) {{ line-height:1; }}
-.display-math {{ margin:2mm 0; }} figure {{ margin:1mm 0 2mm; text-align:right; break-inside:avoid; }} img {{ max-width:175mm; height:auto; }}
-.variable {{ font-style:italic; }} .unit {{ font-style:normal; }} .page-break {{ break-before:page; }} .answer-line {{ height:5.5mm; break-inside:avoid; }}
+.question.tight-print-body p:not(.figure-caption) {{ line-height:{}; }}
+.display-math {{ margin:2mm 0; }} figure {{ margin:1mm 0 2mm; text-align:right; break-inside:avoid; }} img {{ max-width:{body_width_mm}mm; height:auto; }}
+.variable {{ font-style:italic; }} .unit {{ font-style:normal; }} .page-break {{ break-before:page; }} .answer-line {{ height:{}mm; break-inside:avoid; }}"#,
+        escape(&document.generator_revision),
+        escape(&document.title),
+        spec.body_font_pt,
+        spec.normal_line_spacing,
+        spec.title_font_pt,
+        spec.caption_font_pt,
+        spec.body_font_pt,
+        spec.tight_line_spacing,
+        spec.answer_line_height_mm,
+    );
+    html.push_str(&format!(
+        r#"
 /* Bind only a real following unit inside this question. A terminal lone
    paragraph must not propagate break-after:avoid into the next question. */
 .question>p:first-child:has(+.table-options),.question>p:first-child:has(+.table-calculations),.question>p:first-child:has(+.display-math),.question.keep-short-intro>p:first-child,.question.keep-short-intro>.table-layout:first-child>tbody>tr:first-child>td:first-child>p:first-child {{ break-after:avoid; }}
-.print-table {{ border-collapse:collapse; table-layout:fixed; margin:1mm 0 2mm; }} .print-table td,.print-table th {{ vertical-align:top; padding:1mm; }} .table-data td,.table-data th {{ background:#fff;color:#000; }} .table-caption {{ caption-side:bottom;text-align:center;font-size:9pt;line-height:1.2;padding:1mm 0 0;break-before:avoid;color:#000;background:#fff; }} .table-data thead {{ break-after:avoid; }} .table-data tr {{ break-inside:avoid; }} .table-data td,.table-data th {{ border:.5pt solid #000; }} .table-options td {{ padding:0 2mm; }} .table-calculations td {{ padding:0; }} .table-figures>tbody>tr>td,.table-layout>tbody>tr>td,.table-data-row>tbody>tr>td {{ padding:0; }} .table-data-row {{ break-inside:avoid; }} .table-data-row .table-data {{ margin:0; }} .table-data:has(>caption)>tbody>tr:last-child {{ break-after:avoid; }} .print-table figure {{ margin:0; }} .print-table p:last-child {{ margin-bottom:0; }} .table-options tr,.table-calculations tr,.table-figures tr {{ break-inside:avoid; }}
+.print-table {{ border-collapse:collapse; table-layout:fixed; margin:1mm 0 2mm; }} .print-table td,.print-table th {{ vertical-align:top; padding:1mm; }} .table-data td,.table-data th {{ background:#fff;color:#000; }} .table-caption {{ caption-side:bottom;text-align:center;font-size:{}pt;line-height:{};padding:1mm 0 0;break-before:avoid;color:#000;background:#fff; }} .table-data thead {{ break-after:avoid; }} .table-data tr {{ break-inside:avoid; }} .table-data td,.table-data th {{ border:.5pt solid #000; }} .table-options td {{ padding:0 2mm; }} .table-calculations td {{ padding:0; }} .table-figures>tbody>tr>td,.table-layout>tbody>tr>td,.table-data-row>tbody>tr>td {{ padding:0; }} .table-data-row {{ break-inside:avoid; }} .table-data-row .table-data {{ margin:0; }} .table-data:has(>caption)>tbody>tr:last-child {{ break-after:avoid; }} .print-table figure {{ margin:0; }} .print-table p:last-child {{ margin-bottom:0; }} .table-options tr,.table-calculations tr,.table-figures tr {{ break-inside:avoid; }}
 .print-table figure.row-figure {{ display:flex; align-items:center; justify-content:center; margin:1mm 0 2mm; }} .print-table figure.row-figure:has(+ .figure-caption) {{ margin-bottom:1mm; }} .row-figure img {{ display:block; flex:none; }}
 .table-short-flow {{ break-inside:avoid; }} .table-short-flow>tbody>tr>td,.table-question-stack>tbody>tr>td {{ padding:0; }} .table-question-stack {{ margin:0; }} .table-question-stack>tbody>tr+tr>td {{ padding-top:8pt; }} .compact-print .table-question-stack>tbody>tr+tr>td {{ padding-top:var(--tail-leading,6.4pt); }}
 /* Sequential atomic panels share one image band; do not stack table margins
@@ -47,16 +71,17 @@ h1 {{ font-size:16pt; text-align:center; margin:0 0 5mm; }} p {{ margin:0 0 2mm;
 .table-short-flow>tbody>tr>td:has(>.table-figures+.table-figures)>.table-figures {{ margin:0; }}
 .table-short-flow>tbody>tr>td:has(>.table-figures+.table-figures)>.table-figures+.table-figures {{ margin-top:1mm; }}
 .table-short-flow>tbody>tr>td:has(>.table-figures+.table-figures)>.table-figures>tbody>tr>td>figure.row-figure {{ margin-top:0; }}
-.table-flow-grid {{ break-inside:avoid;margin:0; }} .table-flow-grid>tbody>tr>td {{ padding:0; }} .flow-box {{ margin:0;break-inside:avoid; }} .flow-box>p {{ margin:0;line-height:1.2;orphans:1;widows:1; }} .flow-box>.table-options {{ margin:0; }} .flow-box .table-options p {{ margin:0; }}
+.table-flow-grid {{ break-inside:avoid;margin:0; }} .table-flow-grid>tbody>tr>td {{ padding:0; }} .flow-box {{ margin:0;break-inside:avoid; }} .flow-box>p {{ margin:0;line-height:{};orphans:1;widows:1; }} .flow-box>.table-options {{ margin:0; }} .flow-box .table-options p {{ margin:0; }}
 .question.flow-tail-join {{ margin-bottom:0; }}
 .table-layout>tbody>tr>td>.table-figures+.table-figures {{ margin-top:var(--tail-before,1mm); }}
 .table-layout>tbody>tr>td>.table-figures:has(+.figure-caption) {{ margin-bottom:var(--tail-gap,1mm); }}
 .table-table-figure>tbody>tr>td {{ vertical-align:middle; }}
 </style></head><body><h1>{}</h1>"#,
-        escape(&document.generator_revision),
-        escape(&document.title),
+        spec.caption_font_pt,
+        spec.normal_line_spacing,
+        spec.normal_line_spacing,
         escape(&document.title)
-    );
+    ));
     let mut font_css = String::new();
     let mut font_licenses = String::new();
     for face in fonts.faces() {
@@ -82,7 +107,7 @@ h1 {{ font-size:16pt; text-align:center; margin:0 0 5mm; }} p {{ margin:0 0 2mm;
         fonts.latin.family, fonts.chinese.family, fonts.math.family,
     ));
     font_css.push_str(&fonts.glyph_css());
-    font_css.push_str(&format!(".answer-right>.answer-fence{{font-family:'{}',serif;font-size:10.5pt;font-weight:normal;font-style:normal;}}",fonts.latin.family));
+    font_css.push_str(&format!(".answer-right>.answer-fence{{font-family:'{}',serif;font-size:{}pt;font-weight:normal;font-style:normal;}}",fonts.latin.family,spec.body_font_pt));
     font_css.push_str(&format!(".parallel-symbol{{font-family:'{}',serif!important;font-style:normal!important;}}",fonts.chinese.family));
     html.push_str(&format!("<style>{font_css}</style>"));
     // Table containers do not earn another picture/paragraph gap. Their cells
@@ -108,17 +133,18 @@ h1 {{ font-size:16pt; text-align:center; margin:0 0 5mm; }} p {{ margin:0 0 2mm;
         }
         let next = document.questions.get(end);
         html.push_str(&format!("<section class=\"question{}{}{}{}{}{}{}{}\">",if question.kind==QuestionKind::Solution{""}else{" flow-short"},if question.compact_spacing||question.spacing_reduction>0{" compact-print"}else{""},if next.is_some_and(|next|next.compact_spacing||next.spacing_reduction>0){" before-compact-print"}else{""},if crate::short_flow::joins_after_flow(document,end){" flow-tail-join"}else{""},if question.trim_figure_tail{" trim-figure-tail"}else{""},if question.keep_short_intro{" keep-short-intro"}else{""},if question.tight_line_spacing{" tight-print-body"}else{""},if crate::model::picture_choice_panel(&body){" picture-choice-panel"}else{""}));
-        let reduction=question.spacing_reduction.max(if question.compact_spacing{20}else{0});
-        let next=next.map_or(0,|q|q.spacing_reduction.max(if q.compact_spacing{20}else{0}));
+        let max_red = spec.max_spacing_reduction_pct;
+        let reduction=question.spacing_reduction.max(if question.compact_spacing{max_red}else{0});
+        let next=next.map_or(0,|q|q.spacing_reduction.max(if q.compact_spacing{max_red}else{0}));
         if reduction>0||next>0{
             let k=1.-f64::from(reduction)/100.;let lead=8.*k;let next_lead=8.*(1.-f64::from(next)/100.);
             let at=html.rfind('>').unwrap();html.insert_str(at,&format!(" style=\"--tail-leading:{lead}pt;--tail-next-leading:{next_lead}pt;--tail-paragraph:{}mm;--tail-before:{k}mm;--tail-gap:{k}mm;--tail-after:{}mm\"",2.*k,2.*k));
         }
-        blocks(&mut html, &body,vectors)?;
+        blocks(&mut html, &body,vectors,spec.body_font_pt)?;
         if document.teacher {
             if let Some(answer) = question.answer.as_ref().filter(|answer| answer.reviewed) {
                 html.push_str("<p class=\"heading\">参考答案</p>");
-                blocks(&mut html, &answer.blocks,vectors)?;
+                blocks(&mut html, &answer.blocks,vectors,spec.body_font_pt)?;
             }
         }
         html.push_str("</section>");
@@ -150,27 +176,27 @@ slot.dataset.answerPlacement=aligned?'right':'inline';
     Ok(html)
 }
 
-fn blocks(html: &mut String, content: &[Block],vectors:&BTreeMap<String,Vec<u8>>) -> Result<()> {
-    blocks_in_figure_row(html,content,None,vectors)
+fn blocks(html: &mut String, content: &[Block],vectors:&BTreeMap<String,Vec<u8>>,body_font_pt:f64) -> Result<()> {
+    blocks_in_figure_row(html,content,None,vectors,body_font_pt)
 }
 
-fn blocks_in_figure_row(html:&mut String,content:&[Block],row_height:Option<f64>,vectors:&BTreeMap<String,Vec<u8>>)->Result<()> {
+fn blocks_in_figure_row(html:&mut String,content:&[Block],row_height:Option<f64>,vectors:&BTreeMap<String,Vec<u8>>,body_font_pt:f64)->Result<()> {
     for block in content {
         match block {
             Block::FlowBox{content,height_mm,gap_before_mm}=>{
                 let minimum=if content.is_empty(){format!("min-height:{}mm;",height_mm+gap_before_mm)}else{String::new()};
                 html.push_str(&format!("<div class=\"flow-box\" style=\"{minimum}padding-top:{gap_before_mm}mm\">"));
-                blocks(html,content,vectors)?;html.push_str("</div>");
+                blocks(html,content,vectors,body_font_pt)?;html.push_str("</div>");
             }
             Block::Paragraph { content }|Block::Caption{content} => {
                 html.push_str(if matches!(block,Block::Caption{..}){"<p class=\"figure-caption\">"}else if crate::solution_intro::section_heading(content){"<p class=\"heading\">"}else{"<p>"});
-                inlines(html, content)?;
+                inlines(html, content, body_font_pt)?;
                 html.push_str("</p>");
             }
             Block::Formula { value } => { html.push_str("<div class=\"display-math\">"); html.push_str(&value.to_mathml()?); html.push_str("</div>"); }
             Block::Figure { value } => {
                 let row=row_height.map(|height|format!(" class=\"row-figure\" style=\"height:{height}mm\"")).unwrap_or_default();
-                let vector=if vectors.is_empty(){None}else{vectors.get(&hex::encode(Sha256::digest(&value.png)))};
+                let vector=if vectors.is_empty(){None}else{vectors.get(&value.png.sha256_hex())};
                 let (mime,bytes)=vector.map_or(("image/png",value.png.as_slice()),|svg|("image/svg+xml",svg.as_slice()));
                 html.push_str(&format!("<figure{row}><img alt=\"{}\" src=\"data:{mime};base64,{}\" style=\"width:{}mm;height:{}mm\"></figure>", escape(&value.alt), STANDARD.encode(bytes), value.width_mm, value.height_mm));
             },
@@ -181,7 +207,7 @@ fn blocks_in_figure_row(html:&mut String,content:&[Block],row_height:Option<f64>
                 html.push_str(&format!("<table class=\"print-table table-{role}{paired}\" style=\"width:{}mm\">",value.columns_mm.iter().sum::<f64>()));
                 if let Some(content) = &value.caption {
                     html.push_str("<caption class=\"table-caption\">");
-                    inlines(html, content)?;
+                    inlines(html, content, body_font_pt)?;
                     html.push_str("</caption>");
                 }
                 html.push_str("<colgroup>");
@@ -190,7 +216,7 @@ fn blocks_in_figure_row(html:&mut String,content:&[Block],row_height:Option<f64>
                 for (row_index,row) in value.rows.iter().enumerate(){
                     if headers>0&&row_index==headers{html.push_str("</thead><tbody>");}
                     let row_height=value.figure_row_height_mm(row.iter().map(|cell|cell.content.as_slice()));
-                    html.push_str("<tr>");for cell in row{let tag=if cell.header{"th"}else{"td"};html.push_str(&format!("<{tag} colspan=\"{}\" rowspan=\"{}\">",cell.column_span,cell.row_span));blocks_in_figure_row(html,&cell.content,row_height,vectors)?;html.push_str(&format!("</{tag}>"));}html.push_str("</tr>");
+                    html.push_str("<tr>");for cell in row{let tag=if cell.header{"th"}else{"td"};html.push_str(&format!("<{tag} colspan=\"{}\" rowspan=\"{}\">",cell.column_span,cell.row_span));blocks_in_figure_row(html,&cell.content,row_height,vectors,body_font_pt)?;html.push_str(&format!("</{tag}>"));}html.push_str("</tr>");
                 }
                 html.push_str(if headers==value.rows.len(){"</thead></table>"}else{"</tbody></table>"});
             },
@@ -223,7 +249,7 @@ fn punctuation(value:&crate::Math)->Option<&str>{
 }
 fn fill_marker(value:&Inline)->bool{matches!(value,Inline::Text{text,..}|Inline::StyledText{text,..} if text.trim_start().starts_with('▲')&&text.chars().count()<=4)}
 
-fn inlines(html: &mut String, content: &[Inline]) -> Result<()> {
+fn inlines(html: &mut String, content: &[Inline], body_font_pt: f64) -> Result<()> {
     let fill_stop = matches!(content, [.., Inline::Blank { .. }, Inline::Text { text, .. } | Inline::StyledText { text, .. }] if text == ".");
     for (index,inline) in content.iter().enumerate() {
         if matches!(inline,Inline::Blank{..})&&content.get(index+1).is_some_and(fill_marker){html.push_str("<span class=\"fill-token\" style=\"white-space:nowrap\">");}
@@ -244,7 +270,7 @@ fn inlines(html: &mut String, content: &[Inline]) -> Result<()> {
             Inline::Formula { value } => if let Some(text)=punctuation(value){html.push_str(&escape(text))}else{html.push_str(&value.to_mathml()?)},
             Inline::StyledText{text,formatting}=>{
                 let tag=match formatting.script{crate::TextScript::Normal=>"span",crate::TextScript::Subscript=>"sub",crate::TextScript::Superscript=>"sup"};
-                html.push_str(&format!("<{tag} style=\"font-weight:{};font-style:{};text-decoration:{};font-size:{}pt\">{}</{tag}>",if formatting.bold{"bold"}else{"normal"},if formatting.italic{"italic"}else{"normal"},if formatting.underline{"underline"}else{"none"},formatting.size_pt.unwrap_or(10.5),inline_text(text)));
+                html.push_str(&format!("<{tag} style=\"font-weight:{};font-style:{};text-decoration:{};font-size:{}pt\">{}</{tag}>",if formatting.bold{"bold"}else{"normal"},if formatting.italic{"italic"}else{"normal"},if formatting.underline{"underline"}else{"none"},formatting.size_pt.unwrap_or(body_font_pt),inline_text(text)));
             },
             Inline::Break=>html.push_str("<br>"),
             Inline::Blank{width_mm}=>html.push_str(&format!("<span class=\"blank\" style=\"display:inline-block;width:{width_mm}mm;height:1em;border-bottom:.5pt solid #000;vertical-align:baseline\"></span>")),

@@ -28,18 +28,29 @@ impl ApplicationPaths {
         }
         #[cfg(not(feature = "test-install"))]
         {
-            let profile = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA missing")?;
-            Self::from_root(PathBuf::from(profile).join("斐常有数"))
+            Self::from_installed_executable(&std::env::current_exe()?)
         }
     }
 
     #[cfg(any(feature = "test-install", test))]
     fn from_test_executable(executable: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::from_executable_subdir(executable, "test-data")
+    }
+
+    #[cfg(any(not(feature = "test-install"), test))]
+    fn from_installed_executable(executable: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::from_executable_subdir(executable, "data")
+    }
+
+    fn from_executable_subdir(
+        executable: &Path,
+        subdir: &str,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         if !valid_absolute(executable) {
-            return Err("test executable path must be absolute without parent traversal".into());
+            return Err("executable path must be absolute without parent traversal".into());
         }
         let directory = executable.parent().ok_or("executable directory missing")?;
-        Self::from_root(directory.join("test-data"))
+        Self::from_root(directory.join(subdir))
     }
 
     fn from_root(root: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
@@ -140,6 +151,40 @@ fn reject_reparse(
 #[cfg(test)]
 mod tests {
     use super::ApplicationPaths;
+    use std::path::Path;
+
+    fn assert_paths_initialized(paths: &ApplicationPaths, expected_root: &Path) {
+        assert_eq!(paths.root, expected_root);
+        let locks = paths.initialize().unwrap();
+        for directory in [
+            &paths.workspace,
+            &paths.webview,
+            &paths.logs,
+            &paths.cache,
+            &paths.recovery,
+        ] {
+            assert!(directory.starts_with(&paths.root));
+            assert!(directory.is_dir());
+        }
+        drop(locks);
+    }
+
+    #[cfg(windows)]
+    fn assert_junction_rejected(paths: &ApplicationPaths, outside: &Path) {
+        let status = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg(format!(
+                "New-Item -ItemType Junction -Path '{}' -Target '{}' | Out-Null",
+                paths.root.to_string_lossy().replace('\'', "''"),
+                outside.to_string_lossy().replace('\'', "''")
+            ))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(paths.initialize().is_err());
+        assert!(std::fs::read_dir(outside).unwrap().next().is_none());
+        std::fs::remove_dir(&paths.root).unwrap();
+    }
 
     #[test]
     fn test_install_paths_are_derived_only_from_executable_directory() {
@@ -147,23 +192,39 @@ mod tests {
         let directory = temporary.path().join("安装 测试");
         std::fs::create_dir(&directory).unwrap();
         let paths = ApplicationPaths::from_test_executable(&directory.join("app.exe")).unwrap();
-        assert_eq!(paths.root, directory.join("test-data"));
-        let locks = paths.initialize().unwrap();
-        for directory in [
-            paths.workspace,
-            paths.webview,
-            paths.logs,
-            paths.cache,
-            paths.recovery,
-        ] {
-            assert!(directory.starts_with(&paths.root));
-            assert!(directory.is_dir());
-        }
-        drop(locks);
-        assert!(ApplicationPaths::from_test_executable(std::path::Path::new("app.exe")).is_err());
+        assert_paths_initialized(&paths, &directory.join("test-data"));
+        assert!(ApplicationPaths::from_test_executable(Path::new("app.exe")).is_err());
         assert!(
             ApplicationPaths::from_test_executable(&temporary.path().join("..\\app.exe")).is_err()
         );
+    }
+
+    #[test]
+    fn installed_paths_are_derived_only_from_executable_directory() {
+        let temporary = tempfile::tempdir().unwrap();
+        let directory = temporary.path().join("安装 测试");
+        std::fs::create_dir(&directory).unwrap();
+        let paths =
+            ApplicationPaths::from_installed_executable(&directory.join("feichang-math.exe"))
+                .unwrap();
+        assert_paths_initialized(&paths, &directory.join("data"));
+        assert!(ApplicationPaths::from_installed_executable(Path::new("app.exe")).is_err());
+        assert!(
+            ApplicationPaths::from_installed_executable(&temporary.path().join("..\\app.exe"))
+                .is_err()
+        );
+
+        #[cfg(windows)]
+        {
+            let outside = temporary.path().join("unrelated-installed");
+            let installed = temporary.path().join("installed-junction");
+            std::fs::create_dir(&outside).unwrap();
+            std::fs::create_dir(&installed).unwrap();
+            let junction_paths =
+                ApplicationPaths::from_installed_executable(&installed.join("feichang-math.exe"))
+                    .unwrap();
+            assert_junction_rejected(&junction_paths, &outside);
+        }
     }
 
     #[test]
@@ -184,18 +245,6 @@ mod tests {
         std::fs::create_dir(&outside).unwrap();
         std::fs::create_dir(&installed).unwrap();
         let paths = ApplicationPaths::from_test_executable(&installed.join("app.exe")).unwrap();
-        let status = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg(format!(
-                "New-Item -ItemType Junction -Path '{}' -Target '{}' | Out-Null",
-                paths.root.to_string_lossy().replace('\'', "''"),
-                outside.to_string_lossy().replace('\'', "''")
-            ))
-            .status()
-            .unwrap();
-        assert!(status.success());
-        assert!(paths.initialize().is_err());
-        assert!(std::fs::read_dir(outside).unwrap().next().is_none());
-        std::fs::remove_dir(&paths.root).unwrap();
+        assert_junction_rejected(&paths, &outside);
     }
 }

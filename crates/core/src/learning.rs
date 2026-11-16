@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
 
-use crate::projection::derived_question_type;
+use crate::projection::{derived_question_type, question_cards_map};
 use crate::workspace::{CoreError, Workspace, bump_workspace_revision, decode_record};
 
 fn invalid(message: &str) -> CoreError {
@@ -320,18 +320,47 @@ pub(crate) fn normalize_basket(
 }
 
 pub(crate) fn frozen_questions(connection: &Connection, basket: &Value) -> Result<Vec<Value>, CoreError> {
+    frozen_questions_internal(connection, basket, BasketQuestionView::Full)
+}
+
+enum BasketQuestionView { Full, Card, Export }
+
+pub(crate) fn export_basket_questions(connection: &Connection, basket: &Value) -> Result<Vec<Value>, CoreError> {
+    frozen_questions_internal(connection, basket, BasketQuestionView::Export)
+}
+
+fn frozen_questions_internal(
+    connection: &Connection,
+    basket: &Value,
+    view: BasketQuestionView,
+) -> Result<Vec<Value>, CoreError> {
     let items = basket
         .get("items")
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    let mut questions = Vec::with_capacity(items.len());
+    let mut ids = Vec::with_capacity(items.len());
     for item in items {
-        let identity = integer(
+        ids.push(integer(
             item.get("question_id")
                 .ok_or_else(|| invalid("题篮项目缺少question_id"))?,
-        )?;
-        let mut question = question_record(connection, identity)?;
+        )?);
+    }
+    let map = if matches!(view, BasketQuestionView::Card) {
+        Some(question_cards_map(connection, &ids)?)
+    } else {
+        None
+    };
+    let mut questions = Vec::with_capacity(items.len());
+    for (item, identity) in items.iter().zip(ids) {
+        let mut question = if let Some(ref map) = map {
+            map.get(&identity).cloned().ok_or(CoreError::NotFound(identity))?
+        } else {
+            question_record(connection, identity)?
+        };
+        if matches!(view, BasketQuestionView::Export) {
+            question["_print_source_answer_space"] = question["answer_space"].clone();
+        }
         for field in ["score", "answer_space"] {
             question[field] = item
                 .get(field)
@@ -343,17 +372,28 @@ pub(crate) fn frozen_questions(connection: &Connection, basket: &Value) -> Resul
     Ok(questions)
 }
 
-fn mistake_with_question(connection: &Connection, mut record: Value) -> Result<Value, CoreError> {
+fn attach_question_to_mistake(
+    mut record: Value,
+    mut question: Value,
+    cards_only: bool,
+) -> Value {
+    let question_type = derived_question_type(&question);
+    question["preview_question_type"] = question_type.into();
+    if cards_only {
+        crate::projection::strip_to_card_record(&mut question);
+    }
+    record["question"] = question;
+    record
+}
+
+fn mistake_with_question(connection: &Connection, record: Value) -> Result<Value, CoreError> {
     let identity = integer(
         record
             .get("question_id")
             .ok_or_else(|| invalid("错题记录缺少question_id"))?,
     )?;
-    let mut question = question_record(connection, identity)?;
-    let question_type = derived_question_type(&question);
-    question["preview_question_type"] = question_type.into();
-    record["question"] = question;
-    Ok(record)
+    let question = question_record(connection, identity)?;
+    Ok(attach_question_to_mistake(record, question, false))
 }
 
 impl Workspace {
@@ -417,22 +457,63 @@ impl Workspace {
         frozen_questions(&connection, &basket_record(&connection, identity)?)
     }
 
+    pub fn basket_questions_cards(&self, identity: i64) -> Result<Vec<Value>, CoreError> {
+        let connection = self.connection()?;
+        frozen_questions_internal(&connection, &basket_record(&connection, identity)?, BasketQuestionView::Card)
+    }
+
     pub fn mistakes_list(&self, status: &str) -> Result<Vec<Value>, CoreError> {
+        self.mistakes_list_internal(status, false)
+    }
+
+    pub fn mistakes_list_cards(&self, status: &str) -> Result<Vec<Value>, CoreError> {
+        self.mistakes_list_internal(status, true)
+    }
+
+    fn mistakes_list_internal(
+        &self,
+        status: &str,
+        cards_only: bool,
+    ) -> Result<Vec<Value>, CoreError> {
         let connection = self.connection()?;
         let mut statement =
             connection.prepare("SELECT id,payload FROM mistakes ORDER BY id DESC")?;
         let rows = statement.query_map([], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })?;
-        let mut records = Vec::new();
+        let mut filtered = Vec::new();
+        let mut question_ids = Vec::new();
         for row in rows {
             let (identity, payload) = row?;
             let record = decode_record(identity, &payload)?;
             if status.is_empty() || record.get("status").and_then(Value::as_str) == Some(status) {
-                records.push(mistake_with_question(&connection, record)?);
+                let qid = integer(
+                    record
+                        .get("question_id")
+                        .ok_or_else(|| invalid("错题记录缺少question_id"))?,
+                )?;
+                question_ids.push(qid);
+                filtered.push((record, qid));
             }
         }
-        Ok(records)
+        if cards_only {
+            let questions = question_cards_map(&connection, &question_ids)?;
+            filtered
+                .into_iter()
+                .map(|(record, qid)| {
+                    let question = questions
+                        .get(&qid)
+                        .cloned()
+                        .ok_or(CoreError::NotFound(qid))?;
+                    Ok(attach_question_to_mistake(record, question, true))
+                })
+                .collect()
+        } else {
+            filtered
+                .into_iter()
+                .map(|(record, _)| mistake_with_question(&connection, record))
+                .collect()
+        }
     }
 
     pub fn mistake_get(&self, identity: i64) -> Result<Value, CoreError> {

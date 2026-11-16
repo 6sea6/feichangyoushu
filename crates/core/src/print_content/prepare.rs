@@ -307,11 +307,13 @@ pub fn prepare_print_questions_with_progress(questions:&[Value],settings:&Value,
         for tree in &mut trees {
             options(tree, metrics);
         }
+        question.as_object_mut().unwrap().remove("_print_auto_solution_budget");
         let answer_lines = if short {
             0
         } else if settings["space_mode"] == "auto" || question.get("answer_space").is_none() {
             let target = lines(settings.get("answer_space"), 3)?;
             if settings["space_mode"] == "auto" || settings.get("answer_space").is_none() {
+                question["_print_auto_solution_budget"]=target.into();
                 answer_space::answer_space_measurement(&trees, f64::from(target), metrics).lines
             } else {
                 target

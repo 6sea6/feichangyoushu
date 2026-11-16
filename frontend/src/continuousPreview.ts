@@ -40,17 +40,23 @@ function markFigureSizes(body: HTMLElement, question: PreviewQuestion, pageId?: 
   });
 }
 
+function previewWindow(root: Document | ShadowRoot): Window & typeof globalThis {
+  const owner = root.nodeType === Node.DOCUMENT_NODE ? (root as Document) : (root as ShadowRoot).ownerDocument;
+  return (owner?.defaultView || window) as Window & typeof globalThis;
+}
+
 /** Fit the whole question together, starting from intrinsic sizes on every resize. */
-export function fitPreviewFigures(doc: Document): void {
+export function fitPreviewFigures(doc: Document | ShadowRoot): void {
+  const view = previewWindow(doc);
   doc.querySelectorAll<HTMLElement>('.continuous-question').forEach(question => {
     const images = Array.from(question.querySelectorAll<HTMLElement>('[data-preview-reference-px]'));
     if (!images.length) return;
     const reference = Math.min(...images.map(image => Number(image.dataset.previewReferencePx)));
     const sizes = images.flatMap(image => {
       let width = 0, height = 0;
-      if (image instanceof doc.defaultView!.HTMLImageElement) {
+      if (image instanceof view.HTMLImageElement) {
         width = image.naturalWidth; height = image.naturalHeight;
-      } else if (image instanceof doc.defaultView!.SVGSVGElement) {
+      } else if (image instanceof view.SVGSVGElement) {
         width = image.viewBox.baseVal.width || image.width.baseVal.value;
         height = image.viewBox.baseVal.height || image.height.baseVal.value;
       }
@@ -65,6 +71,7 @@ export function fitPreviewFigures(doc: Document): void {
       const scale = reference / unit;
       return [{image, width: width * scale, height: height * scale, widthLimit: 340 * columns, heightLimit: 340 * rows}];
     });
+    if (!sizes.length) return;
     const limit = Math.min(1, ...sizes.flatMap(size => [size.widthLimit / size.width, size.heightLimit / size.height]));
     // A compound bitmap stays intact. Only explicitly recorded independent
     // panels expand its ceiling; keep ordinary rails unchanged and leave room
@@ -81,7 +88,7 @@ export function fitPreviewFigures(doc: Document): void {
     sizes.forEach(({image,width}) => setWidth(image, width * limit));
     const available = sizes.map(({image,width}) => {
       const group = image.closest('.figure-group')!;
-      const style = doc.defaultView!.getComputedStyle(group);
+      const style = view.getComputedStyle(group);
       const inner = group.getBoundingClientRect().width - ['paddingLeft','paddingRight','borderLeftWidth','borderRightWidth']
         .reduce((sum, key) => sum + (parseFloat(style[key as keyof CSSStyleDeclaration] as string) || 0), 0);
       return inner > 0 ? inner / (width * limit) : 1;
@@ -92,7 +99,8 @@ export function fitPreviewFigures(doc: Document): void {
 }
 
 /** Choose whole rows from the options' rendered text/MathML widths in this preview. */
-export function fitTextOptions(doc: Document): void {
+export function fitTextOptions(doc: Document | ShadowRoot): void {
+  const view = previewWindow(doc);
   doc.querySelectorAll<HTMLElement>('.continuous-text-options').forEach(group => {
     const widths = Array.from(group.children).map(option => {
       const el = option as HTMLElement, saved = el.style.cssText;
@@ -101,7 +109,7 @@ export function fitTextOptions(doc: Document): void {
       el.style.cssText = saved;
       return width;
     });
-    const gap = parseFloat(doc.defaultView!.getComputedStyle(group).columnGap);
+    const gap = parseFloat(view.getComputedStyle(group).columnGap) || 0;
     const widest = Math.max(...widths);
     const columns = [4, 2, 1].find(count => widest * count + gap * (count - 1) <= group.clientWidth) || 1;
     group.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
@@ -117,7 +125,417 @@ function signature(node: Node): string {
   return `<${node.tagName.toLowerCase()} ${attrs}>${Array.from(node.childNodes).map(signature).join('')}</${node.tagName.toLowerCase()}>`;
 }
 
+const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
+const TOKEN_MATH_TAGS = new Set(['mi', 'mn', 'mo', 'mtext', 'ms']);
+
+function mathChildNodes(el: Element): ChildNode[] {
+  return Array.from(el.childNodes);
+}
+
+function mathChildElements(el: Element): Element[] {
+  return Array.from(el.children);
+}
+
+function isWhitespaceNode(node: ChildNode): boolean {
+  return node.nodeType === Node.TEXT_NODE && (node.textContent ?? '').trim() === '';
+}
+
+function trimOuterMathWs(nodes: ChildNode[]): ChildNode[] {
+  let start = 0;
+  let end = nodes.length;
+  while (start < end && isWhitespaceNode(nodes[start])) start++;
+  while (end > start && isWhitespaceNode(nodes[end - 1])) end--;
+  return nodes.slice(start, end);
+}
+
+function unwrapMathTransparent(node: ChildNode): ChildNode {
+  let cur: ChildNode = node;
+  while (cur instanceof Element) {
+    const tag = cur.localName.toLowerCase();
+    if (tag === 'mrow' || tag === 'mstyle') {
+      const inner = trimOuterMathWs(mathChildNodes(cur));
+      if (inner.length === 1) {
+        cur = inner[0];
+        continue;
+      }
+    }
+    break;
+  }
+  return cur;
+}
+
+function parseMathLengthEm(raw: string | null): number | null {
+  if (!raw) return null;
+  const value = raw.trim();
+  if (value === '0') return 0;
+  let numStr = '';
+  let factor = 1;
+  if (value.endsWith('em')) {
+    numStr = value.slice(0, -2);
+    factor = 1;
+  } else if (value.endsWith('ex')) {
+    numStr = value.slice(0, -2);
+    factor = 0.5;
+  } else if (value.endsWith('pt')) {
+    numStr = value.slice(0, -2);
+    factor = 1 / 10.5;
+  } else if (value.endsWith('px')) {
+    numStr = value.slice(0, -2);
+    factor = 0.75 / 10.5;
+  } else {
+    return null;
+  }
+  const n = Number(numStr.trim());
+  return Number.isFinite(n) && n >= 0 ? n * factor : null;
+}
+
+function isEnclosedLabelChar(text: string): boolean {
+  const chars = Array.from(text.trim());
+  if (chars.length !== 1) return false;
+  const cp = chars[0].codePointAt(0) ?? 0;
+  return (cp >= 0x2460 && cp <= 0x2473) || (cp >= 0x2474 && cp <= 0x2487);
+}
+
+function isLabelDigits(text: string): boolean {
+  return /^[1-9][0-9]?$/.test(text.trim());
+}
+
+function isMathHorizontalSeparator(node: ChildNode): boolean {
+  const cur = unwrapMathTransparent(node);
+  if (cur.nodeType === Node.TEXT_NODE) {
+    return (cur.textContent ?? '').trim() === '';
+  }
+  if (!(cur instanceof Element)) return false;
+  const tag = cur.localName.toLowerCase();
+  if (tag === 'mspace') {
+    const em = parseMathLengthEm(cur.getAttribute('width'));
+    return em !== null && em > 0;
+  }
+  if (TOKEN_MATH_TAGS.has(tag)) {
+    const text = cur.textContent ?? '';
+    return text.length > 0 && text.trim() === '';
+  }
+  return false;
+}
+
+function isMathExplicitGap(node: ChildNode): boolean {
+  const cur = unwrapMathTransparent(node);
+  if (cur.nodeType === Node.TEXT_NODE) {
+    const text = cur.textContent ?? '';
+    return text.length > 0 && text.trim() === '';
+  }
+  if (!(cur instanceof Element)) return false;
+  const tag = cur.localName.toLowerCase();
+  if (tag === 'mspace') {
+    const em = parseMathLengthEm(cur.getAttribute('width'));
+    return em !== null && em >= 0.25;
+  }
+  if (TOKEN_MATH_TAGS.has(tag)) {
+    const text = cur.textContent ?? '';
+    return text.length > 0 && text.trim() === '';
+  }
+  return false;
+}
+
+function hasSemanticMathNode(nodes: ChildNode[]): boolean {
+  return nodes.some((node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return (node.textContent ?? '').trim().length > 0;
+    }
+    if (!(node instanceof Element)) return false;
+    const tag = node.localName.toLowerCase();
+    if (tag === 'mspace') return false;
+    if (tag === 'mrow' || tag === 'mstyle') {
+      return hasSemanticMathNode(mathChildNodes(node));
+    }
+    return (node.textContent ?? '').trim().length > 0 || node.children.length > 0;
+  });
+}
+
+function cloneTrailingMathPunctuation(node: ChildNode): Node | null {
+  const cur = unwrapMathTransparent(node);
+  if (cur.nodeType === Node.TEXT_NODE) {
+    const t = (cur.textContent ?? '').trim();
+    if (t === ',' || t === '，' || t === ';' || t === '；') {
+      return cur.ownerDocument!.createTextNode(t);
+    }
+    return null;
+  }
+  if (cur instanceof Element) {
+    const tag = cur.localName.toLowerCase();
+    if ((tag === 'mo' || tag === 'mtext') && !cur.hasAttribute('form')) {
+      const t = (cur.textContent ?? '').trim();
+      if (t === ',' || t === '，' || t === ';' || t === '；') {
+        return cur.cloneNode(true);
+      }
+    }
+  }
+  return null;
+}
+
+function normalizeLabelElementDom(el: Element): Element {
+  const cloned = el.cloneNode(true) as Element;
+  const walk = (node: Element) => {
+    const tag = node.localName.toLowerCase();
+    if (TOKEN_MATH_TAGS.has(tag)) {
+      node.setAttribute('mathvariant', 'normal');
+      node.textContent = (node.textContent ?? '').trim();
+    } else {
+      for (const child of mathChildElements(node)) walk(child);
+    }
+  };
+  walk(cloned);
+  return cloned;
+}
+
+function parseParenNumberToken(text: string): string | null {
+  const trimmed = text.trim();
+  if (trimmed.startsWith('(') && trimmed.endsWith(')')) {
+    const inner = trimmed.slice(1, -1);
+    if (isLabelDigits(inner)) return `(${inner.trim()})`;
+  }
+  if (trimmed.startsWith('（') && trimmed.endsWith('）')) {
+    const inner = trimmed.slice(1, -1);
+    if (isLabelDigits(inner)) return `（${inner.trim()}）`;
+  }
+  return null;
+}
+
+function mathTokenText(node: ChildNode): [Element, string] | null {
+  const cur = unwrapMathTransparent(node);
+  if (cur instanceof Element && TOKEN_MATH_TAGS.has(cur.localName.toLowerCase())) {
+    return [cur, cur.textContent ?? ''];
+  }
+  return null;
+}
+
+function matchThreeItemParenDom(open: ChildNode, num: ChildNode, close: ChildNode): Node[] | null {
+  const openInfo = mathTokenText(open);
+  const numInfo = mathTokenText(num);
+  const closeInfo = mathTokenText(close);
+  if (!openInfo || !numInfo || !closeInfo) return null;
+  const [openEl, openText] = openInfo;
+  const [numEl, numText] = numInfo;
+  const [closeEl, closeText] = closeInfo;
+  const openTrim = openText.trim();
+  const closeTrim = closeText.trim();
+  if (!((openTrim === '(' && closeTrim === ')') || (openTrim === '（' && closeTrim === '）'))) {
+    return null;
+  }
+  const openForm = openEl.getAttribute('form');
+  const closeForm = closeEl.getAttribute('form');
+  if ((openForm && openForm.toLowerCase() !== 'prefix') || (closeForm && closeForm.toLowerCase() !== 'postfix')) {
+    return null;
+  }
+  if (!isLabelDigits(numText)) return null;
+  return [normalizeLabelElementDom(openEl), normalizeLabelElementDom(numEl), normalizeLabelElementDom(closeEl)];
+}
+
+function matchSingleParenLabelDom(node: ChildNode): Node[] | null {
+  const cur = unwrapMathTransparent(node);
+  if (!(cur instanceof Element)) return null;
+  const tag = cur.localName.toLowerCase();
+  if (tag === 'mfenced') {
+    const open = cur.getAttribute('open') ?? '(';
+    const close = cur.getAttribute('close') ?? ')';
+    const inner = trimOuterMathWs(mathChildNodes(cur));
+    if (((open === '(' && close === ')') || (open === '（' && close === '）')) && inner.length === 1) {
+      const tok = mathTokenText(inner[0]);
+      if (tok && isLabelDigits(tok[1])) {
+        return [normalizeLabelElementDom(cur)];
+      }
+      const unwrapped = unwrapMathTransparent(inner[0]);
+      if (unwrapped.nodeType === Node.TEXT_NODE && isLabelDigits(unwrapped.textContent ?? '')) {
+        return [normalizeLabelElementDom(cur)];
+      }
+    }
+  }
+  if (TOKEN_MATH_TAGS.has(tag) && !cur.hasAttribute('form')) {
+    const formatted = parseParenNumberToken(cur.textContent ?? '');
+    if (formatted) {
+      const cloned = cur.cloneNode(true) as Element;
+      cloned.setAttribute('mathvariant', 'normal');
+      cloned.textContent = formatted;
+      return [cloned];
+    }
+  }
+  if (tag === 'mrow' || tag === 'mstyle') {
+    const children = trimOuterMathWs(mathChildNodes(cur));
+    if (children.length === 3) {
+      return matchThreeItemParenDom(children[0], children[1], children[2]);
+    }
+  }
+  return null;
+}
+
+function extractTrailingEquationLabelDom(mtd: Element): { body: Node[]; label: Node[] } | null {
+  let items = trimOuterMathWs(mathChildNodes(mtd));
+  while (items.length === 1 && items[0] instanceof Element) {
+    const tag = items[0].localName.toLowerCase();
+    if (tag === 'mrow' || tag === 'mstyle') {
+      items = trimOuterMathWs(mathChildNodes(items[0]));
+      continue;
+    }
+    break;
+  }
+  let end = items.length;
+  while (end > 0 && isMathHorizontalSeparator(items[end - 1])) end--;
+  let trailingPunct: Node | null = null;
+  if (end > 0) {
+    trailingPunct = cloneTrailingMathPunctuation(items[end - 1]);
+    if (trailingPunct) {
+      end--;
+      while (end > 0 && isMathHorizontalSeparator(items[end - 1])) end--;
+    }
+  }
+  if (end < 2) return null;
+
+  let labelStart = -1;
+  let labelNodes: Node[] | null = null;
+  let requireExplicitGap = false;
+
+  const last = unwrapMathTransparent(items[end - 1]);
+  if (
+    last instanceof Element &&
+    TOKEN_MATH_TAGS.has(last.localName.toLowerCase()) &&
+    !last.hasAttribute('form') &&
+    isEnclosedLabelChar(last.textContent ?? '')
+  ) {
+    labelStart = end - 1;
+    labelNodes = [normalizeLabelElementDom(last)];
+  } else if (last.nodeType === Node.TEXT_NODE && isEnclosedLabelChar(last.textContent ?? '')) {
+    const mtext = mtd.ownerDocument.createElementNS(MATHML_NS, 'mtext');
+    mtext.setAttribute('mathvariant', 'normal');
+    mtext.textContent = (last.textContent ?? '').trim();
+    labelStart = end - 1;
+    labelNodes = [mtext];
+  } else {
+    const single = matchSingleParenLabelDom(items[end - 1]);
+    if (single) {
+      labelStart = end - 1;
+      labelNodes = single;
+      requireExplicitGap = true;
+    } else if (end >= 4) {
+      const three = matchThreeItemParenDom(items[end - 3], items[end - 2], items[end - 1]);
+      if (three) {
+        labelStart = end - 3;
+        labelNodes = three;
+        requireExplicitGap = true;
+      }
+    }
+  }
+  if (!labelNodes || labelStart < 0) return null;
+
+  let bodyEnd = labelStart;
+  let hasExplicitGap = false;
+  while (bodyEnd > 0 && isMathHorizontalSeparator(items[bodyEnd - 1])) {
+    if (isMathExplicitGap(items[bodyEnd - 1])) hasExplicitGap = true;
+    bodyEnd--;
+  }
+  if (requireExplicitGap && !hasExplicitGap) return null;
+  const bodySlice = items.slice(0, bodyEnd);
+  if (!hasSemanticMathNode(bodySlice)) return null;
+  if (trailingPunct) labelNodes.push(trailingPunct);
+  return { body: bodySlice.map((n) => n.cloneNode(true)), label: labelNodes };
+}
+
+export function alignMathSystemLabels(root: ParentNode): void {
+  const validAlign = new Set(['left', 'center', 'right']);
+  for (const mtable of Array.from(root.querySelectorAll('mtable'))) {
+    const mtableChildren = mathChildNodes(mtable);
+    if (!mtableChildren.every((c) => isWhitespaceNode(c) || (c instanceof Element && c.localName.toLowerCase() === 'mtr'))) {
+      continue;
+    }
+    const rows: Element[] = [];
+    const rowMtds: Element[] = [];
+    let valid = true;
+    for (const row of mathChildElements(mtable)) {
+      const rChildren = mathChildNodes(row);
+      if (!rChildren.every((c) => isWhitespaceNode(c) || (c instanceof Element && c.localName.toLowerCase() === 'mtd'))) {
+        valid = false;
+        break;
+      }
+      const cells = mathChildElements(row);
+      if (cells.length !== 1) {
+        valid = false;
+        break;
+      }
+      rows.push(row);
+      rowMtds.push(cells[0]);
+    }
+    if (!valid || rowMtds.length < 2) continue;
+
+    const specifiedFirst = mtable.getAttribute('columnalign')?.trim().split(/\s+/)[0]?.toLowerCase() || null;
+    if (specifiedFirst && !validAlign.has(specifiedFirst)) continue;
+    let col0Explicit: string | null = specifiedFirst;
+    let hasExplicit = specifiedFirst !== null;
+    for (const mtd of rowMtds) {
+      const align = mtd.getAttribute('columnalign')?.trim().toLowerCase() || null;
+      if (!align) continue;
+      if (!validAlign.has(align)) {
+        valid = false;
+        break;
+      }
+      hasExplicit = true;
+      if (col0Explicit && col0Explicit !== align) {
+        valid = false;
+        break;
+      }
+      col0Explicit = align;
+    }
+    if (!valid) continue;
+    const resolvedCol0 = col0Explicit ?? 'center';
+    if (resolvedCol0 === 'right') continue;
+    const col0Align = hasExplicit ? resolvedCol0 : 'left';
+
+    const extracted = rowMtds.map((mtd) => extractTrailingEquationLabelDom(mtd));
+    if (extracted.filter(Boolean).length < 2) continue;
+
+    mtable.setAttribute('columnalign', `${col0Align} left`);
+    const doc = mtable.ownerDocument;
+    rows.forEach((row, index) => {
+      const originalMtd = rowMtds[index];
+      originalMtd.setAttribute('columnalign', col0Align);
+      const labelMtd = doc.createElementNS(MATHML_NS, 'mtd');
+      labelMtd.setAttribute('columnalign', 'left');
+      const split = extracted[index];
+      if (split) {
+        originalMtd.replaceChildren(...split.body);
+        labelMtd.replaceChildren(...split.label);
+      }
+      row.replaceChildren(originalMtd, labelMtd);
+    });
+  }
+}
+
+const MAX_CONTINUOUS_HTML_CACHE = 500;
+const continuousHtmlCache = new Map<string, string>();
+
+function continuousCacheKey(question: PreviewQuestion): string {
+  return JSON.stringify([
+    question.preview_question_type ?? question.question_type ?? '',
+    question.stem_html ?? '',
+    question.pages ?? null,
+    question.course_layout ?? null,
+    question.print_layout ?? null,
+  ]);
+}
+
+export function normalizePreviewMathHtml(html: string): string {
+  if (!html || html.startsWith('<div class="continuous-question">') || !html.toLowerCase().includes('<mtable')) return html;
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  alignMathSystemLabels(doc.body);
+  return doc.body.innerHTML;
+}
+
 export function continuousQuestionHtml(question: PreviewQuestion): string {
+  const cacheKey = continuousCacheKey(question);
+  const cached = continuousHtmlCache.get(cacheKey);
+  if (cached !== undefined) {
+    continuousHtmlCache.delete(cacheKey);
+    continuousHtmlCache.set(cacheKey, cached);
+    return cached;
+  }
   const pages = question.pages?.length ? question.pages.map(p => p.html) : [question.stem_html || ''];
   const output = document.createElement('div');
   output.className = 'continuous-question';
@@ -128,6 +546,7 @@ export function continuousQuestionHtml(question: PreviewQuestion): string {
   pages.forEach((html, pageIndex) => {
     const body = new DOMParser().parseFromString(html, 'text/html').body;
     markFigureSizes(body, question, question.pages?.[pageIndex]?.id);
+    alignMathSystemLabels(body);
     body.querySelectorAll('.slide-head,script,style').forEach(el => el.remove());
     // Only exact, content-free continuation notices are removed.
     body.querySelectorAll('p').forEach(el => {
@@ -199,7 +618,12 @@ export function continuousQuestionHtml(question: PreviewQuestion): string {
     section.append(...Array.from(body.childNodes)); text.append(section);
   });
   output.append(text); if (figures.childNodes.length) output.append(figures);
-  return output.outerHTML;
+  const rendered = output.outerHTML;
+  continuousHtmlCache.set(cacheKey, rendered);
+  while (continuousHtmlCache.size > MAX_CONTINUOUS_HTML_CACHE) {
+    continuousHtmlCache.delete(continuousHtmlCache.keys().next().value!);
+  }
+  return rendered;
 }
 
 export const continuousPreviewCss = `
@@ -220,4 +644,6 @@ export const continuousPreviewCss = `
 @media(max-width:700px){.continuous-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .continuous-question .source-panel{clear:both}.continuous-section:empty{display:none}
 @media(max-width:600px){.continuous-question{grid-template-columns:minmax(0,1fr)}.continuous-figures{max-width:100%;justify-self:end}}
+mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"]{text-align:-webkit-left;text-align:left}
+mtable[columnalign="right"]>mtr>mtd,mtd[columnalign="right"]{text-align:-webkit-right;text-align:right}
 `;

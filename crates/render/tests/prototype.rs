@@ -219,7 +219,7 @@ fn invalid_text_and_image_reject_before_writing_output() {
         .iter_mut()
         .find(|block| matches!(block, Block::Figure { .. }))
     {
-        value.png = b"not a PNG".to_vec();
+        value.png = b"not a PNG".as_slice().into();
     }
     assert!(docx_bytes(&document).is_err());
 }

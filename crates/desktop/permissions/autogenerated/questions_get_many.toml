@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-questions-get-many"
+description = "Enables the questions_get_many command without any pre-configured scope."
+commands.allow = ["questions_get_many"]
+
+[[permission]]
+identifier = "deny-questions-get-many"
+description = "Denies the questions_get_many command without any pre-configured scope."
+commands.deny = ["questions_get_many"]

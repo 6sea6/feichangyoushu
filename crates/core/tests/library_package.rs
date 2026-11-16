@@ -298,3 +298,46 @@ fn final_package_validation_rejects_invalid_content_and_binary_before_publicatio
     assert_eq!(std::fs::read(&target).unwrap(),b"previous export");
     assert_eq!(source.question_get(id).unwrap(),before);
 }
+
+#[test]
+fn single_course_export_preserves_course_identity_edits_and_originals() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = workspace(&root.join("source"));
+    let staging = root.join("cache");
+    std::fs::create_dir(&staging).unwrap();
+    let imports = CourseImports::new(&staging).unwrap();
+    fixture(&root.join("a.zip"), "course-a", true);
+    fixture(&root.join("b.zip"), "course-b", false);
+    let saved_a = import(&imports, &source, &root.join("a.zip"));
+    import(&imports, &source, &root.join("b.zip"));
+    let qid = saved_a["question_ids"][0].as_i64().unwrap();
+    source
+        .question_update(
+            qid,
+            1,
+            json!({"stem_html": "<p>单课修订正文</p>", "answer_html": "<p>单课答案</p>"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
+
+    let exported = root.join("course-a.zip");
+    let report = source
+        .course_export("course-a", &exported, &Validator, || false)
+        .unwrap();
+    assert_eq!(report["count"], 1);
+    assert_eq!(report["originals"], 1);
+    assert!(source.course_export("missing-course", &exported, &Validator, || false).is_err());
+
+    let target = workspace(&root.join("target"));
+    let imported = import(&imports, &target, &exported);
+    assert_eq!(imported["new"], 1);
+    let target_qid = imported["question_ids"][0].as_i64().unwrap();
+    let record = target.question_get(target_qid).unwrap();
+    assert_eq!(record["course_id"], "course-a");
+    assert_eq!(record["pages"][0]["html"], "<p>单课修订正文</p>");
+    assert_eq!(record["answer_html"], "<p>单课答案</p>");
+    assert_eq!(target.catalog_get().unwrap()["sources"][0]["title"], "资料 course-a");
+}

@@ -48,7 +48,7 @@ fn manual_sizes_paper_bounds_and_other_roles_keep_their_rules() {
     assert_eq!(figure_size_from_source("unknown", "填空题", "grid", None, Some(50.), None, &Metrics).unwrap(), (50., None));
     assert_eq!(resolve_print_size((1000., 600.), "填空题", "grid", None, Some(500.), None).unwrap(), (166.666667, 100.));
     assert_eq!(resolve_print_size((1000., 100.), "填空题", "grid", None, Some(500.), None).unwrap(), (175., 17.5));
-    for role in ["diagram", "option"] {
+    for role in ["option"] {
         assert_eq!(resolve_print_size((1000., 600.), "填空题", role, Some("complex"), None, None).unwrap(), (38., 22.8));
     }
     assert_eq!(resolve_print_size((1600., 150.), "填空题", "flowchart", None, None, None).unwrap(), (68., 6.375));

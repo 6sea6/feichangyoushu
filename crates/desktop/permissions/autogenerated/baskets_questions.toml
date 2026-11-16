@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-baskets-questions"
+description = "Enables the baskets_questions command without any pre-configured scope."
+commands.allow = ["baskets_questions"]
+
+[[permission]]
+identifier = "deny-baskets-questions"
+description = "Denies the baskets_questions command without any pre-configured scope."
+commands.deny = ["baskets_questions"]

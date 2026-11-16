@@ -1,5 +1,12 @@
-use crate::{Math, RenderError, Result};
-use serde::{Deserialize, Serialize};
+use crate::{Math, PrintLayoutSpec, RenderError, Result, layout_spec::f64_bits};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashSet,
+    fmt,
+    ops::Deref,
+    sync::{Arc, OnceLock},
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExportDocument {
@@ -11,14 +18,23 @@ pub struct ExportDocument {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub short_flows: Vec<ShortQuestionFlow>,
     /// Deferred automatic choices; absent in old render models and saved packages.
-    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub auto_figures: Vec<AutoFigure>,
+    /// Export-only automatic working budget retained for final reader-aware layout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto_solutions: Vec<AutoSolution>,
     #[serde(default)]
     pub figure_choices_done: bool,
+    /// Single source of paper geometry and layout rules; omitted in JSON when standard A4.
+    #[serde(default, skip_serializing_if = "PrintLayoutSpec::is_standard_a4")]
+    pub layout_spec: PrintLayoutSpec,
 }
 
 #[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
 pub struct AutoFigure{pub question:usize,pub horizontal_units:usize}
+
+#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
+pub struct AutoSolution{pub question:usize,pub target_lines:u8,pub logical_columns:usize}
 
 /// Export-only eligibility, independent from borrowing neighbouring prose.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +233,10 @@ impl Table {
         cells.flat_map(|content|content.iter()).filter_map(|block|if let Block::Figure{value}=block{Some(value.height_mm)}else{None}).reduce(f64::max).filter(|height|*height>0.)
     }
     pub(crate) fn grid(&self) -> Result<Vec<Vec<GridCell<'_>>>> {
+        self.grid_with_max_width(f64::INFINITY)
+    }
+
+    pub(crate) fn grid_with_max_width(&self, max_width_mm: f64) -> Result<Vec<Vec<GridCell<'_>>>> {
         let columns = self.columns_mm.len();
         if columns == 0
             || columns > 32
@@ -226,7 +246,7 @@ impl Table {
                 .columns_mm
                 .iter()
                 .any(|width| !width.is_finite() || *width <= 0.0)
-            || self.columns_mm.iter().sum::<f64>() > 175.000001
+            || self.columns_mm.iter().sum::<f64>() > max_width_mm
         {
             return Err(RenderError::Invalid("表格列宽或行列数量无效".into()));
         }
@@ -321,13 +341,23 @@ pub struct AnswerAlignment {
     #[serde(default, skip_serializing_if = "is_false")]
     pub shared_column: bool,
 }
-fn is_false(value:&bool)->bool{!*value}
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 impl Default for AnswerAlignment {
-    fn default()->Self{Self{inset_mm:10.5*25.4/72.*2.,new_line:false,shared_column:false}}
+    fn default() -> Self {
+        Self {
+            inset_mm: 10.5 * 25.4 / 72. * 2.,
+            new_line: false,
+            shared_column: false,
+        }
+    }
 }
 impl AnswerAlignment {
     /// Fits this line without the normal inset: follow prose without a tab.
-    pub(crate) fn follows_text(self)->bool{self.inset_mm==0.&&!self.shared_column}
+    pub(crate) fn follows_text(self) -> bool {
+        self.inset_mm == 0. && !self.shared_column
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -358,9 +388,191 @@ pub enum TextStyle {
     Superscript,
 }
 
+/// Zero-copy reference-counted PNG payload with precomputed SHA-256 digest and
+/// one-time format/dimension validation cache. Serializes transparently as `Vec<u8>`.
+#[derive(Clone)]
+pub struct PngBytes {
+    bytes: Arc<[u8]>,
+    sha256: [u8; 32],
+    png_valid: Arc<OnceLock<()>>,
+}
+
+impl PngBytes {
+    pub fn new(bytes: impl Into<Arc<[u8]>>) -> Self {
+        let bytes: Arc<[u8]> = bytes.into();
+        let sha256 = Sha256::digest(&bytes).into();
+        Self {
+            bytes,
+            sha256,
+            png_valid: Arc::new(OnceLock::new()),
+        }
+    }
+
+    pub fn from_arc_with_sha256(bytes: Arc<[u8]>, sha256: [u8; 32]) -> Self {
+        Self {
+            bytes,
+            sha256,
+            png_valid: Arc::new(OnceLock::new()),
+        }
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    #[inline]
+    pub fn sha256(&self) -> &[u8; 32] {
+        &self.sha256
+    }
+
+    #[inline]
+    pub fn sha256_hex(&self) -> String {
+        hex::encode(self.sha256)
+    }
+
+    #[inline]
+    pub(crate) fn arc_ptr(&self) -> *const u8 {
+        self.bytes.as_ptr()
+    }
+
+    pub fn push(&mut self, byte: u8) {
+        let mut owned = self.bytes.to_vec();
+        owned.push(byte);
+        *self = Self::new(owned);
+    }
+
+    pub(crate) fn validate_png(&self) -> Result<()> {
+        if self.bytes.len() > 32 * 1024 * 1024 {
+            return Err(RenderError::Invalid("原型题图超过32MiB".into()));
+        }
+        if self.png_valid.get().is_some() {
+            return Ok(());
+        }
+        let reader = image::ImageReader::with_format(
+            std::io::Cursor::new(self.as_slice()),
+            image::ImageFormat::Png,
+        );
+        let (width, height) = reader.into_dimensions()?;
+        if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 16_777_216 {
+            return Err(RenderError::Invalid("原型题图像素数超限".into()));
+        }
+        image::load_from_memory_with_format(self.as_slice(), image::ImageFormat::Png)?;
+        let _ = self.png_valid.set(());
+        Ok(())
+    }
+}
+
+impl Default for PngBytes {
+    fn default() -> Self {
+        Self::new(Arc::<[u8]>::from(&[][..]))
+    }
+}
+
+impl fmt::Debug for PngBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PngBytes")
+            .field("len", &self.bytes.len())
+            .field("sha256", &hex::encode(&self.sha256[..8]))
+            .finish()
+    }
+}
+
+impl Deref for PngBytes {
+    type Target = [u8];
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl AsRef<[u8]> for PngBytes {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl PartialEq for PngBytes {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.bytes, &other.bytes)
+            || (self.sha256 == other.sha256
+                && self.bytes.len() == other.bytes.len()
+                && self.bytes == other.bytes)
+    }
+}
+
+impl Eq for PngBytes {}
+
+impl PartialEq<Vec<u8>> for PngBytes {
+    #[inline]
+    fn eq(&self, other: &Vec<u8>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl PartialEq<PngBytes> for Vec<u8> {
+    #[inline]
+    fn eq(&self, other: &PngBytes) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl PartialEq<[u8]> for PngBytes {
+    #[inline]
+    fn eq(&self, other: &[u8]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+impl PartialEq<&[u8]> for PngBytes {
+    #[inline]
+    fn eq(&self, other: &&[u8]) -> bool {
+        self.as_slice() == *other
+    }
+}
+
+impl From<Vec<u8>> for PngBytes {
+    fn from(value: Vec<u8>) -> Self {
+        Self::new(Arc::<[u8]>::from(value))
+    }
+}
+
+impl From<&[u8]> for PngBytes {
+    fn from(value: &[u8]) -> Self {
+        Self::new(Arc::<[u8]>::from(value))
+    }
+}
+
+impl From<Arc<[u8]>> for PngBytes {
+    fn from(value: Arc<[u8]>) -> Self {
+        Self::new(value)
+    }
+}
+
+impl From<PngBytes> for Vec<u8> {
+    fn from(value: PngBytes) -> Self {
+        value.bytes.to_vec()
+    }
+}
+
+impl Serialize for PngBytes {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        self.as_slice().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PngBytes {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let bytes = Vec::<u8>::deserialize(deserializer)?;
+        Ok(Self::from(bytes))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Figure {
-    pub png: Vec<u8>,
+    pub png: PngBytes,
     pub width_mm: f64,
     pub height_mm: f64,
     pub alt: String,
@@ -368,30 +580,68 @@ pub struct Figure {
 
 impl ExportDocument {
     pub fn validate(&self) -> Result<()> {
+        self.layout_spec.validate()?;
         if self.questions.is_empty() || self.questions.len() > 10_000 {
             return Err(RenderError::Invalid("题目数量须为1至10000".into()));
         }
         validate_text(&self.title)?;
         validate_text(&self.generator_revision)?;
-        let mut previous=None;
-        for candidate in &self.auto_figures{
-            if self.teacher||candidate.question>=self.questions.len()||candidate.horizontal_units==0||previous.is_some_and(|i|i>=candidate.question)
-                ||!self.questions[candidate.question].allow_neighbour_flow||self.questions[candidate.question].kind==QuestionKind::Solution||self.questions[candidate.question].starts_new_page(){return Err(RenderError::Invalid("自动图组候选无效".into()));}
-            previous=Some(candidate.question);
+        let mut previous = None;
+        for c in &self.auto_solutions {
+            if self.teacher
+                || c.question >= self.questions.len()
+                || self.questions[c.question].kind != QuestionKind::Solution
+                || c.target_lines > 30
+                || !(1..=16).contains(&c.logical_columns)
+            {
+                return Err(RenderError::Invalid("自动大题预算无效".into()));
+            }
         }
-        let mut previous_end=0;
+        for candidate in &self.auto_figures {
+            if self.teacher
+                || candidate.question >= self.questions.len()
+                || candidate.horizontal_units == 0
+                || previous.is_some_and(|i| i >= candidate.question)
+                || !self.questions[candidate.question].allow_neighbour_flow
+                || self.questions[candidate.question].kind == QuestionKind::Solution
+                || self.questions[candidate.question].starts_new_page()
+            {
+                return Err(RenderError::Invalid("自动图组候选无效".into()));
+            }
+            previous = Some(candidate.question);
+        }
+        let mut previous_end = 0;
         for flow in &self.short_flows {
-            if self.teacher || flow.first<previous_end || flow.count==0 || flow.owner_offset>=flow.count
-                || flow.first.checked_add(flow.count).is_none_or(|end|end>self.questions.len())
-                || !matches!(flow.table.role,TableRole::ShortFlow|TableRole::FlowGrid)
-                || self.questions[flow.first..flow.first+flow.count].iter().any(|q|q.kind==QuestionKind::Solution||!q.allow_neighbour_flow||q.starts_new_page()||q.figure_group_start||q.figure_group_end) {
+            if self.teacher
+                || flow.first < previous_end
+                || flow.count == 0
+                || flow.owner_offset >= flow.count
+                || flow
+                    .first
+                    .checked_add(flow.count)
+                    .is_none_or(|end| end > self.questions.len())
+                || !matches!(flow.table.role, TableRole::ShortFlow | TableRole::FlowGrid)
+                || self.questions[flow.first..flow.first + flow.count]
+                    .iter()
+                    .any(|q| {
+                        q.kind == QuestionKind::Solution
+                            || !q.allow_neighbour_flow
+                            || q.starts_new_page()
+                            || q.figure_group_start
+                            || q.figure_group_end
+                    })
+            {
                 return Err(RenderError::Invalid("相邻短题共排范围无效".into()));
             }
-            validate_blocks(&[Block::Table{value:flow.table.clone()}])?;
-            validate_blocks(&flow.prefix)?;validate_blocks(&flow.suffix)?;
-            previous_end=flow.first+flow.count;
+            validate_blocks(&[Block::Table {
+                value: flow.table.clone(),
+            }], &self.layout_spec)?;
+            validate_blocks(&flow.prefix, &self.layout_spec)?;
+            validate_blocks(&flow.suffix, &self.layout_spec)?;
+            previous_end = flow.first + flow.count;
         }
         let mut grouped = false;
+        let max_reduction = self.layout_spec.max_spacing_reduction_pct;
         for question in &self.questions {
             if question.figure_group_start {
                 if grouped {
@@ -405,8 +655,23 @@ impl ExportDocument {
                 }
                 grouped = false;
             }
-            if question.spacing_reduction>20{return Err(RenderError::Invalid("整页间距压缩不得超过20%".into()));}
-            if question.trim_figure_tail&&(self.teacher||question.kind==QuestionKind::Solution||question.answer_lines>0||question.tail_policy!=TailPolicy::AutoFigures||!question.figure_group_end||!matches!(question.blocks.last(),Some(Block::Table{value})if value.role==TableRole::Figures&&value.caption.is_none())){return Err(RenderError::Invalid("仅自动短题页末共用图行可省略图注尾距".into()));}
+            if question.spacing_reduction > max_reduction {
+                return Err(RenderError::Invalid(format!(
+                    "整页间距压缩不得超过{max_reduction}%"
+                )));
+            }
+            if question.trim_figure_tail
+                && (self.teacher
+                    || question.kind == QuestionKind::Solution
+                    || question.answer_lines > 0
+                    || question.tail_policy != TailPolicy::AutoFigures
+                    || !question.figure_group_end
+                    || !matches!(question.blocks.last(), Some(Block::Table { value }) if value.role == TableRole::Figures && value.caption.is_none()))
+            {
+                return Err(RenderError::Invalid(
+                    "仅自动短题页末共用图行可省略图注尾距".into(),
+                ));
+            }
             if question.answer_lines > 30
                 || question
                     .score
@@ -414,9 +679,9 @@ impl ExportDocument {
             {
                 return Err(RenderError::Invalid("分值或留白行数无效".into()));
             }
-            validate_blocks(&question.blocks)?;
+            validate_blocks(&question.blocks, &self.layout_spec)?;
             if let Some(answer) = &question.answer {
-                validate_blocks(&answer.blocks)?;
+                validate_blocks(&answer.blocks, &self.layout_spec)?;
             }
         }
         if grouped {
@@ -424,6 +689,254 @@ impl ExportDocument {
         }
         Ok(())
     }
+
+    pub(crate) fn write_layout_hash(&self, hash: &mut Sha256) {
+        hash_str(hash, &self.title);
+        hash_str(hash, &self.generator_revision);
+        hash.update([u8::from(self.teacher), u8::from(self.figure_choices_done)]);
+        self.layout_spec.write_layout_hash(hash);
+        hash.update((self.questions.len() as u64).to_le_bytes());
+        for q in &self.questions {
+            hash_str(hash, &q.stable_id);
+            hash_str(hash, &q.original_number);
+            hash_str(hash, &q.flow_context);
+            hash.update([
+                u8::from(q.number_embedded),
+                q.kind as u8,
+                q.answer_lines,
+                u8::from(q.figure_group_start),
+                u8::from(q.figure_group_end),
+                u8::from(q.keep_figure_group),
+                u8::from(q.trim_figure_tail),
+                u8::from(q.compact_spacing),
+                q.spacing_reduction,
+                u8::from(q.tight_line_spacing),
+                u8::from(q.allow_neighbour_flow),
+                q.tail_policy as u8,
+                u8::from(q.keep_short_intro),
+                u8::from(q.score.is_some()),
+            ]);
+            if let Some(score) = q.score {
+                hash.update(f64_bits(score).to_le_bytes());
+            }
+            hash_blocks(hash, &q.blocks);
+            hash.update([u8::from(q.answer.is_some())]);
+            if let Some(answer) = &q.answer {
+                hash.update([u8::from(answer.reviewed)]);
+                hash_blocks(hash, &answer.blocks);
+            }
+        }
+        hash.update((self.short_flows.len() as u64).to_le_bytes());
+        for flow in &self.short_flows {
+            for n in [
+                flow.first,
+                flow.count,
+                flow.owner_offset,
+                flow.borrowed_above,
+                flow.borrowed_below,
+            ] {
+                hash.update((n as u64).to_le_bytes());
+            }
+            hash.update([u8::from(flow.existing_space)]);
+            hash_table(hash, &flow.table);
+            hash_blocks(hash, &flow.prefix);
+            hash_blocks(hash, &flow.suffix);
+        }
+        hash.update((self.auto_figures.len() as u64).to_le_bytes());
+        for auto in &self.auto_figures {
+            hash.update((auto.question as u64).to_le_bytes());
+            hash.update((auto.horizontal_units as u64).to_le_bytes());
+        }
+        hash.update((self.auto_solutions.len() as u64).to_le_bytes());
+        for auto in &self.auto_solutions {
+            hash.update((auto.question as u64).to_le_bytes());
+            hash.update([auto.target_lines]);
+            hash.update((auto.logical_columns as u64).to_le_bytes());
+        }
+    }
+
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        let mut seen_pngs = HashSet::new();
+        let mut total = std::mem::size_of::<Self>()
+            + self.title.len()
+            + self.generator_revision.len()
+            + self.questions.len() * std::mem::size_of::<ExportQuestion>()
+            + self.short_flows.len() * std::mem::size_of::<ShortQuestionFlow>();
+        for q in &self.questions {
+            total += q.stable_id.len() + q.original_number.len() + q.flow_context.len();
+            total += blocks_bytes(&q.blocks, &mut seen_pngs);
+            if let Some(answer) = &q.answer {
+                total += blocks_bytes(&answer.blocks, &mut seen_pngs);
+            }
+        }
+        for flow in &self.short_flows {
+            total += blocks_bytes(&flow.prefix, &mut seen_pngs)
+                + blocks_bytes(&flow.suffix, &mut seen_pngs);
+            for cell in flow.table.rows.iter().flatten() {
+                total += blocks_bytes(&cell.content, &mut seen_pngs);
+            }
+        }
+        total
+    }
+}
+
+fn hash_str(hash: &mut Sha256, s: &str) {
+    hash.update((s.len() as u64).to_le_bytes());
+    hash.update(s.as_bytes());
+}
+
+pub(crate) fn hash_blocks(hash: &mut Sha256, blocks: &[Block]) {
+    hash.update((blocks.len() as u64).to_le_bytes());
+    for block in blocks {
+        match block {
+            Block::FlowBox {
+                content,
+                height_mm,
+                gap_before_mm,
+            } => {
+                hash.update([0]);
+                hash.update(f64_bits(*height_mm).to_le_bytes());
+                hash.update(f64_bits(*gap_before_mm).to_le_bytes());
+                hash_blocks(hash, content);
+            }
+            Block::Paragraph { content } => {
+                hash.update([1]);
+                hash_inlines(hash, content);
+            }
+            Block::Caption { content } => {
+                hash.update([2]);
+                hash_inlines(hash, content);
+            }
+            Block::Formula { value } => {
+                hash.update([3]);
+                value.write_layout_hash(hash);
+            }
+            Block::Figure { value } => {
+                hash.update([4]);
+                hash.update(f64_bits(value.width_mm).to_le_bytes());
+                hash.update(f64_bits(value.height_mm).to_le_bytes());
+                hash_str(hash, &value.alt);
+                hash.update((value.png.len() as u64).to_le_bytes());
+                hash.update(value.png.sha256());
+            }
+            Block::Table { value } => {
+                hash.update([5]);
+                hash_table(hash, value);
+            }
+            Block::AnswerSpace { lines } => {
+                hash.update([6, *lines]);
+            }
+            Block::PageBreak => {
+                hash.update([7]);
+            }
+        }
+    }
+}
+
+pub(crate) fn hash_table(hash: &mut Sha256, table: &Table) {
+    hash.update([table.role as u8, u8::from(table.caption.is_some())]);
+    if let Some(caption) = &table.caption {
+        hash_inlines(hash, caption);
+    }
+    hash.update((table.columns_mm.len() as u64).to_le_bytes());
+    for col in &table.columns_mm {
+        hash.update(f64_bits(*col).to_le_bytes());
+    }
+    hash.update((table.rows.len() as u64).to_le_bytes());
+    for row in &table.rows {
+        hash.update((row.len() as u64).to_le_bytes());
+        for cell in row {
+            hash.update(cell.column_span.to_le_bytes());
+            hash.update(cell.row_span.to_le_bytes());
+            hash.update([u8::from(cell.header)]);
+            hash_blocks(hash, &cell.content);
+        }
+    }
+}
+
+fn hash_inlines(hash: &mut Sha256, inlines: &[Inline]) {
+    hash.update((inlines.len() as u64).to_le_bytes());
+    for inline in inlines {
+        match inline {
+            Inline::Text { text, style } => {
+                hash.update([0, *style as u8]);
+                hash_str(hash, text);
+            }
+            Inline::StyledText { text, formatting } => {
+                hash.update([
+                    1,
+                    u8::from(formatting.bold),
+                    u8::from(formatting.italic),
+                    u8::from(formatting.underline),
+                    formatting.script as u8,
+                    u8::from(formatting.size_pt.is_some()),
+                ]);
+                if let Some(size) = formatting.size_pt {
+                    hash.update(f64_bits(size).to_le_bytes());
+                }
+                hash_str(hash, text);
+            }
+            Inline::Break => hash.update([2]),
+            Inline::Blank { width_mm } => {
+                hash.update([3]);
+                hash.update(f64_bits(*width_mm).to_le_bytes());
+            }
+            Inline::AnswerSlot {
+                width_mm,
+                fence_width_mm,
+                parentheses,
+                marker_width_mm,
+                right_align,
+            } => {
+                hash.update([4, u8::from(parentheses.is_some()), u8::from(right_align.is_some())]);
+                hash.update(f64_bits(*width_mm).to_le_bytes());
+                hash.update(f64_bits(*fence_width_mm).to_le_bytes());
+                hash.update(f64_bits(*marker_width_mm).to_le_bytes());
+                if let Some(p) = parentheses {
+                    hash_str(hash, p);
+                }
+                if let Some(align) = right_align {
+                    hash.update(f64_bits(align.inset_mm).to_le_bytes());
+                    hash.update([u8::from(align.new_line), u8::from(align.shared_column)]);
+                }
+            }
+            Inline::Formula { value } => {
+                hash.update([5]);
+                value.write_layout_hash(hash);
+            }
+        }
+    }
+}
+
+fn blocks_bytes(blocks: &[Block], seen_pngs: &mut HashSet<usize>) -> usize {
+    let mut bytes = std::mem::size_of_val(blocks);
+    for block in blocks {
+        match block {
+            Block::FlowBox { content, .. } => bytes += blocks_bytes(content, seen_pngs),
+            Block::Paragraph { content } | Block::Caption { content } => {
+                bytes += std::mem::size_of_val(content.as_slice());
+                for item in content {
+                    if let Inline::Text { text, .. } | Inline::StyledText { text, .. } = item {
+                        bytes += text.len();
+                    }
+                }
+            }
+            Block::Figure { value } => {
+                bytes += value.alt.len();
+                if seen_pngs.insert(value.png.arc_ptr() as usize) {
+                    bytes += value.png.len();
+                }
+            }
+            Block::Table { value } => {
+                bytes += std::mem::size_of_val(value.columns_mm.as_slice());
+                for cell in value.rows.iter().flatten() {
+                    bytes += blocks_bytes(&cell.content, seen_pngs);
+                }
+            }
+            _ => {}
+        }
+    }
+    bytes
 }
 
 pub(crate) fn validate_text(value: &str) -> Result<()> {
@@ -438,24 +951,36 @@ pub(crate) fn validate_text(value: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_blocks(blocks: &[Block]) -> Result<()> {
-    validate_blocks_at(blocks, 0)
+fn validate_blocks(blocks: &[Block], spec: &PrintLayoutSpec) -> Result<()> {
+    validate_blocks_at(blocks, 0, spec)
 }
 
-fn validate_blocks_at(blocks: &[Block], depth: usize) -> Result<()> {
+fn validate_blocks_at(blocks: &[Block], depth: usize, spec: &PrintLayoutSpec) -> Result<()> {
     if depth > 64 {
         return Err(RenderError::Invalid("导出嵌套超过64层".into()));
     }
     if blocks.len() > 100_000 {
         return Err(RenderError::Invalid("导出块数量过多".into()));
     }
+    let body_width = spec.body_width_mm();
+    let usable_height = spec.usable_height_mm();
+    let max_figure_height = spec.max_figure_height_mm();
     for block in blocks {
         match block {
-            Block::FlowBox{content,height_mm,gap_before_mm}=>{
-                if !height_mm.is_finite()||*height_mm<=0.||*height_mm>265.||!gap_before_mm.is_finite()||!(0. ..=10.).contains(gap_before_mm) {
+            Block::FlowBox {
+                content,
+                height_mm,
+                gap_before_mm,
+            } => {
+                if !height_mm.is_finite()
+                    || *height_mm <= 0.
+                    || *height_mm > usable_height
+                    || !gap_before_mm.is_finite()
+                    || !(0. ..=10.).contains(gap_before_mm)
+                {
                     return Err(RenderError::Invalid("打印正文片段高度无效".into()));
                 }
-                validate_blocks_at(content,depth+1)?;
+                validate_blocks_at(content, depth + 1, spec)?;
             }
             Block::Paragraph { content } | Block::Caption { content } => {
                 for inline in content {
@@ -471,18 +996,38 @@ fn validate_blocks_at(blocks: &[Block], depth: usize) -> Result<()> {
                         }
                         Inline::Break => {}
                         Inline::Blank { width_mm } => {
-                            if !width_mm.is_finite() || *width_mm <= 0. || *width_mm > 175. {
+                            if !width_mm.is_finite() || *width_mm <= 0. || *width_mm > body_width {
                                 return Err(RenderError::Invalid("填空宽度无效".into()));
                             }
                         }
-                        Inline::AnswerSlot{width_mm,fence_width_mm,parentheses,marker_width_mm,right_align}=>{
-                            if !width_mm.is_finite()||*width_mm<=0.||*width_mm>175.
-                                ||!fence_width_mm.is_finite()||*fence_width_mm<0.||width_mm+fence_width_mm>175.
-                                ||!marker_width_mm.is_finite()||*marker_width_mm<0.||marker_width_mm>width_mm
-                                ||parentheses.as_deref().is_some_and(|s|!["()","（）"].contains(&s)) {
+                        Inline::AnswerSlot {
+                            width_mm,
+                            fence_width_mm,
+                            parentheses,
+                            marker_width_mm,
+                            right_align,
+                        } => {
+                            if !width_mm.is_finite()
+                                || *width_mm <= 0.
+                                || *width_mm > body_width
+                                || !fence_width_mm.is_finite()
+                                || *fence_width_mm < 0.
+                                || width_mm + fence_width_mm > body_width
+                                || !marker_width_mm.is_finite()
+                                || *marker_width_mm < 0.
+                                || marker_width_mm > width_mm
+                                || parentheses
+                                    .as_deref()
+                                    .is_some_and(|s| !["()", "（）"].contains(&s))
+                            {
                                 return Err(RenderError::Invalid("答题空位尺寸或括号无效".into()));
                             }
-                            if right_align.is_some_and(|a|parentheses.is_none()||!a.inset_mm.is_finite()||!(0. ..=AnswerAlignment::default().inset_mm).contains(&a.inset_mm)){
+                            if right_align.is_some_and(|a| {
+                                parentheses.is_none()
+                                    || !a.inset_mm.is_finite()
+                                    || !(0. ..=AnswerAlignment::default().inset_mm)
+                                        .contains(&a.inset_mm)
+                            }) {
                                 return Err(RenderError::Invalid("答题括号右对齐参数无效".into()));
                             }
                         }
@@ -495,34 +1040,29 @@ fn validate_blocks_at(blocks: &[Block], depth: usize) -> Result<()> {
                 if !value.width_mm.is_finite()
                     || !value.height_mm.is_finite()
                     || value.width_mm <= 0.0
-                    || value.width_mm > 175.0
+                    || value.width_mm > body_width
                     || value.height_mm <= 0.0
-                    || value.height_mm > 235.0
+                    || value.height_mm > max_figure_height
                 {
                     return Err(RenderError::Invalid("原型题图尺寸超出纸面范围".into()));
                 }
                 validate_text(&value.alt)?;
-                if value.png.len() > 32 * 1024 * 1024 {
-                    return Err(RenderError::Invalid("原型题图超过32MiB".into()));
-                }
-                let reader = image::ImageReader::with_format(
-                    std::io::Cursor::new(&value.png),
-                    image::ImageFormat::Png,
-                );
-                let (width, height) = reader.into_dimensions()?;
-                if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 16_777_216 {
-                    return Err(RenderError::Invalid("原型题图像素数超限".into()));
-                }
-                image::load_from_memory_with_format(&value.png, image::ImageFormat::Png)?;
+                value.png.validate_png()?;
             }
             Block::Table { value } => {
-                value.grid()?;
+                value.grid_with_max_width(body_width + 0.000001)?;
                 if let Some(content) = &value.caption {
-                    validate_blocks_at(&[Block::Paragraph { content: content.clone() }], depth + 1)?;
+                    validate_blocks_at(
+                        &[Block::Paragraph {
+                            content: content.clone(),
+                        }],
+                        depth + 1,
+                        spec,
+                    )?;
                 }
                 for row in &value.rows {
                     for cell in row {
-                        validate_blocks_at(&cell.content, depth + 1)?;
+                        validate_blocks_at(&cell.content, depth + 1, spec)?;
                     }
                 }
             }

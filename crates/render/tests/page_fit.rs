@@ -35,7 +35,7 @@ fn fixture(height:f64,caption:&str)->ExportDocument{
     doc.questions[0].answer=None;doc.questions[0].answer_lines=0;doc.questions[0].blocks=vec![Block::Figure{value:picture}];doc.questions.push(last);for q in &mut doc.questions{q.tail_policy=math_bank_render::TailPolicy::AutoFigures;}doc
 }
 fn sizes(doc:&ExportDocument)->Vec<(f64,f64,Vec<u8>)>{
-    fn collect(blocks:&[Block],out:&mut Vec<(f64,f64,Vec<u8>)>){for b in blocks{match b{Block::Figure{value}=>out.push((value.width_mm,value.height_mm,value.png.clone())),Block::Table{value}=>for c in value.rows.iter().flatten(){collect(&c.content,out)},_=>{}}}}
+    fn collect(blocks:&[Block],out:&mut Vec<(f64,f64,Vec<u8>)>){for b in blocks{match b{Block::Figure{value}=>out.push((value.width_mm,value.height_mm,value.png.to_vec())),Block::Table{value}=>for c in value.rows.iter().flatten(){collect(&c.content,out)},_=>{}}}}
     let mut result=vec![];collect(&doc.questions[1].blocks,&mut result);result
 }
 #[test]

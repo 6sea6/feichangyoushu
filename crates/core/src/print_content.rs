@@ -26,7 +26,8 @@ fn decimal(value:f64)->String{let text=format!("{value:.2}");text.trim_end_match
 fn clean(source:Tree,in_math:bool)->Vec<Tree> {
     let Tree::Element(mut current)=source else{
         let text=source.text();if in_math{return vec![Tree::Text(text)];}
-        let pattern=Regex::new(r"[_＿]{3,}").unwrap();let mut result=vec![];let mut start=0;
+        static BLANK_PATTERN:std::sync::OnceLock<Regex>=std::sync::OnceLock::new();
+        let pattern=BLANK_PATTERN.get_or_init(||Regex::new(r"[_＿]{3,}").unwrap());let mut result=vec![];let mut start=0;
         for found in pattern.find_iter(&text){result.push(Tree::Text(text[start..found.start()].into()));let width=decimal((found.as_str().chars().count()as f64*1.85).max(16.));result.push(node("span",&[("class","blank"),("data-blank-width-mm",&width)],vec![]).into());start=found.end();}
         result.push(Tree::Text(text[start..].into()));return result;
     };
@@ -51,7 +52,7 @@ pub fn normalize_print_html(markup:&str,score:Option<&Value>)->Result<String,Cor
     let mut root=crate::export_tree::parse(markup);crate::export_tree::normalize_sentence_periods(&mut root);root.children=std::mem::take(&mut root.children).into_iter().flat_map(|child|clean(child,false)).collect();
     page_references::normalize(&mut root);
     crate::print_rules::calculation_layout::normalize_numbered_exercises(&mut root);
-    if score.is_some(){if let Some(paragraph)=first_paragraph(&mut root){let marker=r"(?:本题满分|本小题(?:满分)?)\s*\d+(?:\.\d+)?\s*分";let pattern=Regex::new(&format!(r"^\s*(?:[（(]\s*{marker}\s*[）)]|{marker}[，,:：]?)\s*")).unwrap();let text=paragraph.text();if let Some(found)=pattern.find(&text){cut_text(paragraph,&mut text[..found.end()].chars().count());}}}
+    if score.is_some(){if let Some(paragraph)=first_paragraph(&mut root){static SCORE_PATTERN:std::sync::OnceLock<Regex>=std::sync::OnceLock::new();let pattern=SCORE_PATTERN.get_or_init(||{let marker=r"(?:本题满分|本小题(?:满分)?)\s*\d+(?:\.\d+)?\s*分";Regex::new(&format!(r"^\s*(?:[（(]\s*{marker}\s*[）)]|{marker}[，,:：]?)\s*")).unwrap()});let text=paragraph.text();if let Some(found)=pattern.find(&text){cut_text(paragraph,&mut text[..found.end()].chars().count());}}}
     options::group_inline(&mut root);options::group_explicit(&mut root);options::group_graphics(&mut root);
     fn roles(root:&mut Node){if root.has_class("figure-group")&&!root.has_attr("data-print-role"){root.set_attr("data-print-role",if root.has_class("option-figure"){"option"}else{"diagram"});}for child in root.children.iter_mut().filter_map(Tree::element_mut){roles(child);}}
     roles(&mut root);Ok(root.serialize())

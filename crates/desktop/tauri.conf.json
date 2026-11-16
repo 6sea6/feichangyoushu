@@ -19,8 +19,8 @@
     "targets": ["nsis"],
     "resources": ["resources/fonts/**/*", "resources/pdfium/pdfium.dll", "resources/pdfium/LICENSE", "resources/pdfium/VERSION", "resources/pdfium/args.gn", "resources/pdfium/licenses/*"],
     "windows": {
-      "webviewInstallMode": {"type": "offlineInstaller", "silent": true},
-      "nsis": {"installMode": "currentUser", "languages": ["SimpChinese"], "installerHooks": "installer/hooks.nsh"}
+      "webviewInstallMode": {"type": "downloadBootstrapper", "silent": true},
+      "nsis": {"installMode": "currentUser", "languages": ["SimpChinese"], "installerIcon": "icons/icon.ico", "installerHooks": "installer/hooks.nsh"}
     }
   }
 }

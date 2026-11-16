@@ -207,11 +207,10 @@ fn webp_container(bytes: &[u8]) -> Result<Option<&[u8]>> {
     Ok(profile)
 }
 
-fn raster_report(
-    decoder: impl ImageDecoder,
+fn validate_raster_headers(
+    decoder: &impl ImageDecoder,
     profile: Option<&[u8]>,
-    pixel_report: bool,
-) -> Result<(u32, u32, Option<String>, Option<String>, u64)> {
+) -> Result<(u32, u32, Option<String>, u64)> {
     let (width, height) = decoder.dimensions();
     dimensions(width, height)?;
     if decoder.total_bytes() > MAX_DECODE_BYTES {
@@ -220,15 +219,28 @@ fn raster_report(
     if profile.is_some_and(|profile| profile.len() > MAX_ICC_BYTES) {
         return Err(invalid("颜色配置超过安全限额"));
     }
-    let decoded = DynamicImage::from_decoder(decoder)?;
-    let rgba_sha256 = pixel_report.then(|| digest(decoded.into_rgba8().as_raw()));
     Ok((
         width,
         height,
-        rgba_sha256,
         profile.map(digest),
         profile.map_or(0, |profile| profile.len() as u64),
     ))
+}
+
+fn raster_report(
+    decoder: impl ImageDecoder,
+    profile: Option<&[u8]>,
+    decode_pixels: bool,
+    pixel_report: bool,
+) -> Result<(u32, u32, Option<String>, Option<String>, u64)> {
+    let (width, height, icc_sha256, icc_bytes) = validate_raster_headers(&decoder, profile)?;
+    let rgba_sha256 = if decode_pixels {
+        let decoded = DynamicImage::from_decoder(decoder)?;
+        pixel_report.then(|| digest(decoded.into_rgba8().as_raw()))
+    } else {
+        None
+    };
+    Ok((width, height, rgba_sha256, icc_sha256, icc_bytes))
 }
 
 fn css_unescape(source: &str) -> Result<String> {
@@ -526,12 +538,12 @@ pub fn validate_course_asset(
     zip_path: &str,
     expected: &CourseAssetExpectation<'_>,
 ) -> Result<ValidatedCourseAsset> {
-    validate_asset(bytes, zip_path, expected, false, true)
+    validate_asset(bytes, zip_path, expected, false, true, true)
 }
 
 /// Import inspection still fully decodes the image; it does not need a pixel-report hash.
 pub fn inspect_course_asset(bytes:&[u8],path:&str)->Result<ValidatedCourseAsset>{
-    validate_asset(bytes,path,&CourseAssetExpectation{asset_id:"validated-package",file:path},false,false)
+    validate_asset(bytes,path,&CourseAssetExpectation{asset_id:"validated-package",file:path},false,true,false)
 }
 
 fn validate_asset(
@@ -539,6 +551,7 @@ fn validate_asset(
     zip_path: &str,
     expected: &CourseAssetExpectation<'_>,
     historical: bool,
+    decode_pixels: bool,
     pixel_report: bool,
 ) -> Result<ValidatedCourseAsset> {
     if bytes.is_empty() || bytes.len() > MAX_ASSET_BYTES {
@@ -585,7 +598,7 @@ fn validate_asset(
                 }
                 decoder.set_limits(limits(MAX_DECODE_BYTES))?;
                 let (width, height, rgba, icc, icc_bytes) =
-                    raster_report(decoder, profile.as_deref(), pixel_report)?;
+                    raster_report(decoder, profile.as_deref(), decode_pixels, pixel_report)?;
                 (
                     CourseAssetKind::Png,
                     width,
@@ -603,7 +616,8 @@ fn validate_asset(
                     return Err(invalid("题图须为静态WEBP"));
                 }
                 decoder.set_limits(limits(MAX_DECODE_BYTES))?;
-                let (width, height, rgba, icc, icc_bytes) = raster_report(decoder, profile, pixel_report)?;
+                let (width, height, rgba, icc, icc_bytes) =
+                    raster_report(decoder, profile, decode_pixels, pixel_report)?;
                 (
                     CourseAssetKind::Webp,
                     width,
@@ -630,7 +644,8 @@ fn validate_asset(
                 let mut decoder = JpegDecoder::new(Cursor::new(bytes))?;
                 decoder.set_limits(limits(MAX_DECODE_BYTES))?;
                 let profile = decoder.icc_profile()?;
-                let (width,height,rgba,icc,icc_bytes) = raster_report(decoder,profile.as_deref(),pixel_report)?;
+                let (width, height, rgba, icc, icc_bytes) =
+                    raster_report(decoder, profile.as_deref(), decode_pixels, pixel_report)?;
                 (CourseAssetKind::Jpeg,width,height,rgba,icc,icc_bytes,false)
             }
             "gif" if historical => {
@@ -645,7 +660,8 @@ fn validate_asset(
                 let mut frames = decoder.into_frames();
                 let first = frames.next().transpose()?.ok_or_else(||invalid("GIF没有图像帧"))?;
                 if frames.next().transpose()?.is_some() { return Err(invalid("题图须为静态GIF")); }
-                (CourseAssetKind::Gif,width,height,Some(digest(first.buffer().as_raw())),profile.as_deref().map(digest),profile.as_ref().map_or(0,|value|value.len() as u64),false)
+                let rgba_sha256 = (decode_pixels && pixel_report).then(|| digest(first.buffer().as_raw()));
+                (CourseAssetKind::Gif,width,height,rgba_sha256,profile.as_deref().map(digest),profile.as_ref().map_or(0,|value|value.len() as u64),false)
             }
             _ => return Err(invalid("v2课程素材仅支持PNG、WEBP、SVG")),
         };
@@ -664,7 +680,13 @@ fn validate_asset(
 
 /// Historical workspaces permit static JPEG/GIF; the course v2 allowlist stays unchanged.
 pub fn validate_workspace_asset(bytes: &[u8], path: &str) -> Result<ValidatedCourseAsset> {
-    validate_asset(bytes, path, &CourseAssetExpectation { asset_id: "workspace", file: path }, true, true)
+    validate_asset(bytes, path, &CourseAssetExpectation { asset_id: "workspace", file: path }, true, true, true)
+}
+
+/// Fast header + container + hash validation for workspace asset HTTP serving without full RGBA decode.
+pub fn validate_workspace_asset_serving(bytes: &[u8], path: &str) -> Result<()> {
+    validate_asset(bytes, path, &CourseAssetExpectation { asset_id: "workspace", file: path }, true, false, false)?;
+    Ok(())
 }
 
 /// Retain approved PNG/WEBP/SVG bytes; convert only legacy static JPEG/GIF.
@@ -892,5 +914,27 @@ mod tests {
         ] {
             assert!(validate(source.as_bytes(), "svg").is_err(), "{source}");
         }
+    }
+
+    #[test]
+    fn workspace_asset_serving_validates_hash_headers_and_static_flags_without_full_decode() {
+        let mut raw = png(&[]);
+        let path = format!("assets/{}.png", digest(&raw));
+        validate_workspace_asset_serving(&raw, &path).unwrap();
+
+        let corrupt_hash = format!("assets/{}.png", "0".repeat(64));
+        assert!(validate_workspace_asset_serving(&raw, &corrupt_hash).is_err());
+
+        let last = raw.len() - 1;
+        raw[last] ^= 0xff;
+        assert!(validate_workspace_asset_serving(&raw, &path).is_err());
+
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#;
+        let svg_path = format!("assets/{}.svg", digest(svg));
+        validate_workspace_asset_serving(svg, &svg_path).unwrap();
+
+        let bad_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>"#;
+        let bad_svg_path = format!("assets/{}.svg", digest(bad_svg));
+        assert!(validate_workspace_asset_serving(bad_svg, &bad_svg_path).is_err());
     }
 }

@@ -698,16 +698,22 @@ impl ContentExchange {
                 .into();
             updates.push((proposed.id, updated));
         }
+        let mut catalog_changed = false;
         for (identity, updated) in &mut updates {
             updated.as_object_mut().unwrap().remove("id");
             transaction.execute(
                 "UPDATE questions SET payload=? WHERE id=?",
                 params![serde_json::to_string(updated)?, *identity],
             )?;
-            projection::project_question(&transaction, *identity, updated)?;
+            if projection::project_question_tracking_catalog(&transaction, *identity, updated)? {
+                catalog_changed = true;
+            }
         }
         if !updates.is_empty() {
             bump_workspace_revision(&transaction)?;
+            if catalog_changed {
+                crate::workspace::bump_catalog_revision(&transaction)?;
+            }
         }
         transaction.commit()?;
         drop(connection);

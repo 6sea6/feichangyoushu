@@ -100,7 +100,6 @@
 .desktop-task-counts{display:flex;justify-content:space-between;gap:12px;margin-top:8px;font-size:12px;color:var(--muted)}.desktop-task-filename{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:4px}
 
 .desktop-task-output{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;align-items:start}.desktop-task-output>.btn{grid-column:2;justify-self:end;white-space:nowrap}
-.desktop-task-layout-review{grid-column:1/-1}
 .desktop-task-panel-actions,.desktop-task-heading,.desktop-task-output-name{display:flex;align-items:center;gap:10px}.desktop-task-panel-actions{justify-content:flex-end}.desktop-task-heading>b,.desktop-task-output-name>b{font-size:14px;min-width:0;flex:1;overflow-wrap:anywhere}.desktop-task-status{font-size:12px;color:var(--muted,#728178);white-space:nowrap}.desktop-task-status.failed{color:#a64636}.desktop-task-dismiss{border:0;background:transparent;color:#728178;font-size:20px;line-height:1;padding:3px;cursor:pointer;flex:0 0 auto}.desktop-task-dismiss:hover{color:#a64636}.desktop-task-stage{display:flex;justify-content:space-between;gap:12px;font-size:12px;color:#728178;margin-top:6px}.desktop-task .desktop-task-error{font-size:13px;color:#a64636;margin:7px 0;overflow-wrap:anywhere}.desktop-task-actions{display:flex;justify-content:flex-end;margin-top:8px}.desktop-task-actions:empty{display:none}.desktop-task-output-name{align-items:flex-start}
 
 /* Frameless main window: one breadcrumb row and seamless window controls. */

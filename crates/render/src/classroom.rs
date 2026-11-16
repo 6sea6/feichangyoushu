@@ -149,6 +149,98 @@ mod tests{
             assert!(html.contains(include_str!("../resources/classroom/style.html")));
         }
     }
+
+    #[test]
+    fn classroom_equation_system_labels_align_idempotently_without_mutating_input() {
+        let sample_page_html = r#"<div class="qtext"><p>(2)解方程组<math display="inline"><mrow><mo>{</mo><mtable columnalign="left"><mtr><mtd><mn>3</mn><mi>x</mi><mo>-</mo><mi>y</mi><mo>=</mo><mn>5</mn><mspace width="1em"/><mi>①</mi></mtd></mtr><mtr><mtd><mn>5</mn><mi>x</mi><mo>+</mo><mn>2</mn><mi>y</mi><mo>=</mo><mn>23</mn><mspace width="1em"/><mi>②</mi></mtd></mtr></mtable></mrow></math>.</p><p>对照组<math display="inline"><mrow><mo>{</mo><mtable columnalign="left"><mtr><mtd><mi>f</mi><mo>(</mo><mn>1</mn><mo>)</mo></mtd></mtr><mtr><mtd><mn>2</mn><mo>(</mo><mn>1</mn><mo>)</mo></mtd></mtr></mtable></mrow></math></p></div>"#;
+        let sample_answer_html = r#"<p>由题意得<math display="inline"><mrow><mo>{</mo><mtable><mtr><mtd><mi>x</mi><mo>&gt;</mo><mn>1</mn><mspace width="1em"/><mo>(</mo><mn>1</mn><mo>)</mo></mtd></mtr><mtr><mtd><mi>x</mi><mo>&lt;</mo><mn>5</mn><mspace width="1em"/><mi>(2)</mi></mtd></mtr></mtable></mrow></math></p>"#;
+        let doc_json = serde_json::json!({
+            "title": "式号对齐课件测试",
+            "filename": "align-test.html",
+            "generator_revision": "test",
+            "course_id": "qa",
+            "teacher": true,
+            "questions": [{
+                "id": "q-orig",
+                "label": "17",
+                "path": [],
+                "source": {"id": "qa", "title": "月考"},
+                "pages": [{
+                    "id": "p1",
+                    "mode": "edited_legacy",
+                    "html": sample_page_html
+                }],
+                "answer_html": sample_answer_html,
+                "answer_reviewed": true
+            }]
+        });
+        let document: ClassroomDocument = serde_json::from_value(doc_json).unwrap();
+        let before = serde_json::to_value(&document).unwrap();
+        let mut assets = |_: &str| Ok(ClassroomAsset { bytes: vec![1], mime: "image/png".into(), width: 100., height: 100. });
+
+        let canonical = canonical_classroom_pages(&document, &mut assets).unwrap();
+        assert_eq!(serde_json::to_value(&document).unwrap(), before, "input document must stay untouched");
+
+        let page_out = canonical[0]["pages"][0]["html"].as_str().unwrap();
+        assert!(page_out.contains("<mtable columnalign=\"left left\">"), "{page_out}");
+        assert_eq!(page_out.matches("<mtd columnalign=\"left\">").count(), 4, "{page_out}");
+        assert!(page_out.contains("mathvariant=\"normal\""), "{page_out}");
+        assert!(!page_out.contains("<mspace width=\"1em\""), "{page_out}");
+        assert_eq!(page_out.matches("<mtr><mtd><mi>f</mi>").count(), 1, "attached f(1) must stay 1 column: {page_out}");
+
+        let full_html = classroom_html(&document, &ExportFonts::default(), &mut assets).unwrap();
+        assert!(full_html.contains("mtable[columnalign=\"left\"]>mtr>mtd,mtd[columnalign=\"left\"]{text-align:-webkit-left;text-align:left}"));
+        let parsed_html = kuchikiki::parse_html().one(full_html.clone()).document_node;
+        let packed_answer = parsed_html
+            .select("#packed-pages > script")
+            .unwrap()
+            .filter_map(|s| serde_json::from_str::<String>(&s.text_contents()).ok())
+            .find(|s| s.contains("参考答案"))
+            .expect("packed answer slide");
+        assert!(packed_answer.contains("<mtable columnalign=\"left left\">"), "{packed_answer}");
+        assert_eq!(packed_answer.matches("<mtd columnalign=\"left\">").count(), 4, "{packed_answer}");
+
+        // Re-export / re-canonicalize idempotency & question identity invariance
+        let mut doc2: ClassroomDocument = serde_json::from_value(serde_json::json!({
+            "title": "式号对齐课件测试-改名",
+            "filename": "align-test-2.html",
+            "generator_revision": "test",
+            "course_id": "qa2",
+            "teacher": true,
+            "questions": [{
+                "id": "q-renamed-999",
+                "label": "99",
+                "path": [],
+                "source": {"id": "qa2", "title": "作业"},
+                "pages": [{
+                    "id": "p1",
+                    "mode": "edited_legacy",
+                    "html": page_out
+                }],
+                "answer_html": packed_answer,
+                "answer_reviewed": true
+            }]
+        })).unwrap();
+        let mut assets2 = |_: &str| Ok(ClassroomAsset { bytes: vec![1], mime: "image/png".into(), width: 100., height: 100. });
+        let canonical2 = canonical_classroom_pages(&doc2, &mut assets2).unwrap();
+        assert_eq!(canonical2[0]["pages"][0]["html"].as_str().unwrap(), page_out);
+        let full_html2 = classroom_html(&doc2, &ExportFonts::default(), &mut assets2).unwrap();
+        let parsed_html2 = kuchikiki::parse_html().one(full_html2).document_node;
+        let packed_answer2 = parsed_html2
+            .select("#packed-pages > script")
+            .unwrap()
+            .filter_map(|s| serde_json::from_str::<String>(&s.text_contents()).ok())
+            .find(|s| s.contains("参考答案"))
+            .expect("packed answer slide 2");
+        assert_eq!(
+            packed_answer2.matches("<mtable columnalign=\"left left\">").count(),
+            1
+        );
+        assert_eq!(packed_answer2.matches("<mtd columnalign=\"left\">").count(), 4);
+        doc2.questions[0].pages[0].mode = PageMode::OriginalHtml;
+        let canonical_orig = canonical_classroom_pages(&doc2, &mut assets2).unwrap();
+        assert_eq!(canonical_orig[0]["pages"][0]["html"].as_str().unwrap(), page_out);
+    }
 }
 
 /// Fingerprint only the classroom layout engine, fonts/styles and runtime contract.

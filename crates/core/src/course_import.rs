@@ -240,26 +240,40 @@ impl CourseImports {
         if !selected.is_subset(&allowed) {
             return Err(invalid("新版选择包含非冲突题目"));
         }
-        let mut connection = workspace.connection()?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let course_id = cached.package.manifest()["course"]["id"].as_str().unwrap();
-        let old_dataset = dataset(&transaction,course_id)?;
-        if course_merge::baseline(&old_dataset)? != cached.dataset_baseline {
-            return Err(CoreError::CourseVersionConflict("课程已变化，请重新预览".into()));
-        }
-        let current = questions(&transaction, &cached.incoming)?;
-        for (record, existing) in cached.incoming.iter().zip(&cached.existing) {
-            let current = current.get(record["source_key"].as_str().unwrap());
-            match current {
-                Some(current) if existing.as_ref().is_some_and(|existing|existing["id"] == current["id"])
-                    && cached.baselines.get(&current["id"].as_i64().unwrap()) == Some(&course_merge::baseline(current)?) => {},
-                None if existing.is_none() => {},
-                _ => return Err(CoreError::CourseVersionConflict("预览后题目已变化，请重新预览".into())),
+        let verify_baselines = |conn: &Connection| -> Result<Value, CoreError> {
+            let old_dataset = dataset(conn, course_id)?;
+            if course_merge::baseline(&old_dataset)? != cached.dataset_baseline {
+                return Err(CoreError::CourseVersionConflict("课程已变化，请重新预览".into()));
             }
+            let current = questions(conn, &cached.incoming)?;
+            for (record, existing) in cached.incoming.iter().zip(&cached.existing) {
+                let current = current.get(record["source_key"].as_str().unwrap());
+                match current {
+                    Some(current)
+                        if existing.as_ref().is_some_and(|existing| existing["id"] == current["id"])
+                            && cached.baselines.get(&current["id"].as_i64().unwrap())
+                                == Some(&course_merge::baseline(current)?) => {}
+                    None if existing.is_none() => {}
+                    _ => {
+                        return Err(CoreError::CourseVersionConflict(
+                            "预览后题目已变化，请重新预览".into(),
+                        ));
+                    }
+                }
+            }
+            Ok(old_dataset)
+        };
+        {
+            let connection = workspace.connection()?;
+            verify_baselines(&connection)?;
         }
         if is_cancelled() { return Err(CoreError::Cancelled); }
-        let backup_path = workspace.config().exports_path().join(format!("课程导入前-{}.zip", uuid::Uuid::new_v4().simple()));
-        let backup = backup::create_from_path(workspace.config(),&backup_path,&mut is_cancelled)?;
+        let backup = backup::create_recovery_snapshot(workspace.config(), "课程导入前-", 2, &mut is_cancelled)?;
+        if is_cancelled() { return Err(CoreError::Cancelled); }
+        let mut connection = workspace.connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let old_dataset = verify_baselines(&transaction)?;
         let mut publication = Publication::prepare(workspace.config().root(),&cached.package)?;
         let apply_result = (|| {
             publication.publish()?;
@@ -313,6 +327,7 @@ impl CourseImports {
             dataset["digest"] = cached.package.digest().into();
             transaction.execute("INSERT INTO datasets(id,payload) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",params![course_id,serde_json::to_string(&dataset)?])?;
             bump_workspace_revision(&transaction)?;
+            crate::workspace::bump_catalog_revision(&transaction)?;
             transaction.execute("INSERT INTO workspace_meta(key,value) VALUES (?,?)",params![publication.marker(),"committed"])?;
             result["question_ids"] = json!(identities);
             Ok(result)

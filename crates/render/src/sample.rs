@@ -65,7 +65,7 @@ pub fn prototype_document() -> ExportDocument {
     let png = svg_to_png(svg, &[]).expect("static prototype SVG");
     content.push(Block::Figure {
         value: Figure {
-            png,
+            png: png.into(),
             width_mm: 44.0,
             height_mm: 22.0,
             alt: "合成三角形与辅助线".into(),
@@ -96,7 +96,8 @@ pub fn prototype_document() -> ExportDocument {
         });
     }
     ExportDocument {
-        auto_figures:vec![],figure_choices_done:false,
+        auto_figures:vec![],auto_solutions:vec![],figure_choices_done:false,
+        layout_spec: Default::default(),
         short_flows: vec![],
         title: "Rust 数学导出技术原型".into(),
         generator_revision: option_env!("MATH_BANK_BUILD_REVISION")

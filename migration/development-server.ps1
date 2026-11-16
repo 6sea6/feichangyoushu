@@ -1,6 +1,23 @@
 # Dot-sourced by run-dev.ps1. The caller supplies project, frontendUrl and viteEntry.
+function Test-DevelopmentPortListening {
+    param([int]$Port)
+    try {
+        $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+        foreach ($ep in $listeners) {
+            if ($ep.Port -eq $Port) { return $true }
+        }
+        return $false
+    } catch {
+        return $true
+    }
+}
+
 function Get-DevelopmentServer {
     param([switch]$ReplaceSameProject)
+    $port = ([Uri]$frontendUrl).Port
+    if (-not (Test-DevelopmentPortListening -Port $port)) {
+        return $null
+    }
     $server = $null
     try { $server = Invoke-RestMethod "$frontendUrl/__math_bank_dev__" -TimeoutSec 2 -UseBasicParsing } catch {}
     if ($server -and $server.kind -eq 'math-bank-desktop-dev') {
@@ -13,7 +30,6 @@ function Get-DevelopmentServer {
     }
     if (-not $ReplaceSameProject) { return $null }
 
-    $port = ([Uri]$frontendUrl).Port
     $owners = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)
     if (-not $owners.Count) { return $null }
     $processes = @()

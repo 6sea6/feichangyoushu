@@ -39,8 +39,30 @@ impl Workspace {
         let methods = tags(&original, "methods");
         let original_signature = fingerprint(&original);
         let original_difficulty = original["difficulty"].as_i64().unwrap_or(3);
-        let mut statement = connection.prepare("SELECT q.id,q.payload FROM questions q JOIN (SELECT DISTINCT candidate.question_id FROM question_knowledge original JOIN question_knowledge candidate ON candidate.value=original.value WHERE original.question_id=? AND candidate.question_id<>?) matched ON matched.question_id=q.id")?;
-        let candidates = statement.query_map(params![identity, identity], |row| {
+        let mut statement = connection.prepare(
+            "SELECT q.id, q.payload FROM questions q \
+             JOIN ( \
+                 SELECT candidate.question_id AS id, COUNT(DISTINCT candidate.value) AS shared_k \
+                 FROM question_knowledge original \
+                 JOIN question_knowledge candidate ON candidate.value=original.value \
+                 WHERE original.question_id=?1 AND candidate.question_id<>?1 \
+                 GROUP BY candidate.question_id \
+             ) matched ON matched.id=q.id \
+             LEFT JOIN ( \
+                 SELECT candidate.question_id AS id, COUNT(DISTINCT candidate.value) AS shared_m \
+                 FROM question_methods original \
+                 JOIN question_methods candidate ON candidate.value=original.value \
+                 WHERE original.question_id=?1 AND candidate.question_id<>?1 \
+                 GROUP BY candidate.question_id \
+             ) m_matched ON m_matched.id=q.id \
+             LEFT JOIN question_index qi ON qi.question_id=q.id \
+             ORDER BY (4 * matched.shared_k + 3 * COALESCE(m_matched.shared_m, 0) + \
+                 CASE WHEN COALESCE(qi.difficulty, 3)=?2 THEN 2 \
+                      WHEN ABS(COALESCE(qi.difficulty, 3) - ?2)=1 THEN 1 \
+                      ELSE 0 END) DESC, q.id ASC \
+             LIMIT 200",
+        )?;
+        let candidates = statement.query_map(params![identity, original_difficulty], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })?;
         let mut result = Vec::new();
@@ -103,6 +125,7 @@ impl Workspace {
             };
             record["preview_question_type"] = projection::derived_question_type(&record).into();
             record["recommendation_group"] = group.into();
+            projection::strip_to_card_record(&mut record);
             groups[group].as_array_mut().unwrap().push(record.clone());
             selected.push(record);
         }
@@ -125,6 +148,7 @@ impl Workspace {
         transaction.execute("DELETE FROM mistakes WHERE question_id=?", [identity])?;
         transaction.execute("DELETE FROM questions WHERE id=?", [identity])?;
         bump_workspace_revision(&transaction)?;
+        crate::workspace::bump_catalog_revision(&transaction)?;
         transaction.commit()?;
         Ok(json!({"ok":true}))
     }
