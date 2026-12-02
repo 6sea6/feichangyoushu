@@ -18,7 +18,7 @@ function Get-BackendInputStamp {
     $sha = [System.Security.Cryptography.SHA256]::Create()
     $sb = [System.Text.StringBuilder]::new(32768)
     $singleFiles = @(
-        'Cargo.toml', 'Cargo.lock',
+        'Cargo.toml', 'Cargo.lock', 'content\knowledge-taxonomy.seed.json',
         'crates\core\Cargo.toml', 'crates\render\Cargo.toml', 'crates\desktop\Cargo.toml',
         'crates\desktop\build.rs', 'crates\desktop\tauri.conf.json', 'crates\desktop\tauri.test.conf.json',
         'crates\desktop\tauri.dev.conf.json', 'crates\desktop\tauri.personal.conf.json',

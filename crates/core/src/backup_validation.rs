@@ -120,7 +120,7 @@ pub struct BackupValidationSummary {
 
 type Result<T> = std::result::Result<T, BackupValidationError>;
 
-const TABLES: [&str; 7] = [
+const TABLES: [&str; 8] = [
     "questions",
     "baskets",
     "snapshots",
@@ -128,6 +128,7 @@ const TABLES: [&str; 7] = [
     "jobs",
     "settings",
     "datasets",
+    "taxonomy_terms",
 ];
 
 struct Column {
@@ -190,7 +191,7 @@ fn expected_columns(table: &str) -> Vec<Column> {
             },
             payload,
         ],
-        "datasets" => vec![
+        "datasets" | "taxonomy_terms" => vec![
             Column {
                 name: "id",
                 kind: "TEXT",
@@ -357,7 +358,7 @@ fn validate_schema(connection: &Connection) -> Result<(bool, Vec<String>)> {
             "questions" => Some(("source_key", "u")),
             "mistakes" => Some(("question_id", "u")),
             "settings" => Some(("key", "pk")),
-            "datasets" => Some(("id", "pk")),
+            "datasets" | "taxonomy_terms" => Some(("id", "pk")),
             _ => None,
         };
         let mut found_unique = false;
@@ -691,6 +692,10 @@ pub fn validate_staged_v1(
     connection.pragma_update(None, "trusted_schema", false)?;
     connection.pragma_update(None, "query_only", true)?;
     let (legacy_without_datasets, ordinary_indexes) = validate_schema(&connection)?;
+    let has_taxonomy = crate::taxonomy::exists(&connection)?;
+    if manifest.get("taxonomy_version").is_some_and(|version| version.as_u64() != Some(2) || !has_taxonomy) {
+        return Err(BackupValidationError::Schema("词表版本或权威表缺失".into()));
+    }
     let mut quick = connection.prepare("PRAGMA quick_check")?;
     let checked = quick
         .query_map([], |row| row.get::<_, String>(0))?
@@ -701,7 +706,7 @@ pub fn validate_staged_v1(
     let mut counts = BTreeMap::new();
     let mut total_records = 0u64;
     for table in TABLES {
-        let count = if table == "datasets" && legacy_without_datasets {
+        let count = if (table == "datasets" && legacy_without_datasets) || (table == "taxonomy_terms" && !has_taxonomy) {
             0
         } else {
             connection.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
@@ -717,6 +722,20 @@ pub fn validate_staged_v1(
         counts.insert(table.to_owned(), count);
     }
     let mut warnings = Vec::new();
+    if has_taxonomy {
+        let mut query = connection.prepare("SELECT id,payload FROM taxonomy_terms")?;
+        let mut rows = query.query([])?;
+        let mut terms = Vec::new();
+        while let Some(row) = rows.next()? {
+            let term: crate::taxonomy::TaxonomyTerm = serde_json::from_value(payload(row, 1, limits)?)
+                .map_err(|e| BackupValidationError::Record(e.to_string()))?;
+            if term.id != row.get::<_, String>(0)? {
+                return Err(BackupValidationError::Record("词表 ID 与内容不符".into()));
+            }
+            terms.push(term);
+        }
+        crate::taxonomy::validate(&terms).map_err(|e| BackupValidationError::Record(e.to_string()))?;
+    }
     let mut question_ids = BTreeSet::new();
     let mut query = connection.prepare("SELECT id,source_key,payload FROM questions")?;
     let mut rows = query.query([])?;

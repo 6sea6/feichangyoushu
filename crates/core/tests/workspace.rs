@@ -178,7 +178,8 @@ fn legacy_tables_and_unknown_payload_fields_survive_rebuild_and_base_backup() {
             "mistakes",
             "questions",
             "settings",
-            "snapshots"
+            "snapshots",
+            "taxonomy_terms"
         ]
     );
     assert_eq!(

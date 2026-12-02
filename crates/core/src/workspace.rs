@@ -354,6 +354,7 @@ impl Workspace {
         connection.pragma_update(None, "journal_mode", "WAL")?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute_batch(BASE_SCHEMA)?;
+        crate::taxonomy::initialize(&transaction)?;
         initialize_question_sequence(&transaction)?;
         transaction.execute_batch(projection::PROJECTION_SCHEMA)?;
         transaction.execute_batch(crate::tasks::JOB_INDEX_SCHEMA)?;
@@ -388,11 +389,11 @@ impl Workspace {
             )
             .optional()?;
         let consistent: bool = transaction.query_row(
-            "SELECT (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_index) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_catalog)",
+            "SELECT (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_index) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_catalog) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_documents)",
             [],
             |row| row.get(0),
         )?;
-        if version.as_deref() != Some("3") || !consistent || titles_removed {
+        if version.as_deref() != Some(projection::VERSION) || !consistent || titles_removed {
             projection::rebuild(&transaction)?;
         }
         transaction.execute(

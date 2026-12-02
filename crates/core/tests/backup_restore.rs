@@ -24,6 +24,38 @@ CREATE TABLE settings(key TEXT PRIMARY KEY,payload TEXT NOT NULL);";
 const PAYLOAD: &str = r#"{"source_key":"restored:q","title":"旧版正文","stem_html":"<p>可编辑 α²</p>","pages":[],"notes":"个人笔记","revision":4,"future":{"huge":18446744073709551616,"small":1e-400,"negative":-0.0}}"#;
 
 #[test]
+fn vocabulary_backup_restores_authority_before_rebuilding_postings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = WorkspaceConfig::new(tmp.path().join("workspace")).unwrap();
+    let ws = Workspace::open(config.clone()).unwrap();
+    let mut term = ws.taxonomy_list().unwrap().into_iter().find(|t| t.id == "T01.01").unwrap();
+    term.name = "教师命名".into();
+    term.parent_id = Some("T02".into());
+    ws.taxonomy_update("T01.01",term.clone()).unwrap();
+    let q=ws.question_insert(json!({"source_key":"example","stem_html":"教师示例","reviewed":false,"answer_reviewed":true})).unwrap();
+    let mut local=term.clone();
+    local.id="local-backup".into();local.name="本地新增词".into();local.aliases.clear();
+    ws.taxonomy_create(local).unwrap();
+    ws.questions_batch_tag(&serde_json::from_value(json!({"targets":[{"id":q["id"],"expected_revision":q["revision"],"source_key":"example"}],"knowledge":{"add":["local-backup"]}})).unwrap()).unwrap();
+    let tagged=ws.question_get(q["id"].as_i64().unwrap()).unwrap();
+    let path = tmp.path().join("backup.zip");
+    ws.backup_create(&path,|| false).unwrap();
+    let backup = ValidatedBackup::open(&mut AbsoluteFile::open(path).unwrap(),tmp.path(),&Validator::default(),||false).unwrap();
+    term.active = false;
+    ws.taxonomy_update("T01.01",term).unwrap();
+    ws.backup_restore(&backup,||false).unwrap();
+    let restored = ws.taxonomy_list().unwrap().into_iter().find(|t| t.id=="T01.01").unwrap();
+    assert!(restored.active);
+    assert_eq!(restored.name,"教师命名");
+    assert!(ws.taxonomy_list().unwrap().iter().any(|t|t.id=="local-backup"));
+    assert_eq!(ws.question_get(q["id"].as_i64().unwrap()).unwrap(),tagged);
+    assert_eq!(tagged["reviewed"],false);assert_eq!(tagged["answer_reviewed"],true);
+    assert_eq!(tagged["knowledge"],json!(["本地新增词"]));
+    let db = Connection::open(config.database_path()).unwrap();
+    assert_eq!(db.query_row("SELECT term_id FROM question_tags WHERE inherited=1",[],|r|r.get::<_,String>(0)).unwrap(),"T02");
+}
+
+#[test]
 fn restore_repairs_missing_media_and_preserves_damaged_state_for_rescue() {
     let directory = tempfile::tempdir().unwrap();
     let config = WorkspaceConfig::new(directory.path().join("workspace")).unwrap();
@@ -52,6 +84,50 @@ fn restore_repairs_missing_media_and_preserves_damaged_state_for_rescue() {
     let payload: String = db.query_row("SELECT payload FROM questions WHERE id=?", [id], |row| row.get(0)).unwrap();
     let saved: serde_json::Value = serde_json::from_str(&payload).unwrap();
     assert_eq!(saved["stem_html"], question["stem_html"]);
+}
+
+#[test]
+fn mistake_practice_backup_roundtrip_preserves_teacher_rows_and_rejects_old_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = WorkspaceConfig::new(temp.path().join("workspace")).unwrap();
+    let workspace = Workspace::open(config.clone()).unwrap();
+    let mut ids = Vec::new();
+    for (key, text) in [("source", "练习原题"), ("candidate", "其他练习")] {
+        let q = workspace.question_insert(json!({"source_key":key, "stem_html":text})).unwrap();
+        ids.push(q["id"].as_i64().unwrap());
+    }
+    let mistake = workspace.mistake_create(&json!({"question_id":ids[0],"notes":"保存这份笔记"})).unwrap()["id"].as_i64().unwrap();
+    // Reopen a legacy fixture whose questions and personal note predate both version fields.
+    drop(workspace);
+    let db = Connection::open(config.database_path()).unwrap();
+    db.execute("UPDATE questions SET payload=json_remove(payload,'$.revision')", []).unwrap();
+    db.execute("UPDATE mistakes SET payload=json_remove(payload,'$.practice_identity')", []).unwrap();
+    drop(db);
+    let workspace = Workspace::open(config).unwrap();
+    let initial = workspace.mistake_practice_list(mistake).unwrap();
+    assert_eq!(initial["original_revision"], 1);
+    let add = json!({
+        "question_id":ids[1], "state":"confirmed", "mistake_token":initial["mistake_token"], "expected_version":0,
+        "original_revision":1, "candidate_revision":1, "step":"教师写入的共同步骤",
+        "original_scope":"第（2）问", "candidate_scope":"整题",
+        "assessment":"full", "error_basis":"学生遗漏的这一步在候选中可以独立练习。",
+        "expected_error_context":initial["error_context_token"]
+    });
+    let saved = workspace.mistake_practice_update(mistake,&add).unwrap();
+    assert_eq!(saved["items"][0]["candidate_revision"], 1);
+    assert_eq!(saved["items"][0]["assessment"], "full");
+    assert_eq!(saved["items"][0]["assessment_stale"], false);
+    assert_eq!(saved["items"][0]["question"]["revision"], 1);
+    let path = temp.path().join("backup.zip");
+    workspace.backup_create(&path, ||false).unwrap();
+    let backup = ValidatedBackup::open(&mut AbsoluteFile::open(path).unwrap(), temp.path(), &Validator::default(), ||false).unwrap();
+    let old_session = workspace.workspace_session().unwrap();
+    workspace.question_delete(ids[1]).unwrap();
+    assert_eq!(workspace.mistake_practice_list(mistake).unwrap()["items"][0]["missing"],true);
+    workspace.backup_restore(&backup,|| false).unwrap();
+    assert!(matches!(workspace.in_session(&old_session, |ws| ws.mistake_practice_update(mistake,&add)),Err(CoreError::WorkspaceSessionChanged)));
+    assert_eq!(workspace.mistake_practice_list(mistake).unwrap(),saved);
+    assert_eq!(workspace.mistake_get(mistake).unwrap()["notes"],"保存这份笔记");
 }
 
 #[test]

@@ -14,7 +14,7 @@ fn object(value: &Value) -> Result<&Map<String, Value>, CoreError> {
         .ok_or_else(|| invalid("修改内容必须为对象"))
 }
 
-fn timestamp() -> Result<String, CoreError> {
+pub(crate) fn timestamp() -> Result<String, CoreError> {
     time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(|error| CoreError::InvalidInput(error.to_string()))
@@ -567,7 +567,8 @@ impl Workspace {
             "cause":patch.get("cause").map(python_text).unwrap_or_default(),
             "notes":patch.get("notes").map(python_text).unwrap_or_default(),
             "status":patch.get("status").cloned().unwrap_or_else(|| json!("待复习")),
-            "review_records":[], "created_at":now, "updated_at":now
+            "review_records":[], "created_at":now, "updated_at":now,
+            "practice_identity":uuid::Uuid::new_v4().to_string()
         });
         transaction.execute(
             "INSERT INTO mistakes(question_id,payload) VALUES (?,?)",

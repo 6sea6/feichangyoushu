@@ -40,6 +40,16 @@ fn execute(stage: &Path, sql: &str) {
         .unwrap();
 }
 
+#[test]
+fn rejects_dangling_taxonomy_parent_and_missing_declared_authority() {
+    let (_tmp, stage) = stage(true);
+    std::fs::write(stage.join("manifest.json"),br#"{"format":"math-bank-backup","version":1,"taxonomy_version":2}"#).unwrap();
+    assert!(matches!(validate_staged_v1(&stage,&BackupValidationLimits::default()),Err(BackupValidationError::Schema(_))));
+    execute(&stage,r#"CREATE TABLE taxonomy_terms(id TEXT PRIMARY KEY,payload TEXT NOT NULL);
+        INSERT INTO taxonomy_terms VALUES ('kid','{"id":"kid","name":"child","kind":"subtopic","parent_id":"missing","curriculum_tier":"core"}')"#);
+    assert!(matches!(validate_staged_v1(&stage,&BackupValidationLimits::default()),Err(BackupValidationError::Record(_))));
+}
+
 fn dataset(stage: &Path, metadata: &OriginalMetadata, lesson: &str) {
     let record = json!({"id":"course-one","chapters":[{"id":"chapter-one","lessons":[{"id":"lesson-one"}]}],
         "originals":[{"id":"original-one","title":"原稿","lesson_ids":[lesson],

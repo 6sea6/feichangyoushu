@@ -230,23 +230,30 @@ fn deferred_commit_failure_rolls_back_database_projection_and_new_immutable_file
         )
         .unwrap();
     let connection = Connection::open(config.database_path()).unwrap();
-    connection.execute_batch(
-        "CREATE TABLE deferred_failure(question_id INTEGER REFERENCES questions(id) DEFERRABLE INITIALLY DEFERRED);
-         CREATE TRIGGER fail_at_commit AFTER INSERT ON datasets BEGIN INSERT INTO deferred_failure VALUES(-1); END;",
-    ).unwrap();
-    let error = imports
-        .apply(
-            &workspace,
-            preview["preview_id"].as_str().unwrap(),
-            &[],
-            || false,
-        )
-        .unwrap_err();
+    // Install the synthetic deferred constraint after the normal recovery ZIP
+    // is published, so its schema is not part of the backup being validated.
+    let mut injected = false;
+    let error = imports.apply(&workspace, preview["preview_id"].as_str().unwrap(), &[], || {
+        if !injected && std::fs::read_dir(config.recovery_path()).unwrap().flatten()
+            .any(|entry| entry.path().extension().is_some_and(|extension| extension == "zip")) {
+            connection.execute_batch(
+                "CREATE TABLE deferred_failure(question_id INTEGER REFERENCES questions(id) DEFERRABLE INITIALLY DEFERRED);
+                 CREATE TRIGGER fail_at_commit AFTER INSERT ON datasets BEGIN INSERT INTO deferred_failure VALUES(-1); END;"
+            ).unwrap();
+            injected = true;
+        }
+        false
+    }).unwrap_err();
+    assert!(injected);
     assert!(matches!(error, CoreError::Sqlite(_)), "{error}");
     for table in [
         "questions",
         "datasets",
         "question_index",
+        "question_tags",
+        "question_postings",
+        "question_documents",
+        "question_formulas",
         "deferred_failure",
     ] {
         let count: i64 = connection

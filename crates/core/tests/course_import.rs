@@ -112,6 +112,9 @@ fn checked_records_and_projected_preview_match_full_input_with_unrelated_questio
     assert!(ValidatedCoursePackage::open(&mut AbsoluteFile::open(invalid_path).unwrap(),directory.path(),&StructuralTestValidator,||false).is_err());
     let saved=apply(&imports,&workspace,&preview(&imports,&workspace,&path),&[]);
     let unrelated=workspace.question_insert(json!({"source_key":"manual:unrelated","stem_html":"<p>不参与修订的长正文</p>".repeat(1000),"revision":1,"group":"另一来源","chapter":"章","lesson":"课时","notes":"私人笔记"})).unwrap();
+    let db = Connection::open(workspace.config().database_path()).unwrap();
+    let id = saved["question_ids"][0].as_i64().unwrap();
+    assert_eq!(db.query_row("SELECT term_id FROM question_tags WHERE question_id=? AND inherited=0",[id],|r|r.get::<_,String>(0)).unwrap(),"T05");
     let mut changed=manifest(2);
     changed["chapters"][0]["lessons"][0]["sections"][0]["question_ids"]=json!(["q1"]);
     changed["questions"].as_array_mut().unwrap().truncate(1);
@@ -125,6 +128,7 @@ fn checked_records_and_projected_preview_match_full_input_with_unrelated_questio
     assert_eq!(result["structure"]["after_questions"],3);
     assert_eq!(result["counts"]["updated"],1);
     apply(&imports,&workspace,&result,&[]);
+    assert_eq!(db.query_row("SELECT tf FROM question_postings WHERE question_id=? AND term='修订'",[id],|r|r.get::<_,i64>(0)).unwrap(),1);
     assert_eq!(workspace.question_get(unrelated["id"].as_i64().unwrap()).unwrap(),unrelated);
     assert_eq!(workspace.question_get(saved["question_ids"][1].as_i64().unwrap()).unwrap(),full[1]);
 }

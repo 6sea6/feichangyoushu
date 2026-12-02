@@ -103,7 +103,7 @@ fn write_backup_zip(workspace:&Workspace,target:&Path,is_cancelled:&mut impl FnM
     let timestamp = time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(|error| invalid(error.to_string()))?;
-    let manifest = json!({"format":"math-bank-backup","version":1,"created_at":timestamp,"excludes":["private","exports"]});
+    let manifest = json!({"format":"math-bank-backup","version":1,"taxonomy_version":2,"created_at":timestamp,"excludes":["private","exports"]});
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     {
         let mut archive = ZipWriter::new(temporary.as_file_mut());

@@ -6,8 +6,39 @@ use std::sync::OnceLock;
 
 use crate::casefold_data::CASEFOLD_MAPPING;
 use crate::workspace::{CoreError, decode_question};
+mod document;
+pub(crate) use document::{bm25, frequencies, idf};
+
+pub(crate) const VERSION: &str = "5";
 
 pub(crate) const PROJECTION_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS practice_materials (question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS taxonomy_labels (
+    facet TEXT NOT NULL, label TEXT NOT NULL, term_id TEXT NOT NULL, topic_id TEXT,
+    PRIMARY KEY(facet,label)
+);
+CREATE TABLE IF NOT EXISTS question_tags (
+    question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+    term_id TEXT NOT NULL, inherited INTEGER NOT NULL, PRIMARY KEY(question_id,term_id,inherited)
+);
+CREATE INDEX IF NOT EXISTS tag_postings ON question_tags(term_id,inherited,question_id);
+CREATE TABLE IF NOT EXISTS question_documents (
+    question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
+    token_count INTEGER NOT NULL, reprint TEXT
+);
+CREATE INDEX IF NOT EXISTS question_reprints ON question_documents(reprint);
+CREATE TABLE IF NOT EXISTS question_postings (
+    question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+    term TEXT NOT NULL, tf INTEGER NOT NULL, PRIMARY KEY(question_id,term)
+);
+CREATE INDEX IF NOT EXISTS term_postings ON question_postings(term,question_id,tf);
+CREATE TABLE IF NOT EXISTS question_formulas (
+    question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL, skeleton TEXT NOT NULL, fingerprint TEXT NOT NULL,
+    PRIMARY KEY(question_id,position)
+);
+CREATE INDEX IF NOT EXISTS formula_shapes ON question_formulas(skeleton,question_id);
+CREATE INDEX IF NOT EXISTS formula_reprints ON question_formulas(fingerprint,question_id);
 CREATE TABLE IF NOT EXISTS question_index (
     question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
     category TEXT NOT NULL,
@@ -129,6 +160,12 @@ DROP TRIGGER IF EXISTS mig_guard_settings_upd;
 DROP TRIGGER IF EXISTS mig_guard_datasets_ins;
 DROP TRIGGER IF EXISTS mig_guard_datasets_upd;
 DROP TABLE IF EXISTS projection_state;
+DROP TABLE IF EXISTS practice_materials;
+DROP TABLE IF EXISTS taxonomy_labels;
+DROP TABLE IF EXISTS question_tags;
+DROP TABLE IF EXISTS question_documents;
+DROP TABLE IF EXISTS question_postings;
+DROP TABLE IF EXISTS question_formulas;
 DROP TABLE IF EXISTS job_index;
 DROP TABLE IF EXISTS question_knowledge;
 DROP TABLE IF EXISTS question_methods;
@@ -319,12 +356,35 @@ pub(crate) fn project_question_tracking_catalog(
             }
         }
     }
+    refresh_tags(connection, Some(identity))?;
+    document::project(connection, identity, record)?;
     Ok(catalog_changed)
 }
 
+/// Use the raw annotation projections, so extending the vocabulary also resolves
+/// existing questions. The single-question path uses the leading question_id key.
+pub(crate) fn refresh_tags(db: &Connection, id: Option<i64>) -> Result<(), CoreError> {
+    let filter = if id.is_some() { " WHERE question_id=?1" } else { "" };
+    let args = || params_from_iter(id);
+    db.prepare_cached(&format!("DELETE FROM question_tags{filter}"))?.execute(args())?;
+    for (table, facet, column, inherited) in [
+        ("question_knowledge", "knowledge", "term_id", 0),
+        ("question_knowledge", "knowledge", "topic_id", 1),
+        ("question_methods", "methods", "term_id", 0),
+    ] {
+        let sql = format!("INSERT OR IGNORE INTO question_tags
+            SELECT question_id,l.{column},{inherited} FROM {table} t
+            JOIN taxonomy_labels l ON l.facet='{facet}' AND l.label=trim(t.value) AND l.{column} IS NOT NULL{filter}");
+        db.prepare_cached(&sql)?.execute(args())?;
+    }
+    Ok(())
+}
+
 pub(crate) fn rebuild(connection: &Connection) -> Result<(), CoreError> {
+    crate::taxonomy::rebuild(connection)?;
     connection.execute_batch(
-        "DELETE FROM question_index; DELETE FROM question_knowledge; DELETE FROM question_methods; DELETE FROM question_catalog;",
+        "DELETE FROM question_index; DELETE FROM question_knowledge; DELETE FROM question_methods; DELETE FROM question_catalog;
+         DELETE FROM practice_materials; DELETE FROM question_documents; DELETE FROM question_postings; DELETE FROM question_formulas; DELETE FROM question_tags;",
     )?;
     let mut statement = connection.prepare("SELECT id,payload FROM questions ORDER BY id")?;
     let mut rows = statement.query([])?;
@@ -334,9 +394,9 @@ pub(crate) fn rebuild(connection: &Connection) -> Result<(), CoreError> {
         project_question(connection, identity, &record)?;
     }
     connection.execute(
-        "INSERT INTO workspace_meta(key,value) VALUES ('projection_version','3') \
+        "INSERT INTO workspace_meta(key,value) VALUES ('projection_version',?) \
          ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        [],
+        [VERSION],
     )?;
     Ok(())
 }

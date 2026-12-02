@@ -413,6 +413,7 @@ fn candidate_database(path: &Path) -> Result<(), CoreError> {
     connection.pragma_update(None, "foreign_keys", true)?;
     connection.pragma_update(None, "journal_mode", "DELETE")?;
     connection.execute_batch("BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS datasets(id TEXT PRIMARY KEY,payload TEXT NOT NULL);")?;
+    crate::taxonomy::initialize(&connection)?;
     connection.execute_batch(projection::PROJECTION_SCHEMA)?;
     crate::question_record::migrate_database(&connection)?;
     projection::rebuild(&connection)?;

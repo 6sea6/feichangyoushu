@@ -124,7 +124,7 @@ fn copied_candidate_database_remains_pinned_until_sqlite_initialization_finishes
     }
     let (temporary, config) = workspace();
     let source_config = WorkspaceConfig::new(temporary.path().join("source")).unwrap();
-    let source = Workspace::open(source_config.clone()).unwrap();
+    let source = Workspace::open(source_config.clone()).unwrap().with_backup_validator(std::sync::Arc::new(Validator));
     let original = originals::store_original(
         source_config.root(),
         b"%PDF-1.7\nsynthetic native callback input\n",
