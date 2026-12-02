@@ -27,11 +27,12 @@ import { QuestionEditor } from "./features/editor/QuestionEditor";
 import { Baskets } from "./features/basket/Baskets";
 import { Mistakes } from "./features/mistakes/Mistakes";
 import { Imports } from "./features/import/Imports";
+import { TaxonomyWorkspace } from "./features/taxonomy/TaxonomyWorkspace";
 import { ContentWorkspace } from "./features/content/ContentWorkspace";
 import { SettingsView } from "./features/settings/SettingsView";
 export { QuestionEditor } from "./features/editor/QuestionEditor";
 
-type View = "library" | "basket" | "mistakes" | "import" | "content" | "settings";
+type View = "library" | "basket" | "mistakes" | "import" | "content" | "taxonomy" | "settings";
 
 const emptyMeta: Meta = {
   question_types: ["选择题", "填空题", "解答题", "综合题", "待判断"],
@@ -344,6 +345,7 @@ function WorkspaceApp({ restored }: { restored: boolean }) {
     { id: "basket", title: "组卷题篮", icon: <ClipboardList size={20} /> },
     { id: "mistakes", title: "错题本", icon: <ListChecks size={20} /> },
     { id: "import", title: "资料导入", icon: <FileUp size={20} /> },
+    { id: "taxonomy", title: "词表与补标", icon: <BookOpen size={20} /> },
     { id: "settings", title: "设置与备份", icon: <Settings size={20} /> },
   ];
   return (
@@ -465,6 +467,7 @@ function WorkspaceApp({ restored }: { restored: boolean }) {
               <ContentView selected={selected} toast={toast} />
             </div>
           )}
+          {view === "taxonomy" && <TaxonomyWorkspace />}
           {view === "settings" && <BackupView toast={toast} />}
         </main>
         <footer className="footer">

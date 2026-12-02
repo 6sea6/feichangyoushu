@@ -5,7 +5,17 @@ import type {ImportStructure} from '../ImportStructurePreview';
 
 export type {Basket} from '../basketDraft';
 
-export type Question = Omit<PreviewQuestion, 'pages'> & {
+export const recommendationLabels = {
+  confirmed: '教师已确认', focused: '细考点高度相似', topic_related: '同大知识点参考', text_fallback: '题干／公式结构参考',
+} as const;
+export type RecommendationTier = keyof typeof recommendationLabels;
+export type RecommendationEvidence = {
+  subtopics: string[]; topics: string[]; strong_methods: string[]; weak_methods: string[];
+  shared_terms: number; bm25: number; shared_shapes: number; repeated_formulas: number; whole_reprint: boolean;
+};
+type RankedQuestion = {recommendation_tier?: RecommendationTier; recommendation_reason?: string; evidence?: RecommendationEvidence};
+
+export type Question = RankedQuestion & Omit<PreviewQuestion, 'pages'> & {
   id: number;
   revision?: number;
   source_key?: string;
@@ -23,7 +33,6 @@ export type Question = Omit<PreviewQuestion, 'pages'> & {
   notes?: string;
   reviewed?: boolean;
   answer_reviewed?: boolean;
-  recommendation_reason?: string;
   recommendation_group?: string;
   transcription_status?: string;
   transcription_warnings?: string[];
@@ -55,6 +64,27 @@ export type Mistake = {
 export type BasketPatch = Partial<Omit<Basket, 'id' | 'settings'>> & {settings?: Partial<PaperSettings>; complete_items?: boolean};
 export type MistakePatch = Partial<Pick<Mistake, 'cause' | 'notes' | 'status'>>;
 export type ReviewPatch = {note?: string; status?: string};
+export type PracticeFields = {original_scope: string; candidate_scope: string; step: string};
+export type PracticeAssessment = 'unassessed' | 'full' | 'partial' | 'mismatch';
+export type PracticeErrorContext = {cause: string; notes: string; review_notes: string[]};
+export type PracticeItem = RankedQuestion & PracticeFields & {
+  question_id: number; question: Question | null; source: 'auto' | 'teacher';
+  state: 'auto' | 'confirmed' | 'hidden'; original_revision: number; candidate_revision: number;
+  needs_review: boolean; missing?: boolean; restore_state?: 'auto' | 'confirmed';
+  candidate_scopes?: string[];
+  assessment?: PracticeAssessment; error_basis?: string; assessment_stale?: boolean;
+};
+export type MistakePractice = {
+  mistake_id: number; question_id: number; mistake_token: string; original_revision: number;
+  version: number; original_scopes: string[]; items: PracticeItem[];
+  error_context?: PracticeErrorContext; error_context_token?: string;
+};
+export type PracticePatch = Partial<PracticeFields> & {
+  question_id: number; state: PracticeItem['state']; original_revision: number;
+  candidate_revision: number; expected_version: number; mistake_token: string;
+  replace_question_id?: number; replace_revision?: number;
+  assessment?: PracticeAssessment; error_basis?: string; expected_error_context?: string;
+};
 export type Catalog = {sources: CatalogNode[]; uncatalogued_count: number};
 
 export type PackagePreview = {
@@ -113,3 +143,5 @@ export type DesktopTask = {
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   stage: string; progress: number; can_cancel: boolean; error?: ServiceError; export_progress?: ExportTaskProgress;
 };
+
+export type {TaxonomyTerm, TermKind, LookupRequest, LookupResult, BatchTagRequest} from './taxonomyTypes';

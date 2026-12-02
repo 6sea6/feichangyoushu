@@ -16,6 +16,8 @@ import {
 import { BasketQuestionPreview } from "../../components/Preview";
 import { type CatalogCacheHandle, SourceCatalog } from "./SourceCatalog";
 
+import { LibraryPracticePanel } from "./LibraryPracticePanel";
+
 export function Library({
   meta,
   refresh,
@@ -43,6 +45,7 @@ export function Library({
   append: (ids: number[]) => void;
   visible: boolean;
 }) {
+  const [practiceId, setPracticeId] = useState<number | null>(null);
   const [catalogMounted, setCatalogMounted] = useState(false);
   const [retry, setRetry] = useState(0);
   const [loadedKey, setLoadedKey] = useState<string>();
@@ -160,6 +163,18 @@ export function Library({
   const active = Object.values(filters).filter(Boolean).length;
   return (
     <>
+      {visible && practiceId !== null && (
+        <LibraryPracticePanel
+          key={practiceId}
+          questionId={practiceId}
+          store={store}
+          refresh={refresh}
+          selected={selected}
+          append={append}
+          onClose={() => setPracticeId(null)}
+          onEdit={(id) => { setPracticeId(null); open(id); }}
+        />
+      )}
       <div className="page-heading workspace-heading">
         <h1>我的题库</h1>
         <div className="inline-stats">
@@ -186,6 +201,7 @@ export function Library({
       {(libraryView === "catalog" || catalogMounted) && (
         <div hidden={libraryView !== "catalog"}>
           <SourceCatalog
+            onPractice={setPracticeId}
             visible={visible && libraryView === "catalog"}
             refresh={catalogVersion}
             store={store}
@@ -339,6 +355,7 @@ export function Library({
                           .filter(Boolean)
                           .join(" / ") || "待分类"
                       }
+                      onPractice={() => setPracticeId(question.id)}
                       onOpen={() => open(question.id)}
                     />
                     {index < hydratedCount ? (

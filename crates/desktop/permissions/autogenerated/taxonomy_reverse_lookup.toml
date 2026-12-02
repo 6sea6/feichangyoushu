@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-taxonomy-reverse-lookup"
+description = "Enables the taxonomy_reverse_lookup command without any pre-configured scope."
+commands.allow = ["taxonomy_reverse_lookup"]
+
+[[permission]]
+identifier = "deny-taxonomy-reverse-lookup"
+description = "Denies the taxonomy_reverse_lookup command without any pre-configured scope."
+commands.deny = ["taxonomy_reverse_lookup"]

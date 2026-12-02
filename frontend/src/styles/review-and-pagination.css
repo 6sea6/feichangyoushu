@@ -45,7 +45,7 @@
 
 .mistake-card-heading {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 12px;
   width: 100%;
   min-width: 0;

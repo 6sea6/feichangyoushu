@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, ListChecks } from "lucide-react";
 import type { Question } from "./types";
 
 export const QUESTION_PAGE_SIZE = 16;
@@ -105,11 +105,13 @@ export function QuestionCardHeader({
   question,
   selection,
   source,
+  onPractice,
   onOpen,
 }: {
   question: Question;
   selection: ReactNode;
   source: string;
+  onPractice: () => void;
   onOpen: () => void;
 }) {
   return (
@@ -120,6 +122,9 @@ export function QuestionCardHeader({
         {source}
       </span>
       <div className="question-card-actions">
+        <button type="button" className="question-open" aria-haspopup="dialog" onClick={onPractice}>
+          <ListChecks size={14} /> 相似练习
+        </button>
         {question.reviewed && (
           <span className="reviewed">
             <Check size={12} /> 已核对

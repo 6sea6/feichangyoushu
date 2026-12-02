@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mistake-practice-list"
+description = "Enables the mistake_practice_list command without any pre-configured scope."
+commands.allow = ["mistake_practice_list"]
+
+[[permission]]
+identifier = "deny-mistake-practice-list"
+description = "Denies the mistake_practice_list command without any pre-configured scope."
+commands.deny = ["mistake_practice_list"]

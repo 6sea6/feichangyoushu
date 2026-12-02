@@ -80,6 +80,7 @@ function fixtureClient(source) {
     calls.push([name, args]);
     if (name === 'workspace_session') return 'fixture';
     if (name === 'backup_restore_apply') return {workspace_session: 'fixture'};
+    if (name === 'questions_batch_tag') return {changed_ids:[1]};
     if (name === 'export_start') return null;
     return {id: 1};
   };
@@ -106,8 +107,15 @@ test('all registered Rust commands match frontend method names, argument types, 
     changes: [...editFields.matchAll(/"(\w+)"/g)].map(match => match[1]).sort(),
     filter: [...filterFields.matchAll(/pub\s+(\w+)\s*:/g)].map(match => match[1]).sort(),
   };
+  function structFields(type, file) {
+    const body = coreSource(file).split('pub struct ' + type + ' {')[1].split('\n}')[0];
+    return [...body.matchAll(/pub\s+(\w+)\s*:/g)].map(m=>m[1]).sort();
+  }
+  const nestedTypes = Object.fromEntries([
+    ['TaxonomyTerm','taxonomy.rs'], ['LookupRequest','taxonomy_workflow.rs'], ['BatchTagRequest','taxonomy_workflow.rs'],
+  ].map(([name,file])=>[name,structFields(name,file)]));
   const samples = {
-    id: 1, ids: [1], expectedRevision: 1, changes: {}, patch: {}, questionId: 1, questionIds: [1], limit: 12,
+    termId: 'local', term: {id:'local'}, id: 1, ids: [1], expectedRevision: 1, changes: {}, patch: {}, questionId: 1, mistakeId: 1, questionIds: [1], limit: 12,
     status: '', filter: {}, previewId: 'fixture', useIncoming: [], courseId: 'fixture', originalId: 'fixture',
     request: {format: 'pdf', source: {kind: 'catalog', question_ids: [1]}}, outputId: 'a'.repeat(32), dirty: false,
   };
@@ -124,6 +132,7 @@ test('all registered Rust commands match frontend method names, argument types, 
       const fieldType = checker.getTypeOfSymbolAtLocation(prop, source);
       assert.equal(!!(prop.flags & ts.SymbolFlags.Optional), false, name + '.' + key);
       if (primitives[rustType]) assert.equal(checker.typeToString(fieldType), primitives[rustType], name + '.' + key);
+      if (nestedTypes[rustType]) assert.deepEqual(fieldType.getProperties().map(p=>p.name).sort(), nestedTypes[rustType], name + '.' + key);
       if (nestedFields[key]) assert.deepEqual(fieldType.getProperties().map(p => p.name).sort(), nestedFields[key], name + '.' + key);
     }
     const reply = checker.getAwaitedType(signature.getReturnType());
@@ -135,6 +144,8 @@ test('all registered Rust commands match frontend method names, argument types, 
 
     const input = Object.fromEntries(userParams.map(([key]) => {
       assert.ok(Object.hasOwn(samples, key), 'Missing test example for ' + key);
+      if (name==='taxonomy_reverse_lookup') return [key, {term_id:'local',keywords:['词项'],example_ids:[1],limit:20}];
+      if (name==='questions_batch_tag') return [key, {targets:[{id:1,source_key:'sample',expected_revision:1}],knowledge:{add:['local']}}];
       return [key, name === 'task_cancel' ? 'a'.repeat(32) : samples[key]];
     }));
     await (userParams.length ? commands[name](input) : commands[name]());

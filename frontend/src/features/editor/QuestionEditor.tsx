@@ -1,8 +1,9 @@
 import { useUnsavedChanges, coordinateUnsaved } from "../../unsavedChanges";
+import { EditorTermPicker } from "../taxonomy/TermPicker";
 import { Modal } from "../../Modal";
 import { useSaveOperation, mergeAcknowledged } from "../../draftSave";
 import { flushSync } from "react-dom";
-import { commands } from "../../service";
+import { commands, onQuestionsChanged } from "../../service";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -13,7 +14,7 @@ import {
   Plus,
   Save,
 } from "lucide-react";
-import type { Question } from "../../shared/types";
+import { recommendationLabels, type Question } from "../../shared/types";
 import { Tags, Button, Field, difficultyName, ListInput } from "../../shared/ui";
 import { Preview } from "../../components/Preview";
 import { downloadTemplate } from "../content/downloadTemplate";
@@ -49,31 +50,24 @@ export function QuestionEditor({
   );
   const [recommendations, setRecommendations] = useState<Question[]>([]);
   const [mistakeState, setMistakeState] = useState<"idle" | "adding" | "added">("idle");
-  const recommendationsLoadedForId = useRef<number | null>(null);
+  const [recommendationRefresh, refreshRecommendations] = useState(0);
+  const [recommendationStatus, setRecommendationStatus] = useState("");
+  useEffect(() => onQuestionsChanged(() => refreshRecommendations(n => n + 1)), []);
   useEffect(() => {
-    if (
-      recommendationsLoadedForId.current !== null &&
-      recommendationsLoadedForId.current !== question.id
-    ) {
-      recommendationsLoadedForId.current = null;
-      setRecommendations([]);
-    }
-    if (tab !== "notes" || question.id < 1 || recommendationsLoadedForId.current === question.id)
-      return;
-    let cancelled = false;
-    commands
-      .recommendations_list({ questionId: question.id, limit: 12 })
-      .then((v) => {
-        if (!cancelled) {
-          recommendationsLoadedForId.current = question.id;
-          setRecommendations(v.items);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [tab, question.id]);
+    if (tab !== "notes" || question.id < 1) return;
+    const controller = new AbortController();
+    setRecommendations([]);
+    setRecommendationStatus("正在查找整题参考…");
+    commands.recommendations_list({questionId: question.id, limit: 12}, controller.signal).then(result => {
+      if (!controller.signal.aborted) {
+        setRecommendations(result.items);
+        setRecommendationStatus("当前没有达到推荐条件的题目。");
+      }
+    }, e => {
+      if (!controller.signal.aborted) setRecommendationStatus("读取推荐失败：" + (e as Error).message);
+    });
+    return () => controller.abort();
+  }, [tab, question.id, question.revision, recommendationRefresh]);
   const update = <K extends keyof Question>(key: K, value: Question[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
   const operation = useSaveOperation(async () => {
@@ -246,6 +240,8 @@ export function QuestionEditor({
           <Field label="解题方法" hint="多个方法用逗号或顿号分隔">
             <ListInput values={draft.methods || []} onChange={(v) => update("methods", v)} />
           </Field>
+          <EditorTermPicker facet="knowledge" values={draft.knowledge||[]} onChange={v=>update("knowledge",v)}/>
+          <EditorTermPicker facet="methods" values={draft.methods||[]} onChange={v=>update("methods",v)}/>
           {draft.pages?.length ? (
             draft.pages.map((p, i) => (
               <div className="full" key={p.id || i}>
@@ -326,7 +322,7 @@ export function QuestionEditor({
                   <b>查看题目 {r.id}</b>
                   <Tags values={r.knowledge} />
                   <small className="recommendation-reason">
-                    {r.recommendation_group} · {r.recommendation_reason}
+                    {r.recommendation_group} · {r.recommendation_tier && recommendationLabels[r.recommendation_tier]} · {r.recommendation_reason}
                   </small>
                 </div>
                 <span>
@@ -336,7 +332,7 @@ export function QuestionEditor({
             ))
           ) : (
             <p className="muted">
-              当前暂无相关题目，请先在“内容与分类”中标注知识点，再查找同类题。
+              {recommendationStatus}
             </p>
           )}
         </div>

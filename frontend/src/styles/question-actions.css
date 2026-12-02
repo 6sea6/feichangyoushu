@@ -2,7 +2,6 @@
 
 .mistake-check {
   flex: 0 0 auto;
-  align-self: center;
   margin: 0;
 }
 
@@ -62,7 +61,9 @@
   flex-shrink: 0;
 }
 
+.mistake-card-heading>.question-id,
 .question-card-top>.question-id {
+  line-height: 16px;
   white-space: nowrap;
 }
 
@@ -77,6 +78,9 @@
 
 .question-card-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
   align-items: center;
   gap: 10px;
   margin-left: auto;

@@ -26,6 +26,7 @@ export function SourceCatalog({
   visible = true,
   selected,
   append,
+  onPractice,
   open,
   toast,
 }: {
@@ -36,6 +37,7 @@ export function SourceCatalog({
   selected: number[];
   append: (ids: number[]) => void;
   open: (id: number) => void;
+  onPractice: (id: number) => void;
   toast: (m: string, e?: boolean) => void;
 }) {
   const [snapshot, setSnapshot] = useState<{ refresh: number; data: Catalog } | null>(null);
@@ -251,6 +253,7 @@ export function SourceCatalog({
                               active?.title ||
                               "待分类"
                             }
+                            onPractice={() => onPractice(id)}
                             onOpen={() => open(id)}
                           />
                           <BasketQuestionPreview question={question} flushTop flushBottom />

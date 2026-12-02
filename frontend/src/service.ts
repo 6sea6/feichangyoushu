@@ -1,16 +1,16 @@
 import {invoke as rawInvoke, isTauri} from '@tauri-apps/api/core';
 import {listen, type UnlistenFn} from '@tauri-apps/api/event';
 import type {
-  AppInfo, AppState, AppliedContent, AppliedPackage, BackupRestorePreview, Basket, BasketPatch,
+  TaxonomyTerm, LookupRequest, LookupResult, BatchTagRequest, AppInfo, AppState, AppliedContent, AppliedPackage, BackupRestorePreview, Basket, BasketPatch,
   Catalog, ContentConfirmation, ContentPreview, DesktopTask, ExportDownloadResult, ExportRequest,
   ExportResult, Meta, Mistake, MistakePatch, PackagePreview, Question, QuestionFilter, QuestionPage,
-  Recommendations, RestoredWorkspace, ReviewPatch, SavedFile, ServiceError,
+  Recommendations, RestoredWorkspace, ReviewPatch, SavedFile, ServiceError, MistakePractice, PracticePatch,
 } from './shared/types';
 
 export type {DesktopTask, ExportDownloadResult, ExportFormat, ExportRequest, ExportResult, ExportTaskProgress, SavedFile} from './shared/types';
 
 type RecordChange = {ids?: number[]};
-export type QuestionChange = RecordChange & {metadata?: boolean; catalog?: boolean};
+export type QuestionChange = RecordChange & {metadata?: boolean; catalog?: boolean; taxonomy?: boolean};
 type LocalEvents = {
   'math-questions-changed': QuestionChange;
   'math-mistakes-changed': RecordChange;
@@ -185,6 +185,13 @@ const basketChanged = (record: Id) => announce('math-baskets-changed', {ids: [re
 const mistakeChanged = (record: Id) => announce('math-mistakes-changed', {ids: [record.id]});
 
 const definitions = {
+  taxonomy_list: noArgs<TaxonomyTerm[]>('read'),
+  taxonomy_create: command<{term: TaxonomyTerm}, Ack>('write', {session: true, success: () => announce('math-questions-changed', {taxonomy:true, catalog:false, metadata:false})}),
+  taxonomy_update: command<{termId: string; term: TaxonomyTerm}, Ack>('write', {session: true, success: () => announce('math-questions-changed', {taxonomy:true, catalog:false, metadata:false})}),
+  taxonomy_reverse_lookup: command<{request: LookupRequest}, LookupResult>('read', {session:true}),
+  questions_batch_tag: command<{request: BatchTagRequest}, {changed_ids:number[]}>('write', {session:true, success: result => {
+    if (result.changed_ids.length) announce('math-questions-changed', {ids:result.changed_ids, metadata:true, catalog:false});
+  }}),
   app_info: noArgs<AppInfo>('read'),
   workspace_session: noArgs<string>('read'),
   metadata_get: noArgs<Meta>('read'),
@@ -218,6 +225,8 @@ const definitions = {
   baskets_update: command<Id & {patch: BasketPatch}, Basket>('write', {session: true, validate: checkId, success: basketChanged}),
   baskets_delete: command<Id, Ack>('write', {session: true, validate: checkId, success: (_, args) => basketChanged(args)}),
   mistakes_list: command<{status: string}, Mistake[]>('read'),
+  mistake_practice_list: command<{mistakeId: number}, MistakePractice>('read', {session: true}),
+  mistake_practice_update: command<{mistakeId: number; patch: PracticePatch}, MistakePractice>('write', {session: true}),
   mistakes_get: command<Id, Mistake>('read', {session: true, validate: checkId}),
   mistakes_create: command<{patch: MistakePatch & {question_id: number}}, Mistake>('write', {session: true, success: mistakeChanged}),
   mistakes_update: command<Id & {patch: MistakePatch}, Mistake>('write', {session: true, validate: checkId, success: mistakeChanged}),

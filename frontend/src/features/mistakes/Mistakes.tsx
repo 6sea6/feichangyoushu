@@ -6,9 +6,10 @@ import { onQuestionsChanged, commands } from "../../service";
 import { useQuestionCards, type QuestionStore } from "../../shared/useQuestionCards";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardList, ListChecks, LoaderCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
-import type { Mistake } from "../../shared/types";
+import type { Mistake, Question } from "../../shared/types";
 import { cx, Button, QUESTION_PAGE_SIZE, Empty, QuestionRangePagination } from "../../shared/ui";
 import { BasketQuestionPreview } from "../../components/Preview";
+import { MistakePracticePanel } from "./MistakePractice";
 
 function MistakeNote({
   mistake,
@@ -144,6 +145,7 @@ export function Mistakes({
 }) {
   const [items, setItems] = useState<(Omit<Mistake, "question"> & { hasCard: boolean })[]>([]);
   const [picked, setPicked] = useState<number[]>([]);
+  const [practice, setPractice] = useState<{id: number; question: Question} | null>(null);
   const [deleting, setDeleting] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -344,6 +346,11 @@ export function Mistakes({
                   onClick={() => open(m.question_id)}
                 >{`查看题目 ${m.question_id}`}</button>
                 <div className="mistake-card-actions">
+                  <Button disabled={!m.question || deleting.includes(m.id)} onClick={() => {
+                    if (m.question) setPractice({id: m.id, question: m.question});
+                  }}>
+                    <ListChecks size={15} /> 相似练习
+                  </Button>
                   <Button disabled={deleting.includes(m.id)} onClick={() => onAdd(m.question_id)}>
                     <Plus size={15} /> {basketIds.has(m.question_id) ? "已入题篮" : "加入题篮"}
                   </Button>
@@ -392,6 +399,10 @@ export function Mistakes({
         total={items.length}
         onChange={changePage}
       />
+      {visible && practice && <MistakePracticePanel key={practice.id} mistakeId={practice.id}
+        original={mistakeCards[practice.question.id] ?? practice.question}
+        basketIds={basketIds} onAdd={onAdd} onClose={() => setPractice(null)}
+        onEditQuestion={id => { setPractice(null); open(id); }} />}
     </>
   );
 }

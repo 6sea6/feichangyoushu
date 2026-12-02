@@ -54,6 +54,7 @@ fn main() {
         "crates/desktop/tauri.dev.conf.json",
         "crates/desktop/tauri.personal.conf.json",
         "crates/desktop/capabilities/main.json",
+        "content/knowledge-taxonomy.seed.json",
         "migration/font-assets.json",
     ] {
         let path = root.join(name);
@@ -149,6 +150,13 @@ fn main() {
             "mistakes_update",
             "mistakes_delete",
             "mistake_review",
+            "taxonomy_list",
+            "taxonomy_create",
+            "taxonomy_update",
+            "taxonomy_reverse_lookup",
+            "questions_batch_tag",
+            "mistake_practice_list",
+            "mistake_practice_update",
             "package_preview",
             "package_apply",
             "package_cancel",

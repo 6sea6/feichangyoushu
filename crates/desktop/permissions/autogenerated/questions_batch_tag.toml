@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-questions-batch-tag"
+description = "Enables the questions_batch_tag command without any pre-configured scope."
+commands.allow = ["questions_batch_tag"]
+
+[[permission]]
+identifier = "deny-questions-batch-tag"
+description = "Denies the questions_batch_tag command without any pre-configured scope."
+commands.deny = ["questions_batch_tag"]

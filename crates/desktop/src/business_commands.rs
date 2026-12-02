@@ -1,5 +1,5 @@
 use crate::{CommandError, query, query_in_session, require_main};
-use math_bank_core::Workspace;
+use math_bank_core::{Workspace, taxonomy::TaxonomyTerm, taxonomy_workflow::{LookupRequest,BatchTagRequest}};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -118,6 +118,52 @@ macro_rules! patch_command {
     };
 }
 
+read_command!(taxonomy_list, taxonomy_list);
+
+#[tauri::command]
+pub(crate) async fn taxonomy_create(
+    window: tauri::WebviewWindow, workspace: tauri::State<'_, Arc<Workspace>>,
+    workspace_session: String, term: TaxonomyTerm,
+) -> Result<Value, CommandError> {
+    require_main(&window)?;
+    query_in_session(workspace.inner().clone(), workspace_session, move |workspace| {
+        workspace.taxonomy_create(term)?; Ok(json!({"ok":true}))
+    }).await
+}
+
+#[tauri::command]
+pub(crate) async fn taxonomy_update(
+    window: tauri::WebviewWindow, workspace: tauri::State<'_, Arc<Workspace>>,
+    workspace_session: String, term_id: String, term: TaxonomyTerm,
+) -> Result<Value, CommandError> {
+    require_main(&window)?;
+    query_in_session(workspace.inner().clone(), workspace_session, move |workspace| {
+        workspace.taxonomy_update(&term_id,term)?; Ok(json!({"ok":true}))
+    }).await
+}
+
+#[tauri::command]
+pub(crate) async fn taxonomy_reverse_lookup(
+    window: tauri::WebviewWindow, workspace: tauri::State<'_, Arc<Workspace>>,
+    workspace_session: String, request: LookupRequest,
+) -> Result<Value, CommandError> {
+    require_main(&window)?;
+    query_in_session(workspace.inner().clone(), workspace_session, move |workspace| {
+        workspace.taxonomy_reverse_lookup(&request)
+    }).await
+}
+
+#[tauri::command]
+pub(crate) async fn questions_batch_tag(
+    window: tauri::WebviewWindow, workspace: tauri::State<'_, Arc<Workspace>>,
+    workspace_session: String, request: BatchTagRequest,
+) -> Result<Value, CommandError> {
+    require_main(&window)?;
+    query_in_session(workspace.inner().clone(), workspace_session, move |workspace| {
+        workspace.questions_batch_tag(&request)
+    }).await
+}
+
 read_command!(baskets_list, baskets_list);
 identity_command!(baskets_get, basket_get);
 create_command!(baskets_create, basket_create);
@@ -128,6 +174,33 @@ create_command!(mistakes_create, mistake_create);
 patch_command!(mistakes_update, mistake_update);
 patch_command!(mistake_review, mistake_review_append);
 identity_command!(mistakes_delete, mistake_delete);
+
+#[tauri::command]
+pub(crate) async fn mistake_practice_list(
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, Arc<Workspace>>,
+    workspace_session: String,
+    mistake_id: i64,
+) -> Result<Value, CommandError> {
+    require_main(&window)?;
+    query_in_session(workspace.inner().clone(), workspace_session, move |workspace| {
+        workspace.mistake_practice_list(mistake_id)
+    }).await
+}
+
+#[tauri::command]
+pub(crate) async fn mistake_practice_update(
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, Arc<Workspace>>,
+    workspace_session: String,
+    mistake_id: i64,
+    patch: Value,
+) -> Result<Value, CommandError> {
+    require_main(&window)?;
+    query_in_session(workspace.inner().clone(), workspace_session, move |workspace| {
+        workspace.mistake_practice_update(mistake_id, &patch)
+    }).await
+}
 
 #[tauri::command]
 pub(crate) async fn baskets_questions(
