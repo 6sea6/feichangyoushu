@@ -1,0 +1,136 @@
+/* Read each mistake as a complete question before its review controls. */
+
+.mistake-preview {
+  min-width: 0;
+}
+
+.pagination {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.page-controls {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.page-controls input {
+  width: 64px;
+  padding: 5px 6px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.pagination .page-jump {
+  width: auto;
+  padding: 0 9px;
+  font-size: 11px;
+}
+
+.page-controls>span {
+  white-space: nowrap;
+}
+
+.mistakes-heading>.detail-buttons {
+  margin-left: auto;
+}
+
+.mistake-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 12px 18px;
+}
+
+.mistake-card-heading {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.mistake-card-heading .item-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin-bottom: 0;
+}
+
+.mistake-card-heading>.btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 7px 10px;
+}
+
+.mistake-card .mistake-preview {
+  width: 100%;
+  margin-top: 0px;
+}
+
+.mistake-note {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.mistake-note-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: text;
+}
+
+.mistake-note textarea {
+  font-size: 13px;
+  padding: 8px 10px;
+}
+
+.mistake-note-status {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: #87948b;
+  min-height: 17px;
+}
+
+.note-error {
+  color: #b05e43;
+  overflow-wrap: anywhere;
+}
+
+.mistake-note-status .btn {
+  padding: 4px 8px;
+  font-size: 11px;
+  margin-left: 0;
+}
+
+.mistake-note-status:has(.note-error) {
+  flex-wrap: wrap;
+}
+
+@media (max-width:600px) {
+  .mistake-card {
+    padding: 12px;
+    gap: 0;
+  }
+  .mistake-card-heading {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .mistake-card-heading .item-title {
+    font-size: 12px;
+    flex: 1;
+  }
+  .mistakes-heading>.detail-buttons {
+    gap: 6px;
+  }
+  .pagination {
+    justify-content: flex-start;
+  }
+  .page-controls {
+    gap: 7px;
+  }
+}

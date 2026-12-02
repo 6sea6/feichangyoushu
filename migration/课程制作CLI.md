@@ -16,6 +16,8 @@ $courseApp = 'D:\实验\1\dev-runtime\feichang-math.exe'
 & $courseApp course preview 'E:\交付\课程.zip' --output 'E:\验收\制作预览' --formats html docx pdf
 ```
 
+打印预览默认在 `preview-result.json` 记录阶段耗时、候选数量、拒绝原因和最终调整。需要逐题页码或逐次试排记录时，在同一条 `course preview` 命令中加入 `--print-diagnostics`。DOCX 与 PDF 的打印中间稿和题目布局分别保存在 `print-diagnostics/docx` 与 `print-diagnostics/pdf`。拆成多个课时时再按文件序号分目录。
+
 上述 EXE 由根目录 `启动斐常有数.cmd` 增量更新，日常开发不制作安装包。`--overwrite` 明确允许覆盖已有构建或预览成果。冲突导入默认保留本地内容；`--use-incoming` 只能提供当前预览确有冲突的稳定来源键。各命令支持 `--report <绝对JSON路径>`；预览还保存 `preview-result.json`，错误会以非零退出码报告。PowerShell 调用 GUI 子系统 EXE 时可用 `Start-Process -Wait -PassThru` 等待并检查退出码。
 
 旧命令 `python -m backend.course_package ...` 现在只转发新 EXE；可用 `MATH_BANK_DESKTOP_EXE` 指定绝对 EXE 路径。它不再调用 Python 导出器，也不用于证明最终程序依赖 Python。旧排版实现已删除。模块级 export_package_preview 同样转发 Rust；原始题目列表的 Python export_questions 已停用。历史静态回归样本继续由 Rust 测试读取。

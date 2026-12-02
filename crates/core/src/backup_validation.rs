@@ -773,6 +773,11 @@ pub fn validate_staged_v1(
             };
             let value = payload(row, payload_index, limits)?;
             if table == "settings" {
+                if row.get::<_, String>(0)? == crate::workspace::QUESTION_SEQUENCE
+                    && value.as_i64().is_none_or(|n| n < 0)
+                {
+                    return Err(BackupValidationError::Record("题号分配记录无效".into()));
+                }
                 continue;
             }
             object(&value)?;

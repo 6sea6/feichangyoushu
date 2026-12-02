@@ -67,6 +67,28 @@ impl PrintLayoutSpec {
         }
     }
 
+    pub fn figure_area(&self) -> math_bank_core::print_rules::FigureArea {
+        math_bank_core::print_rules::FigureArea {
+            line_height_mm: self.answer_line_height_mm,
+            width_mm: self.body_width_mm(),
+            side_gap_mm: self.side_gap_mm,
+            min_side_prose_mm: self.min_side_prose_mm,
+            min_solution_prose_mm: self.min_solution_prose_mm,
+        }
+    }
+
+    /// A narrower or wider centered text area on the standard export sheet.
+    pub fn from_export_settings(settings: &serde_json::Value) -> Result<Self> {
+        let mut spec = Self::standard_a4();
+        if let Some(value) = settings.get("print_body_width_mm") {
+            let width = value.as_f64().filter(|w| (40.0..=spec.page_width_mm).contains(w))
+                .ok_or_else(|| RenderError::Invalid("A4 打印版心宽度须为 40 至 210 毫米".into()))?;
+            spec.margin_left_mm = (spec.page_width_mm - width) / 2.0;
+            spec.margin_right_mm = spec.margin_left_mm;
+        }
+        Ok(spec)
+    }
+
     pub fn is_standard_a4(&self) -> bool {
         self == &Self::standard_a4()
     }

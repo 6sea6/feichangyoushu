@@ -1440,38 +1440,40 @@ fn select_reporting(
         chosen = candidate;
     }
 
-    let selected = path.iter().copied().collect::<HashSet<_>>();
-    let mut prefix_states = HashMap::new();
-    let mut prefix = arena[0].clone();
-    for id in &path {
-        prefix_states.insert(variants[*id].first, prefix.clone());
-        prefix = apply_safe(&prefix, &variants[*id]).unwrap();
-    }
-    let details = variants
-        .iter()
-        .enumerate()
-        .map(|(id, v)| {
-            let trial = prefix_states.get(&v.first).and_then(|s| apply_safe(s, v));
-            json!({
-                "first_question": v.first + 1,
-                "last_question": v.end,
-                "layout": v.form.name(),
-                "baseline": v.baseline,
-                "selected": selected.contains(&id),
-                "height_mm": {"natural": v.height[0], "conservative": v.height[1]},
-                "picture_rows": match &v.form {
-                    CandidateForm::Panel { mask, .. } => Some(mask.count_ones() + 1),
-                    CandidateForm::Below => Some(1),
-                    _ => None,
-                },
-                "outside_band": match &v.form {
-                    CandidateForm::Local(f) => Some(json!({"prefix_blocks": f.prefix.len(), "suffix_blocks": f.suffix.len()})),
-                    _ => None,
-                },
-                "at_selected_prefix": trial.as_ref().map(score),
+    let details = crate::layout_engine::detailed_report().then(|| {
+        let selected = path.iter().copied().collect::<HashSet<_>>();
+        let mut prefix_states = HashMap::new();
+        let mut prefix = arena[0].clone();
+        for id in &path {
+            prefix_states.insert(variants[*id].first, prefix.clone());
+            prefix = apply_safe(&prefix, &variants[*id]).unwrap();
+        }
+        variants
+            .iter()
+            .enumerate()
+            .map(|(id, v)| {
+                let trial = prefix_states.get(&v.first).and_then(|s| apply_safe(s, v));
+                json!({
+                    "first_question": v.first + 1,
+                    "last_question": v.end,
+                    "layout": v.form.name(),
+                    "baseline": v.baseline,
+                    "selected": selected.contains(&id),
+                    "height_mm": {"natural": v.height[0], "conservative": v.height[1]},
+                    "picture_rows": match &v.form {
+                        CandidateForm::Panel { mask, .. } => Some(mask.count_ones() + 1),
+                        CandidateForm::Below => Some(1),
+                        _ => None,
+                    },
+                    "outside_band": match &v.form {
+                        CandidateForm::Local(f) => Some(json!({"prefix_blocks": f.prefix.len(), "suffix_blocks": f.suffix.len()})),
+                        _ => None,
+                    },
+                    "at_selected_prefix": trial.as_ref().map(score),
+                })
             })
-        })
-        .collect::<Vec<_>>();
+            .collect::<Vec<_>>()
+    });
 
     let mut retry_report = json!({"attempted": false});
     if !repair && selected_state.cost.short_separated > 0 {
@@ -1514,7 +1516,7 @@ fn select_reporting(
     {
         *document = original.clone();
     }
-    Some(json!({
+    let mut report = json!({
         "status": "selected",
         "objective": "pages, possible separated owners (union of profiles), sparse standalone rows below sixty percent, shared-row owners within sections with residual separation, terminal answer width recovery, occupied height plus text-side blank beyond two body lines, least borrowing on equal geometry, occupied height, nonfinal blank, baseline tie",
         "baseline": score(&base_score),
@@ -1531,8 +1533,16 @@ fn select_reporting(
             "physical_page_tail_recoveries": physical_recoveries,
             "exact": pruned == 0,
         },
-        "candidates": details,
-    }))
+        "candidate_count": variants.len(),
+    });
+    if let Some(details) = details { report["candidates"] = details.into(); }
+    else {
+        report["placements"] = path.iter().filter_map(|&id| {
+            let variant = &variants[id];
+            (!variant.baseline).then(|| json!({"first_question":variant.first+1,"last_question":variant.end,"layout":variant.form.name()}))
+        }).collect::<Vec<_>>().into();
+    }
+    Some(report)
 }
 
 /// Thin sized adapter allowing `&(impl PrintMetrics + ?Sized)` to coerce to `&dyn PrintMetrics`

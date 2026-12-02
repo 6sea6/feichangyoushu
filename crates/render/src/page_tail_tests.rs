@@ -35,6 +35,70 @@ fn calculation_entrance_can_recover_a_complete_row_without_moving_its_working_bu
 }
 
 #[test]
+fn shared_picture_scaling_requires_permission_from_the_original_owner() {
+    let mut d = fixture(120.);
+    // The materialized row lives on the second owner after selection.
+    d.questions[0].blocks = vec![p("First owner")];
+    d.questions[0].figure_group_start = true;
+    d.questions[1].figure_group_end = true;
+    let entry = entries(&d)[0];
+    assert_eq!(entry.end, 2);
+    assert!(group_allows_picture_scaling(&d, entry));
+    d.questions[0].tail_policy = crate::TailPolicy::SpacingOnly;
+    assert!(!group_allows_picture_scaling(&d, entry));
+}
+
+#[test]
+fn a_split_solution_keeps_its_fixed_diagram_and_all_working_lines() {
+    let metrics = Metrics(true);
+    let sample = |height| {
+        let mut doc = roomy_fixture(height);
+        doc.questions[0].tail_policy = crate::TailPolicy::SpacingOnly;
+        doc.auto_figures = vec![crate::AutoFigure { question: 0, horizontal_units: 1 }];
+        let target = &mut doc.questions[1];
+        target.kind = QuestionKind::Solution;
+        target.tail_policy = crate::TailPolicy::SpacingOnly;
+        target.answer_lines = 4;
+        doc
+    };
+    for height in boundary_heights(&metrics, sample) {
+        let original = sample(height);
+        let before = audit(&original, &metrics);
+        if before["profiles"][0]["question_pages"][1][0] != 1 || before["profiles"][0]["question_pages"][1][1] != 2 {
+            continue;
+        }
+        let mut solved = original.clone();
+        let report = balance::recover_output_tail(&mut solved, &original, &metrics, true);
+        if !report.as_array().unwrap().iter().any(|r| r["split_solution_picture"] == true && r["status"] == "recovered") {
+            continue;
+        }
+        assert_eq!(solved.questions[1].answer_lines, 4);
+        assert_eq!(solved.questions[1].blocks, original.questions[1].blocks);
+        assert_eq!(solved.questions[0].blocks, original.questions[0].blocks);
+        assert!(resizable_owners(&original).is_empty());
+        assert_eq!(audit(&solved, &metrics)["profiles"][0]["question_pages"][1][1], 1);
+        let mut renamed = original.clone();
+        for q in &mut renamed.questions { q.stable_id = "independent".into(); q.original_number = "777".into(); }
+        let snapshot = renamed.clone();
+        assert_eq!(balance::recover_output_tail(&mut renamed, &snapshot, &metrics, true), report);
+        for guard in ["protected", "page", "different-work"] {
+            let mut blocked = original.clone();
+            match guard {
+                "protected" => blocked.questions[1].tail_policy = crate::TailPolicy::Protected,
+                "page" => blocked.questions[1].blocks.insert(0, Block::PageBreak),
+                _ => blocked.questions[0].flow_context = "different-work".into(),
+            }
+            let saved = blocked.clone();
+            balance::recover_output_tail(&mut blocked, &saved, &metrics, true);
+            assert_eq!(blocked.questions[0], saved.questions[0]);
+            if guard != "different-work" { assert_eq!(blocked, saved); }
+        }
+        return;
+    }
+    panic!("expected a recoverable fixed-width solution");
+}
+
+#[test]
 fn following_solution_pictures_recover_without_spending_working_lines() {
     let metrics = Metrics(true);
     for office in [false, true] {
@@ -331,6 +395,18 @@ fn joint_page_pictures_recover_a_tail_that_target_only_scaling_cannot_fit(){
     }
     assert!(found,"Joint sizing must recover at least one boundary missed by target-only scaling");
 }
+#[test]
+fn joint_visits_each_unmodified_entry_once() {
+    let mut doc = fixture(1.);
+    let mut question = doc.questions[0].clone();
+    question.kind = QuestionKind::Solution;
+    question.blocks = vec![p("Explain your calculation.")];
+    doc.questions = vec![question; 96];
+    let report = joint(&mut doc, &Metrics(true), &HashSet::new(), &mut |_, _| {});
+    assert_eq!(report["entry_visits"], 96);
+    assert_eq!(report["adjustments"], json!([]));
+}
+
 #[test]
 fn failed_joint_trials_leave_every_dimension_and_working_budget_unchanged(){
     let mut d=fixture(180.);
@@ -789,6 +865,52 @@ fn boundary_heights(metrics:&impl PrintMetrics,build:impl Fn(f64)->ExportDocumen
     }
     heights
 }
+#[test]
+fn single_owner_page_trials_preserve_the_natural_alternative_and_report_the_winner() {
+    let owners = HashSet::from([1]);
+    let mut recovered = false;
+    for height in boundary_heights(&Metrics(true), roomy_fixture) {
+        let mut document = roomy_fixture(height);
+        let original = pictures(&document);
+        let run = arrange_with_progress(&mut document, &Metrics(true), &owners, false, false, Some(&owners), &mut |_,_|{});
+        let Some(choice) = run.report["boundary_choices"].get(0) else { continue; };
+        assert_eq!(choice["candidates"][0]["layout"], "natural");
+        if choice["winner"] != "natural" {
+            assert!(run.exhausted.is_empty());
+            assert_eq!(run.report["trials"].as_array().unwrap().iter().filter(|t| t["accepted"]==true).count(), 1);
+            assert_eq!(pictures(&document)[1].png, original[1].png);
+            recovered = true;
+            break;
+        }
+    }
+    assert!(recovered);
+}
+
+#[test]
+fn wide_free_picture_reopens_the_bottom_row_at_the_page_boundary() {
+    let wide = |height| {
+        let mut document = roomy_fixture(height);
+        let blocks = &mut document.questions[1].blocks;
+        let Some(Block::Table { value }) = blocks.pop() else { panic!("expected picture row") };
+        let mut content = value.rows[0][0].content.clone();
+        let Block::Figure { value } = &mut content[0] else { panic!("expected picture") };
+        value.width_mm = 110.;
+        blocks.append(&mut content);
+        document
+    };
+    let owners = HashSet::from([1]);
+    for height in boundary_heights(&Metrics(true), wide) {
+        let mut document = wide(height);
+        let run = arrange_with_progress(&mut document, &Metrics(true), &owners, false, false,
+            Some(&owners), &mut |_, _| {});
+        if run.report["trials"].as_array().is_some_and(|trials| trials.iter().any(|trial| trial["layout"] == "picture-below")) {
+            assert_eq!(run.report["boundary_choices"][0]["candidates"][0]["layout"], "natural");
+            return;
+        }
+    }
+    panic!("a legal bottom row must be evaluated alongside the existing placement");
+}
+
 fn pictures(d: &ExportDocument) -> Vec<crate::Figure> {
     fn walk(bs: &[Block], out: &mut Vec<crate::Figure>) {
         for b in bs {
@@ -1526,6 +1648,57 @@ fn full_width_overwide_formula_wraps_without_disabling_audit_while_narrow_column
     let renamed_report = audit(&renamed, &WideFormulaMetrics);
     assert_eq!(report, renamed_report);
     assert_eq!(pictures(&d), pictures(&before));
+}
+
+#[test]
+fn paragraph_before_an_anchored_row_uses_the_same_break_as_the_output() {
+    let mut doc = fixture(32.);
+    let question = &mut doc.questions[0];
+    question.kind = QuestionKind::Solution;
+    let picture = question.blocks[1].clone();
+    let row = || vec![TableCell { content: vec![picture.clone()], column_span: 1, row_span: 1, header: false }];
+    let panel = Block::Table { value: Table { role: TableRole::Layout, caption: None,
+        columns_mm: vec![80.], rows: vec![row(), row()] } };
+    let metrics = PassMetrics::new(&Metrics(true));
+    let measure = |q: &ExportQuestion, office| selection_question_body(q, 3, true, office, &metrics)
+        .unwrap().into_iter().filter(|u| !u.space).collect::<Vec<_>>();
+    question.blocks = vec![p("Read the diagram."), panel.clone(), p("Continue the calculation.")];
+    for office in [true, false] {
+        let units = measure(question, office);
+        assert_eq!(units.iter().map(|u| u.pictures).collect::<Vec<_>>(), [1, 1, 0]);
+        let mut cursor = Cursor { page: 1, used: PAGE_HEIGHT - 10., space: 0., known: true };
+        assert_eq!(cursor.advance(&units[..1]).unwrap(), [2]);
+    }
+    // CSS lets the very first short-question paragraph break freely; Word keeps it.
+    // The question kind must participate in the measurement cache key.
+    question.kind = QuestionKind::Choice;
+    assert_eq!(measure(question, false)[0].pictures, 0);
+    assert_eq!(measure(question, true)[0].pictures, 1);
+
+    question.blocks = vec![p("Earlier statement."), p(&"A long material introduction. ".repeat(60)), panel];
+    for office in [true, false] {
+        let units = measure(question, office);
+        let first_picture = units.iter().position(|u| u.figure).unwrap();
+        assert!(first_picture > 1, "The earlier lines of a long introduction can paginate.");
+        assert!(units[first_picture].height > units[first_picture + 1].height);
+    }
+}
+
+#[test]
+fn oversized_keep_and_explicit_page_break_leave_legal_breaks_available() {
+    let mut doc = fixture(PAGE_HEIGHT - SAFE_BOTTOM - 1.5);
+    let q = &mut doc.questions[0];
+    q.kind = QuestionKind::Solution;
+    for office in [true, false] {
+        let units = selection_question_body(q, 1, false, office, &Metrics(true)).unwrap();
+        let mut cursor = Cursor { page: 1, used: 0., space: 0., known: true };
+        assert_eq!(cursor.advance(&units).unwrap(), [2]);
+        assert_eq!(units.iter().filter(|u| !u.space).count(), 2);
+    }
+    q.blocks.insert(1, Block::PageBreak);
+    let units = selection_question_body(q, 1, false, true, &Metrics(true)).unwrap();
+    assert!(units.iter().any(|u| u.page_break));
+    assert!(!units.iter().find(|u| !u.space).unwrap().figure);
 }
 
 #[test]

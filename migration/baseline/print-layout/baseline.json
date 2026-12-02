@@ -1,0 +1,334 @@
+{
+  "standard-docx": {
+    "revision": "print-profiles-21",
+    "predicted": {
+      "pages": 2,
+      "picture_pages": [
+        1,
+        1,
+        1,
+        1,
+        2
+      ],
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]],
+      "split_questions": []
+    },
+    "actual": {
+      "pages": 2,
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]],
+      "picture_pages": [
+        1,
+        1,
+        1,
+        1,
+        2
+      ],
+      "split_questions": [],
+      "fixed_width_mm": 48.98,
+      "material_anchor": true
+    },
+    "errors": {
+      "body_pages": 0,
+      "pages": 0,
+      "picture_pages": 0,
+      "split_questions": 0
+    },
+    "cache_hit": false,
+    "planning_ms": 13,
+    "layout_ms": 15,
+    "audit_ms": 1
+  },
+  "standard-pdf": {
+    "revision": "print-profiles-21",
+    "predicted": {
+      "pages": 2,
+      "picture_pages": [
+        1,
+        1,
+        1,
+        1,
+        2
+      ],
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]],
+      "split_questions": []
+    },
+    "actual": {
+      "pages": 2,
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]],
+      "picture_pages": [
+        1,
+        1,
+        1,
+        1,
+        2
+      ],
+      "split_questions": [],
+      "fixed_width_mm": 48.92,
+      "material_anchor": true
+    },
+    "errors": {
+      "body_pages": 0,
+      "pages": 0,
+      "picture_pages": 0,
+      "split_questions": 0
+    },
+    "cache_hit": false,
+    "planning_ms": 10,
+    "layout_ms": 12,
+    "audit_ms": 1
+  },
+  "narrow-docx": {
+    "revision": "print-profiles-21",
+    "predicted": {
+      "pages": 2,
+      "picture_pages": [
+        1,
+        1,
+        1,
+        1,
+        2
+      ],
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]],
+      "split_questions": []
+    },
+    "actual": {
+      "pages": 2,
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]],
+      "picture_pages": [
+        1,
+        1,
+        1,
+        1,
+        2
+      ],
+      "split_questions": [],
+      "fixed_width_mm": 48.98,
+      "material_anchor": true
+    },
+    "errors": {
+      "body_pages": 0,
+      "pages": 0,
+      "picture_pages": 0,
+      "split_questions": 0
+    },
+    "cache_hit": false,
+    "planning_ms": 38,
+    "layout_ms": 39,
+    "audit_ms": 1
+  },
+  "narrow-pdf": {
+    "revision": "print-profiles-21",
+    "predicted": {
+      "pages": 2,
+      "picture_pages": [
+        1,
+        1,
+        1,
+        1,
+        2
+      ],
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]],
+      "split_questions": []
+    },
+    "actual": {
+      "pages": 2,
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]],
+      "picture_pages": [
+        1,
+        1,
+        1,
+        1,
+        2
+      ],
+      "split_questions": [],
+      "fixed_width_mm": 48.92,
+      "material_anchor": true
+    },
+    "errors": {
+      "body_pages": 0,
+      "pages": 0,
+      "picture_pages": 0,
+      "split_questions": 0
+    },
+    "cache_hit": false,
+    "planning_ms": 27,
+    "layout_ms": 29,
+    "audit_ms": 1
+  },
+  "manual-docx": {
+    "revision": "print-profiles-21",
+    "predicted": {
+      "pages": 2,
+      "picture_pages": [
+        1,
+        1,
+        1,
+        1,
+        2
+      ],
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]],
+      "split_questions": []
+    },
+    "actual": {
+      "pages": 2,
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]],
+      "picture_pages": [
+        1,
+        1,
+        1,
+        1,
+        2
+      ],
+      "split_questions": [],
+      "fixed_width_mm": 48.98,
+      "material_anchor": true,
+      "working_lines": [
+        6,
+        6
+      ]
+    },
+    "errors": {
+      "body_pages": 0,
+      "pages": 0,
+      "picture_pages": 0,
+      "split_questions": 0
+    },
+    "cache_hit": false,
+    "planning_ms": 8,
+    "layout_ms": 10,
+    "audit_ms": 1
+  },
+  "manual-pdf": {
+    "revision": "print-profiles-21",
+    "predicted": {
+      "pages": 2,
+      "picture_pages": [
+        1,
+        1,
+        1,
+        1,
+        2
+      ],
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]],
+      "split_questions": []
+    },
+    "actual": {
+      "pages": 2,
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]],
+      "picture_pages": [
+        1,
+        1,
+        1,
+        1,
+        2
+      ],
+      "split_questions": [],
+      "fixed_width_mm": 48.92,
+      "material_anchor": true,
+      "working_lines": [
+        6,
+        6
+      ]
+    },
+    "errors": {
+      "body_pages": 0,
+      "pages": 0,
+      "picture_pages": 0,
+      "split_questions": 0
+    },
+    "cache_hit": false,
+    "planning_ms": 8,
+    "layout_ms": 9,
+    "audit_ms": 1
+  },
+  "manual-narrow-docx": {
+    "revision": "print-profiles-21",
+    "predicted": {
+      "pages": 2,
+      "picture_pages": [
+        1,
+        1,
+        1,
+        2,
+        2
+      ],
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 2], [2, 2]],
+      "split_questions": [
+        13
+      ]
+    },
+    "actual": {
+      "pages": 2,
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 2], [2, 2]],
+      "picture_pages": [
+        1,
+        1,
+        1,
+        2,
+        2
+      ],
+      "split_questions": [
+        13
+      ],
+      "fixed_width_mm": 48.98,
+      "material_anchor": true,
+      "working_lines": [
+        6,
+        6
+      ]
+    },
+    "errors": {
+      "body_pages": 0,
+      "pages": 0,
+      "picture_pages": 0,
+      "split_questions": 0
+    },
+    "cache_hit": false,
+    "planning_ms": 24,
+    "layout_ms": 25,
+    "audit_ms": 1
+  },
+  "manual-narrow-pdf": {
+    "revision": "print-profiles-21",
+    "predicted": {
+      "pages": 2,
+      "picture_pages": [
+        1,
+        1,
+        1,
+        1,
+        2
+      ],
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]],
+      "split_questions": []
+    },
+    "actual": {
+      "pages": 2,
+      "body_pages": [[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [2, 2]],
+      "picture_pages": [
+        1,
+        1,
+        1,
+        1,
+        2
+      ],
+      "split_questions": [],
+      "fixed_width_mm": 48.92,
+      "material_anchor": true,
+      "working_lines": [
+        6,
+        6
+      ]
+    },
+    "errors": {
+      "body_pages": 0,
+      "pages": 0,
+      "picture_pages": 0,
+      "split_questions": 0
+    },
+    "cache_hit": false,
+    "planning_ms": 40,
+    "layout_ms": 41,
+    "audit_ms": 1
+  }
+}

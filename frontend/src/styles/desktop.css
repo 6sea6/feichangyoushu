@@ -1,0 +1,250 @@
+/* Desktop integration reuses the existing panels, buttons, and modal styles. */
+
+.desktop-task-toggle {
+  position: fixed;
+  right: 20px;
+  bottom: 16px;
+  z-index: 90;
+  background: var(--surface,#fff);
+}
+
+.desktop-task-panel {
+  position: fixed;
+  right: 20px;
+  bottom: 62px;
+  width: min(420px,calc(100vw - 40px));
+  max-height: 65vh;
+  overflow: auto;
+  z-index: 91;
+  padding: 18px;
+}
+
+.desktop-task {
+  padding: 12px 0;
+  border-top: 1px solid #e0e8e2;
+}
+
+.desktop-task progress {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.desktop-task p:empty {
+  display: none;
+}
+
+.desktop-task-counts {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.desktop-task-filename {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 4px;
+}
+
+.desktop-task-output {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  gap: 10px 16px;
+  align-items: start;
+}
+
+.desktop-task-output>.btn {
+  grid-column: 2;
+  justify-self: end;
+  white-space: nowrap;
+}
+
+.desktop-task-panel-actions,.desktop-task-heading,.desktop-task-output-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.desktop-task-panel-actions {
+  justify-content: flex-end;
+}
+
+.desktop-task-heading>b,.desktop-task-output-name>b {
+  font-size: 14px;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.desktop-task-status {
+  font-size: 12px;
+  color: var(--muted,#728178);
+  white-space: nowrap;
+}
+
+.desktop-task-status.failed {
+  color: #a64636;
+}
+
+.desktop-task-dismiss {
+  border: 0;
+  background: transparent;
+  color: #728178;
+  font-size: 20px;
+  line-height: 1;
+  padding: 3px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.desktop-task-dismiss:hover {
+  color: #a64636;
+}
+
+.desktop-task-stage {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: #728178;
+  margin-top: 6px;
+}
+
+.desktop-task .desktop-task-error {
+  font-size: 13px;
+  color: #a64636;
+  margin: 7px 0;
+  overflow-wrap: anywhere;
+}
+
+.desktop-task-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.desktop-task-actions:empty {
+  display: none;
+}
+
+.desktop-task-output-name {
+  align-items: flex-start;
+}
+
+/* Frameless main window: one breadcrumb row and seamless window controls. */
+
+.app .window-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 35;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 0 0 24px;
+  background: #fff;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.window-topbar>.window-breadcrumb {
+  min-width: 0;
+  gap: 13px;
+  pointer-events: none;
+}
+
+.window-breadcrumb strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.window-topbar>.window-controls {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  height: 40px;
+  margin-left: auto;
+  flex: 0 0 auto;
+  border: 0;
+  padding: 0;
+}
+
+.window-control {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 40px;
+  flex: 0 0 46px;
+  margin: 0;
+  padding: 0;
+  border: 0!important;
+  border-radius: 0;
+  box-shadow: none!important;
+  background: transparent;
+  color: #69716e;
+  cursor: default;
+  outline-offset: -3px;
+}
+
+.window-control svg {
+  pointer-events: none;
+}
+
+.window-control:hover {
+  background: #e8ede9;
+  color: #253c32;
+}
+
+.window-control:active {
+  background: #dce4de;
+}
+
+.window-close:hover {
+  background: #c94242;
+  color: #fff;
+}
+
+.window-close:active {
+  background: #ab3030;
+  color: #fff;
+}
+
+@media (max-width:1000px) {
+  .app .window-topbar {
+    padding-left: 16px;
+  }
+}
+
+@media (max-width:600px) {
+  .app .window-topbar {
+    padding-left: 10px;
+  }
+  .window-topbar>.window-breadcrumb {
+    gap: 7px;
+  }
+}
+
+.placeholder-setting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.placeholder-setting input[type=checkbox] {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  flex: 0 0 auto;
+  accent-color: var(--primary,#35785a);
+}
+
+.placeholder-setting:has(input:disabled) {
+  opacity: .55;
+  cursor: default;
+}

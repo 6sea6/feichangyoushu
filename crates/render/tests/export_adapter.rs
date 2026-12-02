@@ -196,7 +196,7 @@ fn shared_figure_batches_keep_captions_and_balanced_question_groups() {
     assert!(invalid.validate().is_err());
 }
 #[test]
-fn teacher_approval_and_short_question_spaces_are_applied_to_export_copies() {
+fn teacher_answers_need_no_review_and_short_question_spaces_are_applied_to_export_copies() {
     let mut input = input();
     input.request.teacher = true;
     let bytes = png();
@@ -216,8 +216,13 @@ fn teacher_approval_and_short_question_spaces_are_applied_to_export_copies() {
     let document =
         ExportDocument::from_prepared(&input, &prepared, "build", &mut |_| Ok(bytes.clone()))
             .unwrap();
-    assert!(document.questions[0].answer.is_none());
+    assert!(document.questions[0].answer.is_some(), "the teacher edition prints answers without a separate review");
     assert_eq!(document.questions[0].answer_lines, 0);
+    prepared[0]["answer_html"] = " ".into();
+    let document =
+        ExportDocument::from_prepared(&input, &prepared, "build", &mut |_| Ok(bytes.clone()))
+            .unwrap();
+    assert!(document.questions[0].answer.is_none());
     let none: Vec<Value> = vec![];
     assert!(
         ExportDocument::from_prepared(&input, &none, "build", &mut |_| Ok(bytes.clone())).is_err()

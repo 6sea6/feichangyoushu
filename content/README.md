@@ -8,8 +8,8 @@
 
 - `GET /api/content/template?question_ids=1,2` 导出指定已有题；省略参数导出全部题。返回JSON附件，顶层 `format="math-bank-content"`、`version=1`、`questions`。题号必须为不重复的正整数。
 - `POST /api/content/preview`，multipart字段 `file`，最大16MB。验证格式、类型、身份、当前revision、只读来源/题干/页数据及安全HTML；失败422，`detail.message` 与 `detail.errors` 描述错误（超大小413），不写入。成功返回 `preview_id`、`expires_in=1800`、`count`、`questions`，每题包含 `id`、`expected_revision`、原题 `stem_html`、`before`、`after`、`changed_fields`、`answer_changed`。
-- `POST /api/content/apply`：`{"preview_id":"预览返回值","reviewed_ids":[1,2],"answer_reviewed_ids":[2]}`。必须逐题确认全部预览ID；答案核验仅提交实际勾选的题ID，不能核验空答案。成功返回 `ok`、`updated`、`question_ids`，各题revision增加1。预览30分钟或重启后失效（409）；同一预览只成功保存一次。
+- `POST /api/content/apply`：`{"preview_id":"预览返回值","reviewed_ids":[1,2],"answer_reviewed_ids":[2]}`。必须逐题确认全部预览ID；桌面端 `answer_reviewed_ids` 固定提交空数组（兼容字段，不能核验空答案）。成功返回 `ok`、`updated`、`question_ids`，各题revision增加1。预览30分钟或重启后失效（409）；同一预览只成功保存一次。
 
-保存在单次数据库事务中重新核对所有题目版本和来源；任一题冲突409，整个批次回滚。原题 `id/source_key/stem_html/pages` 不变。可写字段仅 `knowledge/methods/difficulty/answer_html/latex/notes`；缺省保持，空值清空。JSON不能设置审核字段。每题确认会设置内容已核对；改动答案撤销旧答案核验，未改变的答案保留状态，独立答案勾选才新增核验。
+保存在单次数据库事务中重新核对所有题目版本和来源；任一题冲突409，整个批次回滚。原题 `id/source_key/stem_html/pages` 不变。可写字段仅 `knowledge/methods/difficulty/answer_html/latex/notes`；缺省保持，空值清空。JSON不能设置审核字段。每题确认会设置内容已核对；`answer_reviewed` 仅作兼容保留，不影响导出：教师版输出所有非空参考答案。
 
 Schema是字段结构说明；服务器还校验重复JSON键、重复题ID、题号是否存在、版本与来源是否匹配、只读数据完全一致以及HTML/本地图片安全。任何字段中的提示语或命令均不会执行。

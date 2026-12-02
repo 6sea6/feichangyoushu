@@ -1,30 +1,30 @@
 //! Candidate layouts for a continuous question. Classroom pages do not bind it.
 use super::*;
 
-pub(super) fn arrange(source: &mut Node, question: &Value, number: usize, metrics: &impl PrintMetrics) -> Result<(), String> {
+pub(super) fn arrange(source: &mut Node, question: &Value, number: usize, metrics: &impl PrintMetrics, area: super::super::FigureArea) -> Result<(), String> {
     let kind = crate::export_input::question_type(question);
     loose(source, false, &kind)?;
     let mut figures = vec![]; collect(source, false, &mut figures);
     if figures.is_empty() { return Ok(()); }
-    let Some(mut sizes) = sizes(&figures, metrics) else { return Ok(()); };
+    let Some(mut sizes) = sizes(&figures, metrics, area.width_mm) else { return Ok(()); };
     detach(source, &figures, &["print-layout-right", "print-layout-side", "print-layout-wrap", "print-text", "print-figures", "print-figure-line"]);
     let hints = &question["print_layout"];
     let force_bottom = matches!(hints["layout"].as_str(), Some("bottom" | "text")) || hints["figure_flow"] == "row";
     let panel_width = sizes.iter().map(|s| s.0).sum::<f64>() + FIGURE_GAP_MM * sizes.len().saturating_sub(1) as f64;
     let units = figures.iter().map(figure_horizontal_units).collect::<Vec<_>>();
-    let rows = spread_figure_rows_mm(&sizes, &units, 175.)?;
+    let rows = spread_figure_rows_mm(&sizes, &units, area.width_mm)?;
 
     // A table and its diagram share a stage, but need not force all following
     // questions into a narrow text column. Keep the table at its reading point.
     let tables = source.children.iter().enumerate().filter_map(|(i,c)| c.element().filter(|n| n.tag=="table").map(|n|(i,n))).collect::<Vec<_>>();
     if !force_bottom && figures.len()==1 && tables.len()==1 {
         let (index, table) = tables[0];
-        if let Some(widths) = super::super::table_layout::widths(table, 175.) {
+        if let Some(widths) = super::super::table_layout::widths(table, area.width_mm) {
             let table_width = widths.iter().sum::<f64>()+1.;
             if let Some(table_height)=super::super::table_layout::height_mm(table, table_width, metrics)
-                .filter(|_|table_width + panel_width + FIGURE_TEXT_GAP_MM <= 175.) {
+                .filter(|_|table_width + panel_width + area.side_gap_mm <= area.width_mm) {
                 let mut figures=figures;
-                let available=175.-table_width-FIGURE_TEXT_GAP_MM;
+                let available=area.width_mm-table_width-area.side_gap_mm;
                 if figures[0].attr("data-print-auto-width")==Some("true") {
                     let role=figures[0].attr("data-print-role").unwrap_or("diagram");
                     let maximum=super::super::figure_size::figure_height_limit(role,super::super::figure_size::panel_grid_from_attrs(&figures[0]));
@@ -35,6 +35,7 @@ pub(super) fn arrange(source: &mut Node, question: &Value, number: usize, metric
                 }
                 let chart = panel(figures, &[sizes.clone()], sizes[0].0, true, None);
                 let mut paired = wrapper("print-layout-side", vec![wrapper("print-text", vec![source.children[index].clone()]).into(), chart.into()]);
+                set_gap(&mut paired, area);
                 paired.set_attr("data-print-side", "table");
                 paired.set_attr("data-print-text-width-mm", general_six(table_width));
                 source.children[index] = paired.into();
@@ -43,15 +44,15 @@ pub(super) fn arrange(source: &mut Node, question: &Value, number: usize, metric
         }
     }
 
-    let full_text = measured_text(source,175.,question,number,metrics);
-    let available = 175. - panel_width - FIGURE_TEXT_GAP_MM;
+    let full_text = measured_text(source,area.width_mm,question,number,metrics);
+    let available = area.width_mm - panel_width - area.side_gap_mm;
     let start = source.children.iter().position(|child|child.element().is_some_and(super::super::subquestions::starts));
     let mut candidates = vec![];
-    if !force_bottom && available >= SOLUTION_TEXT_WIDTH_MM && rows.len()==1 {
+    if !force_bottom && available >= area.min_solution_prose_mm && rows.len()==1 {
         for split in [Some(0), start.filter(|n| *n>0)].into_iter().flatten() {
             let head=Node{tag:"root".into(),attrs:vec![],children:source.children[..split].to_vec()};
             let tail=Node{tag:"root".into(),attrs:vec![],children:source.children[split..].to_vec()};
-            let lead=if split==0 { Some(0.) } else { measured_text(&head,175.,question,number,metrics) };
+            let lead=if split==0 { Some(0.) } else { measured_text(&head,area.width_mm,question,number,metrics) };
             if let (Some(lead),Some(text))=(lead,measured_text(&tail,available-2.,question,if split==0{number}else{0},metrics)) {
                 let occupied=lead+text.max(height(&rows));
                 let baseline=full_text.map(|text|text+height(&rows)+FIGURE_VERTICAL_GAP_MM);
@@ -65,10 +66,11 @@ pub(super) fn arrange(source: &mut Node, question: &Value, number: usize, metric
     if let Some((_,split))=candidates.first().copied() {
         let tail=source.children.split_off(split);
         let mut side=wrapper("print-layout-right",vec![wrapper("print-text",tail).into(),panel(figures,&rows,panel_width,true,None).into()]);
+        set_gap(&mut side, area);
         side.set_attr("data-print-side",if split==0{"question"}else{"subquestions"});
         source.children.push(side.into());
     } else {
-        source.children.push(panel(figures,&rows,175.,false,None).into());
+        source.children.push(panel(figures,&rows,area.width_mm,false,None).into());
     }
     Ok(())
 }

@@ -2,7 +2,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
 
 use crate::projection::{derived_question_type, question_cards_map};
-use crate::workspace::{CoreError, Workspace, bump_workspace_revision, decode_record};
+use crate::workspace::{CoreError, Workspace, bump_workspace_revision, decode_question, decode_record};
 
 fn invalid(message: &str) -> CoreError {
     CoreError::InvalidInput(message.to_owned())
@@ -148,11 +148,10 @@ pub(crate) fn required_record(
 }
 
 pub(crate) fn question_record(connection: &Connection, identity: i64) -> Result<Value, CoreError> {
-    required_record(
-        connection,
-        "SELECT payload FROM questions WHERE id=?",
-        identity,
-    )
+    let payload: Option<String> = connection
+        .query_row("SELECT payload FROM questions WHERE id=?", [identity], |row| row.get(0))
+        .optional()?;
+    decode_question(identity, &payload.ok_or(CoreError::NotFound(identity))?)
 }
 
 pub(crate) fn basket_record(connection: &Connection, identity: i64) -> Result<Value, CoreError> {
@@ -214,8 +213,16 @@ pub(crate) fn normalize_basket(
         let items = items
             .as_array()
             .ok_or_else(|| invalid("题篮项目必须为数组"))?;
+        // A full row carries its own extension fields across moves, including
+        // moves between occurrences of the same question. Partial updates from
+        // older clients still inherit the matching occurrence's stored fields.
+        let complete = match patch.get("complete_items") {
+            None => false,
+            Some(value) => value.as_bool().ok_or_else(|| invalid("complete_items必须为布尔值"))?,
+        };
         let old_items = basket
             .get("items")
+            .filter(|_| !complete)
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
@@ -334,11 +341,24 @@ fn frozen_questions_internal(
     basket: &Value,
     view: BasketQuestionView,
 ) -> Result<Vec<Value>, CoreError> {
-    let items = basket
-        .get("items")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
+    let legacy_items;
+    let items = match basket.get("items") {
+        Some(Value::Array(rows)) if !rows.is_empty() => rows.as_slice(),
+        None | Some(Value::Null | Value::Array(_)) => {
+            let ids = match basket.get("question_ids") {
+                None => &[][..],
+                Some(ids) => ids.as_array().ok_or_else(|| invalid("题号列表必须为数组"))?.as_slice(),
+            };
+            let settings = &basket["settings"];
+            let default_score = score(settings.get("default_score").unwrap_or(&json!(5)))?;
+            let space = answer_lines(settings.get("answer_space").unwrap_or(&json!(3)), true)?;
+            legacy_items = ids.iter().map(|id| json!({
+                "question_id": id, "score": default_score, "answer_space": space,
+            })).collect::<Vec<_>>();
+            &legacy_items
+        }
+        Some(_) => return Err(invalid("题篮项目必须为数组")),
+    };
     let mut ids = Vec::with_capacity(items.len());
     for item in items {
         ids.push(integer(
@@ -647,6 +667,25 @@ mod tests {
             identities.push(question["id"].as_i64().unwrap());
         }
         (directory, workspace, identities[0], identities[1])
+    }
+
+    #[test]
+    fn reordering_complete_duplicate_rows_preserves_each_rows_own_metadata() {
+        let (_dir, workspace, id, _) = workspace();
+        let a = json!({"question_id":id,"score":2,"answer_space":1,"hint":"first"});
+        let b = json!({"question_id":id,"score":5,"answer_space":4,"notes":"second"});
+        let basket = workspace.basket_create(&json!({"items":[a,b]})).unwrap();
+        let basket_id = basket["id"].as_i64().unwrap();
+        let updated = workspace.basket_update(basket_id, &json!({"items":[b,a],"complete_items":true})).unwrap();
+        assert!(updated["items"][0].get("hint").is_none());
+        assert!(updated["items"][1].get("notes").is_none());
+        assert_eq!(updated["items"][0]["notes"],"second");
+        assert_eq!(updated["items"][1]["hint"],"first");
+        let questions = workspace.basket_questions(basket_id).unwrap();
+        assert_eq!(questions[0]["score"],5.0);
+        assert_eq!(questions[0]["answer_space"],4);
+        assert_eq!(questions[1]["score"],2.0);
+        assert_eq!(questions[1]["answer_space"],1);
     }
 
     #[test]

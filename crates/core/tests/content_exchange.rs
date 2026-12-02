@@ -79,6 +79,30 @@ fn confirmation(visible: &Value, ids: &[i64], answers: &[i64]) -> Value {
 }
 
 #[test]
+fn legacy_question_without_revision_can_be_edited_and_filled_from_its_template() {
+    let (_directory, workspace) = workspace();
+    let exchange = ContentExchange::new();
+    for id in [1, 2] {
+        seed(&workspace, json!({"id":id,"source_key":format!("legacy:{id}"),"stem_html":"<p>题干</p>"}));
+    }
+    let detail = workspace.question_get(1).unwrap();
+    let revision = detail["revision"].as_i64().unwrap();
+    assert_eq!(revision, 1);
+    let edited = workspace.question_update(1, revision, json!({"notes":"编辑笔记"}).as_object().unwrap().clone()).unwrap();
+    assert_eq!(edited["revision"], 2);
+    assert!(matches!(workspace.question_update(1, revision, Default::default()), Err(CoreError::RevisionConflict { .. })));
+
+    let mut template = exchange.template(&workspace, &[2]).unwrap();
+    assert_eq!(template["questions"][0]["expected_revision"], 1);
+    template["questions"][0]["notes"] = "填写笔记".into();
+    let visible = preview(&exchange, &workspace, &template).unwrap();
+    exchange.apply(&workspace, &confirmation(&visible, &[2], &[])).unwrap();
+    let filled = workspace.question_get(2).unwrap();
+    assert_eq!(filled["revision"], 2);
+    assert_eq!(filled["notes"], "填写笔记");
+}
+
+#[test]
 fn fixed_python_digest_and_template_vectors_preserve_numbers_and_defaults() {
     let vectors = fixture();
     for vector in vectors["digests"].as_array().unwrap() {

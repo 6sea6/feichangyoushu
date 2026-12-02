@@ -25,8 +25,17 @@ fn tail_policy(source:&Value,teacher:bool,answer_lines:u8)->crate::TailPolicy {
     use crate::TailPolicy::*;
     let layout=&source["print_layout"];
     if teacher || ["layout","figure_flow"].iter().any(|k|layout[*k].as_str().is_some_and(|v|v!="auto")) {return Protected;}
-    let html=source["pages"].as_array().map(|ps|ps.iter().filter_map(|p|p["html"].as_str()).collect::<String>()).unwrap_or_default();
+    let html = source["pages"].as_array().map(|pages| pages.iter()
+        .filter_map(|p| p["html"].as_str().or_else(|| p.as_str())).collect::<String>())
+        .filter(|html| !html.is_empty()).unwrap_or_else(|| source["stem_html"].as_str().unwrap_or("").to_owned());
     let tree=math_bank_core::export_tree::parse(&html);
+    fn fixed_width(n: &Node) -> bool {
+        if n.tag == "img" || n.has_class("figure-group") {
+            if n.attr("data-print-auto-width") == Some("true") { return false; }
+            if n.has_attr("data-print-width-mm") { return true; }
+        }
+        n.children.iter().filter_map(Tree::element).any(fixed_width)
+    }
     fn protected(n:&Node)->bool {
         ["table"].contains(&n.tag.as_str()) || ["anchored-figure","figure-anchor","source-panel","explicit-gap","page-break"].iter().any(|c|n.has_class(c))
             || n.children.iter().filter_map(Tree::element).any(protected)
@@ -34,10 +43,23 @@ fn tail_policy(source:&Value,teacher:bool,answer_lines:u8)->crate::TailPolicy {
     if protected(&tree){return Protected;}
     // Working lines are a fixed budget, not a ban on recovering surrounding
     // paragraph gaps. Keep picture dimensions unchanged when that budget exists.
-    if answer_lines>0 || layout["figures"].as_array().is_some_and(|fs|fs.iter().any(|f|f.get("width_mm").is_some() || f["role"].as_str().is_some_and(|r|["option","material"].contains(&r)))) {SpacingOnly}else{AutoFigures}
+    if answer_lines>0 || fixed_width(&tree) || layout["figures"].as_array().is_some_and(|fs|fs.iter().any(|f|f.get("width_mm").is_some() || f["role"].as_str().is_some_and(|r|["option","material"].contains(&r)))) {SpacingOnly}else{AutoFigures}
 }
 #[cfg(test)]mod tail_policy_tests{
     use super::*;use serde_json::json;
+    #[test]
+    fn an_explicit_width_in_editable_html_keeps_its_size_permission() {
+        for (attr, expected) in [
+            (r#"data-print-width-mm="49""#, crate::TailPolicy::SpacingOnly),
+            (r#"data-print-width-mm="49" data-print-auto-width="true""#, crate::TailPolicy::AutoFigures),
+        ] {
+            for html in [format!("<div class='figure-group' {attr}><img></div>"), format!("<img {attr}>")] {
+                for source in [json!({"pages":[{"html":html}]}), json!({"pages":[html]}), json!({"stem_html":html})] {
+                    assert_eq!(tail_policy(&source, false, 0), expected);
+                }
+            }
+        }
+    }
     #[test]fn solution_eligibility_is_independent_and_explicit_boundaries_protect(){
         let mut q=json!({"question_type":"解答题","pages":[{"html":"<p>条件.</p><div class=\"figure-group\"><img src=\"/assets/x.png\"></div>"}]});
         assert_eq!(tail_policy(&q,false,0),crate::TailPolicy::AutoFigures);
@@ -171,7 +193,8 @@ impl ExportDocument {
                     });
                 }
             }
-            let answer = if input.request.teacher && question["answer_reviewed"] == true {
+            // The teacher edition prints every non-empty answer; answers need no separate review.
+            let answer = if input.request.teacher {
                 match question
                     .get("answer_html")
                     .and_then(Value::as_str)
@@ -440,13 +463,14 @@ fn visit(
             let scale = (width / f64::from(w)).min(220. / f64::from(h));
             (f64::from(w) * scale, f64::from(h) * scale)
         } else {
-            figure_size::resolve_print_size(
+            figure_size::resolve_print_size_in(
                 (f64::from(w), f64::from(h)),
                 kind,
                 role,
                 node.attr("data-print-complexity"),
                 number(node, "data-print-width-mm")?,
                 figure_size::panel_grid_from_attrs(node),
+                width,
             )
             .map_err(|message| invalid(&message))?
         };
@@ -526,7 +550,7 @@ fn visit(
     }
     if node.has_class("print-figure-line") || node.has_class("shared-figure-row") {
         flush(inline, output);
-        if let Some(table) = figure_row(node, kind, width, formatting, assets)? {
+        for table in figure_rows(node, kind, width, formatting, assets)? {
             if node.attr("data-print-align")==Some("left") {
                 // A narrow layout cell retains flow insertion and left alignment
                 // without changing the existing image/caption pagination unit.
@@ -829,7 +853,7 @@ fn side_table(
         panel_width += number(element, "data-print-width-mm")?.unwrap_or(40.);
     }
     panel_width += figure_size::FIGURE_GAP_MM * panels.len().saturating_sub(1) as f64;
-    let gap = figure_size::FIGURE_TEXT_GAP_MM;
+    let gap = number(node, "data-print-side-gap-mm")?.unwrap_or(figure_size::FIGURE_TEXT_GAP_MM);
     let prose_width = number(node,"data-print-text-width-mm")?.unwrap_or(width - panel_width - gap).min(width-panel_width-gap);
     if prose_width <= 0. {
         return Err(invalid("侧栏图组宽度超过可用纸面"));
@@ -852,30 +876,42 @@ fn side_table(
         rows: vec![vec![cell(text_content), cell(vec![]), cell(figure_content)]],
     }))
 }
-fn figure_row(
+fn figure_rows(
     node: &Node,
     kind: &str,
     width: f64,
     formatting: TextFormatting,
     assets: &mut PngAssets<'_>,
-) -> Result<Option<Table>> {
+) -> Result<Vec<Table>> {
     let figures = node
         .children
         .iter()
         .filter_map(Tree::element)
         .collect::<Vec<_>>();
     if figures.is_empty() {
-        return Ok(None);
+        return Ok(vec![]);
     }
-    let sizes = figures
-        .iter()
-        .map(|figure| number(figure, "data-print-width-mm").map(|width| width.unwrap_or(40.)))
+    // A material anchor can be inside a cell whose width is known only now.
+    // Reflow siblings in place, keeping captions with their original images.
+    let sizes = figures.iter()
+        .map(|n| number(n,"data-print-width-mm").map(|w| (w.unwrap_or(40.).min(width), 0.0)))
         .collect::<Result<Vec<_>>>()?;
+    let bands = figure_size::figure_rows_mm(&sizes, width).map_err(|e| invalid(&e))?;
+    let mut rows = Vec::with_capacity(bands.len());
+    let mut offset = 0;
+    for band in bands {
+        let end = offset + band.len();
+        let widths = band.iter().map(|size| size.0).collect::<Vec<_>>();
+        rows.push(figure_row(node, &figures[offset..end], widths, kind, width, formatting, assets)?);
+        offset = end;
+    }
+    Ok(rows)
+}
+
+fn figure_row(node: &Node, figures: &[&Node], sizes: Vec<f64>, kind: &str, width: f64,
+    formatting: TextFormatting, assets: &mut PngAssets<'_>) -> Result<Table> {
     let gap = figure_size::FIGURE_GAP_MM;
     let total = sizes.iter().sum::<f64>() + gap * figures.len().saturating_sub(1) as f64;
-    if total > width + 0.001 {
-        return Err(invalid("题图共排宽度超过公共布局决定的列宽"));
-    }
     let units=figures.iter().map(|figure|figure_size::figure_horizontal_units(figure)).collect::<Vec<_>>();
     let available=if matches!(node.attr("data-print-align"),Some("right"|"left")){total}else{width};
     let columns=if figures.len()>1{figure_size::spread_figure_columns_mm(&sizes,&units,available)}
@@ -897,9 +933,9 @@ fn figure_row(
             assets,
         )?));
     }
-    Ok(Some(Table {
+    Ok(Table {
         role: TableRole::Figures,
         caption: None, columns_mm: widths,
         rows: vec![row],
-    }))
+    })
 }

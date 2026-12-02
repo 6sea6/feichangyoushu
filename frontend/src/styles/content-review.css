@@ -1,0 +1,174 @@
+.detail-buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.recommendation {
+  text-align: left;
+  width: 100%;
+}
+
+.recommendation:hover {
+  border-color: #bcd0ad;
+  background: #f1f7e9;
+}
+
+.recommendation>span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.recommendation-reason {
+  display: block;
+  font-size: 9px;
+  color: #9bad8e;
+  line-height: 1.6;
+  margin-top: 6px;
+}
+
+.mistake-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.content-file-layout {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px;
+  margin-bottom: 24px;
+}
+
+.content-file-layout .detail-buttons {
+  justify-content: flex-start;
+  margin-top: 16px;
+}
+
+.content-error {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 20px 0;
+}
+
+.content-review-list {
+  display: grid;
+  gap: 20px;
+}
+
+.content-review h3 {
+  margin-bottom: 10px;
+}
+
+.content-review details {
+  margin: 16px 0;
+}
+
+.content-review summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: #527c61;
+  margin-bottom: 12px;
+}
+
+.content-comparison-scroll {
+  overflow-x: auto;
+}
+
+.content-comparison {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  table-layout: fixed;
+}
+
+.content-comparison th,.content-comparison td {
+  border: 1px solid #dfe8df;
+  padding: 12px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.content-comparison th:first-child {
+  width: 90px;
+}
+
+.content-comparison thead {
+  background: #f1f6ee;
+}
+
+.content-comparison tr.changed {
+  background: #fff8e8;
+}
+
+.content-comparison small {
+  display: block;
+  font-size: 10px;
+  color: #a17b3e;
+  margin-top: 6px;
+}
+
+.content-review pre {
+  font: 12px/1.7 'Microsoft YaHei',sans-serif;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.content-answer-comparison {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin: 20px 0;
+}
+
+.content-answer-comparison h4 {
+  margin-bottom: 10px;
+}
+
+.content-answer-comparison>div {
+  min-width: 0;
+}
+
+.content-confirmations {
+  border-top: 1px solid #e4ebdf;
+  display: grid;
+  gap: 16px;
+  padding-top: 20px;
+}
+
+.content-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 15px;
+  margin-top: 24px;
+}
+
+.content-save p {
+  flex: 1;
+  font-size: 12px;
+  min-width: 220px;
+}
+
+@media (max-width:850px) {
+  .content-file-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width:600px) {
+  .content-answer-comparison {
+    grid-template-columns: 1fr;
+  }
+  .content-comparison {
+    min-width: 500px;
+  }
+}

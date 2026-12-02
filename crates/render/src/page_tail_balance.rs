@@ -56,11 +56,17 @@ pub(super) fn audit(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized))->Value{
     let metrics = InlineMetrics(m);
     let m = &metrics;
     let target_mm = d.layout_spec.page_tail_target_mm;
-    let profiles=[true,false].map(|office|view(d,m,office,SAFE_BOTTOM).map(|v|json!({
-        "profile":if office{"wps-font-budget"}else{"pdf-css-budget"},"estimated_pages":v.pages,
-        "question_pages":v.questions,"picture_pages":v.pictures,
-        "nonfinal_page_tails":v.blank.iter().map(|(page,blank,short)|json!({"page":page,"blank_mm":blank,"short_question_tail":short,"review":*short&&*blank>target_mm})).collect::<Vec<_>>()
-    })));
+    let profiles = [true, false].map(|office| view(d, m, office, SAFE_BOTTOM).map(|v| {
+        let mut result = json!({"profile": if office {"wps-font-budget"} else {"pdf-css-budget"},
+            "estimated_pages":v.pages,"body_split_count":v.questions.iter().filter(|q| q[0] != q[1]).count(),
+            "picture_count":v.pictures.len()});
+        if crate::layout_engine::detailed_report() {
+            result["question_pages"] = v.questions.into();
+            result["picture_pages"] = v.pictures.into();
+            result["nonfinal_page_tails"] = v.blank.iter().map(|(page,blank,short)|json!({"page":page,"blank_mm":blank,"short_question_tail":short,"review":*short&&*blank>target_mm})).collect::<Vec<_>>().into();
+        }
+        result
+    }));
     json!({"estimated_geometry":true,"actual_render_verified":false,"profiles":profiles})
 }
 fn view(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool,bottom:f64)->Option<View>{
@@ -92,6 +98,61 @@ fn view(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool,bottom:f64
     }
     v.pages=c.page;Some(v)
 }
+/// Compare near-boundary placements in both readers. The last page and
+/// intentional solution work space carry no decorative whitespace penalty.
+pub(super) struct BoundaryViews([View; 2]);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+pub(super) struct BoundaryScore {
+    pages: usize,
+    separated: usize,
+    body_end_page_sum: usize,
+    adjacent_excess_squared: u64,
+    shrink_percent: u8,
+    spacing_reduction: u8,
+    changed_placement: bool,
+}
+
+impl BoundaryViews {
+    pub(super) fn measure(d: &ExportDocument, m: &(impl PrintMetrics + ?Sized)) -> Option<Self> {
+        Some(Self([view(d, m, true, SAFE_BOTTOM)?, view(d, m, false, SAFE_BOTTOM)?]))
+    }
+
+    pub(super) fn score(&self, baseline: &Self, owner: usize, targets: [usize; 2],
+        target_mm: f64, scale: u8, reduction: u8, changed: bool) -> Option<BoundaryScore> {
+        let mut rank = BoundaryScore { pages: 0, separated: 0, body_end_page_sum: 0,
+            adjacent_excess_squared: 0, shrink_percent: 100 - scale,
+            spacing_reduction: reduction, changed_placement: changed };
+        for (mode, (after, before)) in self.0.iter().zip(&baseline.0).enumerate() {
+            if !retains(after, before) { return None; }
+            let [start, body_end, _] = *after.questions.get(owner)?;
+            rank.pages += after.pages;
+            rank.separated += body_end - start;
+            rank.body_end_page_sum += body_end;
+            let adjacent_cost = |v: &View| v.blank.iter()
+                .filter(|(p, _, short)| *short && (*p == targets[mode] || *p == targets[mode] + 1))
+                .map(|(_, gap, _)| (gap - target_mm).max(0.0).powi(2)).sum::<f64>();
+            let cost = adjacent_cost(after);
+            // Pulling a whole unit up may simply transfer an even larger hole to the next page.
+            if after.pages == before.pages && cost > adjacent_cost(before) + 0.01 { return None; }
+            rank.adjacent_excess_squared += (cost * 100.0).round() as u64;
+        }
+        Some(rank)
+    }
+}
+
+#[test]
+fn moving_an_equal_page_count_hole_to_the_next_sheet_is_rejected() {
+    let views = |gaps: [f64; 2]| BoundaryViews(std::array::from_fn(|_| View {
+        pages: 3, questions: vec![[1,1,1]], body_clearance: vec![0.], pictures: vec![1],
+        blank: vec![(1,gaps[0],true),(2,gaps[1],true)],
+    }));
+    let before = views([25.,8.]);
+    assert!(views([8.,35.]).score(&before,0,[1,1],5.,100,0,false).is_none());
+    let better = views([12.,10.]).score(&before,0,[1,1],5.,100,0,false).unwrap();
+    assert!(better < before.score(&before,0,[1,1],5.,100,0,false).unwrap());
+}
+
 fn retains(a:&View,b:&View)->bool{
     a.pages<=b.pages&&a.questions.len()==b.questions.len()&&a.questions.iter().zip(&b.questions).all(|(a,b)|(0..3).all(|i|a[i]<=b[i]))
         &&a.pictures.len()==b.pictures.len()&&a.pictures.iter().zip(&b.pictures).all(|(a,b)|a<=b)
@@ -106,6 +167,7 @@ fn shared_group_guard(a:&View,b:&View,e:Entry)->bool {
 }
 pub(super) fn keep_shared_groups(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value {
     let mut groups=vec![];let mut rejected=vec![];
+    let mut rejection_count = 0;
     if d.teacher{return json!({"groups":groups});}
     for e in entries(d) {
         let first=&d.questions[e.first];
@@ -119,11 +181,16 @@ pub(super) fn keep_shared_groups(d:&mut ExportDocument,m:&(impl PrintMetrics + ?
         let after=[SAFE_BOTTOM,PHYSICAL_BOTTOM].map(|b|view(d,m,office,b));
         if after.iter().zip(&before).all(|(a,b)|a.as_ref().zip(b.as_ref()).is_some_and(|(a,b)|shared_group_guard(a,b,e))){groups.push(json!({"first_question":e.first+1,"last_question":e.end}));}
         else{
-            rejected.push(json!({"first_question":e.first+1,"last_question":e.end,"profiles":after.iter().zip(&before).map(|(a,b)|a.as_ref().zip(b.as_ref()).map(|(a,b)|json!({"pages_before":b.pages,"pages_after":a.pages,"later_pictures":a.pictures.iter().zip(&b.pictures).enumerate().filter_map(|(i,(a,b))|(a>b).then_some(i+1)).collect::<Vec<_>>(),"later_outside_questions":a.questions.iter().zip(&b.questions).enumerate().filter_map(|(i,(a,b))|(!(e.first..e.end).contains(&i)&&(0..3).any(|j|a[j]>b[j])).then_some(i+1)).collect::<Vec<_>>()}))).collect::<Vec<_>>() }));
+            rejection_count += 1;
+            if crate::layout_engine::detailed_report() {
+                rejected.push(json!({"first_question":e.first+1,"last_question":e.end,"profiles":after.iter().zip(&before).map(|(a,b)|a.as_ref().zip(b.as_ref()).map(|(a,b)|json!({"pages_before":b.pages,"pages_after":a.pages,"later_pictures":a.pictures.iter().zip(&b.pictures).enumerate().filter_map(|(i,(a,b))|(a>b).then_some(i+1)).collect::<Vec<_>>(),"later_outside_questions":a.questions.iter().zip(&b.questions).enumerate().filter_map(|(i,(a,b))|(!(e.first..e.end).contains(&i)&&(0..3).any(|j|a[j]>b[j])).then_some(i+1)).collect::<Vec<_>>()}))).collect::<Vec<_>>() }));
+            }
             d.questions[e.first].keep_figure_group=false;
         }
     }
-    json!({"profile":if office{"word"}else{"pdf"},"groups":groups,"rejected":rejected})
+    let mut report = json!({"profile":if office{"word"}else{"pdf"},"groups":groups,"rejection_count":rejection_count});
+    if crate::layout_engine::detailed_report() { report["rejected"] = rejected.into(); }
+    report
 }
 fn reading_guard(a:&View,b:&View,owners:&[Option<usize>])->bool{
     retains(a,b)&&owners.len()==a.pictures.len()&&owners.iter().enumerate().all(|(i,owner)|owner.is_none_or(|owner|
@@ -162,9 +229,16 @@ fn physical<'a>(d:&'a ExportDocument)->Vec<&'a crate::Figure>{
         collect_pictures(&f.prefix,&mut out);for c in f.table.rows.iter().flatten(){collect_pictures(&c.content,&mut out);}collect_pictures(&f.suffix,&mut out);
     }else{for q in &d.questions[e.first..e.end]{collect_pictures(&q.blocks,&mut out);}}}out
 }
+// Keep the reading-position guard for every movable figure, including fixed widths.
+fn movable_picture_owners(source: &ExportDocument) -> Vec<Option<usize>> {
+    let movable: HashSet<_> = source.auto_figures.iter().map(|figure| figure.question).collect();
+    source.questions.iter().enumerate().flat_map(|(index, q)| {
+        std::iter::repeat_n(movable.contains(&index).then_some(index), picture_count(&q.blocks))
+    }).collect()
+}
 fn same_images(a:&ExportDocument,b:&ExportDocument)->bool{let(a,b)=(physical(a),physical(b));a.len()==b.len()&&a.iter().zip(b).all(|(a,b)|a.png==b.png)}
 fn can_adjust(d:&ExportDocument,e:Entry,automatic:&HashSet<usize>)->bool{
-    can_adjust_content(d,e,automatic,false)
+    (e.end == e.first + 1 || group_allows_picture_scaling(d, e)) && can_adjust_content(d,e,automatic,false)
 }
 fn can_adjust_content(d:&ExportDocument,e:Entry,automatic:&HashSet<usize>,allow_compacted:bool)->bool{
     !d.teacher&&d.questions[e.first..e.end].iter().all(|q|q.kind!=crate::QuestionKind::Solution&&q.tail_policy!=crate::TailPolicy::Protected&&q.answer_lines==0&&(allow_compacted||q.spacing_reduction==0&&!q.compact_spacing)&&!q.starts_new_page()&&safe_blocks(&q.blocks)&&!visible_heading(&q.blocks))
@@ -266,26 +340,59 @@ fn alternative(source:&ExportDocument,original:&ExportDocument,first:usize,end:u
     d.questions[..first].clone_from_slice(&source.questions[..first]);d.questions[end..].clone_from_slice(&source.questions[end..]);
     same_images(source,&d).then_some(d)
 }
-pub(super) fn recover(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,original:Option<&ExportDocument>,progress:&mut dyn FnMut(usize,usize))->Value{
+// A reselection may regroup questions. Keep only checkpoints whose group and
+// full input prefix still precede the edited window.
+fn invalidate_joint_prefix(d: &ExportDocument, first: usize, es: &mut Vec<Entry>, history: &mut Vec<PageEntry>) {
+    let next = entries(d);
+    let unchanged = es.iter().zip(&next).take_while(|(old, new)|
+        old.first == new.first && old.end == new.end && old.end <= first).count();
+    // A short flow reads its following question to decide the trailing gap.
+    // Replay the adjacent checkpoint even if its own group bounds survived.
+    history.truncate(unchanged.saturating_sub(1));
+    *es = next;
+}
+
+pub(super) fn recover(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,original:Option<&ExportDocument>,progress:&mut dyn FnMut(usize,usize))->JointPass{
+    let mut reserved = Vec::new();
     let mut changes=vec![];let mut rejected=vec![];
-    if d.teacher{return json!({"adjustments":changes});}
+    if d.teacher{return JointPass { report: json!({"adjustments":changes}), reserved };}
     let min_prose = d.layout_spec.min_side_prose_mm;
     let max_red = d.layout_spec.max_spacing_reduction_pct;
     let min_scale = d.layout_spec.auto_picture_scale_range.0;
     // Preserve the existing scope: free short-question diagrams have a stem
     // relationship; long solution/material sequences still paginate naturally.
     let owners=original.unwrap_or(d).questions.iter().enumerate().flat_map(|(i,q)|{let mut p=vec![];collect_pictures(&q.blocks,&mut p);std::iter::repeat_n((automatic.contains(&i)&&q.kind!=crate::QuestionKind::Solution).then_some(i),p.len())}).collect::<Vec<_>>();
+    let mut entry_visits = 0;
+    let mut candidate_count = 0;
+    let mut guard_rejections = 0;
+    let mut exhausted_count = 0;
     for round in 0..2{
         let mut changed=false;let mut at=0;
-        while at<entries(d).len(){
-            let es=entries(d);let e=es[at];progress(e.first,d.questions.len());
-            let Some(mut c)=initial(d,m)else{break;};let mut history=vec![];
-            for part in &es[..=at]{let Some(r)=page_entry_with_bottom(d,*part,c,m,PHYSICAL_BOTTOM)else{return json!({"adjustments":changes,"reason":"unknown-geometry"});};c=r.end;history.push(r);}
+        let Some(header) = initial(d, m) else { break; };
+        let mut es = entries(d);
+        let mut history: Vec<PageEntry> = Vec::new();
+        while at < es.len() {
+            let e = es[at];
+            progress(e.first, d.questions.len());
+            while history.len() <= at {
+                let cursor = history.last().map_or(header, |prior| prior.end);
+                entry_visits += 1;
+                let Some(record) = page_entry_with_bottom(d, es[history.len()], cursor, m, PHYSICAL_BOTTOM) else {
+                    return JointPass { report: json!({"adjustments":changes,"entry_visits":entry_visits,"reason":"unknown-geometry"}), reserved };
+                };
+                history.push(record);
+            }
             let r=history[at];
             if !can_adjust(d,e,automatic)||!(0..2).any(|mode|r.body_end[mode].page>r.before[mode].page&&r.before[mode].used>0.){at+=1;continue;}
             let allowed=es.iter().map(|e|can_adjust(d,*e,automatic)).collect::<Vec<_>>();
             let begin=page_begin(d,&es,&history,&allowed,at,true);let first=es[begin].first;
             let Some(before)=snapshots(d,m)else{break;};let mut source=d.clone();let goal=r.before.map(|c|c.page);
+            let mut feasible = |candidate: &ExportDocument| {
+                candidate_count += 1;
+                let accepted = guarded(candidate, m, &before, e.end-1, goal, &owners);
+                if !accepted { guard_rejections += 1; }
+                accepted
+            };
             let mut flow_cache: HashMap<(usize, Vec<u8>), Option<crate::ShortQuestionFlow>> = HashMap::new();
             let mut scales=vec![100;d.questions.len()];let mut gaps=vec![0;d.questions.len()];gaps[first..e.end].fill(max_red);
             let mut accepted=None;
@@ -293,10 +400,10 @@ pub(super) fn recover(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),auto
             for scale in (min_scale..100).rev(){
                 scales[first..e.end].fill(scale);
                 let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,&mut flow_cache,m)else{continue;};
-                if guarded(&candidate,m,&before,e.end-1,goal,&owners){accepted=Some(candidate);break;}
+                if feasible(&candidate){accepted=Some(candidate);break;}
             }
             if accepted.is_none(){
-                if let Some(candidate)=original.and_then(|o|alternative(&source,o,first,e.end,m,automatic)).filter(|c|guarded(c,m,&before,e.end-1,goal,&owners)){
+                if let Some(candidate)=original.and_then(|o|alternative(&source,o,first,e.end,m,automatic)).filter(&mut feasible){
                     // Preserve the cap-seeded physical layout unless a complete
                     // original-size reconstruction is proven equally safe.
                     let mut natural=candidate.clone();
@@ -304,39 +411,93 @@ pub(super) fn recover(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),auto
                         &&natural.questions[first..e.end].iter_mut().enumerate().all(|(offset,q)|!automatic.contains(&(first+offset))||resize_columns_with_spec(&mut q.blocks,min_prose,m).is_some())
                         &&rebuild(&mut natural,&candidate,first,e.end,m).is_some();
                     let mut natural_cache = HashMap::new();
-                    let retry=restored.then(||trial(&natural,first,e.end,&scales,&gaps,automatic,&mut natural_cache,m)).flatten().filter(|c|guarded(c,m,&before,e.end-1,goal,&owners));
+                    let retry=restored.then(||trial(&natural,first,e.end,&scales,&gaps,automatic,&mut natural_cache,m)).flatten().filter(&mut feasible);
                     if let Some(retry)=retry{source=natural;flow_cache=natural_cache;accepted=Some(retry);reselected=true;}
                     else{
                         *d=candidate;
-                        changes.push(json!({"round":round+1,"first_question":first+1,"last_question":e.end,"layout_reselected":true,"spacing_reduction_percent":max_red,"picture_scale_floor_percent":min_scale,"natural_reconstruction":"unavailable"}));changed=true;at+=1;continue;
+                        invalidate_joint_prefix(d, first, &mut es, &mut history);
+                        reserved.push((first, e.end));
+                    changes.push(json!({"round":round+1,"first_question":first+1,"last_question":e.end,"layout_reselected":true,"spacing_reduction_percent":max_red,"picture_scale_floor_percent":min_scale,"natural_reconstruction":"unavailable"}));changed=true;at+=1;continue;
                     }
                 }
-                if accepted.is_none(){rejected.push(json!({"first_question":first+1,"last_question":e.end,"reason":"joint-caps-cannot-recover"}));at+=1;continue;}
+                if accepted.is_none() {
+                    exhausted_count += 1;
+                    if crate::layout_engine::detailed_report() {
+                        rejected.push(json!({"first_question":first+1,"last_question":e.end,"reason":"joint-caps-cannot-recover"}));
+                    }
+                    at += 1;
+                    continue;
+                }
             }
             // Restore whole image rows/automatic bands before decorative gaps.
             for part in &es[begin..=at]{
                 let old=scales[part.first..part.end].to_vec();
                 for scale in (old.iter().copied().min().unwrap_or(100)..=100).rev(){
                     scales[part.first..part.end].fill(scale);
-                    if let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,&mut flow_cache,m).filter(|c|guarded(c,m,&before,e.end-1,goal,&owners)){accepted=Some(candidate);break;}
+                    if let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,&mut flow_cache,m).filter(&mut feasible){accepted=Some(candidate);break;}
                     scales[part.first..part.end].clone_from_slice(&old);
                 }
             }
             for part in &es[begin..=at]{for gap in 0..=max_red{
                 let old=gaps[part.first..part.end].to_vec();gaps[part.first..part.end].fill(gap);
-                if let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,&mut flow_cache,m).filter(|c|guarded(c,m,&before,e.end-1,goal,&owners)){accepted=Some(candidate);break;}
+                if let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,&mut flow_cache,m).filter(&mut feasible){accepted=Some(candidate);break;}
                 gaps[part.first..part.end].clone_from_slice(&old);
             }}
-            *d=accepted.unwrap();changes.push(json!({"round":round+1,"first_question":first+1,"last_question":e.end,"layout_reselected":reselected,"picture_scale_percent":scales[first..e.end],"spacing_reduction_percent":gaps[first..e.end]}));changed=true;at+=1;
+            *d=accepted.unwrap();
+            invalidate_joint_prefix(d, first, &mut es, &mut history);
+            reserved.push((first, e.end));
+                    changes.push(json!({"round":round+1,"first_question":first+1,"last_question":e.end,"layout_reselected":reselected,"picture_scale_percent":scales[first..e.end],"spacing_reduction_percent":gaps[first..e.end]}));changed=true;at+=1;
         }
         if !changed{break;}
     }
-    json!({"adjustments":changes,"rejected":rejected})
+    let mut report = json!({"adjustments":changes,"entry_visits":entry_visits,"evaluated_candidates":candidate_count,
+        "guard_rejections":guard_rejections,"exhausted_ranges":exhausted_count});
+    if crate::layout_engine::detailed_report() { report["rejected"] = rejected.into(); }
+    JointPass { report, reserved }
 }
 
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn recovery_keeps_fixed_picture_size_and_each_working_space() {
+        let mut doc = crate::prototype_document();
+        doc.questions.truncate(1);
+        doc.questions[0].tail_policy = crate::TailPolicy::SpacingOnly;
+        doc.questions[0].blocks.extend([Block::AnswerSpace { lines: 2 }, Block::AnswerSpace { lines: 4 }]);
+        let fixed = fixed_pictures(&doc);
+        let mut candidate = doc.clone();
+        assert!(preserves_recovery_content(&doc, &candidate, &fixed));
+        let blocks = &mut candidate.questions[0].blocks;
+        let n = blocks.len();
+        blocks.swap(n-1, n-2);
+        assert!(!preserves_recovery_content(&doc, &candidate, &fixed));
+        let mut candidate = doc.clone();
+        scale_figures(&mut candidate.questions[0].blocks, 0.95);
+        for question in [&mut doc.questions[0], &mut candidate.questions[0]] {
+            let content = std::mem::take(&mut question.blocks);
+            question.blocks.push(Block::FlowBox { content, height_mm: 30., gap_before_mm: 0. });
+        }
+        assert!(preserves_recovery_content(&doc, &doc, &fixed));
+        assert!(!preserves_recovery_content(&doc, &candidate, &fixed));
+    }
+
+    #[test]
+    fn regrouping_invalidates_every_checkpoint_after_the_first_changed_boundary() {
+        let mut doc = crate::prototype_document();
+        doc.questions = vec![doc.questions[0].clone(); 5];
+        doc.short_flows.clear();
+        let mut groups = entries(&doc);
+        let cursors = [Cursor { page: 1, used: 15., space: 0., known: true }; 2];
+        let record = PageEntry { before: cursors, first_body_page: [Some(1); 2], body_end: cursors, end: cursors };
+        let mut history = vec![record; 5];
+        doc.questions[2].figure_group_start = true;
+        doc.questions[3].figure_group_end = true;
+        invalidate_joint_prefix(&doc, 3, &mut groups, &mut history);
+        assert_eq!(history.len(), 1);
+        assert_eq!((groups[2].first, groups[2].end), (2, 4));
+    }
+
     #[test]
     fn image_growth_can_use_spare_row_width_but_cannot_overflow_the_container(){
         let d=crate::prototype_document();
@@ -491,11 +652,9 @@ pub(super) fn balance_tail(
     let Some(initial) = view(document, metrics, office, PHYSICAL_BOTTOM) else {
         return json!({"adjustments":adjustments,"reason":"unknown-geometry"});
     };
-    let automatic = original.auto_figures.iter().map(|figure| figure.question).collect::<HashSet<_>>();
+    let automatic = resizable_owners(original);
     let reference = physical(original);
-    let owners = original.questions.iter().enumerate().flat_map(|(i, q)| {
-        std::iter::repeat_n(automatic.contains(&i).then_some(i), picture_count(&q.blocks))
-    }).collect::<Vec<_>>();
+    let owners = movable_picture_owners(original);
     let pages = initial.blank.iter().filter(|(_, gap, short)| *short && *gap > target_mm)
         .map(|(page, _, _)| *page).collect::<Vec<_>>();
     for page in pages {
@@ -585,6 +744,7 @@ pub(super) fn balance_tail(
                 if before.questions[entry.first][0] != page || before.questions[entry.end - 1][1] != page
                     || !can_adjust_content(document, entry, &automatic, true)
                     || document.short_flows.iter().any(|flow| flow.first < entry.end && flow.first + flow.count > entry.first)
+                    || !group_allows_picture_scaling(document, entry)
                     || !(entry.first..entry.end).any(|i| automatic.contains(&i) && figures(&document.questions[i].blocks) > 0)
                 {
                     continue;
@@ -638,8 +798,150 @@ fn holes(d:&ExportDocument,office:bool,m:&(impl PrintMetrics + ?Sized))->Option<
     entries(d).iter().map(|e|if let Some(f)=d.short_flows.iter().find(|f|f.first==e.first){super::super::figure_choices::text_void_with_spec(&crate::short_flow::body(f,false),office,m,spec)}else{d.questions[e.first..e.end].iter().map(|q|super::super::figure_choices::text_void_with_spec(&q.blocks,office,m,spec)).sum()}).sum()
 }
 
+// A split solution can end with a diagram even when the page's last text is
+// already part of the solution. Appended working lines lie outside body_blocks().
+fn ends_in_solution_picture(q: &ExportQuestion) -> bool {
+    if q.kind != crate::QuestionKind::Solution || q.tail_policy == crate::TailPolicy::Protected
+        || q.starts_new_page() || visible_heading(&q.blocks) || !safe_blocks(&q.blocks) {
+        return false;
+    }
+    let mut body = q.body_blocks();
+    if let Some((Block::Caption { .. }, rest)) = body.split_last() {
+        body = rest;
+    }
+    match body.last() {
+        Some(Block::Figure { .. }) => true,
+        Some(Block::Table { value }) => value.role == TableRole::Figures
+            && value.rows.iter().flatten().any(|cell| figures(&cell.content) > 0),
+        _ => false,
+    }
+}
+
 /// Revisit the first unfinished reading unit in the selected output before
 /// considering a later question or growing pictures already on the page.
+#[derive(Clone, Copy)]
+enum RecoveryGoal {
+    CompleteBody { reserve_mm: f64 },
+    CalculationEntrance,
+}
+
+struct RecoveryTarget {
+    first: usize,
+    end: usize,
+    page: usize,
+    goal: RecoveryGoal,
+}
+
+#[derive(Clone, Copy)]
+enum RecoveryRejection { UnknownGeometry, Target, Reading, Physical, Content, OtherTails, Rounding, NoGain }
+
+impl RecoveryRejection {
+    fn name(self) -> &'static str {
+        match self {
+            Self::UnknownGeometry => "unknown-geometry",
+            Self::Target => "target-does-not-enter",
+            Self::Reading => "reading-or-picture-guard",
+            Self::Physical => "physical-reading-guard",
+            Self::Content => "source-constraint",
+            Self::OtherTails => "other-short-tails-worsen",
+            Self::Rounding => "rounding-reserve",
+            Self::NoGain => "no-improvement",
+        }
+    }
+}
+
+impl RecoveryTarget {
+    fn check(&self, after: &View, before: &View, owners: &[Option<usize>]) -> std::result::Result<(), RecoveryRejection> {
+        let fits = match self.goal {
+            RecoveryGoal::CompleteBody { reserve_mm } => after.questions[self.first..self.end].iter()
+                .all(|q| q[..2] == [self.page; 2]) && after.body_clearance[self.end-1] >= reserve_mm,
+            RecoveryGoal::CalculationEntrance => (self.first..self.end)
+                .all(|i| after.questions[i][0] == self.page && after.questions[i][1] <= before.questions[i][1]),
+        };
+        if !fits { Err(RecoveryRejection::Target) }
+        else if !reading_guard(after, before, owners) { Err(RecoveryRejection::Reading) }
+        else { Ok(()) }
+    }
+}
+
+// Evaluate both budgets for the same output. Each objective can then rank
+// feasible candidates by its own benefit without weakening the shared guards.
+struct RecoveryBaseline<'a> {
+    document: &'a ExportDocument,
+    safe: &'a View,
+    physical: &'a View,
+    owners: &'a [Option<usize>],
+    fixed: &'a [bool],
+    office: bool,
+}
+
+impl RecoveryBaseline<'_> {
+    fn evaluate(&self, target: &RecoveryTarget, candidate: &ExportDocument, metrics: &(impl PrintMetrics + ?Sized),
+        reject: impl Fn(RecoveryRejection, Option<&View>)) -> Option<View> {
+        let Some(after) = view(candidate, metrics, self.office, SAFE_BOTTOM) else {
+            reject(RecoveryRejection::UnknownGeometry, None);
+            return None;
+        };
+        if let Err(reason) = target.check(&after, self.safe, self.owners) {
+            reject(reason, Some(&after));
+            return None;
+        }
+        let Some(physical) = view(candidate, metrics, self.office, PHYSICAL_BOTTOM) else {
+            reject(RecoveryRejection::UnknownGeometry, None);
+            return None;
+        };
+        if !reading_guard(&physical, self.physical, self.owners) {
+            reject(RecoveryRejection::Physical, Some(&physical));
+            return None;
+        }
+        if !preserves_recovery_content(self.document, candidate, self.fixed) {
+            reject(RecoveryRejection::Content, Some(&after));
+            return None;
+        }
+        Some(after)
+    }
+}
+
+fn embedded_working_lines(blocks: &[Block], budget: &mut Vec<u8>) {
+    for block in blocks {
+        match block {
+            Block::AnswerSpace { lines } => budget.push(*lines),
+            Block::FlowBox { content, .. } => embedded_working_lines(content, budget),
+            Block::Table { value } => for cell in value.rows.iter().flatten() { embedded_working_lines(&cell.content, budget); },
+            _ => {}
+        }
+    }
+}
+
+// Source order identifies each physical figure even when a selected row is
+// rendered from a short-flow table. Compare the accepted sizes to the current
+// layout so a trial cannot spend a fixed figure's width or working lines.
+fn preserves_recovery_content(current: &ExportDocument, trial: &ExportDocument, fixed: &[bool]) -> bool {
+    if current.questions.len() != trial.questions.len() { return false; }
+    let (mut before_lines, mut after_lines) = (Vec::new(), Vec::new());
+    for (a, b) in current.questions.iter().zip(&trial.questions) {
+        if a.stable_id != b.stable_id || a.answer_lines != b.answer_lines { return false; }
+        if a.tail_policy == crate::TailPolicy::Protected {
+            if a.blocks != b.blocks { return false; }
+        } else {
+            before_lines.clear();
+            after_lines.clear();
+            embedded_working_lines(&a.blocks, &mut before_lines);
+            embedded_working_lines(&b.blocks, &mut after_lines);
+            if before_lines != after_lines { return false; }
+        }
+    }
+    let previous = physical(current);
+    let next = physical(trial);
+    previous.len() == fixed.len() && next.len() == fixed.len() && previous.iter().zip(next).zip(fixed)
+        .all(|((a,b),fixed)| a.png == b.png && (!fixed || (a.width_mm == b.width_mm && a.height_mm == b.height_mm)))
+}
+
+fn fixed_pictures(original: &ExportDocument) -> Vec<bool> {
+    original.questions.iter().flat_map(|q| std::iter::repeat_n(
+        q.tail_policy != crate::TailPolicy::AutoFigures, picture_count(&q.blocks))).collect()
+}
+
 pub(super) fn recover_output_tail(
     document: &mut ExportDocument,
     original: &ExportDocument,
@@ -662,10 +964,9 @@ pub(super) fn recover_output_tail(
     // A recovered unit needs a small margin beyond the normal 1mm reserve.
     // A marginal fit in the looser model is not proof of an actual page fit.
     let recovery_bottom = SAFE_BOTTOM + if office { 2. } else { 4. } * PT_MM;
-    let automatic = original.auto_figures.iter().map(|figure| figure.question).collect::<HashSet<_>>();
-    let owners = original.questions.iter().enumerate().flat_map(|(index, question)| {
-        std::iter::repeat_n(automatic.contains(&index).then_some(index), picture_count(&question.blocks))
-    }).collect::<Vec<_>>();
+    let automatic = resizable_owners(original);
+    let owners = movable_picture_owners(original);
+    let fixed = fixed_pictures(original);
     let Some(initial) = view(document, metrics, office, SAFE_BOTTOM) else {
         return json!(attempts);
     };
@@ -679,10 +980,13 @@ pub(super) fn recover_output_tail(
         let Some((_, gap, short)) = before.blank.iter().find(|(number, _, _)| *number == page) else { continue; };
         let entries = entries(document);
         let boundary = entries.iter().position(|entry| before.questions[entry.first][0] > page);
-        let split = if *short {
-            entries.iter().copied().find(|entry| before.questions[entry.first][0] == page
-                && before.questions[entry.end - 1][1] == page + 1)
-        } else { None };
+        let split = entries.iter().copied().find(|entry| {
+            before.questions[entry.first][0] == page
+                && before.questions[entry.end - 1][1] == page + 1
+                && if document.questions[entry.first].kind == crate::QuestionKind::Solution {
+                    entry.end == entry.first + 1 && ends_in_solution_picture(&document.questions[entry.first])
+                } else { *short }
+        });
         let (target, marginal) = match (split, boundary) {
             (Some(entry), _) => (entry, false),
             (None, Some(index)) if *short && *gap > target_mm
@@ -710,13 +1014,14 @@ pub(super) fn recover_output_tail(
         let candidate_bottom = recovery_bottom + if marginal { body_font_pt * 1.2 * PT_MM } else { 0. };
         let question = &document.questions[target.first];
         let solution = question.kind == crate::QuestionKind::Solution;
-        let calculation_entry=solution&&matches!(question.body_blocks(),[Block::Paragraph{content},Block::Table{value},..]
+        let split_solution = split.is_some() && solution;
+        let calculation_entry=solution&&split.is_none()&&matches!(question.body_blocks(),[Block::Paragraph{content},Block::Table{value},..]
             if value.is_plain_calculation()&&super::super::single_line(content,body_width,metrics));
         let finish = if split.is_some() { target.end } else { target.first + 1 };
         let resize_target = !solution && automatic.contains(&target.first)
             && (split.is_none() || target.end == target.first + 1 && question.tail_policy == crate::TailPolicy::AutoFigures);
         let source = if split.is_some() {
-            if !can_adjust_content(document, target, &automatic, true) { continue; }
+            if !split_solution && !can_adjust_content(document, target, &automatic, true) { continue; }
             document.clone()
         } else if resize_target {
             let Some(candidate) = super::super::figure_choices::page_side_candidate(document, original, target.first, target.end, metrics) else { continue; };
@@ -753,38 +1058,39 @@ pub(super) fn recover_output_tail(
             collect_pictures(&original.questions[target.first].blocks, &mut target_reference);
         }
         let Some(physical) = view(document, metrics, office, PHYSICAL_BOTTOM) else { continue; };
-        let prefix = entries.iter().copied().filter(|entry| {
-            entry.end <= target.first && before.questions[entry.first][0] == page
-                && before.questions[entry.end - 1][2] == page
-                &&(!calculation_entry||spacing_context(&document.questions[entry.first],question))
+        let mut prefix = Vec::new();
+        for entry in entries.iter().rev().filter(|entry| entry.end <= target.first) {
+            let on_page = before.questions[entry.first][0] == page
+                && before.questions[entry.end - 1][2] == page;
+            let same_work = spacing_context(&document.questions[entry.first], question);
+            if on_page && (!(calculation_entry || split_solution) || same_work)
                 && can_adjust_content(document, *entry, &automatic, true)
-                && !document.short_flows.iter().any(|flow| flow.first == entry.first)
-        }).collect::<Vec<_>>();
+                && !document.short_flows.iter().any(|f| f.first == entry.first) {
+                prefix.push(*entry);
+            } else if split_solution {
+                // Only borrow from the contiguous run immediately before this solution.
+                break;
+            }
+        }
+        prefix.reverse();
         let rejections=std::cell::RefCell::new(Vec::<Value>::new());
-        let reject=|reason:&str,after:&View|{
-            if calculation_entry&&!rejections.borrow().iter().any(|r|r["reason"]==reason){
+        let counts = std::cell::RefCell::new(std::collections::BTreeMap::<&str, usize>::new());
+        let evaluated = std::cell::Cell::new(0usize);
+        let recovery = RecoveryTarget { first: target.first, end: finish, page, goal: if calculation_entry {
+            RecoveryGoal::CalculationEntrance
+        } else { RecoveryGoal::CompleteBody { reserve_mm: candidate_bottom } } };
+        let baseline = RecoveryBaseline { document, safe: &before, physical: &physical, owners: &owners, fixed: &fixed, office };
+        let reject=|reason:RecoveryRejection,after:Option<&View>|{
+            let reason = reason.name();
+            *counts.borrow_mut().entry(reason).or_default() += 1;
+            if crate::layout_engine::detailed_report() && calculation_entry && let Some(after) = after
+                && !rejections.borrow().iter().any(|r|r["reason"]==reason) {
                 rejections.borrow_mut().push(json!({"reason":reason,"target_pages":after.questions[target.first],"page_tails":after.blank,"tail_cost":[tail_cost_with_target(&before,target_mm),tail_cost_with_target(after,target_mm)],"later_questions":after.questions.iter().zip(&before.questions).enumerate().filter_map(|(i,(a,b))|((0..3).any(|j|a[j]>b[j])).then_some(i+1)).collect::<Vec<_>>()}));
             }
-            None
         };
         let verify = |candidate: &ExportDocument| -> Option<f64> {
-            let after = view(candidate, metrics, office, SAFE_BOTTOM)?;
-            // Apply the extra reserve to this target's page only. Re-running
-            // earlier pages with it can undo a successful preceding repair
-            // and give this page a different set of questions.
-            if after.questions[target.first..finish].iter().enumerate().any(|(offset,q)|{
-                    if calculation_entry{q[0]!=page||q[1]>before.questions[target.first+offset][1]}
-                    else{q[..2]!=[page;2]}
-                })
-                || (!calculation_entry&&after.body_clearance[finish - 1] < candidate_bottom)
-            {
-                return reject("target-does-not-enter",&after);
-            }
-            if !reading_guard(&after,&before,&owners){return reject("reading-or-picture-guard",&after);}
-            let physical_after = view(candidate, metrics, office, PHYSICAL_BOTTOM)?;
-            if !reading_guard(&physical_after, &physical, &owners) {
-                return reject("physical-reading-guard",&physical_after);
-            }
+            evaluated.set(evaluated.get() + 1);
+            let after = baseline.evaluate(&recovery, candidate, metrics, reject)?;
             let restores_separation = owners.iter().enumerate().any(|(index, owner)| owner.is_some_and(|owner|
                 after.pictures[index].saturating_sub(after.questions[owner][0])
                     < before.pictures[index].saturating_sub(before.questions[owner][0])));
@@ -800,17 +1106,25 @@ pub(super) fn recover_output_tail(
                     <= tail_cost_with_target(&before, target_mm) + 0.01
             };
             if !calculation_entry && after.pages == before.pages && !restores_separation && !tail_cost_ok {
-                return reject("other-short-tails-worsen",&after);
+                reject(RecoveryRejection::OtherTails,Some(&after));
+                return None;
             }
             let remaining = after.blank.iter().find(|(number, _, _)| *number == page).map_or(0., |(_, gap, _)| *gap);
-            if calculation_entry&&remaining+SAFE_BOTTOM<candidate_bottom{return reject("rounding-reserve",&after);}
+            if calculation_entry && remaining + SAFE_BOTTOM < candidate_bottom {
+                reject(RecoveryRejection::Rounding,Some(&after));
+                return None;
+            }
             // Maximum tightening is only a feasibility seed. It can leave more
             // white space even after a complete row moves up; rejecting it here
             // prevents the restoration pass from putting normal spacing back.
             let improved = calculation_entry&&after.questions[target.first][0]<before.questions[target.first][0]
                 || split.is_some()
                 || if marginal { remaining > *gap } else { remaining < *gap };
-            improved.then_some(remaining)
+            if !improved {
+                reject(RecoveryRejection::NoGain,Some(&after));
+                return None;
+            }
+            Some(remaining)
         };
         let min_ratio = f64::from(min_scale) / 100.0;
         let make_trial = |source: &ExportDocument, scale: u8, reduction: u8, tight: bool| -> Option<(ExportDocument, f64)> {
@@ -899,7 +1213,8 @@ pub(super) fn recover_output_tail(
                 let mut draft = source.clone();
                 let mut changed = false;
                 for entry in &prefix {
-                    if !(entry.first..entry.end).any(|index| automatic.contains(&index))
+                    if !group_allows_picture_scaling(document, *entry)
+                        || !(entry.first..entry.end).any(|index| automatic.contains(&index))
                         || (entry.first..entry.end).any(|index| !automatic.contains(&index)
                             && figures(&original.questions[index].blocks)>0) { continue; }
                     let mut questions = draft.questions[entry.first..entry.end].to_vec();
@@ -988,18 +1303,27 @@ pub(super) fn recover_output_tail(
                 }
             }
             *document = candidate;
-            let continuation = recover_following_solutions(document, original, metrics, office);
+            // Short-question recovery can open a new entrance for following solutions.
+            // Finishing a solution already on the page only needs the ordinary page retry.
+            let continuation = if split_solution { json!([]) } else {
+                recover_following_solutions(document, original, metrics, office)
+            };
             last_recovered_page = Some(page);
             attempts.push(json!({"page":page,"question":target.first+1,"reopened_through":target.end,
                 "status":"recovered","before_mm":gap,"remaining_mm":remaining,"scale_percent":scale,
                 "spacing_reduction_percent":reduction,"prefix_scale_percent":prefix_scale,
-                "calculation_entry":calculation_entry,"trial_rejections":rejections.into_inner(),
+                "calculation_entry":calculation_entry,"split_solution_picture":split_solution,"trial_rejections":rejections.into_inner(),
                 "tight_line_spacing":tight_lines,"restored_line_spacing":restored_lines,
                 "reopened_on_current_page":reopened,"marginal_fit":marginal,"following_solution_recovery":continuation}));
         } else {
             attempts.push(json!({"page":page,"question":target.first+1,"reopened_through":target.end,
                 "status":"bounded-trial-rejected","before_mm":gap,"marginal_fit":marginal,
-                "calculation_entry":calculation_entry,"trial_rejections":rejections.into_inner()}));
+                "calculation_entry":calculation_entry,"split_solution_picture":split_solution,"trial_rejections":rejections.into_inner()}));
+        }
+        if let Some(record) = attempts.last_mut() {
+            record["evaluated_candidates"] = evaluated.get().into();
+            record["rejection_counts"] = json!(counts.into_inner());
+            if !crate::layout_engine::detailed_report() { record.as_object_mut().unwrap().remove("trial_rejections"); }
         }
     }
     json!(attempts)
@@ -1019,6 +1343,8 @@ pub(super) fn recover_following_solutions(document: &mut ExportDocument, origina
             && safe_blocks(&q.blocks) && !visible_heading(&q.blocks) && figures(&q.blocks) > 0).then_some(index)
     }).collect::<Vec<_>>();
     let tight_modes: &[bool] = if allow_tight { &[false, true] } else { &[false] };
+    let owners = movable_picture_owners(original);
+    let fixed = fixed_pictures(original);
     for target in pending {
         // Earlier recovery can move later questions to a different page or
         // already finish them. Guard each trial against the latest commit.
@@ -1027,6 +1353,8 @@ pub(super) fn recover_following_solutions(document: &mut ExportDocument, origina
         if document.questions[target].spacing_reduction != 0
             || before.questions[target][0] >= before.questions[target][1] { continue; }
         let page = before.questions[target][0];
+        let recovery = RecoveryTarget { first: target, end: target+1, page, goal: RecoveryGoal::CompleteBody { reserve_mm: 0. } };
+        let baseline = RecoveryBaseline { document, safe: &before, physical: &physical, owners: &owners, fixed: &fixed, office };
         for &tight in tight_modes {
             let mut candidate = document.clone();
             if tight {
@@ -1051,10 +1379,7 @@ pub(super) fn recover_following_solutions(document: &mut ExportDocument, origina
                 if !restore_picture_sizes(&original.questions[target..target+1], &mut trial.questions[target..target+1]) { break; }
                 scale_figures(&mut trial.questions[target].blocks, f64::from(scale) / 100.);
                 if resize_columns_with_spec(&mut trial.questions[target].blocks, min_prose, metrics).is_none() { continue; }
-                let Some(after) = view(&trial, metrics, office, SAFE_BOTTOM) else { continue; };
-                let Some(after_physical) = view(&trial, metrics, office, PHYSICAL_BOTTOM) else { continue; };
-                if after.questions[target][..2] == [page; 2] && retains(&after, &before)
-                    && retains(&after_physical, &physical) && same_images(document, &trial) {
+                if baseline.evaluate(&recovery, &trial, metrics, |_, _| {}).is_some() {
                     accepted = Some((trial, scale));
                     break;
                 }

@@ -88,32 +88,38 @@ fn size(node: &mut Node, available: f64, metrics: &impl PrintMetrics) -> Option<
 }
 
 pub fn prepare(node: &mut Node, metrics: &impl PrintMetrics) {
+    prepare_in(node, metrics, super::PAGE_WIDTH_MM)
+}
+pub(crate) fn prepare_in(node: &mut Node, metrics: &impl PrintMetrics, available: f64) {
     if node.tag == "table" {
         node.attrs.retain(|(key,_)|key!="data-print-column-widths-mm");
-        let _ = size(node, 175., metrics); return;
+        let _ = size(node, available, metrics); return;
     }
-    for child in node.children.iter_mut().filter_map(Tree::element_mut) { prepare(child, metrics); }
+    for child in node.children.iter_mut().filter_map(Tree::element_mut) { prepare_in(child, metrics, available); }
 }
 
 /// Pair only adjacent, measured, compact tables in the same reading segment.
 /// A side-text pane has a narrower context selected elsewhere; leave it alone.
 pub fn arrange(node: &mut Node, metrics: &impl PrintMetrics) {
+    arrange_in(node, metrics, super::PAGE_WIDTH_MM)
+}
+pub(crate) fn arrange_in(node: &mut Node, metrics: &impl PrintMetrics, available: f64) {
     if node.tag == "table" || ["print-table-row", "print-layout-right", "print-layout-side", "print-layout-wrap", "options", "graphic-options", "calculation-items"]
         .iter().any(|class| node.has_class(class)) { return; }
-    for child in node.children.iter_mut().filter_map(Tree::element_mut) { arrange(child, metrics); }
-    fn measured(tree: &Tree, metrics: &impl PrintMetrics) -> Option<f64> {
+    for child in node.children.iter_mut().filter_map(Tree::element_mut) { arrange_in(child, metrics, available); }
+    fn measured(tree: &Tree, metrics: &impl PrintMetrics, available: f64) -> Option<f64> {
         let table = tree.element().filter(|n| n.tag == "table")?;
-        let width = widths(table, super::PAGE_WIDTH_MM)?.iter().sum();
+        let width = widths(table, available)?.iter().sum();
         // Long tables retain independent pagination and repeated headers.
         (height_mm(table, width, metrics)? <= (297. - 16.5 - 15.5) / 3.).then_some(width)
     }
     let mut pending = std::collections::VecDeque::from(std::mem::take(&mut node.children));
     while let Some(first) = pending.pop_front() {
         let blanks = pending.iter().take_while(|tree| matches!(tree, Tree::Text(text) if text.trim().is_empty())).count();
-        let pair = measured(&first, metrics).and_then(|left| {
+        let pair = measured(&first, metrics, available).and_then(|left| {
             let left = left + CONTAINER_INK_MM;
-            let right = measured(pending.get(blanks)?, metrics)? + CONTAINER_INK_MM;
-            let gap = super::PAGE_WIDTH_MM - left - right;
+            let right = measured(pending.get(blanks)?, metrics, available)? + CONTAINER_INK_MM;
+            let gap = available - left - right;
             (gap >= 8.).then_some((left, gap, right))
         });
         if let Some((left, gap, right)) = pair {

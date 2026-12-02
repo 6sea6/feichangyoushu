@@ -44,6 +44,14 @@ fn package_checks_renderer_compatibility_before_import_for_all_formula_sources()
     }
 }
 
+impl math_bank_core::backup_restore::BackupBinaryValidator for StructuralTestValidator {
+    fn validate_asset(&self, path: &str, file: File) -> Result<(), CoreError> {
+        CourseBinaryValidator::validate_asset(self, path, file)
+    }
+    fn validate_original(&self, path: &str, file: File) -> Result<(), CoreError> {
+        CourseBinaryValidator::validate_original(self, path, file)
+    }
+}
 impl CourseBinaryValidator for StructuralTestValidator {
     fn validate_asset(&self, _: &str, mut file: File) -> Result<(), CoreError> {
         let mut bytes = Vec::new();
@@ -75,7 +83,7 @@ fn write_zip(directory: &Path, name: &str, manifest: &Value, binaries: &[(&str, 
 
 fn setup() -> (TempDir,Workspace,CourseImports) {
     let directory = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open(WorkspaceConfig::new(directory.path().join("独立 工作区")).unwrap()).unwrap();
+    let workspace = Workspace::open(WorkspaceConfig::new(directory.path().join("独立 工作区")).unwrap()).unwrap().with_backup_validator(std::sync::Arc::new(StructuralTestValidator));
     let staging = directory.path().join("cache");
     std::fs::create_dir(&staging).unwrap();
     let imports = CourseImports::new(staging).unwrap();

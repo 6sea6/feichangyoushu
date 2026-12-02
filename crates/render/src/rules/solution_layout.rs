@@ -21,7 +21,8 @@ pub(crate) fn recover_solutions(
     if document.teacher {
         return json!({"adjustments": adjustments});
     }
-    let min_prose = document.layout_spec.min_solution_prose_mm;
+    let spec = document.layout_spec.clone();
+    let min_prose = spec.min_solution_prose_mm;
     let usable_side = document.layout_spec.body_width_mm() - document.layout_spec.side_gap_mm;
     for owner in 0..document.questions.len() {
         let q = &document.questions[owner];
@@ -42,6 +43,16 @@ pub(crate) fn recover_solutions(
         else {
             continue;
         };
+        // Moving a bottom band beside prose consumes part of its writing area.
+        // Recovery may keep zero added lines only if that budget still fits.
+        if let Some(context) = document.auto_solutions.iter().find(|s| s.question == owner) {
+            let free = usable_side - p.width;
+            let enough = [false,true].into_iter().all(|office| {
+                page_fit::page_tail::solution_overlap_height_with_spec(q,&p.text,free,metrics,office,&spec)
+                    .is_some_and(|overlap| solution_lines(context.target_lines,p.height-overlap,free,&spec)==0)
+            });
+            if !enough { continue; }
+        }
         let anatomy = DocumentAnatomy::from_parts(
             document.questions.len(),
             HashMap::from([(owner, p)]),
@@ -94,6 +105,12 @@ pub(crate) fn recover_solutions(
         }));
     }
     json!({"adjustments": adjustments})
+}
+
+fn solution_lines(target: u8, height: f64, free_width: f64, spec: &PrintLayoutSpec) -> u8 {
+    use math_bank_core::print_rules::answer_space::{remaining_lines, writable_credit_mm};
+    let credit = writable_credit_mm(height, free_width, spec.body_width_mm(), spec.answer_line_height_mm);
+    remaining_lines(target.into(), credit, spec.answer_line_height_mm) as u8
 }
 
 fn split_body(
@@ -203,11 +220,7 @@ pub(crate) fn relax_solutions(
                 };
                 value
             };
-            let credit = (figure_height - overlap).max(0.0) / context.logical_columns as f64;
-            candidate.answer_lines = math_bank_core::print_rules::answer_space::remaining_lines(
-                context.target_lines as f64,
-                credit,
-            ) as u8;
+            candidate.answer_lines = solution_lines(context.target_lines,figure_height-overlap,usable_side-p.width,&spec);
             let Some(height) = page_fit::page_tail::complete_solution_height_with_spec(
                 &candidate, owner, metrics, office, &spec,
             ) else {

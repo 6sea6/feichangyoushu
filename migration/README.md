@@ -45,7 +45,7 @@ PDFium 151.0.7881.0 / pdfium-render 0.9.4仅从EXE旁固定资源目录加载；
 
 `--prototype-ui <绝对新目录>` 仅在新建独立空工作区中运行React与四个只读IPC，检查不存在记录的错误、禁止不可信导航、渲染窗口无业务命令权限，并记录实际IPC结果。Tauri内部`http://ipc.localhost`是WebView拦截的IPC传输，不是监听端口的HTTP服务；不能仅凭URL外形判定存在服务器。该测试不等于全部界面功能、可视验收或启动性能基准。
 
-Rust测试固定向量放在 `crates/core/tests/fixtures`，不依赖历史QA输出目录。Tauri 2.10.3的内部runtime/macros/codegen/utils版本必须与当前Cargo.lock一起使用；独立更新其传递依赖曾造成API不兼容，已锁回同一可运行组合，不使用未记录的浮动构建。
+Rust测试固定向量放在 `crates/core/tests/fixtures`，不依赖历史QA输出目录。Tauri 2.12.6（tauri-build 2.7.5、@tauri-apps/api 2.12.5、webview2-com 0.39.1、windows 0.62.2）的内部runtime/macros/codegen/utils版本必须与当前Cargo.lock一起使用；独立更新其传递依赖曾造成API不兼容，须成组升级，不使用未记录的浮动构建。升级到2.12的直接原因：2.10的codegen只取ICO首项（16×16）作窗口图标，任务栏放大后模糊；2.12起按系统图标尺寸从EXE图标资源加载。打包链（固定的cargo-tauri 2.10.1、取自webview2-com-sys 0.38.2的WebView2Loader.dll、依赖清单）尚未随之升级，下次制作安装包前须先升级并重新验收；开发运行已核对EXE只导入该Loader已导出的两个函数。
 
 GNU桌面单元测试额外链接Tauri已生成的Common-Controls v6资源，避免lib-test宿主缺少清单而在测试前报`0xC0000139`。仅测试条件生效，不复制系统DLL、不改变生产EXE的资源链接。MSVC测试宿主仍需在具备Build Tools的环境独立验证。
 

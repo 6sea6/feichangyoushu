@@ -16,7 +16,7 @@ pub use selection::selected_print_pages;
 #[path="print_content/source_number.rs"]mod source_number;
 #[path="print_content/annotations.rs"]pub(crate) mod annotations;
 #[path="print_content/figure_captions.rs"]pub(crate) mod figure_captions;
-pub use prepare::{prepare_print_questions,prepare_print_questions_cancellable,prepare_print_questions_with_progress,PreparedPrint};
+pub use prepare::{prepare_print_questions,prepare_print_questions_in,prepare_print_questions_cancellable,prepare_print_questions_with_progress,PreparedPrint};
 /// The classroom exporter shares only explicit A-D grouping, never print sizing.
 pub fn group_explicit_options(root:&mut Node){options::group_explicit(root);}
 

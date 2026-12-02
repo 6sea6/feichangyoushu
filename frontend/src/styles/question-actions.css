@@ -1,0 +1,129 @@
+/* Mistake selection and actions share the existing compact card header. */
+
+.mistake-check {
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 0;
+}
+
+.mistake-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.mistake-card-actions>.btn {
+  padding: 7px 10px;
+  white-space: nowrap;
+}
+
+.mistake-delete {
+  color: #a15a43;
+}
+
+.mistakes-heading>.detail-buttons {
+  flex-wrap: wrap;
+}
+
+@media (max-width:600px) {
+  .mistake-card-actions {
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
+  .mistakes-heading>.detail-buttons {
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
+}
+
+.basket-delete {
+  color: #a15a43;
+}
+
+.question-card {
+  padding-bottom: 0;
+}
+
+.question-card .preview {
+  display: block;
+}
+
+.question-card>.card-tags {
+  margin-bottom: 0;
+}
+
+.question-card-top {
+  flex-wrap: wrap;
+}
+
+.question-card-top>.checkbox,.question-card-top>.question-id {
+  flex-shrink: 0;
+}
+
+.question-card-top>.question-id {
+  white-space: nowrap;
+}
+
+.question-source {
+  flex: 1 1 160px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #879b8e;
+  overflow-wrap: anywhere;
+}
+
+.question-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.question-card-actions>.difficulty {
+  margin-left: 0;
+  white-space: nowrap;
+}
+
+.question-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 0;
+  background: none;
+  color: #769371;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.question-open:hover {
+  color: #315d44;
+  text-decoration: underline;
+}
+
+/* Complete question previews end at their content, without a footer spacer. */
+
+.basket-item,.mistake-card {
+  padding-bottom: 0;
+}
+
+.basket-item .preview,.mistake-preview .preview {
+  display: block;
+}
+
+.basket-item-heading>.reorder {
+  margin-left: 0;
+}
+
+/* Basket headings meet the question body without an empty tag row. */
+
+.basket-item-heading {
+  margin-bottom: 3px;
+}
+
+.basket-item-content .preview-container {
+  margin-top: 0;
+}

@@ -26,7 +26,7 @@ export default function ImportStructurePreview({value}:{value:ImportStructure}){
   return <section className="panel import-structure" aria-label="目录结构变化">
     <div className="import-structure-heading"><div><h3>目录结构变化</h3><p>导入前 {value.before_questions} 题 → 导入后 {value.after_questions} 题</p></div><div className="import-structure-actions"><button type="button" onClick={()=>setMode('open')}>展开全部</button><button type="button" onClick={()=>setMode('closed')}>收起全部</button></div></div>
     <div className="import-structure-legend"><span>新增目录 <b>{value.counts.new}</b></span><span>沿用目录 <b>{value.counts.reused}</b></span>{value.counts.renamed>0&&<span>名称更新 <b>{value.counts.renamed}</b></span>}{value.counts.empty>0&&<span>导入后为空 <b>{value.counts.empty}</b></span>}</div>
-    <p className="import-structure-note">仅列出本包涉及的目录；题数包含该目录已有题目。上传预览不修改题库。</p>
+    <p className="import-structure-note">仅列出本包涉及的目录；题数包含该目录已有题目。预览期间不修改题库。</p>
     <div className="import-structure-tree" key={mode}>{value.roots.map(node=><Branch key={node.id} node={node} depth={0} mode={mode}/>)}</div>
     {moved>0&&<details className="import-structure-moves"><summary>查看题目归属调整（{moved} 题）</summary><ul>{value.moves.map((move,i)=><li key={i}><b>{move.questions} 题</b><div>原位置：{move.before.join(' › ')}</div><div>导入后：{move.after.join(' › ')}</div></li>)}</ul></details>}
   </section>;

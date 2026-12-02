@@ -23,6 +23,22 @@ fn normalize(record: &Value, changes: Value) -> Result<Value, CoreError> {
 }
 
 #[test]
+fn multipage_edits_share_a_single_body_and_preserve_untouched_pages() {
+    let mut record = original();
+    let second = json!({"id":"second","html":"<p style=\"text-align:center\">第二页</p>","source_index":4});
+    record["pages"].as_array_mut().unwrap().push(second.clone());
+    let mut pages = record["pages"].clone();
+    pages[0]["html"] = "<p>新正文</p>".into();
+    assert!(normalize(&record, json!({"stem_html":"<p>另一个正文</p>"})).is_err());
+    assert!(normalize(&record, json!({"pages":pages,"stem_html":"<p>另一个正文</p>"})).is_err());
+    let saved = normalize(&record, json!({"pages":pages})).unwrap();
+    assert_eq!(saved["pages"][1], second);
+    assert_eq!(saved["pages"][0]["id"], "original-page");
+    assert!(saved["stem_html"].as_str().unwrap().contains("新正文"));
+    assert!(saved["stem_html"].as_str().unwrap().contains("第二页"));
+}
+
+#[test]
 fn explicit_presentation_maintenance_preserves_review_while_normal_edits_invalidate_it() {
     let directory=tempfile::tempdir().unwrap();
     let workspace=Workspace::open(WorkspaceConfig::new(directory.path().join("isolated")).unwrap()).unwrap();
@@ -246,7 +262,7 @@ fn native_asset_failure_cannot_commit_an_edit_or_advance_projections() {
 }
 
 #[test]
-fn shared_formula_adapter_retains_sources_warnings_and_legacy_page_review_semantics() {
+fn shared_formula_adapter_retains_sources_and_warnings_for_stem_and_page_edits() {
     use math_bank_core::question_edit::{FormulaRenderer,RenderedFormulas,normalize_question_edit_with_renderer};
     struct Renderer;
     impl FormulaRenderer for Renderer {
@@ -265,8 +281,9 @@ fn shared_formula_adapter_retains_sources_warnings_and_legacy_page_review_semant
     assert_eq!(changed["answer_reviewed"],false);
     let page=normalize_question_edit_with_renderer(&original(),json!({"pages":[{"id":"p","html":"<p>$x$ 与 $bad$</p>"}]}).as_object().unwrap(),directory.path(),&Renderer).unwrap();
     assert!(page["pages"][0]["html"].as_str().unwrap().contains("<math><mi>x</mi></math>"));
-    assert!(page.get("latex").is_none());
-    assert_eq!(page["notes"],"");
+    assert_eq!(page["latex"],"x");
+    assert_eq!(page["notes"],changed["notes"]);
+    assert_eq!(page["needs_formula_review"],true);
 }
 
 #[test]

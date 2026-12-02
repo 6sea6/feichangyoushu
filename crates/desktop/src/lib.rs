@@ -439,7 +439,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 splash.set_stage("正在打开本地题库…");
                 let workspace=Arc::new(Workspace::open(WorkspaceConfig::new(
                     paths.workspace.clone(),
-                )?)?);
+                )?)?.with_backup_validator(app.state::<Arc<course_files::NativeCourseValidator>>().inner().clone()));
                 splash.mark("workspace_opened");
                 splash.set_stage("正在准备教学工作台…");
                 app.manage(Arc::new(tasks::Tasks::new(workspace.clone(),app.handle().clone())?));

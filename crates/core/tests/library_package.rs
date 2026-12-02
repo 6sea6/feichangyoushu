@@ -15,6 +15,14 @@ use std::{
 // Structural fixture validators only. The desktop command uses its real native
 // image/PDF validator for the ZIP before publishing it.
 struct Validator;
+impl math_bank_core::backup_restore::BackupBinaryValidator for Validator {
+    fn validate_asset(&self, path: &str, file: File) -> Result<(), CoreError> {
+        CourseBinaryValidator::validate_asset(self, path, file)
+    }
+    fn validate_original(&self, path: &str, file: File) -> Result<(), CoreError> {
+        CourseBinaryValidator::validate_original(self, path, file)
+    }
+}
 impl CourseBinaryValidator for Validator {
     fn validate_asset(&self, _: &str, mut file: File) -> Result<(), CoreError> {
         let mut bytes = Vec::new();
@@ -30,7 +38,7 @@ impl CourseBinaryValidator for Validator {
     }
 }
 fn workspace(path: &Path) -> Workspace {
-    Workspace::open(WorkspaceConfig::new(path.to_path_buf()).unwrap()).unwrap()
+    Workspace::open(WorkspaceConfig::new(path.to_path_buf()).unwrap()).unwrap().with_backup_validator(std::sync::Arc::new(Validator))
 }
 fn import(imports: &CourseImports, workspace: &Workspace, path: &Path) -> Value {
     let preview = imports

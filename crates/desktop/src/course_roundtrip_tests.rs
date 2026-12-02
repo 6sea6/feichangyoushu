@@ -187,7 +187,8 @@ fn native_course_zip_original_download_and_v1_backup_restore_preserve_every_publ
     let resources = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium");
     let validator = NativeCourseValidator::new(&resources).unwrap();
     let source_config = WorkspaceConfig::new(temporary.path().join("source-workspace")).unwrap();
-    let workspace = Workspace::open(source_config.clone()).unwrap();
+    let workspace = Workspace::open(source_config.clone()).unwrap()
+        .with_backup_validator(std::sync::Arc::new(NativeCourseValidator::new(&resources).unwrap()));
     let staging = temporary.path().join("course-cache");
     std::fs::create_dir(&staging).unwrap();
     let imports = CourseImports::new(staging).unwrap();

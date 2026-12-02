@@ -1,16 +1,16 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 
 /** One submission owns one promise. Leave/exit joins an in-flight save. */
-export function useSaveOperation<T>(operation:()=>Promise<T>) {
+export function useSaveOperation<T, Args extends unknown[]>(operation:(...args:Args)=>Promise<T>) {
  const latest=useRef(operation);latest.current=operation;
  const pending=useRef<Promise<T>|null>(null);
  const [saving,setSaving]=useState(false);
  const alive=useRef(true);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
- const save=useCallback(()=>{
+ const save=useCallback((...args:Args)=>{
   if(pending.current)return pending.current;
   setSaving(true);
-  const request=Promise.resolve().then(()=>latest.current()).finally(()=>{
+  const request=Promise.resolve().then(()=>latest.current(...args)).finally(()=>{
    if(pending.current===request)pending.current=null;
    if(alive.current)setSaving(false);
   });

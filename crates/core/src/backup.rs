@@ -1,4 +1,4 @@
-use crate::{CoreError, Workspace, WorkspaceConfig, archive};
+use crate::{CoreError, Workspace, archive};
 use regex::Regex;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
@@ -27,25 +27,32 @@ fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::InvalidInput(message.into())
 }
 
-pub(crate) fn create_from_path(
-    config: &WorkspaceConfig,
-    target: &Path,
-    is_cancelled: &mut impl FnMut() -> bool,
-) -> Result<Value, CoreError> {
-    create_from_path_with_policy(config,target,is_cancelled,false)
+pub(crate) enum RecoveryPoint {
+    BeforeCourseImport,
+    BeforeRestore,
+}
+
+enum Publication {
+    New,
+    Replace,
+    Rescue,
 }
 
 pub(crate) fn create_recovery_snapshot(
-    config: &WorkspaceConfig,
-    prefix: &str,
+    workspace: &Workspace,
+    reason: RecoveryPoint,
     max_keep: usize,
     is_cancelled: &mut impl FnMut() -> bool,
 ) -> Result<Value, CoreError> {
-    let recovery = config.recovery_path();
+    let recovery = workspace.config().recovery_path();
     let _directory_guard =
         archive::create_guarded_directory(&recovery).map_err(|error| invalid(error.to_string()))?;
+    let (prefix, publication) = match reason {
+        RecoveryPoint::BeforeCourseImport => ("课程导入前-", Publication::New),
+        RecoveryPoint::BeforeRestore => ("before-restore-rescue-", Publication::Rescue),
+    };
     let target = recovery.join(format!("{prefix}{}.zip", uuid::Uuid::new_v4().simple()));
-    let summary = write_backup_zip(config, &target, is_cancelled, false)?;
+    let summary = write_backup_zip(workspace, &target, is_cancelled, publication)?;
     rotate_recovery_snapshots(&recovery, prefix, &target, max_keep)?;
     Ok(summary)
 }
@@ -84,12 +91,8 @@ fn rotate_recovery_snapshots(
     Ok(())
 }
 
-fn create_from_path_with_policy(config:&WorkspaceConfig,target:&Path,is_cancelled:&mut impl FnMut()->bool,replace:bool)->Result<Value,CoreError> {
-    let _destination_guard=crate::output::target_guard(config,target,replace)?;
-    write_backup_zip(config, target, is_cancelled, replace)
-}
-
-fn write_backup_zip(config:&WorkspaceConfig,target:&Path,is_cancelled:&mut impl FnMut()->bool,replace:bool)->Result<Value,CoreError> {
+fn write_backup_zip(workspace:&Workspace,target:&Path,is_cancelled:&mut impl FnMut()->bool,publication:Publication)->Result<Value,CoreError> {
+    let config = workspace.config();
     if is_cancelled() { return Err(CoreError::Cancelled); }
     let source = Connection::open_with_flags(config.database_path(), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     source.busy_timeout(Duration::from_secs(30))?;
@@ -165,14 +168,27 @@ fn write_backup_zip(config:&WorkspaceConfig,target:&Path,is_cancelled:&mut impl 
     }
     temporary.as_file().sync_all()?;
     let bytes = temporary.as_file().metadata()?.len();
-    crate::output::publish(temporary,target,replace)?;
+    // Close the writable ZIP handle before the Windows restore reader pins it.
+    let temporary = temporary.into_temp_path();
+    // A restore can repair a workspace with missing media. Keep its readable
+    // data under a separate recovery prefix even if it cannot itself restore.
+    if !matches!(publication, Publication::Rescue) {
+        let mut input = archive::AbsoluteFile::open(&temporary).map_err(|e| invalid(e.to_string()))?;
+        crate::backup_restore::ValidatedBackup::verify_created(
+            &mut input, staging.path(), workspace.backup_validator.as_deref(), &mut *is_cancelled,
+        )?;
+    }
+    if is_cancelled() { return Err(CoreError::Cancelled); }
+    if matches!(publication, Publication::Replace) { temporary.persist(target) } else { temporary.persist_noclobber(target) }
+        .map_err(|error| CoreError::Io(error.error))?;
     Ok(json!({"filename":target.file_name().and_then(|name|name.to_str()).unwrap_or(""),"bytes":bytes}))
 }
 
 impl Workspace {
     pub fn backup_create_replacing(&self,target:&Path,mut is_cancelled:impl FnMut()->bool)->Result<Value,CoreError> {
         let _write_guard=self.connection()?;
-        create_from_path_with_policy(self.config(),target,&mut is_cancelled,true)
+        let _destination = crate::output::target_guard(self.config(), target, true)?;
+        write_backup_zip(self,target,&mut is_cancelled,Publication::Replace)
     }
     pub fn backup_create(
         &self,
@@ -180,6 +196,7 @@ impl Workspace {
         mut is_cancelled: impl FnMut() -> bool,
     ) -> Result<Value, CoreError> {
         let _write_guard = self.connection()?;
-        create_from_path(self.config(), target, &mut is_cancelled)
+        let _destination = crate::output::target_guard(self.config(), target, false)?;
+        write_backup_zip(self,target,&mut is_cancelled,Publication::New)
     }
 }

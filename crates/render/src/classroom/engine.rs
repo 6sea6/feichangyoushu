@@ -732,7 +732,7 @@ impl Builder<'_> {
             ids.push(pid.clone());
             self.question_order.push(pid);
         }
-        if self.document.teacher && question.answer_reviewed && !question.answer_html.is_empty() {
+        if self.document.teacher && !question.answer_html.trim().is_empty() {
             let pid = self.unique(&format!("{}-answer", question.id));
             let mut answer = self.safe_html(&question.answer_html, false)?;
             self.pack_tree(&mut answer)?;

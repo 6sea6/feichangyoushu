@@ -151,6 +151,24 @@ mod tests{
     }
 
     #[test]
+    fn teacher_classroom_prints_every_non_empty_answer_without_review(){
+        let fixture:Value=serde_json::from_str(include_str!("../resources/classroom/python-classroom.json")).unwrap();
+        let case=&fixture["cases"][0];
+        let mut assets=|source:&str|{let value=fixture["assets"].as_array().unwrap().iter().find(|value|value["src"]==source).ok_or_else(||RenderError::Invalid(format!("missing synthetic asset {source}")))?;Ok(ClassroomAsset{bytes:STANDARD.decode(value["bytes"].as_str().unwrap()).unwrap(),mime:value["mime"].as_str().unwrap().into(),width:value["width"].as_f64().unwrap(),height:value["height"].as_f64().unwrap()})};
+        let pages=|answer:&str,assets:&mut dyn FnMut(&str)->std::result::Result<ClassroomAsset,RenderError>|{
+            let mut value=case["document"].clone();
+            value["questions"][1]["answer_html"]=answer.into();value["questions"][1]["answer_reviewed"]=false.into();
+            let document:ClassroomDocument=serde_json::from_value(value).unwrap();
+            let html=classroom_html(&document,&ExportFonts::default(),assets).unwrap();
+            let parsed=kuchikiki::parse_html().one(html).document_node;
+            let course:Value=serde_json::from_str(&parsed.select_first("#course-data").unwrap().text_contents()).unwrap();
+            course["pages"].clone()
+        };
+        assert!(pages("<p>教师版直接输出</p>",&mut assets).get("2-answer").is_some());
+        assert!(pages("  ",&mut assets).get("2-answer").is_none());
+    }
+
+    #[test]
     fn classroom_equation_system_labels_align_idempotently_without_mutating_input() {
         let sample_page_html = r#"<div class="qtext"><p>(2)解方程组<math display="inline"><mrow><mo>{</mo><mtable columnalign="left"><mtr><mtd><mn>3</mn><mi>x</mi><mo>-</mo><mi>y</mi><mo>=</mo><mn>5</mn><mspace width="1em"/><mi>①</mi></mtd></mtr><mtr><mtd><mn>5</mn><mi>x</mi><mo>+</mo><mn>2</mn><mi>y</mi><mo>=</mo><mn>23</mn><mspace width="1em"/><mi>②</mi></mtd></mtr></mtable></mrow></math>.</p><p>对照组<math display="inline"><mrow><mo>{</mo><mtable columnalign="left"><mtr><mtd><mi>f</mi><mo>(</mo><mn>1</mn><mo>)</mo></mtd></mtr><mtr><mtd><mn>2</mn><mo>(</mo><mn>1</mn><mo>)</mo></mtd></mtr></mtable></mrow></math></p></div>"#;
         let sample_answer_html = r#"<p>由题意得<math display="inline"><mrow><mo>{</mo><mtable><mtr><mtd><mi>x</mi><mo>&gt;</mo><mn>1</mn><mspace width="1em"/><mo>(</mo><mn>1</mn><mo>)</mo></mtd></mtr><mtr><mtd><mi>x</mi><mo>&lt;</mo><mn>5</mn><mspace width="1em"/><mi>(2)</mi></mtd></mtr></mtable></mrow></math></p>"#;

@@ -45,6 +45,7 @@ fn deferred_groups_retain_every_picture_and_global_caption_number() {
         let h = q["stem_html"].as_str().unwrap();
         assert_eq!(h.matches("<img").count(), 1);
         assert!(!h.contains("shared-figure-row"));
+        assert!(!h.contains("print-layout-side"), "The owner and its figure reach the solver before layout");
         assert!(!h.contains(&format!("第1题 · 第{}题", i + 1)));
     }
     assert_eq!(prepared[0]["_figure_batch_start"], true);

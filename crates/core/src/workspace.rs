@@ -18,6 +18,40 @@ CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS datasets(id TEXT PRIMARY KEY,payload TEXT NOT NULL);
 "#;
 
+// A setting survives v1 backup/restore and seed creation, including when the
+// last question has been deleted. Old databases can still have dangling IDs
+// in personal papers and frozen snapshots, so reserve those on first open.
+pub(crate) const QUESTION_SEQUENCE: &str = "math-bank.question-id-high-water";
+
+fn initialize_question_sequence(db: &Connection) -> Result<(), CoreError> {
+    let initialized: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE key=?)", [QUESTION_SEQUENCE], |r| r.get(0),
+    )?;
+    if !initialized {
+        db.execute(
+            "INSERT INTO settings(key,payload) SELECT ?, CAST(COALESCE(MAX(id),0) AS TEXT) FROM (
+                SELECT MAX(id) AS id FROM questions
+                UNION ALL SELECT CAST(j.value AS INTEGER) FROM baskets b, json_each(b.payload,'$.question_ids') j
+                UNION ALL SELECT CAST(j.value->>'question_id' AS INTEGER) FROM baskets b, json_each(b.payload,'$.items') j
+                UNION ALL SELECT CAST(j.value->>'id' AS INTEGER) FROM snapshots s, json_each(s.payload,'$.questions') j
+            )", [QUESTION_SEQUENCE],
+        )?;
+    }
+    Ok(())
+}
+
+/// Called inside the same write transaction as the insert and projections.
+pub(crate) fn insert_question(db: &Connection, record: &Value) -> Result<i64, CoreError> {
+    let stored: String = db.query_row("SELECT payload FROM settings WHERE key=?", [QUESTION_SEQUENCE], |r| r.get(0))?;
+    let high: i64 = serde_json::from_str(&stored)?;
+    let live: i64 = db.query_row("SELECT COALESCE(MAX(id),0) FROM questions", [], |r| r.get(0))?;
+    let id = high.max(live).checked_add(1).ok_or_else(|| CoreError::InvalidInput("题号已用尽".into()))?;
+    db.execute("INSERT INTO questions(id,source_key,payload) VALUES (?,?,?)",
+        params![id, record["source_key"].as_str(), serde_json::to_string(record)?])?;
+    db.execute("UPDATE settings SET payload=? WHERE key=?", params![id.to_string(), QUESTION_SEQUENCE])?;
+    Ok(id)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
     #[error("工作区必须使用显式绝对路径")]
@@ -146,6 +180,7 @@ impl WorkspaceConfig {
 
 pub struct Workspace {
     config: WorkspaceConfig,
+    pub(crate) backup_validator: Option<std::sync::Arc<dyn crate::backup_restore::BackupBinaryValidator>>,
     connection: Mutex<Connection>,
     session: std::sync::RwLock<String>,
     _workspace_lock: std::fs::File,
@@ -197,6 +232,14 @@ pub(crate) fn decode_record(identity: i64, content: &str) -> Result<Value, CoreE
         .ok_or_else(|| CoreError::InvalidInput("题目正文记录必须为对象".into()))?;
     object.insert("id".into(), identity.into());
     Ok(record)
+}
+
+pub(crate) fn decode_question(identity: i64, content: &str) -> Result<Value, CoreError> {
+    let mut question = decode_record(identity, content)?;
+    if question.get("revision").is_none() {
+        question["revision"] = 1.into();
+    }
+    Ok(question)
 }
 
 fn validate_record(record: &Value) -> Result<(), CoreError> {
@@ -311,6 +354,7 @@ impl Workspace {
         connection.pragma_update(None, "journal_mode", "WAL")?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute_batch(BASE_SCHEMA)?;
+        initialize_question_sequence(&transaction)?;
         transaction.execute_batch(projection::PROJECTION_SCHEMA)?;
         transaction.execute_batch(crate::tasks::JOB_INDEX_SCHEMA)?;
         crate::tasks::rebuild_job_index(&transaction)?;
@@ -375,6 +419,7 @@ impl Workspace {
         let connection=Self::open_connection(&config)?;
         Ok(Self {
             config,
+            backup_validator: None,
             connection: Mutex::new(connection),
             session: std::sync::RwLock::new(uuid::Uuid::new_v4().to_string()),
             _workspace_lock: workspace_lock,
@@ -388,6 +433,12 @@ impl Workspace {
 
     pub fn config(&self) -> &WorkspaceConfig {
         &self.config
+    }
+
+    /// Required for manual or recovery backups of a workspace containing media.
+    pub fn with_backup_validator(mut self, validator: std::sync::Arc<dyn crate::backup_restore::BackupBinaryValidator>) -> Self {
+        self.backup_validator = Some(validator);
+        self
     }
 
     pub fn backup_restore(&self,backup:&crate::backup_restore::ValidatedBackup,is_cancelled:impl FnMut()->bool)->Result<Value,CoreError> {
@@ -422,7 +473,7 @@ impl Workspace {
         if expected_revision.is_some_and(|expected|expected<0||expected!=current) {return Err(CoreError::CourseVersionConflict("恢复预览后工作区已有新修改，请重新预览备份".into()));}
         let next_revision=current.checked_add(1).ok_or_else(||CoreError::InvalidInput("工作区修订号溢出".into()))?;
         if is_cancelled() { return Err(CoreError::Cancelled); }
-        let previous_backup=crate::backup::create_recovery_snapshot(&self.config,"before-restore-",2,&mut is_cancelled)?;
+        let previous_backup=crate::backup::create_recovery_snapshot(self,crate::backup::RecoveryPoint::BeforeRestore,2,&mut is_cancelled)?;
         if is_cancelled() { return Err(CoreError::Cancelled); }
         // Construct the placeholder first so allocation failure leaves the live session intact.
         let placeholder=Connection::open_in_memory()?;
@@ -564,14 +615,7 @@ impl Workspace {
 
     pub fn question_get(&self, identity: i64) -> Result<Value, CoreError> {
         let connection = self.connection()?;
-        let payload: Option<String> = connection
-            .query_row(
-                "SELECT payload FROM questions WHERE id=?",
-                [identity],
-                |row| row.get(0),
-            )
-            .optional()?;
-        decode_record(identity, &payload.ok_or(CoreError::NotFound(identity))?)
+        crate::learning::question_record(&connection, identity)
     }
 
     pub fn question_insert(&self, mut record: Value) -> Result<Value, CoreError> {
@@ -587,14 +631,7 @@ impl Workspace {
         validate_record(&record)?;
         let mut connection = self.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute(
-            "INSERT INTO questions(source_key,payload) VALUES (?,?)",
-            params![
-                record["source_key"].as_str(),
-                serde_json::to_string(&record)?
-            ],
-        )?;
-        let identity = transaction.last_insert_rowid();
+        let identity = insert_question(&transaction, &record)?;
         projection::project_question(&transaction, identity, &record)?;
         bump_workspace_revision(&transaction)?;
         bump_catalog_revision(&transaction)?;
@@ -625,7 +662,7 @@ impl Workspace {
             let(changes,assets)=crate::question_edit::prepare_inline_assets(&changes,validator)?;
             if !assets.is_empty(){publication=Some(crate::course_publication::Publication::prepare_assets(self.config.root(),&assets)?);publication.as_mut().unwrap().publish()?;}
             let mut record=crate::question_edit::normalize_question_edit_with_renderer(&original,&changes,&self.config.assets_path(),renderer)?;crate::question_edit::validate_question_edit_assets(&record,&self.config.assets_path(),validator)?;validate_record(&record)?;
-            transaction.execute("INSERT INTO questions(source_key,payload) VALUES (?,?)",params![record["source_key"].as_str(),serde_json::to_string(&record)?])?;let id=transaction.last_insert_rowid();projection::project_question(&transaction,id,&record)?;bump_workspace_revision(&transaction)?;bump_catalog_revision(&transaction)?;if let Some(staged)=&publication{transaction.execute("INSERT INTO workspace_meta(key,value) VALUES (?,?)",params![staged.marker(),"committed"])?;}record["id"]=id.into();Ok::<_,CoreError>(record)
+            let id=insert_question(&transaction,&record)?;projection::project_question(&transaction,id,&record)?;bump_workspace_revision(&transaction)?;bump_catalog_revision(&transaction)?;if let Some(staged)=&publication{transaction.execute("INSERT INTO workspace_meta(key,value) VALUES (?,?)",params![staged.marker(),"committed"])?;}record["id"]=id.into();Ok::<_,CoreError>(record)
         })();
         let mut record=match result{Ok(record)=>{if let Err(error)=transaction.commit(){if let Some(staged)=&mut publication{staged.rollback(&connection)?;}return Err(error.into());}record},Err(error)=>{drop(transaction);if let Some(staged)=&mut publication{staged.rollback(&connection)?;}return Err(error);}};
         if let Some(staged)=&mut publication{if let Err(error)=staged.finish(&connection){record["storage_warning"]=format!("题目已创建，素材暂存将在下次启动重试清理：{error}").into();}}Ok(record)
@@ -719,28 +756,9 @@ impl Workspace {
                     "必须提供正整数版本且批次题号不能重复".into(),
                 ));
             }
-            let payload: Option<String> = transaction
-                .query_row(
-                    "SELECT payload FROM questions WHERE id=?",
-                    [patch.id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let mut record =
-                decode_record(patch.id, &payload.ok_or(CoreError::NotFound(patch.id))?)?;
-            let actual = match record.get("revision") {
-                None => 1,
-                Some(value) => {
-                    value
-                        .as_i64()
-                        .filter(|revision| *revision > 0)
-                        .ok_or_else(|| {
-                            CoreError::InvalidInput(
-                                "现有revision无效或超出支持范围，拒绝覆盖".into(),
-                            )
-                        })?
-                }
-            };
+            let mut record = crate::learning::question_record(&transaction, patch.id)?;
+            let actual = record["revision"].as_i64().filter(|revision| *revision > 0)
+                .ok_or_else(|| CoreError::InvalidInput("现有revision无效或超出支持范围，拒绝覆盖".into()))?;
             if actual != patch.expected_revision {
                 return Err(CoreError::RevisionConflict {
                     id: patch.id,

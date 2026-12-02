@@ -28,11 +28,11 @@ tempfile.workspace = true
 image.workspace = true
 uuid.workspace = true
 base64 = "=0.22.1"
-tauri = { version = "=2.10.3", features = [] }
-tauri-plugin-single-instance = "=2.4.0"
-webview2-com = "=0.38.2"
-windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Console", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_DirectWrite", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
-windows-core = "=0.61.2"
+tauri = { version = "=2.12.6", features = [] }
+tauri-plugin-single-instance = "=2.5.5"
+webview2-com = "=0.39.1"
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Console", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_DirectWrite", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+windows-core = "=0.62.2"
 
 [dev-dependencies]
 zip.workspace = true
@@ -40,6 +40,6 @@ image.workspace = true
 rusqlite.workspace = true
 
 [build-dependencies]
-tauri-build = { version = "=2.5.6", features = [] }
+tauri-build = { version = "=2.7.5", features = [] }
 sha2.workspace = true
 hex.workspace = true

@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter, once} from 'node:events';
+import {browserPage} from './browser.mjs';
+
+const original = {
+  id:7, name:'原卷', question_ids:[3,3], settings:{space_mode:'manual',default_score:5,answer_space:3},
+  items:[{question_id:'3',score:2,answer_space:1,hint:'第一处'},{question_id:3,score:5,answer_space:4,notes:'第二处'}],
+};
+const question = {id:3,revision:1,stem_html:'<p>题目</p>',knowledge:[],methods:[]};
+
+async function fixture(t) {
+  const baskets = new Map([[7,structuredClone(original)]]);
+  let currentQuestion = {...question};
+  const writes = [];
+  const dispatched = new EventEmitter();
+  let gate;
+  async function write(command,args) {
+    writes.push({command,...args});
+    dispatched.emit(command);
+    if (gate) await gate.promise;
+    if (command === 'question_update') {
+      currentQuestion = {...currentQuestion,...args.changes,revision:args.expectedRevision+1};
+      return currentQuestion;
+    }
+    const id = command === 'baskets_create' ? 8 : args.id;
+    const result = {...args.patch,id};
+    baskets.set(id,result);
+    return result;
+  }
+  const {page,url} = await browserPage(t,{
+    questions_list: () => ({items:[currentQuestion],total:1,page:1,page_size:16}),
+    question_get: () => currentQuestion,
+    questions_get_many: ({ids}) => ids.filter(id => id === currentQuestion.id).map(() => currentQuestion),
+    baskets_list: () => [...baskets.values()],
+    baskets_get: ({id}) => baskets.get(id),
+    baskets_update: args => write('baskets_update',args),
+    baskets_create: args => write('baskets_create',args),
+    question_update: args => write('question_update',args),
+  });
+  await page.goto(url);
+  return {page, writes, delay() {
+    gate = Promise.withResolvers();
+    return gate.resolve;
+  }, nextWrite(command) {
+    return once(dispatched,command,{signal:AbortSignal.timeout(30_000)});
+  }};
+}
+
+async function openBasket(page) {
+  await page.getByRole('button',{name:'组卷题篮'}).click();
+  await page.getByLabel('已存题篮').selectOption('7');
+  await page.getByRole('button',{name:'另存为'}).waitFor();
+}
+
+test('renaming, moving and removing repeated questions retain per-row scores and spaces', async t => {
+  const {page,writes,nextWrite} = await fixture(t);
+  await openBasket(page);
+  const save = async () => {
+    const done = nextWrite('baskets_update');
+    await page.getByRole('button',{name:'保存题篮'}).click();
+    await done;
+    await page.getByRole('button',{name:'保存题篮'}).and(page.locator(':enabled')).waitFor();
+    return writes.at(-1).patch.items.map(({score,answer_space}) => [score,answer_space]);
+  };
+  await page.getByLabel('试卷名称').fill('仅改名');
+  assert.deepEqual(await save(), [[2,1],[5,4]]);
+  await page.getByLabel('第1题分值').fill('9');
+  await page.getByRole('button',{name:'下移'}).first().click();
+  assert.deepEqual(await save(), [[5,4],[9,1]]);
+  await page.getByRole('button',{name:'移除题目'}).first().click();
+  assert.deepEqual(await save(), [[9,1]]);
+  assert.equal(writes.at(-1).patch.complete_items,true);
+  assert.deepEqual(writes.at(-1).patch.items,[{question_id:3,score:9,answer_space:1,hint:'第一处'}]);
+
+  await page.getByRole('button',{name:'移除题目'}).click();
+  assert.deepEqual(await save(), []);
+  assert.deepEqual(writes.at(-1).patch.question_ids, []);
+  await page.reload();
+  await openBasket(page);
+  await page.getByText('题篮还是空的',{exact:true}).waitFor();
+  assert.equal(await page.getByLabel('试卷名称').inputValue(), '仅改名');
+  assert.equal(await page.getByRole('button',{name:'生成并下载'}).isDisabled(), true);
+});
+
+test('save as targets the new copy and retains changes typed before its reply', async t => {
+  const {page,writes,delay,nextWrite} = await fixture(t);
+  await openBasket(page);
+  const release = delay();
+  const sent = nextWrite('baskets_create');
+  await page.getByRole('button',{name:'另存为'}).click();
+  await sent;
+  await page.getByLabel('试卷名称').fill('请求发出后输入');
+  release();
+  await page.getByText('已另存为《原卷（副本）》').waitFor();
+  assert.equal(await page.getByLabel('试卷名称').inputValue(),'请求发出后输入');
+  assert.equal(await page.getByLabel('已存题篮').inputValue(),'8');
+  await page.getByRole('button',{name:'保存题篮'}).click();
+  await page.getByText('题篮已保存',{exact:true}).waitFor();
+  assert.deepEqual(writes.map(w => [w.command,w.id,w.patch.name]), [
+    ['baskets_create',undefined,'原卷（副本）'],['baskets_update',8,'请求发出后输入']]);
+});
+
+test('save and continue closes the question only after acknowledging the submitted edits', async t => {
+  const {page,writes,delay,nextWrite} = await fixture(t);
+  await page.getByRole('button',{name:'查看题目',exact:true}).click();
+  const editor = page.getByRole('dialog',{name:'题目详情'});
+  await editor.getByRole('button',{name:'内容与分类'}).click();
+  const stem = editor.getByLabel('题干 HTML');
+  await stem.fill('<p>首次提交</p>');
+  const release = delay();
+  const sent = nextWrite('question_update');
+  await editor.getByRole('button',{name:'保存修改'}).click();
+  await sent;
+  await stem.fill('<p>继续输入</p>');
+  await editor.getByLabel('关闭',{exact:true}).click();
+  await page.getByRole('button',{name:'保存并继续'}).click();
+  release();
+  await page.getByRole('dialog',{name:'处理未保存修改'}).waitFor({state:'hidden'});
+  assert.equal(await stem.inputValue(),'<p>继续输入</p>');
+  assert.equal(writes.length,1);
+  await editor.getByLabel('关闭',{exact:true}).click();
+  await page.getByRole('button',{name:'保存并继续'}).click();
+  await page.getByText('题目修改已保存',{exact:true}).waitFor();
+  await editor.waitFor({state:'hidden',timeout:3000});
+  assert.deepEqual(writes.map(w=>[w.expectedRevision,w.changes.stem_html]),[
+    [1,'<p>首次提交</p>'],[2,'<p>继续输入</p>']]);
+});

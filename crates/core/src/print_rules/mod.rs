@@ -13,6 +13,28 @@ pub const PT_MM:f64=25.4/72.0;
 pub const FONT_PT:f64=10.5;
 pub const PAGE_WIDTH_MM:f64=175.0;
 pub const LINE_MM:f64=5.5;
+/// Geometry shared by semantic figure preparation and the renderer.
+#[derive(Clone, Copy)]
+pub struct FigureArea {
+    pub line_height_mm: f64,
+    pub width_mm: f64,
+    pub side_gap_mm: f64,
+    pub min_side_prose_mm: f64,
+    pub min_solution_prose_mm: f64,
+}
+
+impl Default for FigureArea {
+    fn default() -> Self {
+        Self {
+            line_height_mm: LINE_MM,
+            width_mm: PAGE_WIDTH_MM,
+            side_gap_mm: figure_size::FIGURE_TEXT_GAP_MM,
+            min_side_prose_mm: figure_size::MIN_TEXT_WIDTH_MM,
+            min_solution_prose_mm: figure_size::SOLUTION_TEXT_WIDTH_MM,
+        }
+    }
+}
+
 /// A renderer supplies bounded, cached measurements using its embedded fonts.
 /// None means unknown geometry; the core never consults system fonts or files.
 pub trait PrintMetrics {

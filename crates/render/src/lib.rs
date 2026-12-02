@@ -27,8 +27,9 @@ pub use course_assets::{CourseAssetExpectation, CourseAssetKind, ValidatedCourse
 pub use fonts::{ExportFonts, FontFace};
 pub use html::{print_html, print_html_with_fonts, print_html_with_vectors};
 pub use layout_spec::PrintLayoutSpec;
+pub use page_fit::measured_group_trials;
 pub use page_fit::{fit_print_pages,fit_print_pages_for_output,fit_print_pages_for_output_with_progress,LayoutProgress};
-pub use layout_engine::{LayoutEngine, LAYOUT_ENGINE_REVISION};
+pub use layout_engine::{LayoutEngine, LayoutReportLevel, LAYOUT_ENGINE_REVISION};
 pub use math::{Math, MathStyle, MathTokenKind, OperatorForm, parse_mathml, validate_formula_html};
 pub use model::{
     AnswerAlignment, AutoFigure, AutoSolution, Block, ExportDocument, ExportQuestion, Figure, Inline, PngBytes, QuestionKind, ReviewedAnswer, ShortQuestionFlow, TailPolicy, TextStyle, Table, TableCell, TableRole,TextFormatting,TextScript,

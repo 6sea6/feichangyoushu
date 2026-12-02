@@ -4,6 +4,13 @@ use crate::PrintLayoutSpec;
 use std::collections::HashSet;
 #[path="page_tail_restore.rs"] mod restoration;
 #[path="page_tail_balance.rs"] mod balance;
+/// Automatic placement and permission to change a picture's size are independent.
+pub(super) fn resizable_owners(document: &ExportDocument) -> HashSet<usize> {
+    document.auto_figures.iter().filter_map(|figure| {
+        let index = figure.question;
+        document.questions.get(index).filter(|q| q.tail_policy == crate::TailPolicy::AutoFigures).map(|_| index)
+    }).collect()
+}
 pub(super) fn audit(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized))->Value{balance::audit(d,m)}
 pub(super) fn keep_shared_groups(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{balance::keep_shared_groups(d,m,office)}
 pub(super) fn balance_tail(d:&mut ExportDocument,original:&ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{
@@ -15,8 +22,8 @@ fn balance_rows(d:&mut ExportDocument,original:&ExportDocument,m:&(impl PrintMet
 }
 pub(super) fn recover_output_tail(d:&mut ExportDocument,original:&ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{balance::recover_output_tail(d,original,m,office)}
 #[cfg(test)]
-pub(super) fn joint(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,progress:&mut dyn FnMut(usize,usize))->Value{balance::recover(d,m,automatic,None,progress)}
-pub(super) fn joint_reselect(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,original:&ExportDocument,progress:&mut dyn FnMut(usize,usize))->Value{balance::recover(d,m,automatic,Some(original),progress)}
+pub(super) fn joint(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,progress:&mut dyn FnMut(usize,usize))->Value{balance::recover(d,m,automatic,None,progress).report}
+pub(super) fn joint_reselect(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,original:&ExportDocument,progress:&mut dyn FnMut(usize,usize))->JointPass{balance::recover(d,m,automatic,Some(original),progress)}
 #[cfg(test)]
 fn balance_output(d:&mut ExportDocument,original:&ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{
     balance::balance_tail(d,original,m,office,balance::TailAlternatives::Existing)
@@ -85,10 +92,15 @@ impl<M: PrintMetrics + ?Sized> PrintMetrics for Reader<'_, M> {
         self.0.image_size_px(s)
     }
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize)]
 struct Entry {
+    #[serde(rename = "first_question", serialize_with = "one_based_question")]
     first: usize,
+    #[serde(rename = "last_question")]
     end: usize,
+}
+fn one_based_question<S: serde::Serializer>(index: &usize, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    serializer.serialize_u64((*index + 1) as u64)
 }
 fn entries(d: &ExportDocument) -> Vec<Entry> {
     let mut out = vec![];
@@ -219,28 +231,13 @@ fn units_for_measurement(d:&ExportDocument,e:Entry,office:bool,m:&(impl PrintMet
                 result.extend(measured_blocks_with_spec(&a.blocks,body_width,reduction,1.,office,m,0.,reserve_flow_reference,spec)?);
             }
         } else if q.kind == crate::QuestionKind::Solution && (include_tail || i+1<e.end) {
-            result.extend((0..q.answer_lines).map(|_|Unit::body(answer_line_mm, false)));
+            super::append_working_lines(&mut result, q, answer_line_mm);
         }
     }
     if d.questions[e.first].keep_figure_group {
-        return unbroken_units(&result);
+        return Some(unbroken_units(&result)?.to_vec());
     }
     Some(result)
-}
-fn unbroken_units(units: &[Unit]) -> Option<Vec<Unit>> {
-    let (mut height, mut gap, mut leading, mut pictures, mut started) = (0., 0_f64, 0., 0, false);
-    for unit in units {
-        if unit.page_break { return None; }
-        if unit.space {
-            gap = gap.max(unit.height);
-        } else {
-            if started { height += gap; } else { leading = gap; started = true; }
-            height += unit.height;
-            gap = 0.;
-            pictures += unit.pictures;
-        }
-    }
-    Some(vec![Unit::space(leading), Unit::with_pictures(height, pictures), Unit::space(gap)])
 }
 // Candidate selection and page-tail verification must place the same leading
 // in the same physical cell. A side diagram can be taller than its prompt.
@@ -263,6 +260,7 @@ fn measured_question_body_with_spec(q:&ExportQuestion,number:usize,with_leading:
         u8::from(q.tight_line_spacing),
         u8::from(q.trim_figure_tail),
         u8::from(q.keep_short_intro),
+        u8::from(q.kind == crate::QuestionKind::Solution),
         u8::from(with_leading),
         u8::from(office),
         u8::from(reserve_flow_reference),
@@ -285,26 +283,11 @@ fn measured_question_body_with_spec(q:&ExportQuestion,number:usize,with_leading:
         let mut units=vec![];
         if !inside{units.push(Unit::space(leading));}
         let spacing=Spacing{reserve_flow_reference,tight_line_spacing:q.tight_line_spacing&&spec.allow_tight_line_spacing,..Spacing::reduced(reduction,office)};
-        units.extend(blocks_with_cell_leading_and_spec(&body,body_width,spacing,1.,&Reader(m,office),false,if inside{leading}else{0.},spec)?);
-        if matches!(body.first(), Some(Block::Paragraph { .. }))
-            && crate::box_contract::opening_prompt_keeps_with_next(
-                body.get(1),
-                q.keep_short_intro,
-                0,
-            )
-        {
-            // Match DOCX keepNext and CSS break-after:avoid: an opening prompt
-            // enters with the first unit of its immediate follower (options,
-            // calculations, display formula, or marked short intro subquestion).
-            let heading=blocks_with_cell_leading_and_spec(&body[..1],body_width,spacing,1.,&Reader(m,office),false,0.,spec)?;
-            if let Some(end)=units.iter().enumerate().skip(1+heading.len()).find_map(|(i,u)|(!u.space).then_some(i)){
-                let mut together=unbroken_units(&units[..=end])?;
-                if together[1].height<=max_safe{together.extend_from_slice(&units[end+1..]);units=together;}
-            }
-        }
+        units.extend(blocks_with_cell_leading_and_spec(&body,body_width,spacing,1.,&Reader(m,office),false,
+            if inside{leading}else{0.},spec,Some(q))?);
         if crate::model::picture_choice_panel(&body) {
             if let Some(together) = unbroken_units(&units).filter(|units| units[1].height <= max_safe) {
-                return Some(together);
+                return Some(together.to_vec());
             }
         }
         if q.trim_figure_tail {
@@ -329,7 +312,7 @@ pub(crate) fn selection_blocks_with_spec(body:&[Block],width:f64,reduction:u8,sc
     measured_blocks_with_spec(body,width,reduction,scale,office,m,0.,true,spec)
 }
 fn measured_blocks_with_spec(body:&[Block],width:f64,reduction:u8,scale:f64,office:bool,m:&(impl PrintMetrics + ?Sized),leading:f64,reserve_flow_reference:bool,spec:&PrintLayoutSpec)->Option<Vec<Unit>>{
-    blocks_with_cell_leading_and_spec(body,width,Spacing{reserve_flow_reference,..Spacing::reduced(reduction,office)},scale,&Reader(m,office),false,leading,spec)
+    blocks_with_cell_leading_and_spec(body,width,Spacing{reserve_flow_reference,..Spacing::reduced(reduction,office)},scale,&Reader(m,office),false,leading,spec,None)
 }
 pub(crate) fn initial(d: &ExportDocument, m: &(impl PrintMetrics + ?Sized)) -> Option<[Cursor; 2]> {
     let body_width = d.layout_spec.body_width_mm();
@@ -426,7 +409,7 @@ pub(crate) fn solution_overlap_height(q:&ExportQuestion,body:&[Block],width:f64,
 pub(crate) fn solution_overlap_height_with_spec(q:&ExportQuestion,body:&[Block],width:f64,m:&(impl PrintMetrics + ?Sized),office:bool,spec:&PrintLayoutSpec)->Option<f64>{
     let reduction=q.spacing_reduction.max(if q.compact_spacing{spec.max_spacing_reduction_pct}else{0});
     let spacing=Spacing{side_panel:true,tight_line_spacing:q.tight_line_spacing&&spec.allow_tight_line_spacing,..Spacing::reduced(reduction,office)};
-    let units=blocks_with_cell_leading_and_spec(body,width,spacing,1.,&Reader(m,office),false,0.,spec)?;
+    let units=blocks_with_cell_leading_and_spec(body,width,spacing,1.,&Reader(m,office),false,0.,spec,None)?;
     let(mut height,mut gap)=(0.,0_f64);
     for u in units{if u.page_break{return None;}if u.space{gap=gap.max(u.height);}else{height+=gap+u.height;gap=0.;}}
     Some(height)
@@ -549,6 +532,12 @@ fn page_begin(d:&ExportDocument,es:&[Entry],history:&[PageEntry],allowed:&[bool]
     }
     begin
 }
+/// A shared row may hold pictures transferred from an earlier owner. All
+/// members must permit scaling before the row can be resized as a unit.
+fn group_allows_picture_scaling(d: &ExportDocument, e: Entry) -> bool {
+    d.questions[e.first..e.end].iter().all(|q| q.tail_policy == crate::TailPolicy::AutoFigures)
+}
+
 fn figures(bs: &[Block]) -> usize {
     bs.iter()
         .map(|b| match b {
@@ -571,6 +560,7 @@ fn figures(bs: &[Block]) -> usize {
 fn collect_pictures<'a>(bs:&'a [Block],out:&mut Vec<&'a crate::Figure>){
     for b in bs{match b{
         Block::Figure{value}=>out.push(value),
+        Block::FlowBox{content,..}=>collect_pictures(content,out),
         Block::Table{value}=>for c in value.rows.iter().flatten(){collect_pictures(&c.content,out);},_=>{}
     }}
 }
@@ -582,6 +572,7 @@ fn restore_picture_sizes(reference:&[ExportQuestion],target:&mut [ExportQuestion
                 if original.png!=value.png{return false;}
                 value.width_mm=original.width_mm;value.height_mm=original.height_mm;
             },
+            Block::FlowBox{content,..}=>if !restore(content,sizes){return false;},
             Block::Table{value}=>for c in value.rows.iter_mut().flatten(){if !restore(&mut c.content,sizes){return false;}},_=>{}
         }}
         true
@@ -623,36 +614,83 @@ pub(super) fn recover_single_reader(d:&mut ExportDocument,m:&(impl PrintMetrics 
 pub(super) fn extend(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>)->Value{
     arrange_pass(d,m,automatic,true,false)
 }
-fn arrange_pass(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,additional:bool,single_reader:bool)->Value{
-    arrange_reporting(d,m,automatic,additional,single_reader,false,&mut |_,_|{})
+/// Trial facts drive reselection directly. Only the exported report uses one-based positions.
+#[derive(serde::Serialize)]
+struct TailTrial {
+    #[serde(flatten)]
+    entry: Entry,
+    spacing_reduction_percent: u8,
+    picture_scale_percent: u8,
+    single_reader_recovery: bool,
+    combined_page_budget: bool,
+    replay_page: [usize; 2],
+    target_page: [usize; 2],
+    end_page: [usize; 2],
+    end_used_mm: [f64; 2],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    layout: Option<&'static str>,
+    fits: bool,
+    accepted: bool,
+    reason: TrialReason,
 }
-pub(super) fn arrange_with_progress(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,additional:bool,single_reader:bool,progress:&mut dyn FnMut(usize,usize))->Value{
-    arrange_reporting(d,m,automatic,additional,single_reader,false,progress)
+
+#[derive(Clone, Copy, serde::Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+enum TrialReason {
+    PendingWholeDocumentGuard,
+    NeighbourPageRegression,
+    HigherCost,
+    TargetOverflow,
+    PagesIncreasedOrPictureMovedLater,
+    NoPictureRecovered,
+    Accepted,
+}
+
+pub(super) struct TailPass {
+    pub report: Value,
+    pub exhausted: Vec<std::ops::Range<usize>>,
+}
+
+pub(super) struct JointPass {
+    pub report: Value,
+    pub reserved: Vec<(usize, usize)>,
+}
+fn arrange_pass(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,additional:bool,single_reader:bool)->Value{
+    arrange_reporting(d,m,automatic,additional,single_reader,false,None,&mut |_,_|{}).report
+}
+pub(super) fn arrange_with_progress(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,additional:bool,single_reader:bool,free_figures:Option<&HashSet<usize>>,progress:&mut dyn FnMut(usize,usize))->TailPass{
+    arrange_reporting(d,m,automatic,additional,single_reader,false,free_figures,progress)
 }
 pub(super) fn combine_with_progress(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,progress:&mut dyn FnMut(usize,usize))->Value{
-    arrange_reporting(d,m,automatic,false,true,true,progress)
+    arrange_reporting(d,m,automatic,false,true,true,None,progress).report
 }
-fn arrange_reporting(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,additional:bool,single_reader:bool,combined:bool,progress:&mut dyn FnMut(usize,usize))->Value{
+fn arrange_reporting(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,additional:bool,single_reader:bool,combined:bool,free_figures:Option<&HashSet<usize>>,progress:&mut dyn FnMut(usize,usize))->TailPass{
     let es = entries(d);
     let usable = d.layout_spec.usable_height_mm();
     let max_red = d.layout_spec.max_spacing_reduction_pct;
     let (min_scale, _) = d.layout_spec.auto_picture_scale_range;
     let bottom=if combined{PHYSICAL_BOTTOM}else{SAFE_BOTTOM};
     let Some(mut cursors) = initial(d, m) else {
-        return json!({"status":"fallback","reason":"unknown-header"});
+        return TailPass { report: json!({"status":"fallback","reason":"unknown-header"}), exhausted: vec![] };
     };
     let Some((baseline_pages, _)) = simulate_with_bottom(d, &es, m,bottom) else {
-        return json!({"status":"fallback","reason":"unknown-document-geometry"});
+        return TailPass { report: json!({"status":"fallback","reason":"unknown-document-geometry"}), exhausted: vec![] };
     };
     // Eligibility is captured on entry to this pass. Its own accepted prefix
     // remains available; adjustments committed by an earlier pass stay barriers.
     let allowed=es.iter().map(|e|eligible(d,*e,additional||combined)).collect::<Vec<_>>();
     let mut history = Vec::<PageEntry>::new();
     let mut adjustments = vec![];
-    let mut trials = vec![];
+    let detailed = crate::layout_engine::detailed_report();
+    let mut all_trials = Vec::new();
+    let mut trial_count = 0;
+    let mut reasons = std::collections::BTreeMap::<TrialReason, usize>::new();
+    let mut boundary_choices = vec![];
+    let mut exhausted = Vec::new();
     let mut trace = vec![];
     for (at, e) in es.iter().copied().enumerate() {
         progress(e.first,d.questions.len());
+        let mut trials = Vec::new();
         let before = cursors;
         let record=page_entry_with_bottom(d,e,before,m,bottom).unwrap();
         let normal = record.end;
@@ -662,14 +700,16 @@ fn arrange_reporting(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),autom
         }
         let body_end=record.body_end;
         history.push(record);
-        let heights=[units(d,e,true,m).unwrap(),units(d,e,false,m).unwrap()].map(|us|us.iter().filter(|u|u.figure).map(|u|u.height).sum::<f64>());
-        trace.push(json!({"first_question":e.first+1,"last_question":e.end,"before_mm":[before[0].used,before[1].used],"remaining_mm":[usable-bottom-before[0].used,usable-bottom-before[1].used],"picture_units_mm":heights,"after_mm":[normal[0].used,normal[1].used],"before_page":[before[0].page,before[1].page],"after_page":[normal[0].page,normal[1].page],"body_after_page":[body_end[0].page,body_end[1].page],"answer_lines":d.questions[e.first..e.end].iter().map(|q|u32::from(q.answer_lines)).sum::<u32>(),"eligible":eligible(d,e,additional)}));
+        if detailed {
+            let heights=[units(d,e,true,m).unwrap(),units(d,e,false,m).unwrap()].map(|us|us.iter().filter(|u|u.figure).map(|u|u.height).sum::<f64>());
+            trace.push(json!({"first_question":e.first+1,"last_question":e.end,"before_mm":[before[0].used,before[1].used],"remaining_mm":[usable-bottom-before[0].used,usable-bottom-before[1].used],"picture_units_mm":heights,"after_mm":[normal[0].used,normal[1].used],"before_page":[before[0].page,before[1].page],"after_page":[normal[0].page,normal[1].page],"body_after_page":[body_end[0].page,body_end[1].page],"answer_lines":d.questions[e.first..e.end].iter().map(|q|u32::from(q.answer_lines)).sum::<u32>(),"eligible":eligible(d,e,additional)}));
+        }
         // Text and editable formulas can strand a reading unit as well as a
         // picture. A spill made solely of blank working lines needs no recovery.
         let picture_overflow=(0..2).any(|i|pictures[i].iter().any(|page|*page>before[i].page));
         let overflow = if additional{(0..2).any(|i|body_end[i].page>before[i].page)}else{picture_overflow};
         let target_has_auto = (e.first..e.end).any(|i| automatic.contains(&i)&&figures(&d.questions[i].blocks)>0);
-        let scalable = !additional&&target_has_auto
+        let scalable = !additional && target_has_auto && group_allows_picture_scaling(d, e)
             && d.questions[e.first..e.end].iter().all(|q|q.answer_lines==0)
             && !d
                 .short_flows
@@ -677,15 +717,41 @@ fn arrange_reporting(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),autom
                 .any(|f| f.first < e.end && f.first + f.count > e.first)
             && (e.first..e.end).all(|i|figures(&d.questions[i].blocks)==0||automatic.contains(&i));
         let mut accepted = None;
+        let mut provisional: Option<usize> = None;
+        let mut exhausted_range = None;
         if allowed[at] && overflow && (!combined||scalable&&eligible(d,e,false)) {
             let begin = page_begin(d,&es,&history,&allowed,at,additional||combined);
             let first = es[begin].first;
             let page_start=history[begin].before;
-            let plans = (1u8..=max_red)
-                .map(|p| (p, 100u8))
-                .chain((min_scale..100).rev().filter(|_| scalable).map(|s| (max_red, s))).collect::<Vec<_>>();
-            for &(reduction, scale) in &plans {
+            let plans = recovery_steps(max_red,min_scale,scalable).collect::<Vec<_>>();
+            // A free single picture near the page end has a bounded choice of
+            // keeping its natural flow, tightening it, or reopening a legal bottom row.
+            let compare_single = !additional && !single_reader && !combined && scalable
+                && e.end == e.first + 1 && d.questions[e.first].allow_neighbour_flow
+                && free_figures.is_some_and(|owners| owners.contains(&e.first))
+                && figures(&d.questions[e.first].blocks) == 1;
+            let baseline = compare_single.then(|| balance::BoundaryViews::measure(d, m)).flatten();
+            let target_pages = before.map(|c| c.page);
+            let target_mm = d.layout_spec.page_tail_target_mm;
+            let mut best = baseline.as_ref().and_then(|views| views.score(views, e.first, target_pages, target_mm, 100, 0, false));
+            let below = baseline.as_ref().and_then(|_| {
+                let anatomy = crate::anatomy::SingleFigureAnatomy::parse(&d.questions[e.first])?;
+                let blocks = crate::rules::single_figure::materialize_below(&anatomy, &d.layout_spec, m)?;
+                (blocks != d.questions[e.first].blocks).then_some(blocks)
+            });
+            let mut compared = Vec::new();
+            if let Some(score) = best {
+                compared.push(json!({"layout":"natural","score":score}));
+            }
+            let mut winner = "natural";
+            for (layout, bottom_blocks) in std::iter::once(("existing", None))
+                .chain(below.as_ref().map(|blocks| ("picture-below", Some(blocks)))) {
+              let natural_size = bottom_blocks.is_some().then_some((0, 100));
+              for (reduction, scale) in natural_size.into_iter().chain(plans.iter().copied()) {
                 let mut candidate = d.clone();
+                if let Some(blocks) = bottom_blocks {
+                    candidate.questions[e.first].blocks = blocks.clone();
+                }
                 for index in first..e.end {
                     // Existing local bands are frozen islands: share the page's
                     // remaining spacing budget without changing their geometry.
@@ -706,12 +772,8 @@ fn arrange_reporting(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),autom
                 let mut fits = true;
                 for part in &es[begin..=at] {
                     for mode in 0..2 {
-                        if end[mode]
-                            .advance_in_page(&units_with_tail(&candidate,*part,mode==0,m,!additional||part.end!=e.end).unwrap(),usable,bottom)
-                            .is_none()
-                        {
-                            fits = false;
-                        }
+                        let part_units = units_with_tail(&candidate, *part, mode == 0, m, !additional || part.end != e.end);
+                        fits &= part_units.and_then(|us| end[mode].advance_in_page(&us, usable, bottom)).is_some();
                     }
                 }
                 for mode in 0..2 {
@@ -721,8 +783,18 @@ fn arrange_reporting(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),autom
                     fits &= end[mode].page <= if single_reader{normal[mode].page}else{before[mode].page};
                 }
                 if single_reader{fits&=(0..2).any(|mode|normal[mode].page>before[mode].page&&end[mode].page<=before[mode].page);}
-                trials.push(json!({"first_question":first+1,"last_question":e.end,"spacing_reduction_percent":reduction,"picture_scale_percent":scale,"single_reader_recovery":single_reader,"combined_page_budget":combined,"replay_page":[page_start[0].page,page_start[1].page],"target_page":[before[0].page,before[1].page],"end_page":[end[0].page,end[1].page],"end_used_mm":[end[0].used,end[1].used],"fits":fits,"accepted":false,"reason":if fits{"pending-whole-document-guard"}else{"target-overflow"}}));
+                trials.push(TailTrial {
+                    entry: Entry { first, end: e.end },
+                    spacing_reduction_percent: reduction, picture_scale_percent: scale,
+                    single_reader_recovery: single_reader, combined_page_budget: combined,
+                    replay_page: page_start.map(|c| c.page), target_page: before.map(|c| c.page),
+                    end_page: end.map(|c| c.page), end_used_mm: end.map(|c| c.used),
+                    layout: bottom_blocks.is_some().then_some(layout), fits, accepted: false, reason: if fits { TrialReason::PendingWholeDocumentGuard } else { TrialReason::TargetOverflow },
+                });
                 if !fits {
+                    if bottom_blocks.is_none() && scale == min_scale {
+                        exhausted_range = Some(first..e.end);
+                    }
                     continue;
                 }
                 let Some((pages, after_pics)) = simulate_with_bottom(&candidate, &es, m,bottom) else {
@@ -738,24 +810,50 @@ fn arrange_reporting(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),autom
                         })
                     })
                 {
-                    trials.last_mut().unwrap()["reason"]="pages-increased-or-picture-moved-later".into();
+                    trials.last_mut().unwrap().reason = TrialReason::PagesIncreasedOrPictureMovedLater;
                     continue;
                 }
                 if single_reader&&!after_pics.iter().zip(&old_pics).any(|(a,b)|(0..2).any(|mode|a[mode].iter().zip(&b[mode]).any(|(x,y)|x<y))){
-                    trials.last_mut().unwrap()["reason"]="no-picture-recovered".into();continue;
+                    trials.last_mut().unwrap().reason = TrialReason::NoPictureRecovered;continue;
                 }
-                trials.last_mut().unwrap()["accepted"]=true.into();
-                trials.last_mut().unwrap()["reason"]="accepted".into();
+                if let Some(baseline) = &baseline {
+                    let score = balance::BoundaryViews::measure(&candidate, m).and_then(|views|
+                        views.score(baseline, e.first, target_pages, target_mm, scale, reduction, bottom_blocks.is_some()));
+                    if crate::layout_engine::detailed_report() { compared.push(json!({"layout":layout,"score":score,"spacing_reduction":reduction,"scale":scale})); }
+                    let Some(score) = score else {
+                        trials.last_mut().unwrap().reason = TrialReason::NeighbourPageRegression;
+                        continue;
+                    };
+                    if best.is_some_and(|prior| score >= prior) {
+                        trials.last_mut().unwrap().reason = TrialReason::HigherCost;
+                        continue;
+                    }
+                    best = Some(score);
+                }
+                if let Some(index) = provisional.replace(trials.len()-1) {
+                    trials[index].reason = TrialReason::HigherCost;
+                }
+                winner = layout;
                 let mut complete_end=end;
                 if additional{
                     complete_end=page_start;
                     for part in &es[begin..=at]{for mode in 0..2{complete_end[mode].advance_in_page(&units(&candidate,*part,mode==0,m).unwrap(),usable,bottom).unwrap();}}
                 }
-                accepted = Some((candidate, complete_end, reduction, scale, begin));
+                accepted = Some((candidate, complete_end, reduction, scale, begin, trials.len()-1));
+                // The old passes still take their first feasible trial. The near-boundary
+                // comparison visits each legal placement at its least feasible adjustment.
                 break;
+              }
+            }
+            if baseline.is_some() {
+                let mut decision = json!({"first_question":e.first+1,"winner":winner});
+                if crate::layout_engine::detailed_report() { decision["candidates"] = compared.into(); }
+                boundary_choices.push(decision);
             }
         }
-        if let Some((candidate, end, reduction, scale, begin)) = accepted {
+        if let Some((candidate, end, reduction, scale, begin, trial)) = accepted {
+            trials[trial].accepted = true;
+            trials[trial].reason = TrialReason::Accepted;
             *d = candidate;
             cursors = end;
             // Earlier spacing can move either reader's page entrance. Refresh
@@ -768,10 +866,26 @@ fn arrange_reporting(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),autom
             adjustments.push(json!({"first_question":es[begin].first+1,"last_question":e.end,"spacing_reduction_percent":reduction,"picture_scale_percent":scale,"scaled_first_question":e.first+1,"page":before[0].page,"target_page":[before[0].page,before[1].page],"answer_tail_after_page":[end[0].page,end[1].page]}));
         } else {
             cursors = normal;
+            // A different placement may have succeeded after the first reached its cap.
+            if let Some(range) = exhausted_range {
+                exhausted.push(range);
+            }
         }
+        trial_count += trials.len();
+        for trial in &trials {
+            if !trial.accepted { *reasons.entry(trial.reason).or_default() += 1; }
+        }
+        if detailed { all_trials.extend(trials); }
         progress(e.end,d.questions.len());
     }
-    json!({"status":"measured","profiles":["word-auto-lines","pdf-css-lines"],"baseline_pages":baseline_pages,"adjustments":adjustments,"trials":trials,"trace":trace})
+    let mut report = json!({"status":"measured","profiles":["word-auto-lines","pdf-css-lines"],"baseline_pages":baseline_pages,
+        "adjustments":adjustments,"trial_count":trial_count,"rejection_counts":reasons});
+    if crate::layout_engine::detailed_report() {
+        report["trials"] = json!(all_trials);
+        report["trace"] = trace.into();
+    }
+    if !boundary_choices.is_empty() { report["boundary_choices"] = json!(boundary_choices); }
+    TailPass { exhausted, report }
 }
 
 // A conservative-only separation score can retain a taller shared row. When
@@ -784,7 +898,7 @@ pub(super) fn reselect(
     m: &(impl PrintMetrics + ?Sized),
     automatic: &HashSet<usize>,
     diagnostic:&mut Value,
-    first_failed:&Value,
+    failed: std::ops::Range<usize>,
 ) -> Option<(ExportDocument, Value, Value)> {
     *diagnostic=json!({"status":"unknown-geometry-or-no-exhausted-target"});
     let baseline_entries = entries(current);
@@ -806,8 +920,8 @@ pub(super) fn reselect(
         Some(map)
     };
     let before = positions(current, &baseline_entries)?;
-    let first=first_failed["first_question"].as_u64()? as usize-1;
-    let end=first_failed["last_question"].as_u64()? as usize;
+    let first = failed.start;
+    let end = failed.end;
     let target=baseline_entries.iter().find(|e|e.end==end)?;
     // A layout selected without spacing/scale credit can strand individually
     // fitted pictures. Seed the SAME legal alternatives with the allowed caps,
@@ -827,7 +941,11 @@ pub(super) fn reselect(
     for q in &mut alternative.questions[first..end]{if q.tail_policy!=crate::TailPolicy::Protected{q.spacing_reduction=max_red;}}
     for q in &mut alternative.questions[scale_first..end]{scale_figures(&mut q.blocks,f64::from(min_scale)/100.);}
     let mut selection=super::figure_choices::select(&mut alternative,m)?;
-    *diagnostic=json!({"status":"cap-seed-selected","first_question":first+1,"last_question":end,"scaled_first_question":scale_first+1,"selection":selection["selected"],"flows":alternative.short_flows.iter().map(|f|json!([f.first+1,f.first+f.count])).collect::<Vec<_>>()});
+    *diagnostic=json!({"status":"cap-seed-selected","first_question":first+1,"last_question":end,"scaled_first_question":scale_first+1});
+    if crate::layout_engine::detailed_report() {
+        diagnostic["selection"] = selection["selected"].clone();
+        diagnostic["flows"] = alternative.short_flows.iter().map(|f|json!([f.first+1,f.first+f.count])).collect::<Vec<_>>().into();
+    }
     if alternative.short_flows.iter().any(|f|f.first<end&&f.first+f.count>scale_first){diagnostic["status"]="scaled-target-became-frozen-flow".into();return None;}
     if entries(&alternative)
         .iter()
@@ -866,7 +984,7 @@ pub(super) fn reselect(
     let (after_pages, _) = simulate(&alternative, &next_entries, m)?;
     let after = positions(&alternative, &next_entries)?;
     diagnostic["before_pages"]=json!(before_pages);diagnostic["after_pages"]=json!(after_pages);
-    diagnostic["moved_later"]=json!(before.iter().filter(|(k,p)|after.get(k).is_none_or(|q|(0..2).any(|i|q[i]>p[i]))).map(|(k,_)|k+1).collect::<Vec<_>>());
+    if crate::layout_engine::detailed_report() { diagnostic["moved_later"]=json!(before.iter().filter(|(k,p)|after.get(k).is_none_or(|q|(0..2).any(|i|q[i]>p[i]))).map(|(k,_)|k+1).collect::<Vec<_>>()); }
     if before.len() != after.len()
         || (0..2).any(|i| after_pages[i] > before_pages[i])
         || before

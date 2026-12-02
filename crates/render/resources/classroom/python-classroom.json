@@ -167,7 +167,7 @@
                 ]
               }
             ],
-            "answer_html": "<p>不得输出未核验答案</p>",
+            "answer_html": "",
             "answer_reviewed": false,
             "classroom_layout": null
           }

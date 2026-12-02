@@ -1,13 +1,13 @@
 import {useLayoutEffect,useRef}from 'react';
 import {flushSync}from 'react-dom';
-import {isDesktop,setUnsavedState,workspaceGeneration}from './service';
+import {setUnsavedState,workspaceGeneration}from './service';
 type Entry={dirty:boolean;save:()=>Promise<boolean>;discard:()=>void;pending:()=>Promise<unknown>|null};
 const entries=new Map<string,Entry>();const listeners=new Set<()=>void>();
 let nativeRevision=0;let nativeSync:Promise<void>=Promise.resolve();
 function queueNativeState():Promise<void>{
     const revision=++nativeRevision;
     nativeSync=nativeSync.catch(()=>{}).then(async()=>{
-        if(revision===nativeRevision&&isDesktop())await setUnsavedState(hasUnsavedChanges());
+        if(revision===nativeRevision)await setUnsavedState(hasUnsavedChanges());
     });
     return nativeSync;
 }
@@ -30,14 +30,23 @@ export function useUnsavedChanges(key:string,dirty:boolean,save:()=>Promise<unkn
 export async function saveUnsavedChanges(matches:(key:string)=>boolean=()=>true){
     for(const[key,entry]of [...entries]){
         if(!matches(key))continue;
-        if(!entry.dirty){await entry.pending();flushSync(()=>{});if(entries.get(key)?.dirty)return false;continue;}
-        if(!await entry.save())return false;
-        // Commit the editor's acknowledged baseline before deciding whether exit is safe.
-        // Never mark a still-dirty draft clean: it may have changed during the save.
-        flushSync(()=>{});
+        if(entry.dirty){
+            if(!await entry.save())return false;
+        }else{
+            await entry.pending();
+        }
+        // Each editor commits its acknowledged baseline before resolving the save.
         if(entries.get(key)?.dirty)return false;
     }
     return ![...entries].some(([key,entry])=>matches(key)&&entry.dirty);
+}
+/** Keys of drafts that currently differ from their saved state. */
+export function unsavedKeys(){return [...entries].filter(([,entry])=>entry.dirty).map(([key])=>key);}
+/** Explicitly abandons matching drafts after any in-flight save settles. */
+export async function discardUnsavedChanges(matches:(key:string)=>boolean=()=>true){
+    const relevant=()=>[...entries].filter(([key])=>matches(key));
+    await Promise.allSettled(relevant().map(([,entry])=>entry.pending()).filter(Boolean));
+    flushSync(()=>{for(const[,entry]of relevant())entry.discard();});
 }
 
 type Choice='save'|'discard'|'cancel';
@@ -59,11 +68,11 @@ export function coordinateUnsaved(action:()=>void|Promise<void>,matches:(key:str
     if(choice==='save'){
      if(!await saveUnsavedChanges(matches))return false;
     }else{
-     await Promise.allSettled(relevant().map(([,entry])=>entry.pending()).filter(Boolean));
-     flushSync(()=>{for(const[,entry]of relevant())entry.discard();});
+     await discardUnsavedChanges(matches);
     }
    }else{
     await Promise.allSettled(relevant().map(([,entry])=>entry.pending()).filter(Boolean));
+    if(relevant().some(([,entry])=>entry.dirty))return false;
    }
    if(generation!==workspaceGeneration())return false;
    await action();return true;

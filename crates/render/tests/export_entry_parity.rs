@@ -35,23 +35,24 @@ fn png() -> Vec<u8> {
 }
 fn planned(input: &math_bank_core::export_input::ExportInput) -> Value {
     let bytes = png();
-    let mut prepared = math_bank_core::print_content::prepare_print_questions(
+    let spec = math_bank_render::PrintLayoutSpec::from_export_settings(&input.settings).unwrap();
+    let area = spec.figure_area();
+    let mut prepared = math_bank_core::print_content::prepare_print_questions_in(
         &input.questions,
         &input.settings,
         &Metrics,
         &mut |_| Ok(bytes.clone()),
+        area, || false, &mut |_, _| {},
     )
     .unwrap();
-    math_bank_core::print_rules::short_figure_rows::defer_auto_figure_rows(
+    math_bank_core::print_rules::short_figure_rows::defer_auto_figure_rows_in(
         &mut prepared.questions,
         &input.questions,
-        input.request.teacher,
+        input.request.teacher, area,
     )
     .unwrap();
     let mut document =
-        ExportDocument::from_prepared(input, &prepared.questions, "parity", &mut |_| {
-            Ok(bytes.clone())
-        })
+        ExportDocument::from_prepared_with_spec_and_progress(input, &prepared.questions, "parity", spec, &mut |_| Ok(bytes.clone()), &mut |_, _| {})
         .unwrap();
     LayoutEngine::default()
         .layout(
@@ -167,4 +168,29 @@ fn equivalent_catalog_and_basket_inputs_share_print_and_classroom_layout() {
             .collect::<Vec<_>>(),
         before
     );
+}
+
+#[test]
+fn raw_solution_selects_its_layout_at_the_requested_width() {
+    use math_bank_core::export_input::ExportInput;
+    let html = r#"<p>根据图形说明理由.</p><p>（1）求三角形的高.</p><div class="figure-group" data-print-width-mm="49"><img src="/assets/test.png"></div>"#;
+    let question = json!({"id":3,"source_key":"first","question_type":"解答题","body_edited":true,
+        "pages":[{"id":"p","html":html}],"answer_space":6});
+    let mut input = ExportInput { request: ExportRequest { source: ExportSource::Catalog { question_ids:vec![3] },
+        format:ExportFormat::Docx,teacher:false,title:None,settings:None }, title:"几何".into(),
+        filename:"几何.docx".into(),settings:json!({"space_mode":"manual"}),questions:vec![question] };
+    for (width, side) in [(175, true), (143, false)] {
+        input.settings["print_body_width_mm"] = width.into();
+        let first = planned(&input);
+        let q = &first["questions"][0];
+        assert_eq!(q["answer_lines"],6);
+        let serialized = q["blocks"].to_string();
+        assert_eq!(serialized.contains(r#""role":"layout""#),side);
+        assert!(serialized.contains(r#""width_mm":49.0"#));
+        input.questions[0]["source_key"] = json!(format!("independent-{width}"));
+        assert_eq!(planned(&input)["questions"][0]["blocks"], q["blocks"]);
+    }
+    for invalid in [json!(0),json!(211),json!("143")] {
+        assert!(math_bank_render::PrintLayoutSpec::from_export_settings(&json!({"print_body_width_mm":invalid})).is_err());
+    }
 }

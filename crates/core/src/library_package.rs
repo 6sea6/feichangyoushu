@@ -416,7 +416,7 @@ impl Workspace {
             })?
             .map(|row| {
                 let (id, payload) = row?;
-                crate::workspace::decode_record(id, &payload)
+                crate::workspace::decode_question(id, &payload)
             })
             .collect::<Result<Vec<_>, CoreError>>()?;
         drop(statement);
@@ -673,7 +673,7 @@ impl Workspace {
             })?
             .map(|row| {
                 let (id, payload) = row?;
-                crate::workspace::decode_record(id, &payload)
+                crate::workspace::decode_question(id, &payload)
             })
             .collect::<Result<Vec<_>, CoreError>>()?;
         drop(statement);

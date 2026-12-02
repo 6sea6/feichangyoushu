@@ -24,6 +24,37 @@ CREATE TABLE settings(key TEXT PRIMARY KEY,payload TEXT NOT NULL);";
 const PAYLOAD: &str = r#"{"source_key":"restored:q","title":"旧版正文","stem_html":"<p>可编辑 α²</p>","pages":[],"notes":"个人笔记","revision":4,"future":{"huge":18446744073709551616,"small":1e-400,"negative":-0.0}}"#;
 
 #[test]
+fn restore_repairs_missing_media_and_preserves_damaged_state_for_rescue() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = WorkspaceConfig::new(directory.path().join("workspace")).unwrap();
+    let workspace = Workspace::open(config.clone()).unwrap();
+    let backup_path = directory.path().join("healthy.zip");
+    workspace.backup_create(&backup_path, || false).unwrap();
+    let checked = ValidatedBackup::open(
+        &mut AbsoluteFile::open(backup_path).unwrap(), directory.path(), &Validator::default(), || false,
+    ).unwrap();
+    let filename = format!("{}.png", "b".repeat(64));
+    let question = workspace.question_insert(json!({
+        "source_key":"fixture:missing-media",
+        "stem_html":format!("<img src='/assets/{filename}'>")
+    })).unwrap();
+    let id = question["id"].as_i64().unwrap();
+    let restored = workspace.backup_restore(&checked, || false).unwrap();
+    assert!(matches!(workspace.question_get(id), Err(CoreError::NotFound(_))));
+    let rescue = restored["previous_backup"]["filename"].as_str().unwrap();
+    assert!(rescue.starts_with("before-restore-rescue-"));
+    let unpacked = directory.path().join("read-rescue");
+    math_bank_core::archive::extract_to_new_directory(
+        &mut AbsoluteFile::open(config.recovery_path().join(rescue)).unwrap(),
+        &unpacked, math_bank_core::archive::ArchiveLimits::backup(), || false,
+    ).unwrap();
+    let db = Connection::open(unpacked.join("bank.sqlite3")).unwrap();
+    let payload: String = db.query_row("SELECT payload FROM questions WHERE id=?", [id], |row| row.get(0)).unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(saved["stem_html"], question["stem_html"]);
+}
+
+#[test]
 fn restored_session_rejects_queued_writes_and_keeps_same_id_records() {
     use std::{sync::{Arc,mpsc},thread,time::Duration};
     let temporary=tempfile::tempdir().unwrap();
@@ -57,6 +88,34 @@ fn restored_session_rejects_queued_writes_and_keeps_same_id_records() {
     workspace.in_session(&next,|workspace|workspace.basket_update(9,&json!({"name":"新会话保存","question_ids":[7]}))).unwrap();
     assert_eq!(workspace.basket_get(9).unwrap()["name"],"新会话保存");
     assert!(matches!(workspace.backup_restore_in_session(&ValidatedBackup::open(&mut AbsoluteFile::open(temporary.path().join("legacy-v1.zip")).unwrap(),&staged,&Validator::default(),||false).unwrap(),workspace.workspace_revision().unwrap(),&old,||false),Err(CoreError::WorkspaceSessionChanged)));
+}
+
+#[test]
+fn question_numbers_reserve_legacy_basket_references_and_survive_restore() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = WorkspaceConfig::new(directory.path().join("bank")).unwrap();
+    let workspace = Workspace::open(config.clone()).unwrap();
+    let record = |key: &str| json!({"source_key":key,"stem_html":"<p>题干</p>"});
+    let first = workspace.question_insert(record("first")).unwrap()["id"].as_i64().unwrap();
+    let basket = workspace.basket_create(&json!({"name":"历史卷","question_ids":[first]})).unwrap();
+    workspace.question_delete(first).unwrap();
+    drop(workspace);
+    // Model a pre-upgrade database with only a paper referencing the deleted question.
+    let db = Connection::open(config.database_path()).unwrap();
+    db.execute("DELETE FROM settings WHERE key='math-bank.question-id-high-water'", []).unwrap();
+    drop(db);
+    let workspace = Workspace::open(config).unwrap();
+    let next = workspace.question_insert(record("next")).unwrap()["id"].as_i64().unwrap();
+    assert!(next > first);
+    assert_eq!(workspace.basket_get(basket["id"].as_i64().unwrap()).unwrap()["question_ids"], json!([first]));
+    workspace.question_delete(next).unwrap();
+    let path = directory.path().join("backup.zip");
+    workspace.backup_create(&path, || false).unwrap();
+    let backup = ValidatedBackup::open(&mut AbsoluteFile::open(path).unwrap(), directory.path(), &Validator::default(), || false).unwrap();
+    let restored = Workspace::open(WorkspaceConfig::new(directory.path().join("restored")).unwrap()).unwrap();
+    restored.backup_restore(&backup, || false).unwrap();
+    assert!(restored.question_insert(record("last")).unwrap()["id"].as_i64().unwrap() > next);
+    assert!(matches!(restored.question_get(first), Err(CoreError::NotFound(_))));
 }
 
 #[derive(Default)]
@@ -256,7 +315,7 @@ fn live_workspace_restore_reopens_same_object_and_retains_exclusive_lock_and_pre
     let mut updated=serde_json::Map::new();updated.insert("notes".into(),json!("恢复后可继续编辑"));
     workspace.question_update(7,4,updated).unwrap();
     drop(workspace);
-    let reopened=Workspace::open(config.clone()).unwrap();
+    let reopened=Workspace::open(config.clone()).unwrap().with_backup_validator(std::sync::Arc::new(Validator::default()));
     assert_eq!(reopened.question_get(7).unwrap()["notes"],"恢复后可继续编辑");
     for _ in 0..2 {
         let stage_more = directory.path().join("validation-more");
@@ -364,21 +423,22 @@ fn validation_rejects_executable_html_damaged_assets_and_pdf_failure_before_live
 fn failed_live_directory_switch_reopens_complete_old_workspace_and_can_retry() {
     let directory=tempfile::tempdir().unwrap();
     let config=WorkspaceConfig::new(directory.path().join("workspace")).unwrap();
-    let workspace=Workspace::open(config.clone()).unwrap();
+    let workspace=Workspace::open(config.clone()).unwrap().with_backup_validator(std::sync::Arc::new(Validator::default()));
     let original=workspace.question_insert(json!({"source_key":"old:q","title":"旧库保持","stem_html":"<p>原正文</p>"})).unwrap();
-    let old_asset=config.assets_path().join("approved.svg");std::fs::write(&old_asset,b"original approved byte input").unwrap();
+    let old_bytes = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><title>Original</title></svg>";
+    let old_asset=config.assets_path().join("approved.svg");std::fs::write(&old_asset,old_bytes).unwrap();
     let pin=AbsoluteFile::open(&old_asset).unwrap();
     let (path,_,_,_)=package(directory.path(),None,b"<svg/>");
     let stage=directory.path().join("validation");std::fs::create_dir(&stage).unwrap();
     let backup=ValidatedBackup::open(&mut AbsoluteFile::open(&path).unwrap(),&stage,&Validator::default(),||false).unwrap();
     // Use a managed hash name so the pre-restore v1 snapshot is itself valid.
     drop(pin);
-    let valid_name=config.assets_path().join(format!("{}.svg",hex::encode(Sha256::digest(b"original approved byte input"))));
+    let valid_name=config.assets_path().join(format!("{}.svg",hex::encode(Sha256::digest(old_bytes))));
     std::fs::rename(&old_asset,&valid_name).unwrap();
     let pin=AbsoluteFile::open(&valid_name).unwrap();
     assert!(workspace.backup_restore(&backup,||false).is_err());
     assert_eq!(workspace.question_get(original["id"].as_i64().unwrap()).unwrap(),original);
-    assert_eq!(std::fs::read(&valid_name).unwrap(),b"original approved byte input");
+    assert_eq!(std::fs::read(&valid_name).unwrap(),old_bytes);
     drop(pin);
     assert_eq!(workspace.backup_restore(&backup,||false).unwrap()["ok"],true);
     assert_eq!(workspace.question_get(7).unwrap()["notes"],"个人笔记");

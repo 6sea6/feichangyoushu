@@ -49,7 +49,7 @@ fn restore_preupgrade_snapshot(){
     let cache=tempfile::tempdir_in(&root).unwrap();
     let validator=crate::course_files::NativeCourseValidator::new(&resources.join("pdfium")).unwrap();
     let checked=ValidatedBackup::open(&mut AbsoluteFile::open(&backup).unwrap(),cache.path(),&validator,||false).unwrap();
-    let restored=Workspace::open(WorkspaceConfig::new(root.join("reviewed-source/workspace")).unwrap()).unwrap();
+    let restored=Workspace::open(WorkspaceConfig::new(root.join("reviewed-source/workspace")).unwrap()).unwrap().with_backup_validator(std::sync::Arc::new(crate::course_files::NativeCourseValidator::new(&resources.join("pdfium")).unwrap()));
     restored.backup_restore(&checked,||false).unwrap();
     let mut archive=zip::ZipArchive::new(std::fs::File::open(&backup).unwrap()).unwrap();let mut bytes=vec![];archive.by_name("bank.sqlite3").unwrap().read_to_end(&mut bytes).unwrap();
     let sqlite=cache.path().join("reference.sqlite3");std::fs::write(&sqlite,bytes).unwrap();let db=rusqlite::Connection::open(sqlite).unwrap();
@@ -73,12 +73,12 @@ fn verify_v3_backup_restore(){
     let root=PathBuf::from(std::env::var_os("MATH_BANK_V3_QA_ROOT").expect("explicit QA root"));
     assert!(root.is_absolute()&&root.ends_with("qa/library-v3-20261027"));
     let resources=PathBuf::from(std::env::var_os("MATH_BANK_V3_QA_RESOURCES").expect("resources"));
-    let source=Workspace::open(WorkspaceConfig::new(root.join("staging-final/workspace")).unwrap()).unwrap();
+    let source=Workspace::open(WorkspaceConfig::new(root.join("staging-final/workspace")).unwrap()).unwrap().with_backup_validator(std::sync::Arc::new(crate::course_files::NativeCourseValidator::new(&resources.join("pdfium")).unwrap()));
     let path=root.join("v3-complete-backup.zip");source.backup_create(&path,||false).unwrap();
     let cache=tempfile::tempdir_in(&root).unwrap();
     let validator=crate::course_files::NativeCourseValidator::new(&resources.join("pdfium")).unwrap();
     let checked=ValidatedBackup::open(&mut AbsoluteFile::open(&path).unwrap(),cache.path(),&validator,||false).unwrap();
-    let restored=Workspace::open(WorkspaceConfig::new(root.join("restored/workspace")).unwrap()).unwrap();
+    let restored=Workspace::open(WorkspaceConfig::new(root.join("restored/workspace")).unwrap()).unwrap().with_backup_validator(std::sync::Arc::new(crate::course_files::NativeCourseValidator::new(&resources.join("pdfium")).unwrap()));
     restored.backup_restore(&checked,||false).unwrap();
     let db=rusqlite::Connection::open(source.config().database_path()).unwrap();
     let mut query=db.prepare("SELECT id FROM questions ORDER BY id").unwrap();
@@ -107,7 +107,7 @@ fn profile_actual_import() {
     let package=PathBuf::from(std::env::var_os("MATH_BANK_IMPORT_PROBE_PACKAGE").expect("package"));
     let original=PathBuf::from(std::env::var_os("MATH_BANK_IMPORT_PROBE_ORIGINAL").expect("original"));
     let resources=PathBuf::from(std::env::var_os("MATH_BANK_IMPORT_PROBE_RESOURCES").expect("resources"));
-    let workspace=Workspace::open(WorkspaceConfig::new(root.join("snapshot/workspace")).unwrap()).unwrap();
+    let workspace=Workspace::open(WorkspaceConfig::new(root.join("snapshot/workspace")).unwrap()).unwrap().with_backup_validator(std::sync::Arc::new(crate::course_files::NativeCourseValidator::new(&resources.join("pdfium")).unwrap()));
     let staging=root.join("probe-cache");std::fs::create_dir_all(&staging).unwrap();let imports=CourseImports::new(staging).unwrap();
     let validator=crate::course_files::NativeCourseValidator::new(&resources.join("pdfium")).unwrap();
     let before=workspace.metadata().unwrap()["counts"]["questions"].clone();

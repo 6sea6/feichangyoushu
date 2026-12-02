@@ -1,3 +1,7 @@
+import {sanitizePreviewBody} from './previewHtml';
+import {displayAssetSource, previewAssetBase} from './displayAssets';
+export {continuousPreviewCss} from './previewStyles';
+
 type FigureHint = {id: string; role?: string; complexity?: string; panel_grid?: {rows: number; columns: number}};
 export type PreviewQuestion = {
   stem_html?: string; pages?: { id?: string; html: string }[];
@@ -10,7 +14,7 @@ export type PreviewQuestion = {
 const screenReferences = {short: [200, 225, 250], solution: [240, 265, 290]};
 const levels = ['simple', 'standard', 'complex'];
 
-function markFigureSizes(body: HTMLElement, question: PreviewQuestion, pageId?: string): void {
+function markFigureSizes(body: HTMLElement, question: PreviewQuestion, assetBase: string, pageId?: string): void {
   const page = question.course_layout?.find(p => p.id === pageId);
   const hints = question.print_layout?.figures || [];
   const kind = question.preview_question_type || question.question_type;
@@ -19,7 +23,7 @@ function markFigureSizes(body: HTMLElement, question: PreviewQuestion, pageId?: 
     if (image.closest('.source-panel')) return;
     const group = image.closest('.figure-group')!;
     const id = image.getAttribute('data-figure-id') || group.getAttribute('data-figure-id');
-    const matches = (page?.figures || []).filter(f => f.src === image.getAttribute('src') && (!id || f.id === id));
+    const matches = (page?.figures || []).filter(f => displayAssetSource(f.src, assetBase) === image.getAttribute('src') && (!id || f.id === id));
     // An edited or ambiguous reference must never borrow another picture's hint.
     const hint = matches.length === 1 ? hints.find(h => h.id === matches[0].id) : undefined;
     const sourceRole = hint?.role || image.getAttribute('data-print-role') || group.getAttribute('data-print-role');
@@ -40,80 +44,163 @@ function markFigureSizes(body: HTMLElement, question: PreviewQuestion, pageId?: 
   });
 }
 
-function previewWindow(root: Document | ShadowRoot): Window & typeof globalThis {
-  const owner = root.nodeType === Node.DOCUMENT_NODE ? (root as Document) : (root as ShadowRoot).ownerDocument;
-  return (owner?.defaultView || window) as Window & typeof globalThis;
+type PreviewRoot = Document | ShadowRoot;
+
+function planFigureSizes(question: HTMLElement) {
+  const view = question.ownerDocument.defaultView!;
+  const images = Array.from(question.querySelectorAll<HTMLElement>('[data-preview-reference-px]'));
+  if (!images.length) return;
+  const reference = Math.min(...images.map(image => Number(image.dataset.previewReferencePx)));
+  const sizes = images.flatMap(image => {
+    let width = 0, height = 0;
+    if (image instanceof view.HTMLImageElement) {
+      width = image.naturalWidth; height = image.naturalHeight;
+    } else if (image instanceof view.SVGSVGElement) {
+      width = image.viewBox.baseVal.width || image.width.baseVal.value;
+      height = image.viewBox.baseVal.height || image.height.baseVal.value;
+    }
+    if (!(width > 0 && height > 0)) return [];
+    const option = !!image.closest('.option-figure');
+    const rows = !option ? Number(image.dataset.previewPanelRows || 1) : 1;
+    const columns = !option ? Number(image.dataset.previewPanelColumns || 1) : 1;
+    const hasPanels = !option && !!image.dataset.previewPanelRows;
+    const shortSide = !option && ['composite', 'flowchart'].includes(image.dataset.previewRole || '');
+    const unit = hasPanels ? Math.max(width / columns, height / rows)
+      : shortSide ? Math.min(width, height) : Math.max(width, height);
+    const scale = reference / unit;
+    const group = image.closest<HTMLElement>('.figure-group');
+    if (!group) return [];
+    return [{image, group, width: width * scale, height: height * scale, widthLimit: 340 * columns, heightLimit: 340 * rows}];
+  });
+  if (!sizes.length) return;
+  const limit = Math.min(1, ...sizes.flatMap(size => [size.widthLimit / size.width, size.heightLimit / size.height]));
+  // A compound bitmap stays intact. Only explicitly recorded independent
+  // panels expand its ceiling; keep ordinary rails unchanged and leave room
+  // for prose when an expanded compound image shares the text's row.
+  const ceiling = Math.max(340, ...sizes.map(size => size.widthLimit));
+  const railLimit = Math.min(ceiling, Math.max(340, question.getBoundingClientRect().width * .45));
+  return {question, rail: question.querySelector<HTMLElement>(':scope > .continuous-figures'), railLimit, sizes, limit, view};
 }
 
-/** Fit the whole question together, starting from intrinsic sizes on every resize. */
-export function fitPreviewFigures(doc: Document | ShadowRoot): void {
-  const view = previewWindow(doc);
-  doc.querySelectorAll<HTMLElement>('.continuous-question').forEach(question => {
-    const images = Array.from(question.querySelectorAll<HTMLElement>('[data-preview-reference-px]'));
-    if (!images.length) return;
-    const reference = Math.min(...images.map(image => Number(image.dataset.previewReferencePx)));
-    const sizes = images.flatMap(image => {
-      let width = 0, height = 0;
-      if (image instanceof view.HTMLImageElement) {
-        width = image.naturalWidth; height = image.naturalHeight;
-      } else if (image instanceof view.SVGSVGElement) {
-        width = image.viewBox.baseVal.width || image.width.baseVal.value;
-        height = image.viewBox.baseVal.height || image.height.baseVal.value;
-      }
-      if (!(width > 0 && height > 0)) return [];
-      const option = !!image.closest('.option-figure');
-      const rows = !option ? Number(image.dataset.previewPanelRows || 1) : 1;
-      const columns = !option ? Number(image.dataset.previewPanelColumns || 1) : 1;
-      const hasPanels = !option && !!image.dataset.previewPanelRows;
-      const shortSide = !option && ['composite', 'flowchart'].includes(image.dataset.previewRole || '');
-      const unit = hasPanels ? Math.max(width / columns, height / rows)
-        : shortSide ? Math.min(width, height) : Math.max(width, height);
-      const scale = reference / unit;
-      return [{image, width: width * scale, height: height * scale, widthLimit: 340 * columns, heightLimit: 340 * rows}];
-    });
-    if (!sizes.length) return;
-    const limit = Math.min(1, ...sizes.flatMap(size => [size.widthLimit / size.width, size.heightLimit / size.height]));
-    // A compound bitmap stays intact. Only explicitly recorded independent
-    // panels expand its ceiling; keep ordinary rails unchanged and leave room
-    // for prose when an expanded compound image shares the text's row.
-    const ceiling = Math.max(340, ...sizes.map(size => size.widthLimit));
-    const railLimit = Math.min(ceiling, Math.max(340, question.getBoundingClientRect().width * .45));
-    question.style.setProperty('--preview-rail-limit', `${railLimit}px`);
-    const setWidth = (image: HTMLElement, width: number) => {
-      const value = `${Math.round(width * 1000) / 1000}px`;
-      if (image.style.getPropertyValue('--preview-figure-width') !== value) image.style.setProperty('--preview-figure-width', value);
-    };
-    // Reset to the shared nominal sizes before measuring columns. Measuring the
-    // previous shrunken rail would prevent it growing again in a wider window.
-    sizes.forEach(({image,width}) => setWidth(image, width * limit));
-    const available = sizes.map(({image,width}) => {
-      const group = image.closest('.figure-group')!;
+function setStyle(element: HTMLElement, property: string, value: string) {
+  if (element.style.getPropertyValue(property) !== value) element.style.setProperty(property, value);
+}
+
+function setFigureWidth(image: HTMLElement, width: number) {
+  setStyle(image, '--preview-figure-width', `${Math.round(width * 1000) / 1000}px`);
+}
+
+/** Fit all dirty previews in phases. Grid column widths depend on the nominal image sizes. */
+function fitFigureRoots(roots: PreviewRoot[]): void {
+  const questions = roots.flatMap(root => Array.from(root.querySelectorAll<HTMLElement>('.continuous-question')));
+  const plans = questions.map(planFigureSizes).filter(plan => plan !== undefined);
+  for (const {question, railLimit, sizes, limit} of plans) {
+    setStyle(question, '--preview-rail-limit', `${railLimit}px`);
+    for (const {image, width} of sizes) setFigureWidth(image, width * limit);
+  }
+
+  const measured = plans.map(({rail, sizes, limit, view}) => {
+    let gap = 20;
+    if (rail && rail.childElementCount > 1) {
+      const groups = Array.from(rail.children);
+      const totalWidth = groups.reduce((sum, group) => sum + group.getBoundingClientRect().width, 0);
+      const spare = (rail.clientWidth - totalWidth) / (groups.length - 1);
+      if (spare >= 8) gap = Math.min(20, Math.floor(spare));
+    }
+    const available = sizes.map(({group, width}) => {
       const style = view.getComputedStyle(group);
-      const inner = group.getBoundingClientRect().width - ['paddingLeft','paddingRight','borderLeftWidth','borderRightWidth']
-        .reduce((sum, key) => sum + (parseFloat(style[key as keyof CSSStyleDeclaration] as string) || 0), 0);
+      const edges = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth];
+      const inner = group.getBoundingClientRect().width - edges.reduce((sum, value) => sum + (parseFloat(value) || 0), 0);
       return inner > 0 ? inner / (width * limit) : 1;
     });
-    const fit = Math.min(1, ...available);
-    sizes.forEach(({image,width}) => setWidth(image, width * limit * fit));
+    return {rail, gap, sizes, scale: limit * Math.min(1, ...available)};
+  });
+  for (const {rail, gap, sizes, scale} of measured) {
+    if (rail && rail.childElementCount > 1) setStyle(rail, 'column-gap', `${gap}px`);
+    for (const {image, width} of sizes) setFigureWidth(image, width * scale);
+  }
+}
+
+export function fitPreviewFigures(root: PreviewRoot): void {
+  fitFigureRoots([root]);
+}
+
+/** Measure max-content widths together, including the actual rendered MathML. */
+function fitOptionRoots(roots: PreviewRoot[]): void {
+  const groups = roots.flatMap(root => Array.from(root.querySelectorAll<HTMLElement>('.continuous-text-options')));
+  const plans = groups.map(group => ({
+    group,
+    available: group.clientWidth,
+    gap: parseFloat(group.ownerDocument.defaultView!.getComputedStyle(group).columnGap) || 0,
+    options: Array.from(group.children, node => {
+      const option = node as HTMLElement;
+      return {option, style: option.style.cssText};
+    }),
+  }));
+  for (const {options} of plans) {
+    for (const {option} of options) {
+      Object.assign(option.style, {position:'absolute', visibility:'hidden', width:'max-content', maxWidth:'none', whiteSpace:'nowrap'});
+    }
+  }
+  const columns = plans.map(({options, gap, available}) => {
+    const widest = Math.max(0, ...options.map(({option}) => option.getBoundingClientRect().width));
+    return [4, 2, 1].find(count => widest * count + gap * (count - 1) <= available) || 1;
+  });
+  plans.forEach(({group, options}, index) => {
+    for (const {option, style} of options) option.style.cssText = style;
+    setStyle(group, 'grid-template-columns', `repeat(${columns[index]}, minmax(0, 1fr))`);
   });
 }
 
-/** Choose whole rows from the options' rendered text/MathML widths in this preview. */
-export function fitTextOptions(doc: Document | ShadowRoot): void {
-  const view = previewWindow(doc);
-  doc.querySelectorAll<HTMLElement>('.continuous-text-options').forEach(group => {
-    const widths = Array.from(group.children).map(option => {
-      const el = option as HTMLElement, saved = el.style.cssText;
-      Object.assign(el.style, {position:'absolute', visibility:'hidden', width:'max-content', maxWidth:'none', whiteSpace:'nowrap'});
-      const width = el.getBoundingClientRect().width;
-      el.style.cssText = saved;
-      return width;
-    });
-    const gap = parseFloat(view.getComputedStyle(group).columnGap) || 0;
-    const widest = Math.max(...widths);
-    const columns = [4, 2, 1].find(count => widest * count + gap * (count - 1) <= group.clientWidth) || 1;
-    group.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+export function fitTextOptions(root: PreviewRoot): void {
+  fitOptionRoots([root]);
+}
+
+const observedHosts = new Map<HTMLElement, {root: ShadowRoot; width?: number}>();
+const dirtyRoots = new Set<ShadowRoot>();
+let observer: ResizeObserver | undefined;
+let frame: number | undefined;
+
+function schedulePreviewFit(root: ShadowRoot) {
+  dirtyRoots.add(root);
+  if (frame !== undefined) return;
+  frame = requestAnimationFrame(() => {
+    frame = undefined;
+    const roots = Array.from(dirtyRoots);
+    dirtyRoots.clear();
+    fitFigureRoots(roots);
+    fitOptionRoots(roots);
   });
+}
+
+export function observePreviewLayout(host: HTMLElement, root: ShadowRoot): () => void {
+  observer ??= new ResizeObserver(entries => {
+    for (const entry of entries) {
+      const item = observedHosts.get(entry.target as HTMLElement);
+      const width = entry.contentRect.width;
+      if (item && (item.width === undefined || Math.abs(width - item.width) > 0.5)) {
+        item.width = width;
+        schedulePreviewFit(item.root);
+      }
+    }
+  });
+  const onLoad = () => schedulePreviewFit(root);
+  observedHosts.set(host, {root});
+  observer.observe(host);
+  root.addEventListener('load', onLoad, true);
+  schedulePreviewFit(root);
+  return () => {
+    root.removeEventListener('load', onLoad, true);
+    observer?.unobserve(host);
+    observedHosts.delete(host);
+    dirtyRoots.delete(root);
+    if (!observedHosts.size) {
+      observer?.disconnect();
+      observer = undefined;
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+    }
+  };
 }
 
 function signature(node: Node): string {
@@ -508,33 +595,56 @@ export function alignMathSystemLabels(root: ParentNode): void {
   }
 }
 
-const MAX_CONTINUOUS_HTML_CACHE = 500;
-const continuousHtmlCache = new Map<string, string>();
+// The content stays private. Only objects created after sanitization can be displayed.
+declare const preparedTag: unique symbol;
+export type PreparedPreview = {readonly [preparedTag]: true};
+const preparedBodies = new WeakMap<PreparedPreview, HTMLElement>();
+type CachedPreview = {
+  assetBase: string;
+  hasPages: boolean;
+  kind?: string;
+  stem?: string;
+  courseLayout: PreviewQuestion['course_layout'];
+  printLayout: PreviewQuestion['print_layout'];
+  preview: PreparedPreview;
+};
+const continuousCache = new WeakMap<object, CachedPreview>();
 
-function continuousCacheKey(question: PreviewQuestion): string {
-  return JSON.stringify([
-    question.preview_question_type ?? question.question_type ?? '',
-    question.stem_html ?? '',
-    question.pages ?? null,
-    question.course_layout ?? null,
-    question.print_layout ?? null,
-  ]);
+function preparedBody(body: HTMLElement): PreparedPreview {
+  const preview = Object.freeze({}) as PreparedPreview;
+  preparedBodies.set(preview, body);
+  return preview;
 }
 
-export function normalizePreviewMathHtml(html: string): string {
-  if (!html || html.startsWith('<div class="continuous-question">') || !html.toLowerCase().includes('<mtable')) return html;
-  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
-  alignMathSystemLabels(doc.body);
-  return doc.body.innerHTML;
+export function preparePreview(input?: PreparedPreview | string, previewId?: string): PreparedPreview {
+  if (input && typeof input === 'object' && preparedBodies.has(input)) return input;
+  const source = typeof input === 'string' && input || '<p style="color:#87968e">暂无内容</p>';
+  const body = sanitizePreviewBody(source, previewAssetBase(previewId));
+  if (body.querySelector('mtable')) alignMathSystemLabels(body);
+  return preparedBody(body);
 }
 
-export function continuousQuestionHtml(question: PreviewQuestion): string {
-  const cacheKey = continuousCacheKey(question);
-  const cached = continuousHtmlCache.get(cacheKey);
-  if (cached !== undefined) {
-    continuousHtmlCache.delete(cacheKey);
-    continuousHtmlCache.set(cacheKey, cached);
-    return cached;
+export function previewMarkup(preview: PreparedPreview): string {
+  return preparedBodies.get(preview)?.innerHTML ?? '';
+}
+
+export function mountPreview(target: HTMLElement, preview: PreparedPreview): void {
+  const body = preparedBodies.get(preview);
+  target.replaceChildren(...Array.from(body?.childNodes ?? [], node => target.ownerDocument.importNode(node, true)));
+}
+
+export function prepareContinuousQuestion(question: PreviewQuestion, previewId?: string): PreparedPreview {
+  const assetBase = previewAssetBase(previewId);
+  // A shallow question copy shares its immutable pages or layout. An edited draft
+  // can reuse the saved id/revision, so check every input that affects its display.
+  const pageSource = question.pages?.length ? question.pages : undefined;
+  const key = pageSource ?? question.course_layout ?? question.print_layout ?? question;
+  const kind = question.preview_question_type || question.question_type;
+  const stem = pageSource ? undefined : question.stem_html;
+  const cached = continuousCache.get(key);
+  if (cached && cached.hasPages === !!pageSource && cached.assetBase === assetBase && cached.kind === kind && cached.stem === stem &&
+      cached.courseLayout === question.course_layout && cached.printLayout === question.print_layout) {
+    return cached.preview;
   }
   const pages = question.pages?.length ? question.pages.map(p => p.html) : [question.stem_html || ''];
   const output = document.createElement('div');
@@ -543,9 +653,10 @@ export function continuousQuestionHtml(question: PreviewQuestion): string {
   const figures = document.createElement('aside'); figures.className = 'continuous-figures';
   const images = new Set<string>();
   let firstPrefix: string[] = [];
+  let previousSummary: Element | null = null;
   pages.forEach((html, pageIndex) => {
-    const body = new DOMParser().parseFromString(html, 'text/html').body;
-    markFigureSizes(body, question, question.pages?.[pageIndex]?.id);
+    const body = sanitizePreviewBody(typeof html === 'string' ? html : '', assetBase);
+    markFigureSizes(body, question, assetBase, question.pages?.[pageIndex]?.id);
     alignMathSystemLabels(body);
     body.querySelectorAll('.slide-head,script,style').forEach(el => el.remove());
     // Only exact, content-free continuation notices are removed.
@@ -614,36 +725,24 @@ export function continuousQuestionHtml(question: PreviewQuestion): string {
       ['height','min-height','max-height','top','left','right','bottom','position','transform','padding-top','padding-bottom','margin-top','margin-bottom','width'].forEach(prop => el.style.removeProperty(prop));
       if (!el.getAttribute('style')) el.removeAttribute('style');
     });
+    const summary = body.firstElementChild;
+    if (summary?.matches('.continuation-summary') && previousSummary?.isEqualNode(summary)) summary.remove();
+    previousSummary = summary?.matches('.continuation-summary') ? summary : null;
     const section = document.createElement('div'); section.className = 'continuous-section';
     section.append(...Array.from(body.childNodes)); text.append(section);
   });
   output.append(text); if (figures.childNodes.length) output.append(figures);
-  const rendered = output.outerHTML;
-  continuousHtmlCache.set(cacheKey, rendered);
-  while (continuousHtmlCache.size > MAX_CONTINUOUS_HTML_CACHE) {
-    continuousHtmlCache.delete(continuousHtmlCache.keys().next().value!);
-  }
-  return rendered;
+  if (figures.childElementCount > 1) output.classList.add('continuous-multiple-figures');
+  const body = document.createElement('div');
+  body.append(output);
+  const preview = preparedBody(body);
+  continuousCache.set(key, {
+    hasPages:!!pageSource, assetBase, kind, stem, courseLayout:question.course_layout, printLayout:question.print_layout, preview,
+  });
+  return preview;
 }
 
-export const continuousPreviewCss = `
-.continuous-question{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:start}
-.continuous-figures{width:max-content;max-width:var(--preview-rail-limit,340px);min-width:0;justify-self:end}
-.continuous-question:not(:has(.continuous-figures)){grid-template-columns:minmax(0,1fr)}
-.continuous-text,.continuous-section,.continuous-question .qtext,.continuous-question .source-page,.continuous-question .fixed-source-question{height:auto!important;min-height:0!important;max-height:none!important;padding:0!important;position:static!important;inset:auto!important;transform:none!important;overflow:visible!important;max-width:100%!important;width:auto!important}
-.continuous-question .figure-group{float:none!important;display:block!important;padding:0!important;margin:0 0 12px!important;max-width:100%!important}
-.continuous-question .figure-group>img,.continuous-question .figure-group>svg{display:block}
-.continuous-figures>.figure-group:last-child{margin-bottom:0!important}
-.continuous-question .continuous-figures img,.continuous-question .continuous-figures svg{max-width:100%!important;max-height:none!important;width:var(--preview-figure-width,265px)!important;height:auto!important;object-fit:contain}
-.continuous-options{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:14px 0}
-.continuous-text-options{display:grid;grid-template-columns:minmax(0,1fr);gap:10px 16px;margin:10px 0;align-items:baseline}
-.continuous-text-options>p.option{margin:0;min-width:0}
-.continuous-text-options .option-label{margin-right:6px}
-.continuous-question .continuous-options .option-figure{display:flex!important;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;margin:0!important;min-width:0}
-.continuous-question .continuous-options .option-figure img,.continuous-question .continuous-options .option-figure svg{max-width:100%!important;max-height:none!important;width:var(--preview-figure-width,225px)!important;height:auto!important;object-fit:contain}
-@media(max-width:700px){.continuous-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.continuous-question .source-panel{clear:both}.continuous-section:empty{display:none}
-@media(max-width:600px){.continuous-question{grid-template-columns:minmax(0,1fr)}.continuous-figures{max-width:100%;justify-self:end}}
-mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"]{text-align:-webkit-left;text-align:left}
-mtable[columnalign="right"]>mtr>mtd,mtd[columnalign="right"]{text-align:-webkit-right;text-align:right}
-`;
+/** String adapter for callers that render a standalone preview document. */
+export function continuousQuestionHtml(question: PreviewQuestion): string {
+  return previewMarkup(prepareContinuousQuestion(question));
+}

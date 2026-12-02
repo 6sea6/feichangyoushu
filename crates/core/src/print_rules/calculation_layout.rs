@@ -28,17 +28,20 @@ pub fn normalize_numbered_exercises(root:&mut Node){
     root.children=result;
 }
 pub fn configure_calculations(pages:&mut[Node],lines:u32,metrics:&impl super::PrintMetrics)->bool{
+ configure_calculations_in(pages,lines,metrics,super::PAGE_WIDTH_MM)
+}
+pub(crate) fn configure_calculations_in(pages:&mut[Node],lines:u32,metrics:&impl super::PrintMetrics,width:f64)->bool{
  fn has_blank(node:&Node)->bool{node.has_class("blank")||node.has_class("answer-parentheses")||node.children.iter().filter_map(Tree::element).any(has_blank)}
- fn visit(node:&mut Node,lines:u32,metrics:&impl super::PrintMetrics,found:&mut bool){
+ fn visit(node:&mut Node,lines:u32,metrics:&impl super::PrintMetrics,found:&mut bool,width:f64){
   if node.has_class("calculation-items"){
    *found=true;for cell in node.children.iter_mut().filter_map(Tree::element_mut){cell.children.retain(|child|!child.has_class("calculation-space"));}
-   let cells=node.children.iter().filter_map(Tree::element).cloned().collect::<Vec<_>>();let columns=super::answer_space::option_columns(&cells,175./super::PT_MM,metrics,super::FONT_PT,8.,&[]).unwrap_or(1).min(2);
+   let cells=node.children.iter().filter_map(Tree::element).cloned().collect::<Vec<_>>();let columns=super::answer_space::option_columns(&cells,width/super::PT_MM,metrics,super::FONT_PT,8.,&[]).unwrap_or(1).min(2);
    node.set_attr("class",format!("subitems cols{columns} calculation-items"));node.set_attr("data-print-columns",columns.to_string());
    for cell in node.children.iter_mut().filter_map(Tree::element_mut){if lines>0&&!has_blank(cell){let mut space=with_class("div","calculation-space",Vec::new());space.set_attr("data-answer-lines",lines.to_string());cell.children.push(space.into());}}
   }
-  for child in node.children.iter_mut().filter_map(Tree::element_mut){visit(child,lines,metrics,found)}
+  for child in node.children.iter_mut().filter_map(Tree::element_mut){visit(child,lines,metrics,found,width)}
  }
- let(mut found,mut last)=(false,false);for page in pages{visit(page,lines,metrics,&mut found);if let Some(meaningful)=page.children.iter().rev().find(|tree|tree.element().is_some()||!tree.text().trim_matches(whitespace).is_empty()){last=meaningful.has_class("calculation-items")}}
+ let(mut found,mut last)=(false,false);for page in pages{visit(page,lines,metrics,&mut found,width);if let Some(meaningful)=page.children.iter().rev().find(|tree|tree.element().is_some()||!tree.text().trim_matches(whitespace).is_empty()){last=meaningful.has_class("calculation-items")}}
  found&&last
 }
 #[cfg(test)]mod configuration_tests{#[test]fn working_areas_match_python(){let data:serde_json::Value=serde_json::from_str(include_str!("fixtures/legacy_rules.json")).unwrap();for case in data["configured_calculations"].as_array().unwrap(){let mut tree=crate::export_tree::parse(case["source"].as_str().unwrap());super::normalize_numbered_exercises(&mut tree);let mut pages=vec![tree];let actual=super::configure_calculations(&mut pages,case["lines"].as_u64().unwrap()as u32,&crate::print_rules::answer_space::tests::Metrics);assert_eq!(pages[0].serialize(),case["expected"].as_str().unwrap(),"{case}");assert_eq!(actual,case["tail"].as_bool().unwrap());}}}

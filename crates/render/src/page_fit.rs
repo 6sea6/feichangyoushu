@@ -466,6 +466,62 @@ fn finite(value: f64) -> Option<f64> {
     (value.is_finite() && value >= 0.).then_some(value)
 }
 
+/// Trial order shared by exam pagination and the standalone template adapter.
+pub(crate) fn recovery_steps(
+    max_red: u8,
+    min_scale: u8,
+    scalable: bool,
+) -> impl Iterator<Item = (u8, u8)> {
+    (1..=max_red).map(|p| (p, 100)).chain(
+        (min_scale..100)
+            .rev()
+            .filter(move |_| scalable)
+            .map(move |s| (max_red, s)),
+    )
+}
+
+/// Feed actual ink/group measurements to the same cursor used for exam page tails.
+pub fn measured_group_trials(
+    page_height: f64,
+    remaining: f64,
+    group: f64,
+    picture_height: f64,
+    reducible_spacing: f64,
+    line_saving: f64,
+) -> Vec<serde_json::Value> {
+    let spec = crate::PrintLayoutSpec::standard_a4();
+    let mut out = Vec::new();
+    for (reduction, scale) in std::iter::once((0, 100)).chain(recovery_steps(
+        spec.max_spacing_reduction_pct,
+        spec.auto_picture_scale_range.0,
+        true,
+    )) {
+        for tight in [false, true]
+            .into_iter()
+            .filter(|tight| !tight || spec.allow_tight_line_spacing)
+        {
+            let saved = reducible_spacing * f64::from(reduction) / 100.
+                + if tight { line_saving } else { 0. };
+            let height = (group - picture_height * (1. - f64::from(scale) / 100.)).max(0.);
+            let fits = [SAFE_BOTTOM, PHYSICAL_BOTTOM].map(|bottom| {
+                let mut c = Cursor {
+                    page: 1,
+                    used: (page_height - remaining - saved).max(0.),
+                    space: 0.,
+                    known: true,
+                };
+                c.advance_in_page(&[Unit::body(height, true)], page_height, bottom)
+                    .is_some()
+                    && c.page == 1
+            });
+            out.push(
+                serde_json::json!({"reduction":reduction,"scale":scale,"tight":tight,"fits":fits}),
+            );
+        }
+    }
+    out
+}
+
 fn lines(
     items: &[Inline],
     width: f64,
@@ -764,6 +820,7 @@ fn height_mm_of_content(
         conservative,
         0.,
         spec,
+        None,
     )?;
     let (mut height, mut gap) = (0f64, 0f64);
     for unit in units {
@@ -902,6 +959,7 @@ fn blocks(
         conservative,
         0.,
         &PrintLayoutSpec::standard_a4(),
+        None,
     )
 }
 
@@ -942,11 +1000,33 @@ pub(crate) fn blocks_with_cell_leading(
         conservative,
         first_cell_leading,
         &PrintLayoutSpec::standard_a4(),
+        None,
     )
 }
 
+fn unbroken_units(units: &[Unit]) -> Option<[Unit; 3]> {
+    let mut height = 0.;
+    let mut gap: f64 = 0.;
+    let mut leading = 0.;
+    let mut pictures = 0;
+    let mut started = false;
+    for unit in units {
+        if unit.page_break { return None; }
+        if unit.space {
+            gap = gap.max(unit.height);
+        } else {
+            if started { height += gap; } else { leading = gap; }
+            started = true;
+            height += unit.height;
+            pictures += unit.pictures;
+            gap = 0.;
+        }
+    }
+    Some([Unit::space(leading), Unit::with_pictures(height, pictures), Unit::space(gap)])
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn blocks_with_cell_leading_and_spec(
+fn blocks_with_cell_leading_and_spec(
     contents: &[Block],
     width: f64,
     spacing: Spacing,
@@ -955,12 +1035,15 @@ pub(crate) fn blocks_with_cell_leading_and_spec(
     conservative: bool,
     first_cell_leading: f64,
     spec: &PrintLayoutSpec,
+    question: Option<&ExportQuestion>,
 ) -> Option<Vec<Unit>> {
     let body_width = spec.body_width_mm();
     let body_font_pt = spec.body_font_pt;
     let mut out = vec![];
     let mut index = 0;
+    let mut keep_from = None;
     while index < contents.len() {
+        let start = out.len();
         let block = &contents[index];
         let next = contents.get(index + 1);
         match block {
@@ -1259,6 +1342,7 @@ pub(crate) fn blocks_with_cell_leading_and_spec(
                             conservative,
                             0.,
                             spec,
+                            None,
                         )?;
                         if units.iter().any(|unit| unit.page_break) {
                             return None;
@@ -1335,9 +1419,42 @@ pub(crate) fn blocks_with_cell_leading_and_spec(
                 }
             }
         }
+        if let Some(question) = question {
+            if let Some(from) = keep_from.take() {
+                // Only the first printable fragment of the follower is bound.
+                // Keep its outside margins and all subsequent rows intact.
+                if let Some(offset) = out[start..].iter().position(|u| !u.space && !u.page_break) {
+                    let end = start + offset;
+                    if let Some([_, joined, _]) = unbroken_units(&out[from..=end])
+                        && joined.height <= spec.usable_height_mm() - SAFE_BOTTOM {
+                        out.splice(from..=end, [joined]);
+                    }
+                }
+            }
+            let opening = index == 0 && matches!(block, Block::Paragraph { .. })
+                && crate::box_contract::opening_prompt_keeps_with_next(next, question.keep_short_intro, 0);
+            if opening {
+                keep_from = out.iter().position(|u| !u.space);
+            } else if crate::box_contract::precedes_atomic_band(next) {
+                // The first short-question paragraph has break-after:auto in
+                // the PDF stylesheet. Word also emits keepNext for equations.
+                let keep = match block {
+                    Block::Paragraph { .. } | Block::Caption { .. } =>
+                        spacing.office || index != 0 || question.kind == crate::QuestionKind::Solution,
+                    Block::Formula { .. } => spacing.office,
+                    _ => false,
+                };
+                if keep { keep_from = out.iter().rposition(|u| !u.space && !u.page_break); }
+            }
+        }
         index += 1;
     }
     Some(out)
+}
+
+fn append_working_lines(units: &mut Vec<Unit>, question: &ExportQuestion, line_height: f64) {
+    // Working lines can start a new page independently of the last reading unit.
+    units.extend((0..question.answer_lines).map(|_| Unit::body(line_height, false)));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1369,6 +1486,7 @@ fn group(
             conservative,
             0.,
             spec,
+            Some(question),
         )?);
         if teacher {
             if let Some(answer) = question.answer.as_ref().filter(|answer| answer.reviewed) {
@@ -1381,13 +1499,11 @@ fn group(
                     conservative,
                     0.,
                     spec,
+                    None,
                 )?);
             }
         } else if question.kind == crate::QuestionKind::Solution {
-            units.extend(
-                (0..question.answer_lines)
-                    .map(|_| Unit::body(spec.answer_line_height_mm, false)),
-            );
+            append_working_lines(&mut units, question, spec.answer_line_height_mm);
         }
     }
     Some(units)
@@ -1448,19 +1564,8 @@ pub fn fit_print_pages_for_output_with_progress(
         .iter()
         .any(|q| q.compact_spacing || q.spacing_reduction > 0 || q.tight_line_spacing);
     let original = document.clone();
-    let mut report = fit_reporting(document, metrics, progress);
+    let (mut report, reserved) = fit_reporting(document, metrics, progress);
     if !preexisting {
-        let reserved = report["joint_page_tail"]["adjustments"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|a| {
-                Some((
-                    a["first_question"].as_u64()? as usize - 1,
-                    a["last_question"].as_u64()? as usize,
-                ))
-            })
-            .collect::<Vec<_>>();
         progress(LayoutProgress {
             stage: "恢复无效压缩",
             percent: 95,
@@ -1470,6 +1575,7 @@ pub fn fit_print_pages_for_output_with_progress(
         report["unused_tightening_restoration"] =
             page_tail::restore_after_joint(document, &original, metrics, office, &reserved);
         report["shared_group_pagination"] = page_tail::keep_shared_groups(document, metrics, office);
+        progress(LayoutProgress { stage: "检查输出页尾", percent: 96, done: 0, total: 0 });
         report["output_tail_recovery"] =
             page_tail::recover_output_tail(document, &original, metrics, office);
         progress(LayoutProgress {
@@ -1484,6 +1590,7 @@ pub fn fit_print_pages_for_output_with_progress(
     if preexisting {
         report["shared_group_pagination"] = page_tail::keep_shared_groups(document, metrics, office);
     }
+    progress(LayoutProgress { stage: "复核解答题正文", percent: 99, done: 0, total: 0 });
     report["solution_text_preference"] = figure_choices::relax_solutions(document, metrics, office);
     progress(LayoutProgress {
         stage: "排版完成",
@@ -1496,16 +1603,15 @@ pub fn fit_print_pages_for_output_with_progress(
 
 pub fn fit_print_pages(document: &mut ExportDocument, metrics: &impl PrintMetrics) -> Value {
     let pass_metrics = PassMetrics::new(metrics);
-    fit_reporting(document, &pass_metrics, &mut |_| {})
+    fit_reporting(document, &pass_metrics, &mut |_| {}).0
 }
 
 fn fit_reporting(
     document: &mut ExportDocument,
     metrics: &(impl PrintMetrics + ?Sized),
     progress: &mut dyn FnMut(LayoutProgress),
-) -> Value {
+) -> (Value, Vec<(usize, usize)>) {
     let body_font_pt = document.layout_spec.body_font_pt;
-    let floor_scale = document.layout_spec.auto_picture_scale_range.0;
     let mut report = json!({
         "adjustments": [],
         "unknown_groups": 0,
@@ -1522,7 +1628,7 @@ fn fit_reporting(
         .any(|question| question.compact_spacing || question.spacing_reduction > 0 || question.tight_line_spacing)
     {
         crate::solution_intro::plan(document, metrics);
-        return report;
+        return (report, Vec::new());
     }
     let automatic = document
         .questions
@@ -1554,12 +1660,14 @@ fn fit_reporting(
     if !document.figure_choices_done {
         crate::short_flow::arrange(document, metrics);
     }
-    report["whole_page_tail"] = page_tail::arrange_with_progress(
+    let free_automatic = page_tail::resizable_owners(&original_choices);
+    let whole = page_tail::arrange_with_progress(
         document,
         metrics,
         &automatic,
         false,
         false,
+        Some(&free_automatic),
         &mut |done, total| {
             progress(LayoutProgress {
                 stage: "检查图片分页",
@@ -1569,22 +1677,9 @@ fn fit_reporting(
             });
         },
     );
-    let mut seen = std::collections::HashSet::new();
-    let exhausted = report["whole_page_tail"]["trials"]
-        .as_array()
-        .map(|ts| {
-            ts.iter()
-                .filter(|t| {
-                    t["picture_scale_percent"] == u64::from(floor_scale)
-                        && t["fits"] == false
-                        && seen.insert(t["last_question"].as_u64())
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    report["whole_page_tail"] = whole.report;
     let mut reselections = vec![];
-    for failed in exhausted {
+    for failed in whole.exhausted {
         progress(LayoutProgress {
             stage: "复核页尾排版方案",
             percent: 55,
@@ -1598,20 +1693,21 @@ fn fit_reporting(
             metrics,
             &automatic,
             &mut diagnostic,
-            &failed,
+            failed,
         ) {
-            let prior = report["whole_page_tail"].clone();
+            let prior = report["whole_page_tail"].take();
             *document = alternative;
             report["figure_layout"] = selection;
             report["whole_page_tail"] = tail;
-            report["whole_page_tail"]["prior_page_tail"] = prior;
+            if crate::layout_engine::detailed_report() { report["whole_page_tail"]["prior_page_tail"] = prior; }
         }
         reselections.push(diagnostic);
     }
-    if let Some(first) = reselections.first() {
+    if crate::layout_engine::detailed_report() && let Some(first) = reselections.first() {
         report["whole_page_tail"]["layout_reselection_attempt"] = first.clone();
     }
     report["whole_page_tail"]["layout_reselection_attempts"] = reselections.into();
+    progress(LayoutProgress { stage: "检查解答题分页", percent: 58, done: 0, total: 0 });
     report["individual_solution_recovery"] = figure_choices::recover_solutions(document, metrics);
     report["additional_page_tail"] = page_tail::arrange_with_progress(
         document,
@@ -1619,6 +1715,7 @@ fn fit_reporting(
         &automatic,
         true,
         false,
+        None,
         &mut |done, total| {
             progress(LayoutProgress {
                 stage: "检查正文分页",
@@ -1627,13 +1724,14 @@ fn fit_reporting(
                 total,
             });
         },
-    );
+    ).report;
     report["single_reader_page_tail"] = page_tail::arrange_with_progress(
         document,
         metrics,
         &automatic,
         false,
         true,
+        None,
         &mut |done, total| {
             progress(LayoutProgress {
                 stage: "复核页尾空间",
@@ -1642,7 +1740,7 @@ fn fit_reporting(
                 total,
             });
         },
-    );
+    ).report;
     report["combined_page_tail"] = page_tail::combine_with_progress(
         document,
         metrics,
@@ -1656,12 +1754,7 @@ fn fit_reporting(
             });
         },
     );
-    let free_automatic = original_choices
-        .auto_figures
-        .iter()
-        .map(|a| a.question)
-        .collect();
-    report["joint_page_tail"] = page_tail::joint_reselect(
+    let joint = page_tail::joint_reselect(
         document,
         metrics,
         &free_automatic,
@@ -1675,15 +1768,18 @@ fn fit_reporting(
             });
         },
     );
-    let trace = report["whole_page_tail"]["trace"].clone();
+    report["joint_page_tail"] = joint.report;
+    if crate::layout_engine::detailed_report() {
+        report["page_tail_trace"] = report["whole_page_tail"]["trace"].clone();
+    }
+    progress(LayoutProgress { stage: "对齐作答区", percent: 94, done: 0, total: 0 });
     crate::answer_alignment::plan(document, metrics);
     crate::solution_intro::plan(document, metrics);
-    report["page_tail_trace"] = trace;
     report["short_question_flows"] = document
         .short_flows
         .iter()
         .map(|f| json!({"first_question": f.first + 1, "last_question": f.first + f.count}))
         .collect::<Vec<_>>()
         .into();
-    report
+    (report, joint.reserved)
 }

@@ -4,7 +4,7 @@ use crate::{
     course_merge::{self, ChangeKind},
     course_package::{CourseBinaryValidator, ValidatedCoursePackage},
     course_publication::Publication, projection,
-    workspace::{bump_workspace_revision, decode_record},
+    workspace::{bump_workspace_revision, decode_question},
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
@@ -62,7 +62,7 @@ fn questions(connection: &Connection, incoming: &[Value]) -> Result<HashMap<Stri
         let source = question["source_key"].as_str().unwrap();
         let row: Option<(i64, String)> = query.query_row([source], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
         if let Some((identity, payload)) = row {
-            result.insert(source.to_owned(), decode_record(identity, &payload)?);
+            result.insert(source.to_owned(), decode_question(identity, &payload)?);
         }
     }
     Ok(result)
@@ -269,7 +269,7 @@ impl CourseImports {
             verify_baselines(&connection)?;
         }
         if is_cancelled() { return Err(CoreError::Cancelled); }
-        let backup = backup::create_recovery_snapshot(workspace.config(), "课程导入前-", 2, &mut is_cancelled)?;
+        let backup = backup::create_recovery_snapshot(workspace, backup::RecoveryPoint::BeforeCourseImport, 2, &mut is_cancelled)?;
         if is_cancelled() { return Err(CoreError::Cancelled); }
         let mut connection = workspace.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -299,9 +299,9 @@ impl CourseImports {
                     }
                     identity
                 } else {
-                    transaction.execute("INSERT INTO questions(source_key,payload) VALUES (?,?)", params![merged["source_key"].as_str().unwrap(),serde_json::to_string(&merged)?])?;
+                    let id = crate::workspace::insert_question(&transaction, &merged)?;
                     result["new"] = (result["new"].as_u64().unwrap()+1).into();
-                    transaction.last_insert_rowid()
+                    id
                 };
                 projection::project_question(&transaction,identity,&merged)?;
                 identities.push(identity);

@@ -191,18 +191,16 @@ fn legacy_tables_and_unknown_payload_fields_survive_rebuild_and_base_backup() {
             .unwrap(),
         0
     );
-    for table in [
-        "baskets",
-        "snapshots",
-        "mistakes",
-        "jobs",
-        "settings",
-        "datasets",
+    for query in [
+        "SELECT payload FROM baskets WHERE id=41",
+        "SELECT payload FROM snapshots WHERE id=51",
+        "SELECT payload FROM mistakes WHERE id=61",
+        "SELECT payload FROM jobs WHERE id=71",
+        "SELECT payload FROM settings WHERE key='未来设置'",
+        "SELECT payload FROM datasets WHERE id='稳定课程'",
     ] {
         let actual: String = backup
-            .query_row(&format!("SELECT payload FROM {table}"), [], |row| {
-                row.get(0)
-            })
+            .query_row(query, [], |row| row.get(0))
             .unwrap();
         assert_eq!(actual, personal);
     }

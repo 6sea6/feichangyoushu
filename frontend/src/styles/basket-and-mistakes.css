@@ -1,0 +1,287 @@
+.panel {
+  background: #fff;
+  border: 1px solid #e3e9df;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.panel.compact {
+  padding: 25px;
+}
+
+.panel.compact h2,.panel.compact h3 {
+  margin-bottom: 17px;
+}
+
+.panel.compact>.muted {
+  margin-bottom: 20px;
+}
+
+.builder-layout {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) 310px;
+  gap: 22px;
+}
+
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #eaf0e3;
+  padding: 20px;
+  gap: 12px;
+}
+
+.panel-header .btn {
+  padding: 9px 11px;
+  font-size: 10px;
+}
+
+.count-pill {
+  font: 10px Arial;
+  margin-left: 6px;
+  color: #91a27e;
+  border-radius: 4px;
+  padding: 3px 6px;
+  background: #edf3e7;
+}
+
+.basket-title {
+  padding: 20px 22px 5px;
+}
+
+.basket-items {
+  padding: 0 22px;
+}
+
+.basket-item {
+  display: flex;
+  gap: 15px;
+  align-items: flex-start;
+  padding: 21px 0;
+  border-top: 1px solid #edf1e7;
+}
+
+.order-number {
+  background: #f1f6ea;
+  border: 1px solid #e1ead5;
+  border-radius: 7px;
+  font: 12px Arial;
+  color: #88a26d;
+  padding: 8px;
+  flex-shrink: 0;
+}
+
+.basket-item-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.item-title {
+  font-size: 13px;
+  font-weight: 600;
+  background: none;
+  color: #537149;
+  padding: 0;
+  line-height: 1.7;
+  text-align: left;
+  margin-bottom: 8px;
+}
+
+.inline-fields {
+  display: flex;
+  gap: 22px;
+  margin-top: 12px;
+}
+
+.inline-fields label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  color: #97a88b;
+}
+
+.inline-fields input {
+  width: 62px;
+  padding: 6px;
+  font-size: 11px;
+}
+
+.reorder {
+  display: flex;
+  gap: 2px;
+}
+
+.reorder button {
+  background: #f7faf2;
+  padding: 7px;
+  color: #8aa375;
+  border-radius: 5px;
+  display: flex;
+}
+
+.danger-text {
+  color: #bf8f7f!important;
+}
+
+.basket-summary {
+  background: #f7faf1;
+  border-top: 1px solid #e5eedd;
+  padding: 20px 24px;
+  color: #97a98b;
+  font-size: 12px;
+  display: flex;
+  gap: 6px;
+}
+
+.basket-summary>b {
+  color: #6b8c55;
+}
+
+.basket-summary>span {
+  margin-left: auto;
+}
+
+.basket-summary strong {
+  font-size: 20px;
+  color: #3f7048;
+  padding: 0 3px;
+}
+
+.builder-side {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.two-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 13px;
+}
+
+.full-width {
+  width: 100%;
+}
+
+.help-text {
+  font-size: 10px;
+  color: #a1b095;
+  margin-top: 12px;
+  line-height: 1.8;
+}
+
+.segmented {
+  display: flex;
+  background: #f3f7ec;
+  padding: 4px;
+  border-radius: 7px;
+  margin: 0 0 10px;
+}
+
+.segmented button {
+  flex: 1;
+  padding: 8px;
+  background: none;
+  border-radius: 4px;
+  color: #97ab85;
+  font-size: 11px;
+}
+
+.segmented button.active {
+  background: white;
+  box-shadow: 0 1px 5px #33472f09;
+  color: #537e43;
+}
+
+.segmented+.help-text {
+  margin-bottom: 16px;
+}
+
+.clear-selection {
+  justify-content: center;
+  font-size: 10px;
+}
+
+.mistake-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mistake-card {
+  padding: 22px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.mistake-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: #a7966a;
+  background: #faf4e6;
+  border-radius: 10px;
+  width: 44px;
+  height: 44px;
+}
+
+.mistake-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.mistake-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.amber-tag {
+  background: #fbf6e9;
+  border-color: #f0e7cc;
+  color: #b29e65;
+}
+
+.mistake-tags small {
+  font-size: 9px;
+  color: #a4b097;
+}
+
+.mistake-content p {
+  font-size: 11px;
+  color: #9ca993;
+  margin-top: 10px;
+}
+
+.review-record {
+  border-left: 2px solid #c4d7b4;
+  background: #f8fbf2;
+  padding: 11px 14px;
+}
+
+.review-record>div {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #6d915a;
+}
+
+.review-record small {
+  color: #a9b69c;
+  font-weight: 400;
+}
+
+.review-record p {
+  font-size: 12px;
+  color: #889e78;
+  margin-top: 7px;
+}
+
+.divider {
+  height: 1px;
+  background: #e7eddf;
+  margin: 8px 0;
+}

@@ -1,0 +1,45 @@
+/* Destructive confirmations and shared dialogs */
+
+.btn.danger {
+  background: #a4503a;
+  border-color: #a4503a;
+  color: #fff;
+}
+
+.btn.danger:hover {
+  background: #8b412e;
+  border-color: #8b412e;
+}
+
+.btn.danger:disabled {
+  background: #d9b9ae;
+  border-color: #d9b9ae;
+}
+
+.modal:focus {
+  outline: none;
+}
+
+.choice-message {
+  line-height: 1.8;
+  color: #3d4a40;
+}
+
+.choice-message p {
+  margin: 0 0 8px;
+}
+
+.choice-quote {
+  background: #f8f5ef;
+  border-left: 3px solid #d8c2a4;
+  padding: 8px 12px;
+  color: #6b5a45;
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.clear-selection:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}

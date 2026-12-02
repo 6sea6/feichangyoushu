@@ -15,6 +15,45 @@ fn request(source: ExportSource) -> ExportRequest {
 }
 
 #[test]
+fn legacy_basket_rows_match_preview_and_export_and_can_be_cleared() {
+    let (_directory, workspace, questions) = setup();
+    let one = questions[0]["id"].as_i64().unwrap();
+    let two = questions[1]["id"].as_i64().unwrap();
+    let ids = [two, one, two];
+    let db = rusqlite::Connection::open(workspace.config().database_path()).unwrap();
+    for (settings, expected_score, expected_space) in [
+        (json!({}), 5.0, 3),
+        (json!({"default_score":2.5,"answer_space":0,"space_mode":"manual"}), 2.5, 0),
+    ] {
+        let mut record = json!({"name":"旧题篮","question_ids":ids});
+        if settings != json!({}) {
+            record["settings"] = settings;
+            record["items"] = json!([]);
+        }
+        let payload = record.to_string();
+        db.execute("INSERT INTO baskets(payload) VALUES(?)", [&payload]).unwrap();
+        let basket_id = db.last_insert_rowid();
+        let export = request(ExportSource::Basket { basket_id, draft: None });
+        for rows in [
+            workspace.basket_questions_cards(basket_id).unwrap(),
+            workspace.export_input(&export).unwrap().questions,
+        ] {
+            assert_eq!(rows.iter().map(|row| row["id"].as_i64().unwrap()).collect::<Vec<_>>(), ids);
+            for row in rows {
+                assert_eq!(row["score"].as_f64(), Some(expected_score));
+                assert_eq!(row["answer_space"], expected_space);
+            }
+        }
+        let stored: String = db.query_row("SELECT payload FROM baskets WHERE id=?", [basket_id], |row| row.get(0)).unwrap();
+        assert_eq!(stored, payload);
+        workspace.basket_update(basket_id, &json!({"items":[], "complete_items":true})).unwrap();
+        assert_eq!(workspace.basket_get(basket_id).unwrap()["question_ids"], json!([]));
+        assert!(workspace.basket_questions_cards(basket_id).unwrap().is_empty());
+        assert!(matches!(workspace.export_input(&export), Err(CoreError::InvalidInput(_))));
+    }
+}
+
+#[test]
 fn catalog_and_basket_share_explicit_settings_and_original_constraints() {
     let (_dir, workspace, questions) = setup();
     let ids = questions.iter().map(|q| q["id"].as_i64().unwrap()).collect::<Vec<_>>();

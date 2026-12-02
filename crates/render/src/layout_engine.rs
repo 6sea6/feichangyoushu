@@ -6,21 +6,45 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, sync::Mutex, time::Instant};
 
-pub const LAYOUT_ENGINE_REVISION: &str = "print-profiles-17";
+pub const LAYOUT_ENGINE_REVISION: &str = "print-profiles-22";
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
 struct Entry { key: String, document: ExportDocument, report: Value, bytes: usize }
 #[derive(Default)]
 pub struct LayoutEngine { cache: Mutex<VecDeque<Entry>> }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutReportLevel { Summary, Detailed }
+
+// The synchronous planner can recursively select layouts. Scope the reporting
+// mode to this invocation, including nested calls and early returns.
+thread_local! {
+    static REPORT_LEVEL: std::cell::Cell<LayoutReportLevel> = const { std::cell::Cell::new(LayoutReportLevel::Detailed) };
+}
+
+pub(crate) fn detailed_report() -> bool { REPORT_LEVEL.get() == LayoutReportLevel::Detailed }
+
+struct ReportScope(LayoutReportLevel);
+impl Drop for ReportScope {
+    fn drop(&mut self) { REPORT_LEVEL.set(self.0); }
+}
+
 impl LayoutEngine {
     pub fn layout(&self, document: &mut ExportDocument, metrics: &impl PrintMetrics,
         font_signature: Option<&str>, office: bool, progress: &mut dyn FnMut(LayoutProgress)) -> Result<Value> {
+        self.layout_with_report(document, metrics, font_signature, office, LayoutReportLevel::Detailed, progress)
+    }
+
+    pub fn layout_with_report(&self, document: &mut ExportDocument, metrics: &impl PrintMetrics,
+        font_signature: Option<&str>, office: bool, level: LayoutReportLevel,
+        progress: &mut dyn FnMut(LayoutProgress)) -> Result<Value> {
+        let _scope = ReportScope(REPORT_LEVEL.replace(level));
         let started = Instant::now();
         let key = font_signature.map(|fonts| {
             let mut hash = Sha256::new();
             for bytes in [
                 LAYOUT_ENGINE_REVISION.as_bytes(),
                 fonts.as_bytes(),
+                if detailed_report() { b"detailed" } else { b"summary" },
                 if office { b"word" } else { b"pdf" },
             ] {
                 hash.update((bytes.len() as u64).to_le_bytes());
@@ -38,17 +62,35 @@ impl LayoutEngine {
                 cache.push_back(entry);
                 report["layout_engine"]["cache_hit"] = true.into();
                 report["layout_engine"]["layout_ms"] = started.elapsed().as_millis().into();
+                report["layout_engine"]["stage_ms"] = json!({});
+                report["layout_engine"]["planning_ms"] = 0.into();
+                report["layout_engine"]["audit_ms"] = 0.into();
                 progress(LayoutProgress { stage:"复用排版计算结果", percent:100, done:document.questions.len(), total:document.questions.len() });
                 return Ok(report);
             }
         }
-        let mut report = crate::page_fit::fit_print_pages_for_output_with_progress(document, metrics, office, progress);
+        let mut stage_ms = std::collections::BTreeMap::<&str, f64>::new();
+        let mut stage = "准备排版";
+        let mut since = Instant::now();
+        let mut report = crate::page_fit::fit_print_pages_for_output_with_progress(document, metrics, office, &mut |p| {
+            if p.stage != stage {
+                *stage_ms.entry(stage).or_default() += since.elapsed().as_secs_f64() * 1000.;
+                stage = p.stage;
+                since = Instant::now();
+            }
+            progress(p);
+        });
         document.validate()?;
+        let planning_ms = started.elapsed().as_millis();
+        let audit_start = Instant::now();
+        report["layout_audit"] = crate::page_fit::layout_audit(document, metrics);
+        let audit_ms = audit_start.elapsed().as_millis();
         report["layout_engine"] = json!({"name":"内置打印排版", "revision":LAYOUT_ENGINE_REVISION,
             "measurement":"DirectWrite/font metrics", "output_profile":if office{"word"}else{"native-pdf"},
             "estimated_geometry":true,"actual_render_verified":false,"cache_hit":false,
+            "report_level":if detailed_report(){"detailed"}else{"summary"},
+            "stage_ms":stage_ms,"planning_ms":planning_ms,"audit_ms":audit_ms,
             "cache_enabled":key.is_some(),"layout_ms":started.elapsed().as_millis()});
-        report["layout_audit"] = crate::page_fit::layout_audit(document, metrics);
         if let Some(key) = key {
             let bytes = document.estimated_bytes() + json_value_bytes(&report);
             if bytes <= CACHE_BYTES {
@@ -87,6 +129,36 @@ mod tests {
         fn math_size_pt(&self,_:&Node,f:f64)->Option<(f64,f64)>{Some((f,f))}
         fn image_size_px(&self,_:&str)->Option<(f64,f64)>{None}
     }
+    #[test]
+    fn summary_and_detailed_share_layout_but_cache_their_own_reports() {
+        let engine = LayoutEngine::default();
+        let source = crate::prototype_document();
+        let solve = |level| {
+            let mut document = source.clone();
+            let report = engine.layout_with_report(&mut document, &Metrics, Some("fonts"), true, level, &mut |_| {}).unwrap();
+            (document, report)
+        };
+        let (summary_doc, summary) = solve(LayoutReportLevel::Summary);
+        let (detailed_doc, detailed) = solve(LayoutReportLevel::Detailed);
+        assert_eq!(summary_doc, detailed_doc);
+        assert_eq!(detailed["layout_engine"]["cache_hit"], false);
+        assert!(summary.get("page_tail_trace").is_none());
+        assert!(detailed["page_tail_trace"].is_array());
+        for stage in ["whole_page_tail", "additional_page_tail", "single_reader_page_tail", "combined_page_tail"] {
+            assert_eq!(summary[stage]["trial_count"], detailed[stage]["trials"].as_array().unwrap().len());
+            assert_eq!(summary[stage]["adjustments"], detailed[stage]["adjustments"]);
+            assert!(summary[stage].get("trials").is_none());
+        }
+        for level in [LayoutReportLevel::Detailed, LayoutReportLevel::Summary] {
+            let (cached, hit) = solve(level);
+            assert_eq!(cached, detailed_doc);
+            assert_eq!(hit["layout_engine"]["cache_hit"], true);
+            assert_eq!(hit["layout_engine"]["planning_ms"], 0);
+            assert_eq!(hit["layout_engine"]["stage_ms"], json!({}));
+            assert_eq!(hit.get("page_tail_trace").is_some(), level == LayoutReportLevel::Detailed);
+        }
+    }
+
     #[test]
     fn cached_layout_is_identical_and_invalidates_for_content_fonts_and_output() {
         let engine=LayoutEngine::default(); let mut source=crate::prototype_document();

@@ -660,6 +660,11 @@ fn normalize_edit(existing:&Value,changes:&Map<String,Value>,assets:&Path,render
         .get("stem_html")
         .and_then(Value::as_str)
         .unwrap_or("");
+    let edits_multipage_stem = existing["pages"].as_array().is_some_and(|pages| pages.len() > 1)
+        && changes.get("stem_html").is_some_and(|stem| stem != original_stem);
+    if edits_multipage_stem && !changes.contains_key("pages") {
+        return Err(invalid("多页题请逐页修改并提交 pages，以保留原有分页"));
+    }
     let original_answer = existing
         .get("answer_html")
         .and_then(Value::as_str)
@@ -733,7 +738,11 @@ fn normalize_edit(existing:&Value,changes:&Map<String,Value>,assets:&Path,render
             .filter(|pages| !pages.is_empty())
             .ok_or_else(|| invalid("题目页不能为空"))?;
         let source = text(&record["source_key"], "来源稳定标识")?;
+        let original_pages = existing["pages"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let originals_by_id: HashMap<_, _> = original_pages.iter()
+            .filter_map(|page| Some((page["id"].as_str()?, page))).collect();
         let mut normalized = Vec::with_capacity(pages.len());
+        let mut page_formulas = RenderedFormulas { html: String::new(), warnings: Vec::new(), sources: Vec::new() };
         for (index, page) in pages.iter().enumerate() {
             if !page.is_object() {
                 return Err(invalid("题目页必须为对象"));
@@ -744,8 +753,22 @@ fn normalize_edit(existing:&Value,changes:&Map<String,Value>,assets:&Path,render
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("{source}-p{}", index + 1));
-            let html = edit_html(&crate::answer_slots::normalize_html(text(&page["html"], "题目页HTML")?).html,renderer)?.html;
-            normalized.push(json!({"id":identity,"html":html}));
+            let original = originals_by_id.get(identity.as_str()).copied().or_else(||
+                original_pages.get(index).filter(|old| old["id"].is_null() && page["id"].is_null()));
+            let html = text(&page["html"], "题目页HTML")?;
+            let mut saved = original.cloned().unwrap_or_else(|| json!({}));
+            saved["id"] = identity.into();
+            if saved["html"] != html {
+                let source_html = crate::answer_slots::normalize_html(html).html;
+                let rendered = edit_html(&source_html, renderer)?;
+                saved["html"] = rendered.html.into();
+                page_formulas.warnings.extend(rendered.warnings);
+                page_formulas.sources.extend(rendered.sources);
+            }
+            normalized.push(saved);
+        }
+        if !changes.contains_key("stem_html") {
+            formula_metadata(&mut record, &page_formulas)?;
         }
         record["stem_html"] = normalized
             .iter()
@@ -757,6 +780,9 @@ fn normalize_edit(existing:&Value,changes:&Map<String,Value>,assets:&Path,render
             })
             .collect::<String>()
             .into();
+        if edits_multipage_stem && changes["stem_html"] != record["stem_html"] {
+            return Err(invalid("题干与所提交的分页内容不一致，请逐页修改并保存"));
+        }
         record["pages"] = normalized.into();
     } else if changes.contains_key("stem_html") && record["stem_html"] != original_stem {
         record["pages"] = json!([{"id":record["source_key"],"html":record["stem_html"]}]);

@@ -96,9 +96,10 @@ fn immutable(path: &Path) -> Result<Connection, CoreError> {
 fn validate_question(record: &Value, assets: &Path) -> Result<(), CoreError> {
     for field in ["stem_html", "answer_html"] {
         if let Some(html) = record.get(field) {
-            content_exchange::validate_answer_html(
+            content_exchange::validate_stored_html(
                 html.as_str().ok_or_else(|| invalid("恢复正文不是文本"))?,
                 assets,
+                field == "stem_html",
             )?;
         }
     }
@@ -109,10 +110,11 @@ fn validate_question(record: &Value, assets: &Path) -> Result<(), CoreError> {
                 .ok_or_else(|| invalid("恢复正文页不是数组"))?
             {
                 if let Some(html) = page.get("html") {
-                    content_exchange::validate_answer_html(
+                    content_exchange::validate_stored_html(
                         html.as_str()
                             .ok_or_else(|| invalid("恢复正文页HTML不是文本"))?,
                         assets,
+                        true,
                     )?;
                 }
             }
@@ -151,6 +153,24 @@ impl ValidatedBackup {
         input: &mut AbsoluteFile,
         staging_parent: &Path,
         validator: &dyn BackupBinaryValidator,
+        is_cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, CoreError> {
+        Self::inspect(input, staging_parent, Some(validator), is_cancelled)
+    }
+
+    pub(crate) fn verify_created(
+        input: &mut AbsoluteFile,
+        staging_parent: &Path,
+        validator: Option<&dyn BackupBinaryValidator>,
+        is_cancelled: impl FnMut() -> bool,
+    ) -> Result<(), CoreError> {
+        Self::inspect(input, staging_parent, validator, is_cancelled).map(drop)
+    }
+
+    fn inspect(
+        input: &mut AbsoluteFile,
+        staging_parent: &Path,
+        validator: Option<&dyn BackupBinaryValidator>,
         mut is_cancelled: impl FnMut() -> bool,
     ) -> Result<Self, CoreError> {
         let _parent = guard(staging_parent)?;
@@ -182,6 +202,7 @@ impl ValidatedBackup {
             .map_err(|error| invalid(error.to_string()))?;
         for asset in &summary.assets_requiring_format_validation {
             cancel(&mut is_cancelled)?;
+            let validator = validator.ok_or_else(|| invalid("备份包含题图，必须提供素材校验器"))?;
             validator.validate_asset(
                 &asset.relative_path,
                 files[&asset.relative_path]
@@ -191,6 +212,7 @@ impl ValidatedBackup {
         }
         for original in &summary.originals_requiring_pdf_validation {
             cancel(&mut is_cancelled)?;
+            let validator = validator.ok_or_else(|| invalid("备份包含原稿，必须提供 PDF 校验器"))?;
             let metadata = &original.metadata;
             let mut compressed = MultiGzDecoder::new(
                 files[&metadata.stored_file]

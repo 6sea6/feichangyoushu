@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::sync::OnceLock;
 
 use crate::casefold_data::CASEFOLD_MAPPING;
-use crate::workspace::{CoreError, decode_record};
+use crate::workspace::{CoreError, decode_question};
 
 pub(crate) const PROJECTION_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS question_index (
@@ -330,7 +330,7 @@ pub(crate) fn rebuild(connection: &Connection) -> Result<(), CoreError> {
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let identity = row.get(0)?;
-        let record = decode_record(identity, &row.get::<_, String>(1)?)?;
+        let record = decode_question(identity, &row.get::<_, String>(1)?)?;
         project_question(connection, identity, &record)?;
     }
     connection.execute(
@@ -376,7 +376,7 @@ pub(crate) fn question_cards_map(
         while let Some(row) = rows.next()? {
             let id: i64 = row.get(0)?;
             let payload: String = row.get(1)?;
-            let mut record = decode_record(id, &payload)?;
+            let mut record = decode_question(id, &payload)?;
             record["preview_question_type"] = derived_question_type(&record).into();
             strip_to_card_record(&mut record);
             result.insert(id, record);
@@ -466,7 +466,7 @@ fn list_internal(
     let mut rows = statement.query(params_from_iter(arguments.iter()))?;
     let mut items = Vec::new();
     while let Some(row) = rows.next()? {
-        let mut record = decode_record(row.get(0)?, &row.get::<_, String>(1)?)?;
+        let mut record = decode_question(row.get(0)?, &row.get::<_, String>(1)?)?;
         record["preview_question_type"] = derived_question_type(&record).into();
         if cards_only {
             strip_to_card_record(&mut record);

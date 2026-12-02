@@ -93,3 +93,30 @@ fn explicitly_repeated_prefixes_disappear_but_changed_formula_context_is_preserv
  let pages=json!([{"id":"first","html":lead},{"id":"later","html":"<p class=\"continuation-context\"><math><mfrac><mn>1</mn><mn>2</mn></mfrac></math></p><p class=\"continuation-context\"><math><mn>12</mn></math></p><p>后续问题.</p>"}]);
  let joined=math_bank_core::print_content::join_print_pages(pages.as_array().unwrap()).unwrap();let html=joined[0]["html"].as_str().unwrap();assert_eq!(html.matches("<mfrac>").count(),1);assert!(html.contains("<math><mn>12</mn></math>"));assert!(html.contains("后续问题"));
 }
+
+#[test]
+fn narrow_material_cell_wraps_both_anchored_figures_in_reading_order() {
+    let mut question = source("nested", true);
+    let page = &mut question["course_layout"][0];
+    let body = page["html"].as_str().unwrap();
+    page["html"] = format!("<table><tr><td>{body}</td><td>第二列</td><td>第三列</td></tr></table>").into();
+    question["pages"] = compatibility_pages(question["course_layout"].as_array().unwrap()).unwrap();
+
+    let document = document(prepared(&question));
+    let table = document.questions[0].blocks.iter().find_map(|b| match b {
+        Block::Table { value } if value.role == math_bank_render::TableRole::Data => Some(value),
+        _ => None,
+    }).expect("material table");
+    let content = &table.rows[0][0].content;
+    let bands: Vec<_> = content.iter().filter_map(|b| match b {
+        Block::Table { value } if value.role == math_bank_render::TableRole::Layout => Some(value),
+        _ => None,
+    }).collect();
+    assert_eq!(bands.len(), 2, "two anchored figures must wrap inside their own cell");
+    for band in bands {
+        assert!(band.columns_mm.iter().sum::<f64>() <= table.columns_mm[0]);
+        let [Block::Table { value }] = band.rows[0][0].content.as_slice() else { panic!("expected an anchored figure row") };
+        assert_eq!(value.role, math_bank_render::TableRole::Figures);
+    }
+    assert_order(&print_html(&document).unwrap(), "<img ");
+}

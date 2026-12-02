@@ -45,7 +45,9 @@ mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"] {{ text-align:-webkit
 .question p:has(+.table-picture-options) {{ break-inside:avoid; break-after:avoid; }}
 .question.flow-short>p>.fill-stop {{ white-space:nowrap; }}
 .question.flow-short>p>.fill-stop>.fill-stop-mark {{ margin-inline-end:-.5mm; }}
-.question.tight-print-body p:not(.figure-caption) {{ line-height:{}; }}
+/* Empty answer blanks sit on the baseline. A full em of empty inline-block
+   height adds the font descent again when ordinary text uses single spacing. */
+.question.tight-print-body p:not(.figure-caption) {{ line-height:{}; --answer-blank-height:0px; }}
 .display-math {{ margin:2mm 0; }} figure {{ margin:1mm 0 2mm; text-align:right; break-inside:avoid; }} img {{ max-width:{body_width_mm}mm; height:auto; }}
 .variable {{ font-style:italic; }} .unit {{ font-style:normal; }} .page-break {{ break-before:page; }} .answer-line {{ height:{}mm; break-inside:avoid; }}"#,
         escape(&document.generator_revision),
@@ -63,7 +65,7 @@ mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"] {{ text-align:-webkit
 /* Bind only a real following unit inside this question. A terminal lone
    paragraph must not propagate break-after:avoid into the next question. */
 .question>p:first-child:has(+.table-options),.question>p:first-child:has(+.table-calculations),.question>p:first-child:has(+.display-math),.question.keep-short-intro>p:first-child,.question.keep-short-intro>.table-layout:first-child>tbody>tr:first-child>td:first-child>p:first-child {{ break-after:avoid; }}
-.print-table {{ border-collapse:collapse; table-layout:fixed; margin:1mm 0 2mm; }} .print-table td,.print-table th {{ vertical-align:top; padding:1mm; }} .table-data td,.table-data th {{ background:#fff;color:#000; }} .table-caption {{ caption-side:bottom;text-align:center;font-size:{}pt;line-height:{};padding:1mm 0 0;break-before:avoid;color:#000;background:#fff; }} .table-data thead {{ break-after:avoid; }} .table-data tr {{ break-inside:avoid; }} .table-data td,.table-data th {{ border:.5pt solid #000; }} .table-options td {{ padding:0 2mm; }} .table-calculations td {{ padding:0; }} .table-figures>tbody>tr>td,.table-layout>tbody>tr>td,.table-data-row>tbody>tr>td {{ padding:0; }} .table-data-row {{ break-inside:avoid; }} .table-data-row .table-data {{ margin:0; }} .table-data:has(>caption)>tbody>tr:last-child {{ break-after:avoid; }} .print-table figure {{ margin:0; }} .print-table p:last-child {{ margin-bottom:0; }} .table-options tr,.table-calculations tr,.table-figures tr {{ break-inside:avoid; }}
+.print-table {{ border-collapse:collapse; table-layout:fixed; margin:1mm 0 2mm; }} .print-table td,.print-table th {{ vertical-align:top; padding:1mm; }} .table-data>:is(thead,tbody,tfoot)>tr>:is(td,th) {{ background:#fff;color:#000;border:.5pt solid #000; }} .table-caption {{ caption-side:bottom;text-align:center;font-size:{}pt;line-height:{};padding:1mm 0 0;break-before:avoid;color:#000;background:#fff; }} .table-data>thead {{ break-after:avoid; }} .table-data>:is(thead,tbody,tfoot)>tr {{ break-inside:avoid; }} .table-options td {{ padding:0 2mm; }} .table-calculations td {{ padding:0; }} .table-figures>tbody>tr>td,.table-layout>tbody>tr>td,.table-data-row>tbody>tr>td {{ padding:0; }} .table-data-row {{ break-inside:avoid; }} .table-data-row .table-data {{ margin:0; }} .table-data:has(>caption)>tbody>tr:last-child {{ break-after:avoid; }} .print-table figure {{ margin:0; }} .print-table p:last-child {{ margin-bottom:0; }} .table-options tr,.table-calculations tr,.table-figures tr {{ break-inside:avoid; }}
 .print-table figure.row-figure {{ display:flex; align-items:center; justify-content:center; margin:1mm 0 2mm; }} .print-table figure.row-figure:has(+ .figure-caption) {{ margin-bottom:1mm; }} .row-figure img {{ display:block; flex:none; }}
 .table-short-flow {{ break-inside:avoid; }} .table-short-flow>tbody>tr>td,.table-question-stack>tbody>tr>td {{ padding:0; }} .table-question-stack {{ margin:0; }} .table-question-stack>tbody>tr+tr>td {{ padding-top:8pt; }} .compact-print .table-question-stack>tbody>tr+tr>td {{ padding-top:var(--tail-leading,6.4pt); }}
 /* Sequential atomic panels share one image band; do not stack table margins
@@ -273,13 +275,13 @@ fn inlines(html: &mut String, content: &[Inline], body_font_pt: f64) -> Result<(
                 html.push_str(&format!("<{tag} style=\"font-weight:{};font-style:{};text-decoration:{};font-size:{}pt\">{}</{tag}>",if formatting.bold{"bold"}else{"normal"},if formatting.italic{"italic"}else{"normal"},if formatting.underline{"underline"}else{"none"},formatting.size_pt.unwrap_or(body_font_pt),inline_text(text)));
             },
             Inline::Break=>html.push_str("<br>"),
-            Inline::Blank{width_mm}=>html.push_str(&format!("<span class=\"blank\" style=\"display:inline-block;width:{width_mm}mm;height:1em;border-bottom:.5pt solid #000;vertical-align:baseline\"></span>")),
+            Inline::Blank{width_mm}=>html.push_str(&format!("<span class=\"blank\" style=\"display:inline-block;width:{width_mm}mm;height:var(--answer-blank-height,1em);border-bottom:.5pt solid #000;vertical-align:baseline\"></span>")),
             Inline::AnswerSlot{width_mm,parentheses,marker_width_mm,right_align,..}=>{
                 if let Some(position)=right_align{html.push_str(&format!("<span class=\"answer-slot answer-right\" data-follow-text=\"{}\"{} style=\"display:inline-block;white-space:nowrap\">",u8::from(position.follows_text()),if position.shared_column{format!(" data-shared-column=\"1\" data-shared-inset-mm=\"{}\"",position.inset_mm)}else{String::new()}));}
                 else{html.push_str("<span class=\"answer-slot\" style=\"white-space:nowrap\">");}
                 let fence=|html:&mut String,character:char|{if right_align.is_some(){html.push_str("<span class=\"answer-fence\">");}html.push(character);if right_align.is_some(){html.push_str("</span>");}};
                 if let Some(fences)=parentheses{fence(html,fences.chars().next().unwrap());}
-                html.push_str(&format!("<span style=\"position:relative;display:inline-block;width:{width_mm}mm;height:1em;vertical-align:baseline;text-align:center;{}\">{}</span>",if parentheses.is_none(){"border-bottom:.5pt solid #000;"}else{""},if *marker_width_mm>0.{"<span style=\"position:absolute;left:0;bottom:0;width:100%;text-align:center;line-height:1\">▲</span>"}else{""}));
+                html.push_str(&format!("<span style=\"position:relative;display:inline-block;width:{width_mm}mm;height:var(--answer-blank-height,1em);vertical-align:baseline;text-align:center;{}\">{}</span>",if parentheses.is_none(){"border-bottom:.5pt solid #000;"}else{""},if *marker_width_mm>0.{"<span style=\"position:absolute;left:0;bottom:0;width:100%;text-align:center;line-height:1\">▲</span>"}else{""}));
                 if let Some(fences)=parentheses{fence(html,fences.chars().last().unwrap());}html.push_str("</span>");
             }
         }

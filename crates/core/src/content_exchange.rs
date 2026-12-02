@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::compat_json::{self, PythonJsonStyle};
 use crate::course_merge::python_equal;
 use crate::question_edit::{SAFE_ATTRIBUTES, SAFE_TAGS, normalize_question_edit};
-use crate::workspace::{bump_workspace_revision, decode_record};
+use crate::workspace::{bump_workspace_revision, decode_question};
 use crate::{CoreError, Workspace, archive, projection, strict_json};
 
 pub const FORMAT: &str = "math-bank-content";
@@ -176,7 +176,7 @@ pub fn template(workspace: &Workspace, ids: &[i64]) -> Result<Value, CoreError> 
         let mut query = transaction.prepare("SELECT id,payload FROM questions ORDER BY id")?;
         let mut rows = query.query([])?;
         while let Some(row) = rows.next()? {
-            records.push(decode_record(row.get(0)?, &row.get::<_, String>(1)?)?);
+            records.push(decode_question(row.get(0)?, &row.get::<_, String>(1)?)?);
         }
     } else {
         for identity in ids {
@@ -188,7 +188,7 @@ pub fn template(workspace: &Workspace, ids: &[i64]) -> Result<Value, CoreError> 
                 )
                 .optional()?;
             let payload = payload.ok_or_else(|| invalid(format!("题号不存在：{identity}")))?;
-            records.push(decode_record(*identity, &payload)?);
+            records.push(decode_question(*identity, &payload)?);
         }
     }
     transaction.commit()?;
@@ -219,6 +219,7 @@ fn dangerous_attribute(key: &str, value: &str) -> bool {
 
 struct StrictAnswerSink<'assets> {
     assets: &'assets Path,
+    classroom: bool,
     error: RefCell<Option<String>>,
 }
 
@@ -233,7 +234,8 @@ impl TokenSink for StrictAnswerSink<'_> {
             match token {
                 Token::TagToken(tag) => {
                     let name = tag.name.as_ref();
-                    if !SAFE_TAGS.split_whitespace().any(|allowed| allowed == name) {
+                    if !SAFE_TAGS.split_whitespace().any(|allowed| allowed == name)
+                        && !(self.classroom && matches!(name, "figure" | "figcaption")) {
                         return Err(format!("答案包含不允许的HTML标签：{name}"));
                     }
                     for attribute in tag.attrs {
@@ -249,7 +251,11 @@ impl TokenSink for StrictAnswerSink<'_> {
                             archive::AbsoluteFile::open(
                                 self.assets.join(value.trim_start_matches("/assets/")),
                             )
-                            .map_err(|_| "答案引用的本地图片不存在或不安全".to_owned())?;
+                            .map_err(|_| format!("本地题图不存在或无法安全读取：{value}"))?;
+                        } else if self.classroom && key == "style" {
+                            if !safe_classroom_style(value) { return Err("课堂页包含不支持的样式".into()); }
+                        } else if self.classroom && (matches!(key, "draggable" | "depth" | "data-asset-id" | "data-layout-revision" | "data-text-gap" | "data-original" | "data-print-repeat") || key.starts_with("data-base-") || key.starts_with("data-auto-")) {
+                            // Passive layout metadata is retained byte for byte by backup.
                         } else if !SAFE_ATTRIBUTES
                             .split_whitespace()
                             .any(|allowed| allowed == key)
@@ -274,6 +280,20 @@ impl TokenSink for StrictAnswerSink<'_> {
 }
 
 pub fn validate_answer_html(source: &str, assets: &Path) -> Result<(), CoreError> {
+    validate_stored_html(source, assets, false)
+}
+
+fn safe_classroom_style(style: &str) -> bool {
+    // Only literal CSS and layout/math functions. Reject escapes, comments,
+    // external resource functions and at-rules before accepting stored markup.
+    static FUNCTIONS: OnceLock<Regex> = OnceLock::new();
+    if !style.bytes().all(|b| b.is_ascii_alphanumeric() || b.is_ascii_whitespace() || b"#.,:;()-+%_!".contains(&b)) { return false; }
+    FUNCTIONS.get_or_init(|| Regex::new(r"(?i)([a-z0-9_-]+)\s*\(").unwrap())
+        .captures_iter(style).all(|capture| matches!(capture[1].to_ascii_lowercase().as_str(),
+            "repeat" | "minmax" | "min" | "max" | "calc" | "clamp" | "rgb" | "rgba" | "translate" | "rotate" | "scale"))
+}
+
+pub(crate) fn validate_stored_html(source: &str, assets: &Path, classroom: bool) -> Result<(), CoreError> {
     let lowered = source.to_ascii_lowercase();
     if lowered.contains("<?") || lowered.contains("<!entity") {
         return Err(invalid("答案不允许处理指令或实体声明"));
@@ -281,6 +301,7 @@ pub fn validate_answer_html(source: &str, assets: &Path) -> Result<(), CoreError
     let tokenizer = Tokenizer::new(
         StrictAnswerSink {
             assets,
+            classroom,
             error: RefCell::new(None),
         },
         TokenizerOpts::default(),
@@ -488,7 +509,7 @@ impl ContentExchange {
                 ));
                 continue;
             };
-            let question = decode_record(identity_number, &payload)?;
+            let question = decode_question(identity_number, &payload)?;
             if !positive_integer(&entry["expected_revision"]) {
                 errors.push(validation_issue(
                     index,
@@ -662,7 +683,7 @@ impl ContentExchange {
                 .optional()?;
             let current = payload
                 .as_deref()
-                .map(|payload| decode_record(proposed.id, payload))
+                .map(|payload| decode_question(proposed.id, payload))
                 .transpose()?;
             let Some(current) =
                 current.filter(|current| python_equal(&current["revision"], &proposed.revision))

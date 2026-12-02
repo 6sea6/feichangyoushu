@@ -1,0 +1,250 @@
+/* Import review leads with the affected catalog, with optional question detail. */
+
+.import-structure,.package-conflict-review,.package-question-details {
+  margin-top: 14px;
+  padding: 18px 20px;
+}
+
+.import-structure-heading {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.import-structure h3,.package-conflict-review>h3 {
+  margin: 0;
+  font-size: 16px;
+  color: #294e3d;
+}
+
+.import-structure-heading p {
+  font-size: 13px;
+  color: #687e6d;
+  margin: 7px 0 0;
+}
+
+.import-structure-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.import-structure-actions button {
+  background: #f2f6ef;
+  color: #41664f;
+  padding: 7px 10px;
+  border: 1px solid #d8e2dc;
+  border-radius: 5px;
+  font-size: 12px;
+}
+
+.import-structure-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin: 15px 0 8px;
+  font-size: 13px;
+  color: #52705b;
+}
+
+.import-structure-legend b {
+  margin-left: 5px;
+}
+
+.import-structure-note {
+  font-size: 12px;
+  color: #829080;
+  margin: 0 0 14px;
+  line-height: 1.8;
+}
+
+.toast > span {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  max-height: 65vh;
+  overflow-y: auto;
+}
+
+.mistake-note-text {
+  width: 100%;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.mistake-note-text:not(.muted) {
+  color: inherit;
+}
+
+.import-structure-tree {
+  border-top: 1px solid #e6ebe0;
+  padding-top: 8px;
+  min-width: 0;
+}
+
+.import-structure-branch>summary,.import-structure-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 10px;
+  min-height: 40px;
+  padding: 7px 4px;
+  font-size: 13px;
+  line-height: 1.6;
+  list-style: none;
+}
+
+.import-structure-branch>summary {
+  cursor: pointer;
+}
+
+.import-structure-branch>summary::-webkit-details-marker {
+  display: none;
+}
+
+.import-structure-caret {
+  width: 10px;
+  flex: 0 0 10px;
+  color: #829080;
+  transition: transform .12s;
+}
+
+.import-structure-branch[open]>summary>.import-structure-caret {
+  transform: rotate(90deg);
+}
+
+.import-structure-title {
+  color: #2d5140;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.import-structure-title del {
+  font-weight: 400;
+  color: #8c978d;
+}
+
+.import-structure-status {
+  font-size: 11px;
+  font-weight: 400;
+  border-radius: 4px;
+  padding: 1px 6px;
+  white-space: nowrap;
+  background: #f1f4ef;
+  color: #788673;
+}
+
+.import-structure-status.new {
+  background: #e9f3e4;
+  color: #3d7341;
+}
+
+.import-structure-status.updated,.import-structure-status.renamed {
+  background: #eff2fa;
+  color: #566c91;
+}
+
+.import-structure-status.empty {
+  background: #faf0e3;
+  color: #9b764a;
+}
+
+.import-structure-count {
+  font-size: 12px;
+  color: #788777;
+  white-space: nowrap;
+  font-weight: 400;
+}
+
+.import-structure-count strong {
+  color: #355f43;
+  font-weight: 600;
+}
+
+.import-structure-children {
+  margin-left: 9px;
+  border-left: 1px solid #e0e8db;
+  padding-left: 18px;
+}
+
+.import-structure-leaf {
+  padding-left: 14px;
+}
+
+.import-structure-sources {
+  margin: 0 0 8px 25px;
+  display: flex;
+  gap: 7px 15px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #7a8c77;
+}
+
+.import-structure-sources>span {
+  white-space: nowrap;
+}
+
+.import-structure-moves {
+  margin-top: 16px;
+  border-top: 1px solid #e6ebe0;
+  padding-top: 12px;
+  font-size: 13px;
+  color: #52705b;
+}
+
+.import-structure-moves summary,.package-question-details>summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #3e634c;
+}
+
+.import-structure-moves ul {
+  padding: 0;
+  list-style: none;
+}
+
+.import-structure-moves li {
+  padding: 9px 0;
+  border-bottom: 1px solid #edf1ea;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+}
+
+.package-question-details>summary {
+  font-size: 13px;
+}
+
+.package-change-path {
+  font-size: 12px;
+  color: #7b8c80;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+
+@media (max-width:600px) {
+  .import-structure,.package-conflict-review,.package-question-details {
+    padding: 14px 12px;
+  }
+  .import-structure-children {
+    margin-left: 3px;
+    padding-left: 10px;
+  }
+  .import-structure-leaf {
+    padding-left: 8px;
+  }
+  .import-structure-sources {
+    margin-left: 12px;
+  }
+  .import-structure-heading {
+    gap: 10px;
+  }
+  .import-structure-count {
+    white-space: normal;
+  }
+  .import-structure-sources>span {
+    white-space: normal;
+  }
+}

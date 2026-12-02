@@ -45,6 +45,7 @@ impl Arguments {
             let item = &arguments[index];
             if [
                 "--check-layout",
+                "--print-diagnostics",
                 "--preview-only",
                 "--teacher",
                 "--answer-placeholder",
@@ -124,7 +125,7 @@ impl Arguments {
         } else if command == "export-library" {
             vec!["--overwrite"]
         } else if command == "preview" {
-            vec!["--teacher", "--answer-placeholder", "--overwrite", "--check-layout"]
+            vec!["--teacher", "--answer-placeholder", "--overwrite", "--check-layout", "--print-diagnostics"]
         } else {
             vec![]
         };
@@ -214,16 +215,17 @@ pub(crate) fn run(
     context: tauri::Context<tauri::Wry>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if arguments.len()==1||arguments.iter().any(|argument|["--help","-h"].contains(&argument.as_str())){
-        println!("course build --manifest <absolute.json> --assets <absolute-approvals.json> --output <absolute.zip> [--revision 1] [--require-figure-complexity] [--require-panel-grid] [--require-layout-review <absolute-layout-report.json>] [--overwrite]\ncourse validate <absolute.zip>\ncourse import <absolute.zip> --data-dir <absolute-directory> [--use-incoming <source-keys>...] [--preview-only]\ncourse preview <absolute.zip> --output <absolute-directory> [--formats html docx pdf] [--teacher] [--answer-placeholder] [--check-layout] [--overwrite]\ncourse export-library --data-dir <absolute-directory> --output <absolute.zip> [--overwrite]\ncourse migrate <absolute-v3.zip> --data-dir <absolute-directory> (backs up and establishes the new baseline)\nAll commands accept --report <absolute.json>. PDF preview requires a Windows desktop user session.");return Ok(());
+        println!("course build --manifest <absolute.json> --assets <absolute-approvals.json> --output <absolute.zip> [--revision 1] [--require-figure-complexity] [--require-panel-grid] [--require-layout-review <absolute-layout-report.json>] [--overwrite]\ncourse validate <absolute.zip>\ncourse import <absolute.zip> --data-dir <absolute-directory> [--use-incoming <source-keys>...] [--preview-only]\ncourse preview <absolute.zip> --output <absolute-directory> [--formats html docx pdf] [--teacher] [--answer-placeholder] [--check-layout] [--print-diagnostics] [--overwrite]\ncourse export-library --data-dir <absolute-directory> --output <absolute.zip> [--overwrite]\ncourse migrate <absolute-v3.zip> --data-dir <absolute-directory> (backs up and establishes the new baseline)\nAll commands accept --report <absolute.json>. PDF preview requires a Windows desktop user session.");return Ok(());
     }
     let args = Arguments::parse(arguments)?;
-    let validator = NativeCourseValidator::new(&resources.join("pdfium"))?;
+    let media = Arc::new(NativeCourseValidator::new(&resources.join("pdfium"))?);
+    let validator = media.as_ref();
     match args.command.as_str() {
         "validate" => {
             let staging = tempfile::tempdir()?;
             let mut input = AbsoluteFile::open(args.package.as_ref().unwrap())?;
             let package =
-                ValidatedCoursePackage::open(&mut input, staging.path(), &validator, || false)?;
+                ValidatedCoursePackage::open(&mut input, staging.path(), validator, || false)?;
             let document = package.manifest();
             args.report(&json!({"valid":true,"course":document["course"],"questions":document["questions"].as_array().unwrap().len(),"assets":document["assets"].as_array().unwrap().len(),"originals":document["originals"].as_array().unwrap().len(),"digest":package.digest()}))?;
         }
@@ -258,12 +260,12 @@ pub(crate) fn run(
                     layout_rules_revision: &rules,
                 },
                 &Encoder,
-                &validator,
+                validator,
             )?;
             args.report(&result)?;
         }
         "import" => {
-            let workspace = Workspace::open(WorkspaceConfig::new(args.path("--data-dir")?)?)?;
+            let workspace = Workspace::open(WorkspaceConfig::new(args.path("--data-dir")?)?)?.with_backup_validator(media.clone());
             let staging = tempfile::tempdir()?;
             let selected = args
                 .values
@@ -274,24 +276,24 @@ pub(crate) fn run(
                 &workspace,
                 args.package.as_ref().unwrap(),
                 staging.path(),
-                &validator,
+                validator,
                 &selected,
                 args.has("--preview-only"),
             )?;
             args.report(&result)?;
         }
         "export-library"=>{
-            let workspace=Workspace::open(WorkspaceConfig::new(args.path("--data-dir")?)?)?;
+            let workspace=Workspace::open(WorkspaceConfig::new(args.path("--data-dir")?)?)?.with_backup_validator(media.clone());
             let output=args.path("--output")?;
             if output.exists()&&!args.has("--overwrite"){return Err(invalid("目标已存在，请使用--overwrite").into());}
             let temporary=tempfile::tempdir()?;let service=ExportService::new(resources,temporary.path(),temporary.path())?;
-            args.report(&service.export_library(&workspace,&output,&validator,||false)?)?;
+            args.report(&service.export_library(&workspace,&output,validator,||false)?)?;
         }
         "migrate"=>{
-            let workspace=Workspace::open(WorkspaceConfig::new(args.path("--data-dir")?)?)?;
+            let workspace=Workspace::open(WorkspaceConfig::new(args.path("--data-dir")?)?)?.with_backup_validator(media.clone());
             let staging=tempfile::tempdir()?;let imports=CourseImports::new(staging.path())?;
             let mut input=AbsoluteFile::open(args.package.as_ref().unwrap())?;
-            let preview=imports.preview(&workspace,&mut input,&validator,||false)?;
+            let preview=imports.preview(&workspace,&mut input,validator,||false)?;
             if preview["counts"]["new"]!=0{return Err(invalid("迁移包含无法对应的题目，已停止；未更新题库").into());}
             let result=imports.migrate(&workspace,preview["preview_id"].as_str().unwrap(),||false)?;
             args.report(&result)?;
@@ -304,14 +306,14 @@ pub(crate) fn run(
                 .tempdir_in(&output)?;
             let workspace = Arc::new(Workspace::open(WorkspaceConfig::new(
                 temporary.path().join("workspace"),
-            )?)?);
+            )?)?.with_backup_validator(media.clone()));
             let cache = temporary.path().join("cache");
             std::fs::create_dir(&cache)?;
             let imported = import(
                 &workspace,
                 args.package.as_ref().unwrap(),
                 &cache,
-                &validator,
+                validator,
                 &[],
                 false,
             )?;
@@ -359,7 +361,12 @@ pub(crate) fn run(
                                     let path=output.join("layout-report.json");let mut checked:Value=serde_json::from_slice(&std::fs::read(&path)?)?;
                                     checked["manifest_digest"]=imported["digest"].clone();layout_passed=checked["passed"]==true;
                                     std::fs::write(&path,serde_json::to_vec_pretty(&checked)?)?;report
-                                } else {let target=if input.download_files().len()>1{output.as_path()}else{target.as_path()};service.export_downloads(&handle,workspace.config(),&input,target,args.has("--overwrite"),None)?};
+                                } else {
+                                    let target=if input.download_files().len()>1{output.as_path()}else{target.as_path()};
+                                    let diagnostics=(format!=ExportFormat::Html && args.has("--print-diagnostics"))
+                                        .then(||output.join("print-diagnostics").join(format.extension()));
+                                    service.export_downloads_with_diagnostics(&handle,workspace.config(),&input,target,args.has("--overwrite"),None,diagnostics.as_deref())?
+                                };
                                 reports.insert(format.extension().into(),report);
                             }
                             Ok(json!({"questions":ids.len(),"exports":reports,"layout_passed":layout_passed,"source_revision":env!("MATH_BANK_BUILD_REVISION")}))

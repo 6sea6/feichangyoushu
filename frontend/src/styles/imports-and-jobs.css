@@ -1,0 +1,270 @@
+.import-layout {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 22px;
+}
+
+.import-panel {
+  padding: 30px;
+  text-align: center;
+}
+
+.upload-emblem {
+  display: grid;
+  place-items: center;
+  width: 75px;
+  height: 75px;
+  border-radius: 20px;
+  margin: 0 auto 20px;
+  background: #f0f6e8;
+  color: #83a369;
+}
+
+.import-panel h2 {
+  margin-bottom: 10px;
+}
+
+.import-panel>p {
+  font-size: 12px;
+  color: #9daf8e;
+  margin-bottom: 28px;
+}
+
+.import-panel .field {
+  text-align: left;
+}
+
+.import-tip {
+  display: flex;
+  align-items: flex-start;
+  text-align: left;
+  gap: 10px;
+  margin-top: 22px;
+  padding: 14px;
+  border-radius: 8px;
+  background: #f7faf1;
+  color: #9aaf86;
+  font-size: 10px;
+  line-height: 1.8;
+}
+
+.import-tip svg {
+  flex-shrink: 0;
+}
+
+.guide-panel .eyebrow {
+  display: block;
+  margin-top: 8px;
+}
+
+.guide-panel h3 {
+  font-size: 19px;
+  margin-bottom: 30px!important;
+}
+
+.guide-step {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+  margin: 25px 0;
+}
+
+.guide-step>b {
+  font: 16px Arial;
+  color: #a1b793;
+  padding-top: 3px;
+}
+
+.guide-step h4 {
+  font-size: 12px;
+  font-weight: 500;
+  color: #5c7d49;
+  margin-bottom: 7px;
+}
+
+.guide-step p {
+  font-size: 11px;
+  color: #a4b395;
+}
+
+.import-layout+.list-heading {
+  margin-top: 30px;
+}
+
+.jobs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.job-card {
+  background: white;
+  border: 1px solid #e4ebdb;
+  border-radius: 9px;
+  padding: 18px;
+}
+
+.job-top {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.job-symbol {
+  background: #eff6e6;
+  color: #88a770;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  width: 37px;
+  height: 37px;
+  flex-shrink: 0;
+}
+
+.job-symbol.failed {
+  background: #fbede7;
+  color: #b88c75;
+}
+
+.job-top>div {
+  min-width: 0;
+}
+
+.job-top b {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: #658152;
+  overflow-wrap: anywhere;
+}
+
+.job-top small {
+  display: block;
+  font-size: 9px;
+  color: #b1bca5;
+  margin-top: 4px;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-pill {
+  margin-left: auto;
+  background: #f1f6e9;
+  color: #93a97c;
+  font-size: 9px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.status-pill.failed {
+  background: #fbf1e8;
+  color: #c09a7c;
+}
+
+.progress {
+  background: #edf3e3;
+  border-radius: 4px;
+  height: 5px;
+  margin: 16px 0 0 50px;
+  overflow: hidden;
+}
+
+.progress span {
+  height: 100%;
+  display: block;
+  background: #9fbe89;
+  transition: width .5s;
+}
+
+.job-error {
+  background: #fff8f1;
+  margin-top: 15px;
+  padding: 13px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: #b58e70;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.job-error p {
+  overflow-wrap: anywhere;
+}
+
+.job-error .btn {
+  padding: 6px 9px;
+  font-size: 10px;
+}
+
+.job-result {
+  font-size: 11px;
+  color: #8fa47d;
+  margin-top: 12px;
+}
+
+.job-card>.btn {
+  margin-top: 16px;
+}
+
+.content-file-layout {
+  display: grid;
+  grid-template-columns: minmax(0,.8fr) minmax(0,1.2fr);
+  gap: 22px;
+  align-items: start;
+}
+
+.file-drop {
+  position: relative;
+  background: #f8fbf3;
+  border: 1px dashed #cbdcbc;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  padding: 32px 18px;
+  gap: 12px;
+  text-align: center;
+  color: #91ac79;
+  margin-bottom: 22px;
+  overflow: hidden;
+}
+
+.file-drop strong {
+  font-size: 12px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.file-drop span {
+  font-size: 10px;
+  color: #b0bdA3;
+}
+
+.file-drop input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.settings-layout {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px;
+  align-items: start;
+}
+
+.section-icon {
+  background: #eff6e6;
+  color: #8bab72;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  margin-bottom: 20px;
+}

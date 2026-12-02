@@ -1,6 +1,6 @@
 use crate::{
     CoreError, Workspace, projection,
-    workspace::{bump_workspace_revision, decode_record},
+    workspace::{bump_workspace_revision, decode_question},
 };
 use regex::Regex;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -34,7 +34,7 @@ impl Workspace {
                 |row| row.get(0),
             )
             .optional()?;
-        let original = decode_record(identity, &payload.ok_or(CoreError::NotFound(identity))?)?;
+        let original = decode_question(identity, &payload.ok_or(CoreError::NotFound(identity))?)?;
         let knowledge = tags(&original, "knowledge");
         let methods = tags(&original, "methods");
         let original_signature = fingerprint(&original);
@@ -68,7 +68,7 @@ impl Workspace {
         let mut result = Vec::new();
         for candidate in candidates {
             let (candidate_id, payload) = candidate?;
-            let mut record = decode_record(candidate_id, &payload)?;
+            let mut record = decode_question(candidate_id, &payload)?;
             let signature = fingerprint(&record);
             if signature == original_signature {
                 continue;

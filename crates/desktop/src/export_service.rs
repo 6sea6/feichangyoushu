@@ -577,6 +577,9 @@ impl ExportService {
     }
     /// `target` is a folder for a multi-lesson printed download, otherwise a file.
     pub(crate) fn export_downloads(&self,app:&tauri::AppHandle,config:&WorkspaceConfig,input:&ExportInput,target:&Path,replace:bool,task:Option<&crate::tasks::Task>)->Result<Value,CoreError>{
+        self.export_downloads_with_diagnostics(app,config,input,target,replace,task,None)
+    }
+    pub(crate) fn export_downloads_with_diagnostics(&self,app:&tauri::AppHandle,config:&WorkspaceConfig,input:&ExportInput,target:&Path,replace:bool,task:Option<&crate::tasks::Task>,diagnostics:Option<&Path>)->Result<Value,CoreError>{
         let files=input.download_files();
         if files.len()>1&&!target.is_dir(){return Err(invalid("分别保存需要选择已有文件夹"));}
         let mut saved=vec![];let mut used=HashSet::new();
@@ -584,7 +587,11 @@ impl ExportService {
             let result=(||{
                 let path=if files.len()==1{target.to_path_buf()}else{download_target(target,&file.filename,replace,&mut used)};
                 if let Some(task)=task {task.export_file(index,files.len(),file.request.format.extension(),&path.file_name().unwrap().to_string_lossy());task.checkpoint()?;}
-                self.export(app,config,file,&path,replace,task)
+                let directory=diagnostics.map(|root| if files.len()==1 { root.to_path_buf() } else { root.join((index+1).to_string()) });
+                match directory {
+                    Some(root) => self.export_inner(app,config,file,&path,replace,task,Some(&root)),
+                    None => self.export(app,config,file,&path,replace,task),
+                }
             })();
             match result {
                 Ok(report)=>{if let Some(task)=task{task.export_saved();}saved.push(report);},
@@ -633,7 +640,7 @@ impl ExportService {
                         fonts.check_text(&figure.label, false)?;
                     }
                 }
-                if document.teacher && question.answer_reviewed {
+                if document.teacher {
                     fonts.check_html(&question.answer_html)?;
                 }
             }
@@ -649,7 +656,7 @@ impl ExportService {
                 if let Some(task)=task{task.work("检查题目字体",5+(index*10/input.questions.len().max(1))as u8,Some((index,input.questions.len())));task.checkpoint()?;}
                 for field in ["stem_html", "answer_html"] {
                     if field != "answer_html"
-                        || input.request.teacher && question["answer_reviewed"] == true
+                        || input.request.teacher
                     {
                         if let Some(html) = question[field].as_str() {
                             fonts.check_html(html)?;
@@ -675,11 +682,13 @@ impl ExportService {
                 8192,
                 2 * 1024 * 1024,
             );
-            let mut prepared = math_bank_core::print_content::prepare_print_questions_with_progress(
+            let layout_spec = math_bank_render::PrintLayoutSpec::from_export_settings(&input.settings).map_err(invalid)?;
+            let mut prepared = math_bank_core::print_content::prepare_print_questions_in(
                 &input.questions,
                 &input.settings,
                 &metrics,
                 &mut |source| assets.read(source).map(|asset| asset.bytes.to_vec()),
+                layout_spec.figure_area(),
                 || task.is_some_and(|task| task.cancelled()),
                 &mut |done,total|if let Some(task)=task{task.work("整理打印题目",15+(done*10/total.max(1))as u8,Some((done,total)));},
             )?;
@@ -697,26 +706,28 @@ impl ExportService {
                     8192,
                     2 * 1024 * 1024,
                 );
-                prepared = math_bank_core::print_content::prepare_print_questions_with_progress(
+                prepared = math_bank_core::print_content::prepare_print_questions_in(
                     &input.questions,
                     &input.settings,
                     &metrics,
                     &mut |source| assets.read(source).map(|asset| asset.bytes.to_vec()),
+                    layout_spec.figure_area(),
                     ||task.is_some_and(|task|task.cancelled()),
                     &mut |done,total|if let Some(task)=task{task.work("复核题目字体",25+(done*5/total.max(1))as u8,Some((done,total)));},
                 )?;
             }
             report = prepared.report;
-            math_bank_core::print_rules::short_figure_rows::defer_auto_figure_rows(
+            math_bank_core::print_rules::short_figure_rows::defer_auto_figure_rows_in(
                 &mut prepared.questions,
                 &input.questions,
                 input.request.teacher,
+                layout_spec.figure_area(),
             )?;
             let mut document = ExportDocument::from_prepared_shared_with_spec_and_progress(
                 input,
                 &prepared.questions,
                 env!("MATH_BANK_BUILD_REVISION"),
-                math_bank_render::PrintLayoutSpec::standard_a4(),
+                layout_spec,
                 &mut |source| {
                     assets
                         .png_shared(source)
@@ -728,7 +739,8 @@ impl ExportService {
             let metrics=CachedMetrics::new(Metrics{assets:&assets,fonts:&fonts},8192,2*1024*1024);
             let font_signature=fonts.layout_signature();
             let word_layout = input.request.format == ExportFormat::Docx;
-            report["page_fit"]=self.layout_engine.layout(&mut document,&metrics,font_signature.as_deref(),word_layout,&mut |p|if let Some(task)=task{task.work(p.stage,35+p.percent/2,Some((p.done,p.total)));}).map_err(invalid)?;
+            let level = if diagnostics.is_some() { math_bank_render::LayoutReportLevel::Detailed } else { math_bank_render::LayoutReportLevel::Summary };
+            report["page_fit"]=self.layout_engine.layout_with_report(&mut document,&metrics,font_signature.as_deref(),word_layout,level,&mut |p|if let Some(task)=task{task.work(p.stage,35+p.percent/2,Some((p.done,p.total)));}).map_err(invalid)?;
             if let Some(directory)=diagnostics{
                 std::fs::create_dir_all(directory)?;
                 let structure=document.questions.iter().map(|q|json!({"id":q.stable_id,"kind":q.kind,"answer_lines":q.answer_lines,"group_start":q.figure_group_start,"group_end":q.figure_group_end,"keep_group":q.keep_figure_group,"tail_policy":q.tail_policy,"spacing_reduction":q.spacing_reduction,"tight_line_spacing":q.tight_line_spacing,"compact_spacing":q.compact_spacing,"keep_short_intro":q.keep_short_intro})).collect::<Vec<_>>();

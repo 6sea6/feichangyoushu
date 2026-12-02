@@ -161,7 +161,7 @@ fn release_right(root: &mut Node) {
     }
     root.children = children;
 }
-fn options(root: &mut Node, metrics: &impl PrintMetrics) {
+fn options(root: &mut Node, metrics: &impl PrintMetrics, width: f64) {
     if root.has_class("options") && !root.has_class("graphic-options") {
         let choices = root
             .children
@@ -176,7 +176,7 @@ fn options(root: &mut Node, metrics: &impl PrintMetrics) {
             .collect::<Vec<_>>();
         let columns = answer_space::option_columns(
             &choices,
-            175. / crate::print_rules::PT_MM,
+            width / crate::print_rules::PT_MM,
             metrics,
             crate::print_rules::FONT_PT,
             8.,
@@ -186,7 +186,7 @@ fn options(root: &mut Node, metrics: &impl PrintMetrics) {
         root.set_attr("data-print-columns", columns.to_string());
     }
     for child in root.children.iter_mut().filter_map(Tree::element_mut) {
-        options(child, metrics);
+        options(child, metrics, width);
     }
 }
 fn lines(value: Option<&Value>, default: u32) -> Result<u32, CoreError> {
@@ -213,7 +213,13 @@ pub fn prepare_print_questions(
 pub fn prepare_print_questions_cancellable(questions:&[Value],settings:&Value,metrics:&impl PrintMetrics,assets:&mut OriginalAsset<'_>,is_cancelled:impl FnMut()->bool)->Result<PreparedPrint,CoreError>{
     prepare_print_questions_with_progress(questions,settings,metrics,assets,is_cancelled,&mut |_,_|{})
 }
-pub fn prepare_print_questions_with_progress(questions:&[Value],settings:&Value,metrics:&impl PrintMetrics,assets:&mut OriginalAsset<'_>,mut is_cancelled:impl FnMut()->bool,progress:&mut dyn FnMut(usize,usize))->Result<PreparedPrint,CoreError>{
+pub fn prepare_print_questions_with_progress(questions:&[Value],settings:&Value,metrics:&impl PrintMetrics,assets:&mut OriginalAsset<'_>,is_cancelled:impl FnMut()->bool,progress:&mut dyn FnMut(usize,usize))->Result<PreparedPrint,CoreError>{
+    prepare_print_questions_in(questions, settings, metrics, assets, crate::print_rules::FigureArea::default(), is_cancelled, progress)
+}
+pub fn prepare_print_questions_in(
+    questions: &[Value], settings: &Value, metrics: &impl PrintMetrics, assets: &mut OriginalAsset<'_>,
+    area: crate::print_rules::FigureArea, mut is_cancelled: impl FnMut() -> bool, progress: &mut dyn FnMut(usize, usize),
+) -> Result<PreparedPrint, CoreError> {
     if !settings.is_object() {
         return Err(invalid("打印设置须为对象"));
     }
@@ -295,17 +301,17 @@ pub fn prepare_print_questions_with_progress(questions:&[Value],settings:&Value,
             }
         }
         figure_size::prepare_auto_sizes(&mut trees, &kind, metrics).map_err(invalid)?;
-        figure_size::size_figures(&mut trees, &kind, index + 1, metrics).map_err(invalid)?;
-        figure_flow::layout_anchored_figures(&mut trees,metrics).map_err(invalid)?;
-        for tree in &mut trees { crate::print_rules::table_layout::prepare(tree, metrics); }
-        figure_flow::layout_question_figures(&mut trees, &question, index + 1, metrics)
+        figure_size::size_figures_in(&mut trees, &kind, index + 1, metrics, area.width_mm).map_err(invalid)?;
+        figure_flow::anchored_in(&mut trees,metrics, area.width_mm).map_err(invalid)?;
+        for tree in &mut trees { crate::print_rules::table_layout::prepare_in(tree, metrics, area.width_mm); }
+        figure_flow::question_in(&mut trees, &question, index + 1, metrics, area)
             .map_err(invalid)?;
-        figure_flow::layout_solution_text_priority(&mut trees, &question, index + 1, metrics)
+        figure_flow::solution_in(&mut trees, &question, index + 1, metrics, area)
             .map_err(invalid)?;
-        figure_flow::normalize_side_panels(&mut trees);
-        for tree in &mut trees { crate::print_rules::table_layout::arrange(tree, metrics); }
+        figure_flow::normalize_side_panels_in(&mut trees, area);
+        for tree in &mut trees { crate::print_rules::table_layout::arrange_in(tree, metrics, area.width_mm); }
         for tree in &mut trees {
-            options(tree, metrics);
+            options(tree, metrics, area.width_mm);
         }
         question.as_object_mut().unwrap().remove("_print_auto_solution_budget");
         let answer_lines = if short {
@@ -314,7 +320,7 @@ pub fn prepare_print_questions_with_progress(questions:&[Value],settings:&Value,
             let target = lines(settings.get("answer_space"), 3)?;
             if settings["space_mode"] == "auto" || settings.get("answer_space").is_none() {
                 question["_print_auto_solution_budget"]=target.into();
-                answer_space::answer_space_measurement(&trees, f64::from(target), metrics).lines
+                answer_space::answer_space_in(&trees, f64::from(target), metrics, area).lines
             } else {
                 target
             }
@@ -322,7 +328,7 @@ pub fn prepare_print_questions_with_progress(questions:&[Value],settings:&Value,
             lines(question.get("answer_space"), 0)?
         };
         question["answer_space"] =
-            if calculation_layout::configure_calculations(&mut trees, answer_lines, metrics) {
+            if calculation_layout::configure_calculations_in(&mut trees, answer_lines, metrics, area.width_mm) {
                 0
             } else {
                 answer_lines
