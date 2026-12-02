@@ -1,0 +1,1159 @@
+{
+  "format": "math-bank-knowledge-taxonomy",
+  "version": 2,
+  "description": "初中数学本地可扩展知识与解题方法词表（v2，已移除旧词包袱）。综合《义务教育数学课程标准（2022年版）》、人教版（2024新教材）与苏科版（江苏凤凰科学技术出版社，俗称苏教版）七至九年级教材，并经开发库 2,139 道真题交叉核验。采用“大知识点 -> 细考点”两层结构 + 独立“解题方法”维度（区分强权重可操作动作与弱权重思想/构型线索），所有条目使用稳定 ID，支持教师自由新增与动态扩展。",
+  "references": [
+    "义务教育数学课程标准（2022年版）第四学段（7-9年级）",
+    "人教版义务教育教科书·数学（2024新教材七上至九上原书目录及全套九下结构表）",
+    "苏科版（江苏凤凰科学技术出版社，俗称苏教版）义务教育教科书·数学（七上至九上新版及九下对照）"
+  ],
+  "domains": [
+    { "id": "D1", "name": "数与代数" },
+    { "id": "D2", "name": "图形与几何" },
+    { "id": "D3", "name": "统计与概率" }
+  ],
+  "topics": [
+    {
+      "id": "T01",
+      "name": "有理数",
+      "domain": "D1",
+      "aliases": ["有理数的运算", "正数和负数"],
+      "textbook_refs": {
+        "pep_2024": ["七上 第1章 有理数", "七上 第2章 有理数的运算"],
+        "suke": ["七上 第2章 有理数"]
+      },
+      "subtopics": [
+        { "id": "T01.01", "name": "正数、负数与有理数分类", "curriculum_tier": "core", "aliases": ["有理数分类"] },
+        { "id": "T01.02", "name": "数轴定位与两点距离", "curriculum_tier": "core", "aliases": ["数轴动点", "数轴两点距离"] },
+        { "id": "T01.03", "name": "相反数与倒数概念", "curriculum_tier": "core", "aliases": ["相反数"] },
+        { "id": "T01.04", "name": "绝对值的几何意义与去绝对值", "curriculum_tier": "core", "aliases": ["绝对值化简", "分段去绝对值"] },
+        { "id": "T01.05", "name": "绝对值与偶次幂的非负性", "curriculum_tier": "core", "aliases": ["绝对值非负性"] },
+        { "id": "T01.06", "name": "有理数的大小比较", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T01.07", "name": "有理数的加减乘除与混合运算", "curriculum_tier": "core", "aliases": ["有理数混合运算", "运算律简算"] },
+        { "id": "T01.08", "name": "有理数的乘方与符号辨析", "curriculum_tier": "core", "aliases": ["有理数乘方"] },
+        { "id": "T01.09", "name": "科学记数法", "curriculum_tier": "core", "aliases": ["科学记数法表示小数"] },
+        { "id": "T01.10", "name": "近似数与精确度", "curriculum_tier": "core", "aliases": ["近似数"] }
+      ]
+    },
+    {
+      "id": "T02",
+      "name": "实数",
+      "domain": "D1",
+      "aliases": ["实数的初步认识"],
+      "textbook_refs": {
+        "pep_2024": ["七下 第8章 实数"],
+        "suke": ["八上 第2章 实数的初步认识"]
+      },
+      "subtopics": [
+        { "id": "T02.01", "name": "算术平方根的概念与非负性", "curriculum_tier": "core", "aliases": ["算术平方根"] },
+        { "id": "T02.02", "name": "平方根的概念与双解性", "curriculum_tier": "core", "aliases": ["平方根"] },
+        { "id": "T02.03", "name": "立方根的概念与计算", "curriculum_tier": "core", "aliases": ["立方根"] },
+        { "id": "T02.04", "name": "无理数识别与实数分类", "curriculum_tier": "core", "aliases": ["无理数识别"] },
+        { "id": "T02.05", "name": "实数在数轴上的表示", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T02.06", "name": "无理数夹逼估值与大小比较", "curriculum_tier": "core", "aliases": ["无理数估值", "实数大小比较"] },
+        { "id": "T02.07", "name": "实数的四则与开方运算", "curriculum_tier": "core", "aliases": ["实数运算"] }
+      ]
+    },
+    {
+      "id": "T03",
+      "name": "整式与整式运算",
+      "domain": "D1",
+      "aliases": ["代数式", "整式的加减", "整式的乘法"],
+      "textbook_refs": {
+        "pep_2024": ["七上 第3章 代数式", "七上 第4章 整式的加减", "八上 第16章 整式的乘法"],
+        "suke": ["七上 第3章 代数式", "七下 第7章 幂的运算", "七下 第8章 整式乘法与因式分解"]
+      },
+      "subtopics": [
+        { "id": "T03.01", "name": "列代数式与数量规律表达", "curriculum_tier": "core", "aliases": ["用字母表示数"] },
+        { "id": "T03.02", "name": "代数式求值", "curriculum_tier": "core", "aliases": ["代数式的值"] },
+        { "id": "T03.03", "name": "单项式与多项式的系数、次数", "curriculum_tier": "core", "aliases": ["单项式系数次数", "多项式项数次数"] },
+        { "id": "T03.04", "name": "同类项判定与合并同类项", "curriculum_tier": "core", "aliases": ["同类项", "合并同类项"] },
+        { "id": "T03.05", "name": "去括号、添括号与整式加减", "curriculum_tier": "core", "aliases": ["去括号法则", "添括号法则", "整式的加减"] },
+        { "id": "T03.06", "name": "同底数幂的乘法与除法", "curriculum_tier": "core", "aliases": ["同底数幂的乘法", "同底数幂的除法"] },
+        { "id": "T03.07", "name": "幂的乘方与积的乘方", "curriculum_tier": "core", "aliases": ["幂的乘方", "积的乘方"] },
+        { "id": "T03.08", "name": "零指数幂与负整数指数幂（含非零底数）", "curriculum_tier": "core", "aliases": ["整数指数幂", "零指数幂"] },
+        { "id": "T03.09", "name": "单项式乘单项式", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T03.10", "name": "单项式乘多项式与多项式乘多项式", "curriculum_tier": "core", "aliases": ["多项式展开", "不含某次项求参"] },
+        { "id": "T03.11", "name": "整式的除法（含多项式除以单项式）", "curriculum_tier": "core", "aliases": ["整式除法"] },
+        { "id": "T03.12", "name": "平方差公式的正用展开与简算", "curriculum_tier": "core", "aliases": ["平方差公式"] },
+        { "id": "T03.13", "name": "完全平方公式的正用展开与和差积换算", "curriculum_tier": "core", "aliases": ["完全平方公式", "知二求二"] }
+      ]
+    },
+    {
+      "id": "T04",
+      "name": "因式分解",
+      "domain": "D1",
+      "aliases": ["分解因式"],
+      "textbook_refs": {
+        "pep_2024": ["八上 第17章 因式分解"],
+        "suke": ["七下 第8章 整式乘法与因式分解（旧版）", "八下 因式分解（新版）"]
+      },
+      "subtopics": [
+        { "id": "T04.01", "name": "因式分解的概念辨析", "curriculum_tier": "core", "aliases": ["因式分解定义"] },
+        { "id": "T04.02", "name": "提公因式法分解因式", "curriculum_tier": "core", "aliases": ["提公因式法"] },
+        { "id": "T04.03", "name": "平方差公式型分解因式", "curriculum_tier": "core", "aliases": ["平方差分解因式"] },
+        { "id": "T04.04", "name": "完全平方公式型分解因式", "curriculum_tier": "core", "aliases": ["完全平方分解因式"] },
+        { "id": "T04.05", "name": "多步综合分解（先提后套/彻底分解）", "curriculum_tier": "core", "aliases": ["彻底分解因式"] },
+        { "id": "T04.06", "name": "利用因式分解求值与判定整除/新定义", "curriculum_tier": "core", "aliases": ["因式分解整除证明"] }
+      ]
+    },
+    {
+      "id": "T05",
+      "name": "分式与分式方程",
+      "domain": "D1",
+      "aliases": ["分式"],
+      "textbook_refs": {
+        "pep_2024": ["八上 第18章 分式"],
+        "suke": ["八下 第10章 分式"]
+      },
+      "subtopics": [
+        { "id": "T05.01", "name": "分式概念及有意义/无意义条件", "curriculum_tier": "core", "aliases": ["分式有意义", "分式无意义"] },
+        { "id": "T05.02", "name": "分式值为零的条件（分子零且分母非零）", "curriculum_tier": "core", "aliases": ["分式值为零"] },
+        { "id": "T05.03", "name": "分式的基本性质与符号变化", "curriculum_tier": "core", "aliases": ["分式的基本性质"] },
+        { "id": "T05.04", "name": "分式的约分与最简分式", "curriculum_tier": "core", "aliases": ["分式约分", "最简分式"] },
+        { "id": "T05.05", "name": "分式的通分与最简公分母", "curriculum_tier": "core", "aliases": ["分式通分", "最简公分母"] },
+        { "id": "T05.06", "name": "分式的乘除与乘方运算", "curriculum_tier": "core", "aliases": ["分式乘除法", "分式乘方"] },
+        { "id": "T05.07", "name": "分式的加减与混合运算", "curriculum_tier": "core", "aliases": ["异分母分式加减", "分式混合运算"] },
+        { "id": "T05.08", "name": "分式的化简求值与条件求值", "curriculum_tier": "core", "aliases": ["分式化简求值"] },
+        { "id": "T05.09", "name": "分式方程的解法与验根", "curriculum_tier": "core", "aliases": ["解分式方程"] },
+        { "id": "T05.10", "name": "由分式方程增根、无解或解的符号反求参数", "curriculum_tier": "core", "aliases": ["分式方程增根求参", "分式方程无解求参"] },
+        { "id": "T05.11", "name": "分式方程的实际应用（工程/行程/采购）", "curriculum_tier": "core", "aliases": ["分式方程应用题"] }
+      ]
+    },
+    {
+      "id": "T06",
+      "name": "二次根式",
+      "domain": "D1",
+      "aliases": [],
+      "textbook_refs": {
+        "pep_2024": ["八下 第19章 二次根式"],
+        "suke": ["八下 第12章 二次根式"]
+      },
+      "subtopics": [
+        { "id": "T06.01", "name": "二次根式有意义的条件及组合定义域", "curriculum_tier": "core", "aliases": ["二次根式取值范围"] },
+        { "id": "T06.02", "name": "二次根式的双重非负性与 (√a)²=a", "curriculum_tier": "core", "aliases": ["二次根式双重非负性"] },
+        { "id": "T06.03", "name": "√(a²)=|a| 按符号化简（含三边/数轴定号）", "curriculum_tier": "core", "aliases": ["根号下平方化简"] },
+        { "id": "T06.04", "name": "最简二次根式的识别与化简", "curriculum_tier": "core", "aliases": ["最简二次根式"] },
+        { "id": "T06.05", "name": "同类二次根式的判定与参数求解", "curriculum_tier": "core", "aliases": ["同类二次根式", "最简二次根式可合并"] },
+        { "id": "T06.06", "name": "二次根式的乘法与除法", "curriculum_tier": "core", "aliases": ["二次根式乘除"] },
+        { "id": "T06.07", "name": "二次根式的加减与混合运算", "curriculum_tier": "core", "aliases": ["二次根式加减", "二次根式混合运算"] },
+        { "id": "T06.08", "name": "二次根式的条件求值与整数/小数部分问题", "curriculum_tier": "core", "aliases": ["二次根式整数部分小数部分"] }
+      ]
+    },
+    {
+      "id": "T07",
+      "name": "一次方程与方程组",
+      "domain": "D1",
+      "aliases": ["一元一次方程", "二元一次方程组"],
+      "textbook_refs": {
+        "pep_2024": ["七上 第5章 一元一次方程", "七下 第10章 二元一次方程组"],
+        "suke": ["七上 第4章 一元一次方程", "七下 第9章 二元一次方程组"]
+      },
+      "subtopics": [
+        { "id": "T07.01", "name": "等式的性质与一元一次方程概念", "curriculum_tier": "core", "aliases": ["等式的性质"] },
+        { "id": "T07.02", "name": "一元一次方程的解法", "curriculum_tier": "core", "aliases": ["解一元一次方程"] },
+        { "id": "T07.03", "name": "含参一元一次方程（同解/整数解/无解）", "curriculum_tier": "core", "aliases": ["同解方程"] },
+        { "id": "T07.04", "name": "一元一次方程的实际应用", "curriculum_tier": "core", "aliases": ["行程问题", "销售利润问题", "配套问题"] },
+        { "id": "T07.05", "name": "二元一次方程组的解法", "curriculum_tier": "core", "aliases": ["解二元一次方程组"] },
+        { "id": "T07.06", "name": "含参二元一次方程组与同解/错看系数问题", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T07.07", "name": "二元一次方程组的实际应用", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T07.08", "name": "三元一次方程组的解法与应用", "curriculum_tier": "extension", "aliases": ["三元一次方程组"] }
+      ]
+    },
+    {
+      "id": "T08",
+      "name": "不等式与不等式组",
+      "domain": "D1",
+      "aliases": ["一元一次不等式", "一元一次不等式组"],
+      "textbook_refs": {
+        "pep_2024": ["七下 第11章 不等式与不等式组"],
+        "suke": ["七下 不等式与不等式组"]
+      },
+      "subtopics": [
+        { "id": "T08.01", "name": "不等式的基本性质（含负数乘除变号）", "curriculum_tier": "core", "aliases": ["不等式的性质"] },
+        { "id": "T08.02", "name": "一元一次不等式的解法与数轴表示", "curriculum_tier": "core", "aliases": ["解一元一次不等式"] },
+        { "id": "T08.03", "name": "一元一次不等式组的解法与解集求交", "curriculum_tier": "core", "aliases": ["解一元一次不等式组"] },
+        { "id": "T08.04", "name": "由不等式（组）的解集或整数解个数反求参数", "curriculum_tier": "core", "aliases": ["不等式组整数解求参", "含参不等式组"] },
+        { "id": "T08.05", "name": "一元一次不等式（组）的实际应用（预算/方案最值）", "curriculum_tier": "core", "aliases": ["方案设计不等式", "费用预算整数解"] }
+      ]
+    },
+    {
+      "id": "T09",
+      "name": "一元二次方程",
+      "domain": "D1",
+      "aliases": [],
+      "textbook_refs": {
+        "pep_2024": ["九上 第25章 一元二次方程"],
+        "suke": ["九上 第1章 一元二次方程"]
+      },
+      "subtopics": [
+        { "id": "T09.01", "name": "一元二次方程的概念及二次项系数非零约束", "curriculum_tier": "core", "aliases": ["一元二次方程定义"] },
+        { "id": "T09.02", "name": "一元二次方程的求解", "curriculum_tier": "core", "aliases": ["解一元二次方程"] },
+        { "id": "T09.03", "name": "根的判别式判定实根个数与反求参数范围", "curriculum_tier": "core", "aliases": ["根的判别式"] },
+        { "id": "T09.04", "name": "根与系数的关系（韦达定理）", "curriculum_tier": "core", "aliases": ["韦达定理"] },
+        { "id": "T09.05", "name": "一元二次方程的实际应用（增长率/面积/销售利润）", "curriculum_tier": "core", "aliases": ["平均增长率问题"] }
+      ]
+    },
+    {
+      "id": "T10",
+      "name": "函数基础",
+      "domain": "D1",
+      "aliases": ["变量与函数"],
+      "textbook_refs": {
+        "pep_2024": ["八下 第22章 函数"],
+        "suke": ["八上 第5章 一次函数（函数概念节）"]
+      },
+      "subtopics": [
+        { "id": "T10.01", "name": "常量、变量与函数概念辨析", "curriculum_tier": "core", "aliases": ["函数概念"] },
+        { "id": "T10.02", "name": "函数自变量的取值范围（含实际意义）", "curriculum_tier": "core", "aliases": ["自变量取值范围"] },
+        { "id": "T10.03", "name": "函数列表、解析式与图象的互译及动态读图", "curriculum_tier": "core", "aliases": ["函数图象读图", "动点函数图象"] }
+      ]
+    },
+    {
+      "id": "T11",
+      "name": "一次函数",
+      "domain": "D1",
+      "aliases": ["正比例函数"],
+      "textbook_refs": {
+        "pep_2024": ["八下 第23章 一次函数"],
+        "suke": ["八上 第5章 一次函数"]
+      },
+      "subtopics": [
+        { "id": "T11.01", "name": "正比例函数的图象与性质", "curriculum_tier": "core", "aliases": ["正比例函数"] },
+        { "id": "T11.02", "name": "一次函数的图象、象限分布与增减性", "curriculum_tier": "core", "aliases": ["一次函数图象与性质"] },
+        { "id": "T11.03", "name": "一次函数图象的平移与平行/垂直关系", "curriculum_tier": "core", "aliases": ["直线平移"] },
+        { "id": "T11.04", "name": "由已知条件确定一次函数解析式", "curriculum_tier": "core", "aliases": ["求一次函数解析式"] },
+        { "id": "T11.05", "name": "一次函数与一次方程（组）、不等式的关系", "curriculum_tier": "core", "aliases": ["直线交点与不等式解集"] },
+        { "id": "T11.06", "name": "一次函数的实际应用（分段计费/行程/方案交界）", "curriculum_tier": "core", "aliases": ["分段函数应用", "最优方案选择"] },
+        { "id": "T11.07", "name": "一次函数中的面积与区间恒成立问题", "curriculum_tier": "core", "aliases": ["直线与坐标轴围成面积"] }
+      ]
+    },
+    {
+      "id": "T12",
+      "name": "反比例函数",
+      "domain": "D1",
+      "aliases": [],
+      "textbook_refs": {
+        "pep_2024": ["九上 第27章 反比例函数"],
+        "suke": ["八下 第11章 反比例函数（旧版）", "九上 反比例函数（新版）"]
+      },
+      "subtopics": [
+        { "id": "T12.01", "name": "反比例函数的概念与解析式求解", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T12.02", "name": "反比例函数的图象、对称性与分支内单调性", "curriculum_tier": "core", "aliases": ["反比例函数增减性", "跨分支比大小"] },
+        { "id": "T12.03", "name": "反比例函数系数 k 的几何意义（面积不变量）", "curriculum_tier": "core", "aliases": ["k的几何意义"] },
+        { "id": "T12.04", "name": "反比例函数与一次函数的交点及大小比较", "curriculum_tier": "core", "aliases": ["一次函数与反比例函数交点"] },
+        { "id": "T12.05", "name": "反比例函数的实际应用", "curriculum_tier": "core", "aliases": [] }
+      ]
+    },
+    {
+      "id": "T13",
+      "name": "二次函数",
+      "domain": "D1",
+      "aliases": ["抛物线"],
+      "textbook_refs": {
+        "pep_2024": ["九上 第26章 二次函数"],
+        "suke": ["九下 第5章 二次函数"]
+      },
+      "subtopics": [
+        { "id": "T13.01", "name": "二次函数的概念", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T13.02", "name": "抛物线的开口、顶点、抛物线对称轴与系数符号", "curriculum_tier": "core", "aliases": ["抛物线顶点坐标", "抛物线对称轴", "abc符号判断"] },
+        { "id": "T13.03", "name": "二次函数在定区间/动区间上的最值与增减性", "curriculum_tier": "core", "aliases": ["二次函数区间最值"] },
+        { "id": "T13.04", "name": "抛物线的平移变换", "curriculum_tier": "core", "aliases": ["抛物线平移"] },
+        { "id": "T13.05", "name": "由已知条件求二次函数解析式", "curriculum_tier": "core", "aliases": ["求抛物线解析式"] },
+        { "id": "T13.06", "name": "二次函数与一元二次方程、不等式的关系", "curriculum_tier": "core", "aliases": ["抛物线与x轴交点"] },
+        { "id": "T13.07", "name": "二次函数的实际应用（最大利润/拱桥抛物线建模）", "curriculum_tier": "core", "aliases": ["二次函数最大利润", "抛物线拱桥"] },
+        { "id": "T13.08", "name": "抛物线上的动点面积与线段最值", "curriculum_tier": "core", "aliases": ["铅垂高水平宽求面积"] },
+        { "id": "T13.09", "name": "抛物线上的特殊图形存在性（含退化排除）", "curriculum_tier": "core", "aliases": ["二次函数存在性问题"] }
+      ]
+    },
+    {
+      "id": "T14",
+      "name": "几何初步、相交线与平行线",
+      "domain": "D2",
+      "aliases": ["几何图形初步", "相交线与平行线"],
+      "textbook_refs": {
+        "pep_2024": ["七上 第6章 几何图形初步", "七下 第7章 相交线与平行线"],
+        "suke": ["七上 第6章 平面图形的认识（一）", "七下 第10章 平面图形的认识（二）"]
+      },
+      "subtopics": [
+        { "id": "T14.01", "name": "直线、射线与线段的和差及中点计算", "curriculum_tier": "core", "aliases": ["线段中点计算", "两点之间线段最短"] },
+        { "id": "T14.02", "name": "角的度量、和差、角平分线与余角补角", "curriculum_tier": "core", "aliases": ["余角与补角", "方位角"] },
+        { "id": "T14.03", "name": "相交线、对顶角、邻补角与垂线段最短", "curriculum_tier": "core", "aliases": ["对顶角", "点到直线的距离", "垂线段最短"] },
+        { "id": "T14.04", "name": "同位角、内错角、同旁内角与平行线的判定", "curriculum_tier": "core", "aliases": ["平行线的判定", "三线八角"] },
+        { "id": "T14.05", "name": "平行线的性质与折线拐点求角", "curriculum_tier": "core", "aliases": ["平行线的性质", "平行线拐点问题"] },
+        { "id": "T14.06", "name": "定义、命题、逆命题与真假命题辨析", "curriculum_tier": "core", "aliases": ["命题与逆命题", "真假命题"] }
+      ]
+    },
+    {
+      "id": "T15",
+      "name": "三角形基础与多边形",
+      "domain": "D2",
+      "aliases": ["三角形", "多边形"],
+      "textbook_refs": {
+        "pep_2024": ["八上 第13章 三角形", "八下 第21章 四边形（多边形内角和）"],
+        "suke": ["七下 第10章 平面图形的认识（二）", "八上 第1章 三角形"]
+      },
+      "subtopics": [
+        { "id": "T15.01", "name": "三角形的三边关系与第三边取值范围", "curriculum_tier": "core", "aliases": ["三角形三边关系"] },
+        { "id": "T15.02", "name": "三角形的高、中线与角平分线", "curriculum_tier": "core", "aliases": ["三角形中线", "三角形高线"] },
+        { "id": "T15.03", "name": "三角形的内角和与外角性质", "curriculum_tier": "core", "aliases": ["三角形内角和", "三角形外角"] },
+        { "id": "T15.04", "name": "三角形的面积关系（含中线平分面积）", "curriculum_tier": "core", "aliases": ["三角形面积关系"] },
+        { "id": "T15.05", "name": "三角形的中位线定理", "curriculum_tier": "core", "aliases": ["三角形中位线"] },
+        { "id": "T15.06", "name": "多边形的内角和、外角和与正多边形角度", "curriculum_tier": "core", "aliases": ["多边形内角和", "多边形外角和", "由内角和求边数"] }
+      ]
+    },
+    {
+      "id": "T16",
+      "name": "全等三角形",
+      "domain": "D2",
+      "aliases": ["三角形全等"],
+      "textbook_refs": {
+        "pep_2024": ["八上 第14章 全等三角形"],
+        "suke": ["八上 第1章 三角形（全等三角形）"]
+      },
+      "subtopics": [
+        { "id": "T16.01", "name": "全等三角形的性质与对应边角计算", "curriculum_tier": "core", "aliases": ["全等三角形的性质"] },
+        { "id": "T16.02", "name": "一般三角形全等的判定（SSS/SAS/ASA/AAS）", "curriculum_tier": "core", "aliases": ["全等三角形判定"] },
+        { "id": "T16.03", "name": "直角三角形全等的判定（HL）", "curriculum_tier": "core", "aliases": ["HL判定直角三角形全等"] },
+        { "id": "T16.04", "name": "全等条件开放补充与三角形唯一性辨析", "curriculum_tier": "core", "aliases": ["补全全等条件", "SSA反例辨析"] },
+        { "id": "T16.05", "name": "角平分线的性质（点到两边距离相等）", "curriculum_tier": "core", "aliases": ["角平分线的性质"] },
+        { "id": "T16.06", "name": "角平分线的判定（含三角形角平分线交点）", "curriculum_tier": "core", "aliases": ["角平分线的判定"] }
+      ]
+    },
+    {
+      "id": "T17",
+      "name": "特殊三角形与垂直平分线",
+      "domain": "D2",
+      "aliases": ["等腰三角形", "等边三角形", "直角三角形"],
+      "textbook_refs": {
+        "pep_2024": ["八上 第15章 轴对称（垂直平分线与等腰三角形）", "八下 第21章（直角三角形斜边中线）"],
+        "suke": ["八上 第1章 三角形（垂直平分线与等腰三角形）"]
+      },
+      "subtopics": [
+        { "id": "T17.01", "name": "线段垂直平分线的性质（含周长转化）", "curriculum_tier": "core", "aliases": ["垂直平分线的性质", "中垂线性质"] },
+        { "id": "T17.02", "name": "线段垂直平分线的判定", "curriculum_tier": "core", "aliases": ["垂直平分线的判定"] },
+        { "id": "T17.03", "name": "等腰三角形的性质（等边对等角/三线合一）", "curriculum_tier": "core", "aliases": ["等边对等角", "三线合一"] },
+        { "id": "T17.04", "name": "等腰三角形的判定（等角对等边）", "curriculum_tier": "core", "aliases": ["等角对等边"] },
+        { "id": "T17.05", "name": "等边三角形的性质", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T17.06", "name": "等边三角形的判定", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T17.07", "name": "含30°角的直角三角形性质", "curriculum_tier": "core", "aliases": ["含30度角的直角三角形"] },
+        { "id": "T17.08", "name": "直角三角形斜边上的中线等于斜边一半", "curriculum_tier": "core", "aliases": ["斜边中线定理"] }
+      ]
+    },
+    {
+      "id": "T18",
+      "name": "尺规作图",
+      "domain": "D2",
+      "aliases": ["基本作图"],
+      "textbook_refs": {
+        "pep_2024": ["七上 第6章", "八上 第14-15章", "九上 第29-30章"],
+        "suke": ["七上 第6章", "八上 第1章", "九上 第2章"]
+      },
+      "subtopics": [
+        { "id": "T18.01", "name": "作等长线段与作一个角等于已知角", "curriculum_tier": "core", "aliases": ["尺规作等角"] },
+        { "id": "T18.02", "name": "尺规作角平分线", "curriculum_tier": "core", "aliases": ["作角平分线"] },
+        { "id": "T18.03", "name": "尺规作线段垂直平分线与垂线", "curriculum_tier": "core", "aliases": ["作垂直平分线", "过一点作垂线"] },
+        { "id": "T18.04", "name": "按给定边角条件尺规作三角形", "curriculum_tier": "core", "aliases": ["尺规作三角形"] },
+        { "id": "T18.05", "name": "尺规作图痕迹辨识与作图后角度/线段推理", "curriculum_tier": "core", "aliases": ["保留作图痕迹", "根据作图痕迹求角"] },
+        { "id": "T18.06", "name": "尺规作过直线上外点平行线及圆的切线/圆心", "curriculum_tier": "core", "aliases": ["尺规作平行线", "尺规作切线"] }
+      ]
+    },
+    {
+      "id": "T19",
+      "name": "勾股定理",
+      "domain": "D2",
+      "aliases": [],
+      "textbook_refs": {
+        "pep_2024": ["八下 第20章 勾股定理"],
+        "suke": ["八上 第3章 勾股定理"]
+      },
+      "subtopics": [
+        { "id": "T19.01", "name": "勾股定理的面积验证与直接求边", "curriculum_tier": "core", "aliases": ["勾股定理证明", "勾股定理求边长"] },
+        { "id": "T19.02", "name": "勾股定理的逆定理与直角判定", "curriculum_tier": "core", "aliases": ["勾股定理逆定理", "三边平方判直角"] },
+        { "id": "T19.03", "name": "勾股定理结合方程求解（含折叠与高线方程）", "curriculum_tier": "core", "aliases": ["勾股方程", "折叠用勾股求边"] },
+        { "id": "T19.04", "name": "网格与坐标系中的两点距离（勾股计算）", "curriculum_tier": "core", "aliases": ["格点求边长", "两点间距离平方"] },
+        { "id": "T19.05", "name": "勾股定理的实际测量应用", "curriculum_tier": "core", "aliases": ["勾股定理实际应用"] }
+      ]
+    },
+    {
+      "id": "T20",
+      "name": "四边形与特殊平行四边形",
+      "domain": "D2",
+      "aliases": ["四边形", "平行四边形", "特殊平行四边形"],
+      "textbook_refs": {
+        "pep_2024": ["八下 第21章 四边形"],
+        "suke": ["八下 第9章 中心对称图形——平行四边形"]
+      },
+      "subtopics": [
+        { "id": "T20.01", "name": "平行四边形的性质（边、角、对角线）", "curriculum_tier": "core", "aliases": ["平行四边形的性质"] },
+        { "id": "T20.02", "name": "平行四边形的判定", "curriculum_tier": "core", "aliases": ["平行四边形的判定"] },
+        { "id": "T20.03", "name": "矩形的性质", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T20.04", "name": "矩形的判定", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T20.05", "name": "菱形的性质（含对角线面积公式）", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T20.06", "name": "菱形的判定", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T20.07", "name": "正方形的性质", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T20.08", "name": "正方形的判定", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T20.09", "name": "中点四边形与动点构成特殊四边形条件", "curriculum_tier": "core", "aliases": ["中点四边形"] }
+      ]
+    },
+    {
+      "id": "T21",
+      "name": "平面直角坐标系",
+      "domain": "D2",
+      "aliases": ["坐标与位置"],
+      "textbook_refs": {
+        "pep_2024": ["七下 第9章 平面直角坐标系"],
+        "suke": ["八上 第4章 平面直角坐标系"]
+      },
+      "subtopics": [
+        { "id": "T21.01", "name": "象限符号、坐标轴上点与点到坐标轴的距离", "curriculum_tier": "core", "aliases": ["象限符号", "点到坐标轴距离"] },
+        { "id": "T21.02", "name": "坐标平移规律", "curriculum_tier": "core", "aliases": ["坐标系平移"] },
+        { "id": "T21.03", "name": "坐标系中关于坐标轴及原点的对称坐标", "curriculum_tier": "core", "aliases": ["关于x轴对称坐标", "关于y轴对称坐标", "关于原点对称坐标"] },
+        { "id": "T21.04", "name": "坐标系中的中点公式与图形面积计算", "curriculum_tier": "core", "aliases": ["坐标系求面积", "中点坐标公式"] },
+        { "id": "T21.05", "name": "坐标系中按几何条件求未知顶点坐标", "curriculum_tier": "core", "aliases": ["坐标系求第三点坐标"] }
+      ]
+    },
+    {
+      "id": "T22",
+      "name": "图形的变换（平移、轴对称、旋转与中心对称）",
+      "domain": "D2",
+      "aliases": ["图形的运动", "轴对称", "旋转"],
+      "textbook_refs": {
+        "pep_2024": ["七下 第7章（平移）", "八上 第15章 轴对称", "九上 第28章 旋转"],
+        "suke": ["七下 第10章（平移）", "八上 第1章（轴对称）", "八下 第9章（旋转与中心对称）"]
+      },
+      "subtopics": [
+        { "id": "T22.01", "name": "图形平移的性质与作图", "curriculum_tier": "core", "aliases": ["图形平移"] },
+        { "id": "T22.02", "name": "轴对称图形识别与轴对称性质", "curriculum_tier": "core", "aliases": ["轴对称图形", "轴对称性质"] },
+        { "id": "T22.03", "name": "网格/平面内的轴对称作图", "curriculum_tier": "core", "aliases": ["轴对称作图"] },
+        { "id": "T22.04", "name": "图形折叠中的等角与等线段转化", "curriculum_tier": "core", "aliases": ["图形折叠问题"] },
+        { "id": "T22.05", "name": "利用轴对称求折线最短路径", "curriculum_tier": "core", "aliases": ["轴对称最短路径"] },
+        { "id": "T22.06", "name": "图形旋转的性质与旋转作图", "curriculum_tier": "core", "aliases": ["图形旋转", "旋转作图"] },
+        { "id": "T22.07", "name": "中心对称与中心对称图形的识别及性质", "curriculum_tier": "core", "aliases": ["中心对称图形"] }
+      ]
+    },
+    {
+      "id": "T23",
+      "name": "图形的相似",
+      "domain": "D2",
+      "aliases": ["相似三角形"],
+      "textbook_refs": {
+        "pep_2024": ["九下 相似"],
+        "suke": ["八下 第6章 图形的相似"]
+      },
+      "subtopics": [
+        { "id": "T23.01", "name": "比例的性质与成比例线段", "curriculum_tier": "core", "aliases": ["比例的基本性质", "成比例线段"] },
+        { "id": "T23.02", "name": "黄金分割", "curriculum_tier": "core", "aliases": [] },
+        { "id": "T23.03", "name": "平行线分线段成比例定理", "curriculum_tier": "core", "aliases": ["A字型相似", "8字型相似"] },
+        { "id": "T23.04", "name": "相似三角形的判定（两角/两边夹角/三边）", "curriculum_tier": "core", "aliases": ["相似三角形判定"] },
+        { "id": "T23.05", "name": "相似三角形的性质（对应线段比、周长比、面积比）", "curriculum_tier": "core", "aliases": ["相似比", "面积比等于相似比平方"] },
+        { "id": "T23.06", "name": "相似三角形的实际测量应用", "curriculum_tier": "core", "aliases": ["影长测高", "镜面反射测高"] },
+        { "id": "T23.07", "name": "图形的位似与坐标位似变换", "curriculum_tier": "core", "aliases": ["位似变换", "位似中心"] }
+      ]
+    },
+    {
+      "id": "T24",
+      "name": "锐角三角函数与解直角三角形",
+      "domain": "D2",
+      "aliases": ["锐角三角函数", "解直角三角形"],
+      "textbook_refs": {
+        "pep_2024": ["九下 锐角三角函数"],
+        "suke": ["九上 第4章 锐角三角函数"]
+      },
+      "subtopics": [
+        { "id": "T24.01", "name": "正弦、余弦、正切的定义与网格求值", "curriculum_tier": "core", "aliases": ["正弦余弦正切"] },
+        { "id": "T24.02", "name": "特殊角（30°、45°、60°）的三角函数值运算", "curriculum_tier": "core", "aliases": ["特殊角三角函数值"] },
+        { "id": "T24.03", "name": "已知边角解直角三角形（含作高化斜为直）", "curriculum_tier": "core", "aliases": ["解直角三角形"] },
+        { "id": "T24.04", "name": "解直角三角形的实际应用（仰俯角/坡度/方位角）", "curriculum_tier": "core", "aliases": ["仰角俯角问题", "坡度坡比问题"] }
+      ]
+    },
+    {
+      "id": "T25",
+      "name": "圆",
+      "domain": "D2",
+      "aliases": ["对称图形——圆"],
+      "textbook_refs": {
+        "pep_2024": ["九上 第29章 圆", "九上 第30章 直线与圆的位置关系"],
+        "suke": ["九上 第2章 对称图形——圆"]
+      },
+      "subtopics": [
+        { "id": "T25.01", "name": "圆的基本概念与垂径定理及其推论", "curriculum_tier": "core", "aliases": ["垂径定理"] },
+        { "id": "T25.02", "name": "弧、弦、圆心角之间的关系", "curriculum_tier": "core", "aliases": ["圆心角定理"] },
+        { "id": "T25.03", "name": "圆周角定理及其推论（直径所对圆周角为直角）", "curriculum_tier": "core", "aliases": ["圆周角定理"] },
+        { "id": "T25.04", "name": "圆内接四边形的性质", "curriculum_tier": "core", "aliases": ["圆内接四边形"] },
+        { "id": "T25.05", "name": "点与圆、直线与圆的位置关系", "curriculum_tier": "core", "aliases": ["直线与圆的位置关系"] },
+        { "id": "T25.06", "name": "切线的判定（连半径证垂直/作垂直证半径）", "curriculum_tier": "core", "aliases": ["切线的判定"] },
+        { "id": "T25.07", "name": "切线的性质与切线长定理", "curriculum_tier": "core", "aliases": ["切线的性质", "切线长定理"] },
+        { "id": "T25.08", "name": "三角形的外接圆（外心）与内切圆（内心）", "curriculum_tier": "core", "aliases": ["三角形外接圆", "三角形内切圆"] },
+        { "id": "T25.09", "name": "正多边形与圆的计算", "curriculum_tier": "core", "aliases": ["正多边形和圆"] },
+        { "id": "T25.10", "name": "弧长、扇形面积与圆锥侧面展开计算", "curriculum_tier": "core", "aliases": ["弧长公式", "扇形面积公式", "圆锥侧面积"] }
+      ]
+    },
+    {
+      "id": "T26",
+      "name": "立体图形、投影与视图",
+      "domain": "D2",
+      "aliases": ["投影与视图", "三视图"],
+      "textbook_refs": {
+        "pep_2024": ["七上 第6章（立体展开）", "八下 第20章（立体表面最短路）", "九下 投影与视图"],
+        "suke": ["七上 第5章 走进图形世界", "九下 投影与视图（新版暂定）"]
+      },
+      "subtopics": [
+        { "id": "T26.01", "name": "立体图形的展开与折叠（含正方体对面识别）", "curriculum_tier": "core", "aliases": ["正方体展开图"] },
+        { "id": "T26.02", "name": "立体图形表面展开求最短路径", "curriculum_tier": "core", "aliases": ["立体表面最短路径", "蚂蚁爬行最短路径"] },
+        { "id": "T26.03", "name": "平行投影与中心投影", "curriculum_tier": "core", "aliases": ["平行投影", "中心投影"] },
+        { "id": "T26.04", "name": "几何体三视图的识别与画法", "curriculum_tier": "core", "aliases": ["主视图左视图俯视图"] },
+        { "id": "T26.05", "name": "由三视图还原几何体及表面积/体积计算", "curriculum_tier": "core", "aliases": ["三视图还原计算"] }
+      ]
+    },
+    {
+      "id": "T27",
+      "name": "数据的收集、整理与分析",
+      "domain": "D3",
+      "aliases": ["统计", "数据的分析"],
+      "textbook_refs": {
+        "pep_2024": ["七下 第12章 数据的收集、整理与描述", "八下 第24章 数据的分析"],
+        "suke": ["八下 数据的收集、整理与描述", "九上 数据的集中趋势和离散程度"]
+      },
+      "subtopics": [
+        { "id": "T27.01", "name": "普查、抽样调查与样本代表性", "curriculum_tier": "core", "aliases": ["抽样调查", "样本容量"] },
+        { "id": "T27.02", "name": "统计表、条形/折线/扇形图及跨图表补全数据", "curriculum_tier": "core", "aliases": ["条形图扇形图结合"] },
+        { "id": "T27.03", "name": "频数、频率与频数分布直方图", "curriculum_tier": "core", "aliases": ["频数分布直方图"] },
+        { "id": "T27.04", "name": "平均数（含加权）、中位数与众数的计算及选用", "curriculum_tier": "core", "aliases": ["加权平均数", "中位数与众数"] },
+        { "id": "T27.05", "name": "极差、离差平方和、统计方差与标准差", "curriculum_tier": "core", "aliases": ["统计方差", "离差平方和", "标准差"] },
+        { "id": "T27.06", "name": "四分位数、箱线图与数据分组比较（2022新课标）", "curriculum_tier": "core", "aliases": ["四分位数", "箱线图"] },
+        { "id": "T27.07", "name": "用样本估计总体与数据决策", "curriculum_tier": "core", "aliases": ["样本估计总体"] }
+      ]
+    },
+    {
+      "id": "T28",
+      "name": "概率初步",
+      "domain": "D3",
+      "aliases": ["认识概率", "随机事件的概率"],
+      "textbook_refs": {
+        "pep_2024": ["九下 随机事件的概率"],
+        "suke": ["八下 认识概率", "九上 等可能条件下的概率"]
+      },
+      "subtopics": [
+        { "id": "T28.01", "name": "随机事件、必然事件与不可能事件", "curriculum_tier": "core", "aliases": ["确定事件与随机事件"] },
+        { "id": "T28.02", "name": "等可能基本结果识别与放回/顺序辨析", "curriculum_tier": "core", "aliases": ["古典概型", "放回与不放回"] },
+        { "id": "T28.03", "name": "用频率估计概率（含模拟试验）", "curriculum_tier": "core", "aliases": ["频率估计概率"] },
+        { "id": "T28.04", "name": "游戏公平性判定与按概率设计规则", "curriculum_tier": "core", "aliases": ["游戏公平性"] }
+      ]
+    }
+  ],
+  "method_groups": [
+    { "id": "G1", "name": "代数变形与运算" },
+    { "id": "G2", "name": "方程与不等式" },
+    { "id": "G3", "name": "函数建模与最值" },
+    { "id": "G4", "name": "几何辅助线与构造" },
+    { "id": "G5", "name": "几何计算与证明" },
+    { "id": "G6", "name": "统计与概率" },
+    { "id": "G7", "name": "数学思想与压轴构型（弱权重/筛选导航）" }
+  ],
+  "methods": [
+    {
+      "id": "M01",
+      "name": "整体代入已知式值",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "将目标式整理成含已知组合式的结构，不单独解出未知数而直接整体代入求值。",
+      "aliases": ["整体代入", "整体代换"]
+    },
+    {
+      "id": "M02",
+      "name": "换元法",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "把重复出现或复杂的子表达式设为新变量 t，化简或降次求解后再回代。",
+      "aliases": ["设新元化简"]
+    },
+    {
+      "id": "M03",
+      "name": "取倒数变形",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "在确认非零的前提下对分式等式或目标式取倒数，显露 x+1/x 等可拆分的对称结构。",
+      "aliases": ["取倒数法"]
+    },
+    {
+      "id": "M04",
+      "name": "设k法（参数消元）",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "对连比或比例关系设公比参数 k，将各变量统一用 k 表示后代入目标式约去 k。",
+      "aliases": ["设参数k法", "连比设k"]
+    },
+    {
+      "id": "M05",
+      "name": "配方法（凑完全平方）",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "通过同加同减一次项系数一半的平方凑出完全平方式，用于判定符号、求最值或变形。",
+      "aliases": ["配方求最值", "配方变形"]
+    },
+    {
+      "id": "M06",
+      "name": "降次法",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "由已知二次或高次方程解出最高次幂表达式，反复代入目标多项式逐次降次化简。",
+      "aliases": ["高次降次求值"]
+    },
+    {
+      "id": "M07",
+      "name": "统一底数比较指数",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "将不同底数的幂化为同底数或同指数形式，再比较指数/底数大小或列指数方程。",
+      "aliases": ["化同底数比大小", "化同指数比大小"]
+    },
+    {
+      "id": "M08",
+      "name": "分组分解法",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "将四项及以上多项式合理分组，各组先提公因式或用公式后再提取组间公因式。",
+      "aliases": ["分组提公因式"]
+    },
+    {
+      "id": "M09",
+      "name": "十字相乘法",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "extension",
+      "action_spec": "拆分二次项与常数项因数，检验交叉乘积之和等于一次项系数以完成因式分解。",
+      "aliases": ["十字相乘分解"]
+    },
+    {
+      "id": "M10",
+      "name": "拆项添项法",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "extension",
+      "action_spec": "拆分某项或同时加减同一项以凑出完全平方或公因式结构，进而完成分解或化简。",
+      "aliases": ["添项拆项分解"]
+    },
+    {
+      "id": "M11",
+      "name": "试根降次分解",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "extension",
+      "action_spec": "对高次多项式试探常数项因数求根确定一次因式，再结合整式除法或待定系数降次。",
+      "aliases": ["试根法因式分解"]
+    },
+    {
+      "id": "M12",
+      "name": "裂项相消法",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "extension",
+      "action_spec": "将分母为乘积的分式或根式拆成两项之差，使求和过程中相邻项相互抵消。",
+      "aliases": ["分式裂项", "根式裂项相消"]
+    },
+    {
+      "id": "M13",
+      "name": "先因式分解再约分/通分",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "在分式运算前先将分子分母多项式分解因式，找准公因式或最简公分母再化简。",
+      "aliases": []
+    },
+    {
+      "id": "M14",
+      "name": "单根分母有理化",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "分子分母同乘单项二次根式以消除分母根号，化为最简二次根式。",
+      "aliases": []
+    },
+    {
+      "id": "M15",
+      "name": "乘共轭式分母有理化",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "分子分母同乘二项根式的共轭因式（利用平方差公式）消去分母中的根号。",
+      "aliases": ["共轭分母有理化"]
+    },
+    {
+      "id": "M16",
+      "name": "非负项和为零逐项归零",
+      "group": "G1",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "识别若干绝对值、偶次幂或算术平方根之和为零，令每一项同时为零列方程组求解。",
+      "aliases": ["非负数和为零"]
+    },
+    {
+      "id": "M17",
+      "name": "总量消元表示另一未知量",
+      "group": "G2",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "利用固定总量减去一个未知量表示另一个未知量，化双变量为单变量列方程或不等式。",
+      "aliases": []
+    },
+    {
+      "id": "M18",
+      "name": "代入消元法",
+      "group": "G2",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "从方程组中解出一个未知数的表达式代入另一方程，消元化为一元方程求解。",
+      "aliases": []
+    },
+    {
+      "id": "M19",
+      "name": "加减消元法",
+      "group": "G2",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "将方程组中同一未知数的系数配平后两式相加或相减，消去该未知数求解。",
+      "aliases": []
+    },
+    {
+      "id": "M20",
+      "name": "表格对齐数量关系列式",
+      "group": "G2",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "用单价/数量/总价或速度/时间/路程三量关系对齐两批数据，列出方程或分式方程。",
+      "aliases": ["三量关系建模"]
+    },
+    {
+      "id": "M21",
+      "name": "直接开平方与配方解二次方程",
+      "group": "G2",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "将二次方程整理为完全平方等于常数后开方降次求解。",
+      "aliases": ["直接开平方法"]
+    },
+    {
+      "id": "M22",
+      "name": "公式法解二次方程",
+      "group": "G2",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "化为一般式后先算判别式 Δ，再直接代入求根公式求解。",
+      "aliases": ["求根公式法"]
+    },
+    {
+      "id": "M23",
+      "name": "因式分解法（零乘积性质）解方程",
+      "group": "G2",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "移项使右端为零后分解左端因式，令各因式分别为零降次求解。",
+      "aliases": ["因式分解解方程"]
+    },
+    {
+      "id": "M24",
+      "name": "韦达定理对称式变形",
+      "group": "G2",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "把含两根的目标式化为 x1+x2 与 x1·x2 的组合，代入根与系数关系并核对 Δ≥0。",
+      "aliases": []
+    },
+    {
+      "id": "M25",
+      "name": "去分母验根与增根反推参数",
+      "group": "G2",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "化分式方程为整式方程求解后代入最简公分母验根，或令公分母为零代回整式方程求参。",
+      "aliases": []
+    },
+    {
+      "id": "M26",
+      "name": "解集求交与整数边界检验",
+      "group": "G2",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "借助数轴对多个不等式解集取交集，逐一校验端点开闭与整数解个数边界。",
+      "aliases": ["端点开闭检验"]
+    },
+    {
+      "id": "M27",
+      "name": "待定系数法选式定参",
+      "group": "G3",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "依据已知点/顶点/交点特征选取恰当函数形式（一次式、一般式、顶点式、交点式），代入解系数。",
+      "aliases": ["待定系数法"]
+    },
+    {
+      "id": "M28",
+      "name": "联立函数求交点与作差比大小",
+      "group": "G3",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "联立两函数解析式求交点，再按图象上下位置或作差正负确定不等式解集与最优方案。",
+      "aliases": ["读交点解不等式"]
+    },
+    {
+      "id": "M29",
+      "name": "按分界点列分段函数",
+      "group": "G3",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "依据计费阶梯、折返点或运动拐点划分自变量区间，分段写出解析式并核对衔接点。",
+      "aliases": ["分段函数建模"]
+    },
+    {
+      "id": "M30",
+      "name": "用 xy=k 转换反比例面积",
+      "group": "G3",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "过双曲线上点向坐标轴作垂线，利用矩形/直角三角形面积与 |k| 的不变关系求解。",
+      "aliases": []
+    },
+    {
+      "id": "M31",
+      "name": "单参数设动点求区间最值",
+      "group": "G3",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "给动点设单一参数并限定定义域，写出目标二次/一次函数后比较顶点与区间端点求最值。",
+      "aliases": ["动点函数求最值"]
+    },
+    {
+      "id": "M32",
+      "name": "图形存在性转方程并排除退化",
+      "group": "G3",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "把等腰/直角/平行四边形存在条件转成距离平方、斜率或中点坐标方程，解后剔除共线/重合退化解。",
+      "aliases": ["存在性代数化"]
+    },
+    {
+      "id": "M33",
+      "name": "多可行区间求交与区间恒成立分析",
+      "group": "G3",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "对多条件约束分别求参数区间再取交集，或在给定时间/自变量区间上用端点最值保证恒成立。",
+      "aliases": []
+    },
+    {
+      "id": "M34",
+      "name": "倍长中线法",
+      "group": "G4",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "延长三角形中线至两倍并连接端点，构造 SAS 全等三角形以集中分散边角条件。",
+      "aliases": ["倍长中线"]
+    },
+    {
+      "id": "M35",
+      "name": "截长法",
+      "group": "G4",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "在较长线段上截取一段等于其中一条短线段，再证明剩余段等于另一条短线段。",
+      "aliases": ["截长补短-截长"]
+    },
+    {
+      "id": "M36",
+      "name": "补短法",
+      "group": "G4",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "延长一条较短线段使其增量等于另一短线段，再证明总长等于目标长线段。",
+      "aliases": ["截长补短-补短"]
+    },
+    {
+      "id": "M37",
+      "name": "过点作平行线转角或造比例",
+      "group": "G4",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "过拐点或分点作已知直线的平行线，用于传递内错角/同位角、构造等腰或平行线分线段成比例。",
+      "aliases": ["作平行线构造"]
+    },
+    {
+      "id": "M38",
+      "name": "作垂线/高线构造直角三角形或距离",
+      "group": "G4",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "过顶点或角平分线上点向边作垂线，构造可计算的直角三角形（配合勾股/三角比）或等距条件。",
+      "aliases": ["作高化斜为直", "向角两边作垂线"]
+    },
+    {
+      "id": "M39",
+      "name": "取中点构造三角形中位线",
+      "group": "G4",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "连接已有两中点或补取第三边中点，用中位线的平行与一半长度转化目标线段、角或最值。",
+      "aliases": ["构造中位线"]
+    },
+    {
+      "id": "M40",
+      "name": "轴反射化折线为直线",
+      "group": "G4",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "作同侧定点关于动点所在直线的对称点，将两段折线和转化为两点间线段求最短。",
+      "aliases": ["将军饮马对称转化"]
+    },
+    {
+      "id": "M41",
+      "name": "绕公共顶点旋转搬移线段",
+      "group": "G4",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "将三角形绕等边/等腰/正方形公共顶点旋转特定角度，把分散线段集中到同一三角形中。",
+      "aliases": ["旋转搬移构造"]
+    },
+    {
+      "id": "M42",
+      "name": "直接连线构造公共边或对称三角形",
+      "group": "G4",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "连接两顶点构造公共边、对角线或垂直平分线两端连线，把四边形/分散点拆成全等或等腰三角形。",
+      "aliases": ["连接对角线转化", "连线段构公共边"]
+    },
+    {
+      "id": "M43",
+      "name": "连接圆心与切点/作半径证切线",
+      "group": "G4",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "已知切点连半径得垂直；欲证切线时，有交点则连半径证垂直，无交点则作垂线证等于半径。",
+      "aliases": ["连半径证垂直", "作垂直证半径"]
+    },
+    {
+      "id": "M44",
+      "name": "作弦心距构造垂径直角三角形",
+      "group": "G4",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "过圆心向弦作垂线平分弦，将半径、弦心距与半弦长放入直角三角形用勾股定理计算。",
+      "aliases": ["作弦心距"]
+    },
+    {
+      "id": "M45",
+      "name": "作直径构造直角圆周角",
+      "group": "G4",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "连接圆周上点与直径两端点（或补作直径），构造 90° 圆周角以转换角或应用勾股/三角比。",
+      "aliases": ["利用直径构直角"]
+    },
+    {
+      "id": "M46",
+      "name": "追角（倒角传递角关系）",
+      "group": "G5",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "利用互余、互补、内外角、平行或全等/圆周角关系，设基准角逐步推演待求角。",
+      "aliases": ["倒角法", "设元导角"]
+    },
+    {
+      "id": "M47",
+      "name": "先证全等再转移目标边角",
+      "group": "G5",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "通过证明一对三角形全等得到对应边/角相等，进而替换后问的线段和差、周长或角度。",
+      "aliases": ["全等转移线段"]
+    },
+    {
+      "id": "M48",
+      "name": "由相似建立对应边比例求线段",
+      "group": "G5",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "判定两三角形相似后按对应顶点列比例式，解未知线段或证明乘积等式。",
+      "aliases": ["相似列比例"]
+    },
+    {
+      "id": "M49",
+      "name": "同一面积两种表达列等式",
+      "group": "G5",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "用两种不同底高组合或总面积等于分割面积之和写出等式，求垂距、高线或验证恒等式。",
+      "aliases": ["等面积法", "面积分割列式"]
+    },
+    {
+      "id": "M50",
+      "name": "割补法与同底等高转移面积",
+      "group": "G5",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "利用平行线间同底等高或规则图形加减割补，把不规则阴影面积转化为规则图形计算。",
+      "aliases": ["割补求面积", "同底等高转面积"]
+    },
+    {
+      "id": "M51",
+      "name": "展开立体侧面化空间为平面",
+      "group": "G5",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "将长方体、圆柱或圆锥侧面展开成平面图形，比较不同展开方式下两点间线段长度求最短。",
+      "aliases": ["侧面展开求最短"]
+    },
+    {
+      "id": "M52",
+      "name": "主动建系坐标化求解几何",
+      "group": "G5",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "在纯几何图形中选垂直边或对称轴为坐标轴建立平面直角坐标系，将几何关系转为代数计算。",
+      "aliases": ["建系法", "解析几何法"]
+    },
+    {
+      "id": "M53",
+      "name": "反证法",
+      "group": "G5",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "假设结论不成立，从假设出发推导出与已知条件、公理或定理矛盾的结果，从而肯定原结论。",
+      "aliases": []
+    },
+    {
+      "id": "M54",
+      "name": "构造反例辨伪",
+      "group": "G5",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "选取满足题设但违背结论的具体数值或图形，推翻全称假命题。",
+      "aliases": ["举反例"]
+    },
+    {
+      "id": "M55",
+      "name": "列表法与树状图法枚举概率",
+      "group": "G6",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "对两步或多步等可能试验用二维表格或树状图不重不漏列出全部结果，计算事件概率。",
+      "aliases": ["列表求概率", "树状图求概率"]
+    },
+    {
+      "id": "M56",
+      "name": "对立事件转化求概率",
+      "group": "G6",
+      "weight_tier": "strong",
+      "curriculum_tier": "core",
+      "action_spec": "面对“至少一个”等复杂事件，先求对立事件概率再用 1 减去该概率。",
+      "aliases": ["补集求概率"]
+    },
+    {
+      "id": "M57",
+      "name": "分类讨论（按临界点分情况）",
+      "group": "G7",
+      "weight_tier": "weak",
+      "curriculum_tier": "core",
+      "action_spec": "按参数符号、绝对值零点、腰底对应或动点位置分界逐类求解并检验取舍（推荐中作弱权重导航）。",
+      "aliases": ["分情况讨论"]
+    },
+    {
+      "id": "M58",
+      "name": "数形结合",
+      "group": "G7",
+      "weight_tier": "weak",
+      "curriculum_tier": "core",
+      "action_spec": "结合数轴、函数图象或几何拼图直观辅助代数求解与验证（推荐中作弱权重导航）。",
+      "aliases": ["以形助数", "以数解形"]
+    },
+    {
+      "id": "M59",
+      "name": "从特殊到一般规律探究",
+      "group": "G7",
+      "weight_tier": "weak",
+      "curriculum_tier": "core",
+      "action_spec": "先算前几项特例发现结构变化，归纳出第 n 项表达式并验证一般规律（推荐中作弱权重导航）。",
+      "aliases": ["找规律探究"]
+    },
+    {
+      "id": "M60",
+      "name": "手拉手旋转构型",
+      "group": "G7",
+      "weight_tier": "weak",
+      "curriculum_tier": "extension",
+      "action_spec": "共顶点两个相似或全等双等腰/等边/正方形，连对应手构成旋转全等或相似三角形（构型检索线索）。",
+      "aliases": ["手拉手模型"]
+    },
+    {
+      "id": "M61",
+      "name": "半角旋转构型",
+      "group": "G7",
+      "weight_tier": "weak",
+      "curriculum_tier": "extension",
+      "action_spec": "在正方形或等腰直角三角形内含半角，通过旋转拼接把半角两侧三角形合二为一（构型检索线索）。",
+      "aliases": ["半角模型"]
+    },
+    {
+      "id": "M62",
+      "name": "一线三垂直构型（K字模型）",
+      "group": "G7",
+      "weight_tier": "weak",
+      "curriculum_tier": "extension",
+      "action_spec": "同一直线上三个直角配合等腰直角或正方形，导出两侧直角三角形全等或相似（构型检索线索）。",
+      "aliases": ["一线三垂直", "K字模型"]
+    },
+    {
+      "id": "M63",
+      "name": "一线三等角构型",
+      "group": "G7",
+      "weight_tier": "weak",
+      "curriculum_tier": "extension",
+      "action_spec": "同一直线上三个相等的锐角或钝角，通过外角倒角导出两侧三角形相似或全等（构型检索线索）。",
+      "aliases": ["一线三等角"]
+    },
+    {
+      "id": "M64",
+      "name": "隐圆轨迹构型（定点定长/定弦定角/四点共圆）",
+      "group": "G7",
+      "weight_tier": "weak",
+      "curriculum_tier": "extension",
+      "action_spec": "识别动点满足到定点定长、定弦对定角或对角互补，确定圆轨迹求最值或角（构型检索线索）。",
+      "aliases": ["隐圆模型", "四点共圆"]
+    },
+    {
+      "id": "M65",
+      "name": "瓜豆从动轨迹构型",
+      "group": "G7",
+      "weight_tier": "weak",
+      "curriculum_tier": "extension",
+      "action_spec": "主动点沿直线或圆运动且从动点与定点构成定角定比，确定相似轨迹求最值（构型检索线索）。",
+      "aliases": ["瓜豆原理"]
+    },
+    {
+      "id": "M66",
+      "name": "胡不归加权最值构型",
+      "group": "G7",
+      "weight_tier": "weak",
+      "curriculum_tier": "extension",
+      "action_spec": "对直线上动点的 PA+k·PB（0<k<1）构造特殊角将系数转为正弦值，化为垂线段最短（构型检索线索）。",
+      "aliases": ["胡不归问题"]
+    },
+    {
+      "id": "M67",
+      "name": "阿氏圆加权最值构型",
+      "group": "G7",
+      "weight_tier": "weak",
+      "curriculum_tier": "extension",
+      "action_spec": "对圆上动点的 PA+k·PB 利用子母相似在半径上取定点转化系数线段，化为两点间线段最短（构型检索线索）。",
+      "aliases": ["阿氏圆模型"]
+    }
+  ]
+}
