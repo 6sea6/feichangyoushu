@@ -11,6 +11,7 @@ pub(crate) enum FileDialog {
     CourseOpen,
     CourseSave(String),
     ContentOpen,
+    RetrievalOpen,
     BackupOpen,
     TemplateSave(String),
     OriginalSave(String),
@@ -38,7 +39,7 @@ pub(crate) fn select(owner:usize,kind:FileDialog)->Result<Option<PathBuf>,CoreEr
     let folder=matches!(&kind,FileDialog::ExportFolder);
     let dialog:IFileDialog=unsafe {
         match kind {
-            FileDialog::CourseOpen | FileDialog::ContentOpen | FileDialog::BackupOpen | FileDialog::ExportFolder => CoCreateInstance::<_,IFileOpenDialog>(&FileOpenDialog,None,CLSCTX_INPROC_SERVER).map_err(failure)?.cast().map_err(failure)?,
+            FileDialog::CourseOpen | FileDialog::ContentOpen | FileDialog::RetrievalOpen | FileDialog::BackupOpen | FileDialog::ExportFolder => CoCreateInstance::<_,IFileOpenDialog>(&FileOpenDialog,None,CLSCTX_INPROC_SERVER).map_err(failure)?.cast().map_err(failure)?,
             _ => CoCreateInstance::<_,IFileSaveDialog>(&FileSaveDialog,None,CLSCTX_INPROC_SERVER).map_err(failure)?.cast().map_err(failure)?,
         }
     };
@@ -46,6 +47,7 @@ pub(crate) fn select(owner:usize,kind:FileDialog)->Result<Option<PathBuf>,CoreEr
         FileDialog::ExportFolder => (w!("选择分别保存文件的文件夹"),w!("文件夹"),w!("*"),w!(""),None,true),
         FileDialog::CourseOpen => (w!("选择离线课程 ZIP 数据包"),w!("课程 ZIP 数据包"),w!("*.zip"),w!("zip"),None,true),
         FileDialog::CourseSave(name) => (w!("导出全部题库"),w!("题库 ZIP 数据包"),w!("*.zip"),w!("zip"),Some(name),false),
+        FileDialog::RetrievalOpen => (w!("选择离线检索描述与AI解析草稿"),w!("检索描述 JSON"),w!("*.json"),w!("json"),None,true),
         FileDialog::ContentOpen => (w!("选择题目填写结果"),w!("填写结果 JSON"),w!("*.json"),w!("json"),None,true),
         FileDialog::BackupOpen => (w!("选择工作区备份"),w!("题库备份 ZIP"),w!("*.zip"),w!("zip"),None,true),
         FileDialog::TemplateSave(name) => (w!("导出题目填写模板"),w!("填写模板 JSON"),w!("*.json"),w!("json"),Some(name),false),

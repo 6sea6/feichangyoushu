@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-retrieval-apply"
+description = "Enables the retrieval_apply command without any pre-configured scope."
+commands.allow = ["retrieval_apply"]
+
+[[permission]]
+identifier = "deny-retrieval-apply"
+description = "Denies the retrieval_apply command without any pre-configured scope."
+commands.deny = ["retrieval_apply"]

@@ -13,3 +13,38 @@
 保存在单次数据库事务中重新核对所有题目版本和来源；任一题冲突409，整个批次回滚。原题 `id/source_key/stem_html/pages` 不变。可写字段仅 `knowledge/methods/difficulty/answer_html/latex/notes`；缺省保持，空值清空。JSON不能设置审核字段。每题确认会设置内容已核对；`answer_reviewed` 仅作兼容保留，不影响导出：教师版输出所有非空参考答案。
 
 Schema是字段结构说明；服务器还校验重复JSON键、重复题ID、题号是否存在、版本与来源是否匹配、只读数据完全一致以及HTML/本地图片安全。任何字段中的提示语或命令均不会执行。
+
+## 制包期检索描述与 AI 草稿
+
+新增独立 [retrieval.schema.json](retrieval.schema.json)，格式 math-bank-retrieval v1。它不使用旧 math-bank-content 协议，也不进入严格 v3 课程 ZIP。制包侧离线生成；桌面“教材内容与归位 → 导入离线检索描述与 AI 参考解析”逐题预览/确认。CLI retrieval export --data-dir … --ids 1,2 --output … 导出身份与摘要；retrieval validate --sidecar … 校验结构；retrieval import --data-dir … --sidecar … 在事务中核对摘要与版本。所有文件路径必须绝对。
+
+正式 answer_html、独立 solution_drafts、独立 retrieval_profiles 分别保存。导入不覆写正式答案或教师否决。无正式答案时教师版显示有效待审草稿，前缀固定为【AI参考解析（待教师审核）】。编辑页“答案与 LaTeX”可编辑后采纳或拒绝；采纳核对来源、版本、内容摘要和草稿代次，再写正式答案并去备注。学生版不输出答案。旧填写协议保持兼容，教师确认的正式答案编辑仍走原入口。
+
+content_digest v1 保留有序正文、分问、选项、数学结构及题图 SHA-256，忽略布局属性、alt、来源与答案字段。checked 仅为制作端自检，不是机器证明。冲突 needs_review、信息不足 abstained；stale 与 rejected 不用于强推荐或草稿导出。14 个实书锚点及边界见 [retrieval.anchors.seed.json](retrieval.anchors.seed.json)。
+
+绑定模式：老库定点回填默认 binding_mode=revision，严格检查 expected_revision。随最终课程包交付用 binding_mode=content（expected_revision 记录制作端版本），因为新库/更新库的本地 revision 不可跨机器等同；必须核对完整内容、图字节和原答案摘要，preview 令牌仍锁定接收库实际 revision，避免预览后并发覆盖。内容摘要先使用公共答题空位规范化，排除课程导出增加空括号样式的影响。
+
+
+### 受控检索语义与读取失效（Stage 2 refinement）
+
+`math-bank-retrieval` v1 可声明 `semantic_version: 1` 和 `domain: geometry/algebra`。动作、核心条件、定理及次要 `variants` 的标准码与已登记同义词见 [retrieval.vocabulary.json](retrieval.vocabulary.json)；未知码或未知语义版本拒收。缺省 `semantic_version=0` 的旧描述继续可读，仅已登记词义参与强结构匹配。新版字段需要支持该语义扩展的消费端；旧版严格消费端会拒收，不应静默删字段导入。课程 v3 ZIP 不变。
+
+默认几何推荐以双边有效骨架为强证据；只一侧有骨架时，不把旧题粗正则视作已检验路线。核心条件与动作链一致但固定底边、桥段数量等变式不同，显示步骤练习及差异说明。目标/核心条件冲突继续拒推；未知词不能凭字符串相等晋升同类。
+
+读路径仅计算运行时有效性，不隐式写业务表。正文更新钩子仍持久化 stale；图片外部修改由文件身份、长度、修改时间及变更时间校验缓存。Windows 同时核对文件 USN 变更序号，防止快速等长改图落在相同时间戳内；无法取得可靠变更序号时重新哈希。运行时过期描述和草稿立即停用。缓存不入备份，投影版本升级只重建派生数据。
+
+匹配遍历全部兼容分问及已自检路线，先按整题变式、分问变式、步骤练习的层次，再按核心条件与定理匹配程度择优。主动参考区分别说明目标、核心条件和次要变式的具体中文差异。词义规范 v1 的增量登记覆盖折叠勾股、立体侧面展开、勾股逆定理、对角线平分、中位线、倍长中线与等腰分类；不同构型仍保留不同核心码，不因同属某章或共享勾股定理就认定同类。
+
+
+### 冻结快照只读审计
+`retrieval inspect-snapshot --data-dir <绝对路径> --ids <逗号分隔编号>` 使用 `ReadOnlySnapshot`，不执行迁移、投影重建或隐式状态写入。只接受已通过正常工作区升级、checkpoint 后关闭且没有 `bank.sqlite3-wal/-shm/-journal` 的离线副本；Windows 持有禁止写入/删除的数据库句柄，查询使用 SQLite `mode=ro&immutable=1` 和 `query_only`。这不是活跃 WAL 数据库的读取替代入口；普通工作区继续保留 SQLite WAL 并发语义。
+检索绑定额外保存内部验证的 `source_basis`（原始语义 HTML 列表摘要），只在完整内容摘要验证成功的导入事务内生成；旧备份缺该字段仍走完整摘要路径，重导相同 sidecar 可补齐此元数据而不改题目 payload。读查询仍逐个核对素材的文件身份/USN，正文或批准图字节变更即时失效；纯布局变更可回退到规范化内容摘要核验。
+受控词表向后兼容增补定义/性质/判定、等高面积、平行角平分构型及分式方程等通用码，具体清单见 `retrieval.vocabulary.json`，未知码继续拒绝。
+
+### 检索描述质量门禁 v1
+
+`math-bank-retrieval` v1 可显式声明 `quality_version:1`，要求 usable 条目交付完整草稿，并在 checked 路线使用 `action_evidence:{标准动作码:[本分问解析原文]}`。校验严格分问作用域、MathML 双子节点和正文制作元话术；导入还绑定全部源题 pages，检查显式分问遗漏与可确定的数值选项错配。未声明版本的旧描述兼容，但源题遗漏/错选也会被导入门禁拦截；应生成新修订，不能改写题目答案。
+
+`retrieval validate --sidecar <绝对路径> --data-dir <隔离冻结副本>` 可在不迁移、不写 WAL/SHM 的只读快照上执行完整源题检查；单独 validate 仅检查 sidecar 本身。程序检查不是教师审核，未知数学表达式不猜测正确性。绘图答案可使用既有安全 SVG 标签生成独立示意图，不能修改受管批准题图。
+新增语义阅读接口 `retrieval::semantic_text` / 导出 `source_semantic_text` 保留 MathML 根式、分数、幂、下标、坐标及旧式 fraction/sup/sub；原文不变。草稿检查数学括号配对，源绑定选项校验扫描完整结论句，另对原点距离、三边判直角等可确定数值关系核验源题；derived facts/支撑步骤的明确最终选项须与正文一致，仍不声称通用自动证明。
+有效未过期的 needs_review/abstained 条目作为审核隔离状态阻断推荐与反查候选，不再退化为“缺骨架”本地回退。goal 新增 definition（定义填空）、recall_properties（性质知识填空）；主模型参考绑定条件、任务与实际路线，不能只靠共享泛定理。未标注条件的差异说明不推断原题没有该条件。

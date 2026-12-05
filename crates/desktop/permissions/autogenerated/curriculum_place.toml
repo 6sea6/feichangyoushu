@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-curriculum-place"
+description = "Enables the curriculum_place command without any pre-configured scope."
+commands.allow = ["curriculum_place"]
+
+[[permission]]
+identifier = "deny-curriculum-place"
+description = "Denies the curriculum_place command without any pre-configured scope."
+commands.deny = ["curriculum_place"]

@@ -35,11 +35,12 @@ export function QuestionPreview({question, label}: {question: Question; label: s
 }
 
 export function PracticeCoverage({item, showConfirmed = false}: {
-  item: Pick<Question, 'recommendation_tier' | 'recommendation_reason'>; showConfirmed?: boolean;
+  item: Pick<Question, 'recommendation_tier' | 'recommendation_reason' | 'original_scope' | 'candidate_scope'>; showConfirmed?: boolean;
 }) {
   const label = item.recommendation_tier && recommendationLabels[item.recommendation_tier];
-  return <section className="practice-coverage" aria-label="整题推荐依据">
+  return <section className="practice-coverage" aria-label="推荐依据">
     {label && (showConfirmed || item.recommendation_tier !== 'confirmed') && <strong className="practice-tier">{label}</strong>}
+    {item.original_scope && <p>原题{item.original_scope} → 候选{item.candidate_scope}</p>}
     {item.recommendation_reason && <p>{item.recommendation_reason}</p>}
   </section>;
 }

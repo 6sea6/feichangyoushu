@@ -6,6 +6,7 @@ pub mod backup_validation;
 mod casefold_data;
 pub mod compat_json;
 pub mod content_exchange;
+pub mod retrieval;
 pub mod export_tree;
 pub mod figure_anchors;
 mod figure_splits;
@@ -38,6 +39,8 @@ pub mod question_edit;
 mod question_record;
 mod projection;
 pub mod taxonomy;
+pub mod curriculum;
+pub mod geometry_evidence;
 pub mod taxonomy_workflow;
 mod recommendations;
 pub mod strict_json;
@@ -45,6 +48,6 @@ mod workspace;
 pub mod workspace_seed;
 
 pub use projection::{QuestionFilter, QuestionPage};
-pub use workspace::{CoreError, QuestionPatch, Workspace, WorkspaceConfig};
+pub use workspace::{CoreError, QuestionPatch, ReadOnlySnapshot, Workspace, WorkspaceConfig};
 
 pub const SEARCH_UNICODE_VERSION: &str = casefold_data::CASEFOLD_UNICODE_VERSION;

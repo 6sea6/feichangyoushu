@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-curriculum-question"
+description = "Enables the curriculum_question command without any pre-configured scope."
+commands.allow = ["curriculum_question"]
+
+[[permission]]
+identifier = "deny-curriculum-question"
+description = "Denies the curriculum_question command without any pre-configured scope."
+commands.deny = ["curriculum_question"]

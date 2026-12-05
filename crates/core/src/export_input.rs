@@ -130,6 +130,7 @@ impl Workspace {
         // explicit request overrides have identical meaning at every entry point.
         normalize_export_settings(&mut settings, request.settings.as_ref())?;
         for question in &mut questions {
+            crate::retrieval::prepare_export(&transaction, question, &self.config().assets_path(), request.teacher)?;
             if question.get("score").is_none_or(Value::is_null) {
                 if let Some(score) = settings.get("default_score") {
                     question["score"] = score.clone();

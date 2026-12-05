@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-retrieval-question"
+description = "Enables the retrieval_question command without any pre-configured scope."
+commands.allow = ["retrieval_question"]
+
+[[permission]]
+identifier = "deny-retrieval-question"
+description = "Denies the retrieval_question command without any pre-configured scope."
+commands.deny = ["retrieval_question"]

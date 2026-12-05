@@ -48,6 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         paragraph("表格中的公式与图片均来自同一个导出模型，左格纵向合并。"),
         Block::Table {
             value: Table {
+                caption: None,
                 role: TableRole::Data,
                 columns_mm: vec![80., 95.],
                 rows: vec![
@@ -66,6 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         paragraph("选择题选项共用物理列宽："),
         Block::Table {
             value: Table {
+                caption: None,
                 role: TableRole::Options,
                 columns_mm: vec![87.5, 87.5],
                 rows: vec![vec![
@@ -77,6 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         paragraph("计算小问及矩阵："),
         Block::Table {
             value: Table {
+                caption: None,
                 role: TableRole::Calculations,
                 columns_mm: vec![87.5, 87.5],
                 rows: vec![vec![

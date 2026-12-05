@@ -1,3 +1,5 @@
+import {RecommendationFeedbackButtons,RelatedPractice} from '../retrieval/RetrievalControls';
+import {CurriculumBrowse} from '../curriculum/CurriculumControls';
 import {useEffect, useRef, useState} from 'react';
 import {flushSync} from 'react-dom';
 import {Modal} from '../../Modal';
@@ -228,7 +230,7 @@ export function MistakePracticePanel({mistakeId, original, basketIds, onAdd, onC
         {loadError ? <div role="alert" className="error-panel">读取推荐失败：{loadError} <Button onClick={reload}>重新读取</Button></div>
           : !list && <p role="status">正在查找相似练习…</p>}
         {updateError && <div className="error-panel" role="alert">更新推荐失败：{updateError} <Button onClick={reload}>重新读取</Button></div>}
-        {list && !scopedItems.length && <p>{active || '当前'}没有匹配的练习，可从本库选择一道。</p>}
+        {list && !scopedItems.length && <p>{active || '当前'}有效同类证据不足，暂不推荐。可主动浏览同教材内容或从本库选择。</p>}
         {scopedItems.map(item =>
           <article className="practice-candidate" key={item.question_id} aria-label={'推荐题 ' + item.question_id}>
             <header><strong>题 {item.question_id}</strong>
@@ -245,6 +247,7 @@ export function MistakePracticePanel({mistakeId, original, basketIds, onAdd, onC
               {item.error_basis && <p>{item.error_basis}</p>}
             </div>
             {item.question && <QuestionPreview question={item.question} label={'候选题 ' + item.question_id} />}
+            <RecommendationFeedbackButtons original={original.id} candidate={item.question_id} originalScope={item.original_scope} candidateScope={item.candidate_scope}/>
             <div className="practice-actions">
               <Button disabled={change.saving || !item.question || basketIds.has(item.question_id)} onClick={() => onAdd(item.question_id)}>
                 {basketIds.has(item.question_id) ? '整题已入题篮' : '整题加入题篮'}</Button>
@@ -271,6 +274,7 @@ export function MistakePracticePanel({mistakeId, original, basketIds, onAdd, onC
               }}>恢复推荐</Button>}
           </div>)}
         </details>}
+        <RelatedPractice id={original.id} onOpen={onEditQuestion}/><CurriculumBrowse id={original.id} onOpen={onEditQuestion} onAdd={onAdd}/>
       </div>
     </Modal>
     {draft && <PracticeEditor original={original} draft={draft} onClose={() => setDraft(null)} onSaved={receive} onReload={reload} />}

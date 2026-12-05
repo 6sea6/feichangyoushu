@@ -1,0 +1,142 @@
+[
+  {
+    "id": "A01",
+    "title": "八上14.2 例1，图14.2-4",
+    "volume": "8a",
+    "printed_pages": "33",
+    "pdf_pages": "40",
+    "pdf_sha256": "38d44504f3b4600082a776891e6e195115b74c94a7b212ff7199ade2af182132",
+    "boundary": "公共边+等边+夹角平分→SAS→对应角相等；不能匹配仅同有三角形但目标是面积最值的题",
+    "verification": "supplied_pdf_visually_verified"
+  },
+  {
+    "id": "A02",
+    "title": "八上14.2 例6，图14.2-23",
+    "volume": "8a",
+    "printed_pages": "42",
+    "pdf_pages": "49",
+    "pdf_sha256": "38d44504f3b4600082a776891e6e195115b74c94a7b212ff7199ade2af182132",
+    "boundary": "两个直角、公共斜边、直角边相等→HL→对应边；与A01同节但判定条件不同",
+    "verification": "supplied_pdf_visually_verified"
+  },
+  {
+    "id": "A03",
+    "title": "八上15.2 例2，图15.2-4",
+    "volume": "8a",
+    "printed_pages": "74",
+    "pdf_pages": "81",
+    "pdf_sha256": "38d44504f3b4600082a776891e6e195115b74c94a7b212ff7199ade2af182132",
+    "boundary": "各顶点关于y轴反射、坐标变换、按原连接关系成图；是反射操作锚点，单靠它不足以证明最短路径",
+    "verification": "supplied_pdf_visually_verified"
+  },
+  {
+    "id": "A04",
+    "title": "八上15.3.2 例4，图15.3-7",
+    "volume": "8a",
+    "printed_pages": "82",
+    "pdf_pages": "89",
+    "pdf_sha256": "38d44504f3b4600082a776891e6e195115b74c94a7b212ff7199ade2af182132",
+    "boundary": "等边三角形内作平行线→对应角→内嵌三角形等边；不与所有含60°题无差别同类",
+    "verification": "supplied_pdf_visually_verified"
+  },
+  {
+    "id": "A05",
+    "title": "八上综合实践最短路径，活动一任务1–2",
+    "volume": "8a",
+    "printed_pages": "94–95",
+    "pdf_pages": "101–102",
+    "pdf_sha256": "38d44504f3b4600082a776891e6e195115b74c94a7b212ff7199ade2af182132",
+    "boundary": "同侧两定点→反射一端→直线交约束线→三角不等式最短证明；异侧情况单列分支",
+    "verification": "supplied_pdf_visually_verified"
+  },
+  {
+    "id": "A06",
+    "title": "同实践，活动二任务2",
+    "volume": "8a",
+    "printed_pages": "95",
+    "pdf_pages": "102",
+    "pdf_sha256": "38d44504f3b4600082a776891e6e195115b74c94a7b212ff7199ade2af182132",
+    "boundary": "固定起终点经两条边界→多次反射拉直；验证交点落规定边界与访问顺序，不能忽略射线范围",
+    "verification": "supplied_pdf_visually_verified"
+  },
+  {
+    "id": "A07",
+    "title": "同实践，活动三任务1",
+    "volume": "8a",
+    "printed_pages": "96",
+    "pdf_pages": "103",
+    "pdf_sha256": "38d44504f3b4600082a776891e6e195115b74c94a7b212ff7199ade2af182132",
+    "boundary": "平行两岸+桥垂直→平移消去固定河宽→直线路径；组合反射变式只能标component_of，不冒充exact_variant",
+    "verification": "supplied_pdf_visually_verified"
+  },
+  {
+    "id": "A08",
+    "title": "八下20.1 例1",
+    "volume": "8b",
+    "printed_pages": "25",
+    "pdf_pages": "31",
+    "pdf_sha256": "de5c2746d9fc934c59be87d469cc629250360b69a525c919bc70db9636d0d23f",
+    "boundary": "识别直角及斜边，勾股直接求边，含求斜边/直角边两小题",
+    "verification": "supplied_pdf_visually_verified"
+  },
+  {
+    "id": "A09",
+    "title": "八下20.1 例3，梯子",
+    "volume": "8b",
+    "printed_pages": "26–27",
+    "pdf_pages": "32–33",
+    "pdf_sha256": "de5c2746d9fc934c59be87d469cc629250360b69a525c919bc70db9636d0d23f",
+    "boundary": "同一斜边不变的两个位置→两次勾股→高度差；水平位移不等于竖直下降量",
+    "verification": "supplied_pdf_visually_verified"
+  },
+  {
+    "id": "A10",
+    "title": "八下20.2 例3，四边形中的直角判断",
+    "volume": "8b",
+    "printed_pages": "37",
+    "pdf_pages": "43",
+    "pdf_sha256": "de5c2746d9fc934c59be87d469cc629250360b69a525c919bc70db9636d0d23f",
+    "boundary": "先勾股求AC，再勾股逆定理判断另一三角形直角；正逆两段链须保留",
+    "verification": "supplied_pdf_visually_verified"
+  },
+  {
+    "id": "A11",
+    "title": "八下21.2.1 例1",
+    "volume": "8b",
+    "printed_pages": "57",
+    "pdf_pages": "63",
+    "pdf_sha256": "de5c2746d9fc934c59be87d469cc629250360b69a525c919bc70db9636d0d23f",
+    "boundary": "平行四边形边性质+已知对角线垂直一边→勾股→对角线平分/面积；与最短路径无直接同类关系",
+    "verification": "supplied_pdf_visually_verified"
+  },
+  {
+    "id": "A12",
+    "title": "八下21.2.3 例6，中点四边形",
+    "volume": "8b",
+    "printed_pages": "64",
+    "pdf_pages": "70",
+    "pdf_sha256": "de5c2746d9fc934c59be87d469cc629250360b69a525c919bc70db9636d0d23f",
+    "boundary": "连接原四边形对角线→两条三角形中位线→一组对边平行且等→平行四边形；可作为Q2228中位线结构的前置/组成锚点，不等于整题同型",
+    "verification": "supplied_pdf_visually_verified"
+  },
+  {
+    "id": "A13",
+    "title": "八下21.3.1 例1",
+    "volume": "8b",
+    "printed_pages": "69",
+    "pdf_pages": "75",
+    "pdf_sha256": "de5c2746d9fc934c59be87d469cc629250360b69a525c919bc70db9636d0d23f",
+    "boundary": "矩形对角线相等且互平分+夹角60°→等边三角形→对角线长度；与一般矩形勾股求边分开",
+    "verification": "supplied_pdf_visually_verified"
+  },
+  {
+    "id": "A14",
+    "title": "八下21.3.2 例3，菱形花坛",
+    "volume": "8b",
+    "printed_pages": "73",
+    "pdf_pages": "79",
+    "pdf_sha256": "de5c2746d9fc934c59be87d469cc629250360b69a525c919bc70db9636d0d23f",
+    "boundary": "菱形对角线垂直/平分角→30°直角三角形→勾股→对角线及面积；保留分问链",
+    "verification": "supplied_pdf_visually_verified"
+  }
+]

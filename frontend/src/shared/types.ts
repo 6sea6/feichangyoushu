@@ -6,14 +6,14 @@ import type {ImportStructure} from '../ImportStructurePreview';
 export type {Basket} from '../basketDraft';
 
 export const recommendationLabels = {
-  confirmed: '教师已确认', focused: '细考点高度相似', topic_related: '同大知识点参考', text_fallback: '题干／公式结构参考',
+  confirmed: '教师已确认', focused: '共同任务与条件候选', topic_related: '相关内容参考', text_fallback: '题干／公式结构参考',
 } as const;
 export type RecommendationTier = keyof typeof recommendationLabels;
 export type RecommendationEvidence = {
   subtopics: string[]; topics: string[]; strong_methods: string[]; weak_methods: string[];
   shared_terms: number; bm25: number; shared_shapes: number; repeated_formulas: number; whole_reprint: boolean;
 };
-type RankedQuestion = {recommendation_tier?: RecommendationTier; recommendation_reason?: string; evidence?: RecommendationEvidence};
+type RankedQuestion = {match_kind?:string; original_scope?:string; candidate_scope?:string; step?:string; recommendation_tier?: RecommendationTier; recommendation_reason?: string; evidence?: RecommendationEvidence};
 
 export type Question = RankedQuestion & Omit<PreviewQuestion, 'pages'> & {
   id: number;
@@ -45,12 +45,13 @@ export type Question = RankedQuestion & Omit<PreviewQuestion, 'pages'> & {
 
 export type QuestionFilter = {
   q?: string; group?: string; chapter?: string; lesson?: string;
+  curriculum_node?: string; curriculum_unassigned?: boolean;
   knowledge?: string; method?: string; question_type?: string;
   difficulty?: number | null; page?: number; page_size?: number;
 };
 export type QuestionPage = {items: Question[]; total: number; page: number; page_size: number};
 export type Recommendations = {
-  items: Question[]; groups: Record<'巩固' | '同类' | '提升', Question[]>; total: number; message: string;
+  items: Question[]; references?: Question[]; groups: Record<'巩固' | '同类' | '提升', Question[]>; total: number; message: string;
 };
 export type Meta = {
   question_types: string[]; groups: string[]; chapters: string[]; lessons: string[];

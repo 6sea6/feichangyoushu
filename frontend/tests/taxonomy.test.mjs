@@ -18,7 +18,7 @@ test('teachers maintain vocabulary, inspect candidates, recover from a batch con
     question_update:({changes})=>{edit=changes;return {...q,...changes,revision:4};},
   });
   const click=(name,root=page)=>root.getByRole('button',{name,exact:true}).click();
-  await page.goto(url);await click('词表与补标');await click('新建词条');
+  await page.goto(url);await click('教材内容与归位');await page.getByText('兼容区：原知识点与方法词表',{exact:true}).click();await click('新建词条');
   let dialog=page.getByRole('dialog',{name:'新建词条'});
   await dialog.getByLabel('名称',{exact:true}).fill('星轮练习');
   await click('保存词条',dialog);
@@ -49,7 +49,7 @@ test('teachers maintain vocabulary, inspect candidates, recover from a batch con
   await page.locator('.taxonomy-detail').getByText('弱方法 · 拓展 · 停用').waitFor();
   assert.equal(await page.getByRole('button',{name:'反查旧库'}).count(),0);
   await click('我的题库');await click('查看题目');
-  dialog=page.getByRole('dialog',{name:'题目详情'});await click('内容与分类',dialog);await click('从词表选知识点',dialog);
+  dialog=page.getByRole('dialog',{name:'题目详情'});await click('内容与分类',dialog);await dialog.getByText('旧知识点与方法（兼容）',{exact:true}).click();await click('从词表选知识点',dialog);
   await dialog.getByLabel('检索有效词条').fill('旋转');await click('星轮观察 · 细考点 · 核心',dialog);
   await click('从词表选方法',dialog);assert.equal(await dialog.getByRole('button',{name:/分类观察/}).count(),0);
   await click('保存修改',dialog);await page.getByText('题目修改已保存',{exact:true}).waitFor();

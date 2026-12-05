@@ -8,4 +8,5 @@ export type LookupRequest = {term_id: string; keywords?: string[]; example_ids?:
 export type TagTarget = {id: number; source_key: string; expected_revision: number};
 export type TagChanges = {add?: string[]; remove?: string[]};
 export type BatchTagRequest = {targets: TagTarget[]; knowledge?: TagChanges; methods?: TagChanges};
-export type LookupResult = {items: {question: import('./types').Question & {source_key: string; revision: number}; reasons: string[]}[]; total: number};
+export type LookupResult = {
+  references?: Array<{question: import('./types').Question; reasons:string[]}>; retrieved_total?:number;items: {question: import('./types').Question & {source_key: string; revision: number}; reasons: string[]}[]; total: number};

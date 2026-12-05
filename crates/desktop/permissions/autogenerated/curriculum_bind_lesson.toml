@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-curriculum-bind-lesson"
+description = "Enables the curriculum_bind_lesson command without any pre-configured scope."
+commands.allow = ["curriculum_bind_lesson"]
+
+[[permission]]
+identifier = "deny-curriculum-bind-lesson"
+description = "Denies the curriculum_bind_lesson command without any pre-configured scope."
+commands.deny = ["curriculum_bind_lesson"]

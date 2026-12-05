@@ -9,9 +9,13 @@ use crate::workspace::{CoreError, decode_question};
 mod document;
 pub(crate) use document::{bm25, frequencies, idf};
 
-pub(crate) const VERSION: &str = "5";
+pub(crate) const VERSION: &str = "14";
 
 pub(crate) const PROJECTION_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS question_curriculum(question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,node_id TEXT NOT NULL,scope TEXT NOT NULL,origin TEXT NOT NULL,PRIMARY KEY(question_id,node_id,scope));
+CREATE INDEX IF NOT EXISTS curriculum_questions ON question_curriculum(node_id,question_id);
+CREATE TABLE IF NOT EXISTS question_geometry(question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS question_formula_roles(question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,position INTEGER NOT NULL,role TEXT NOT NULL,PRIMARY KEY(question_id,position));
 CREATE TABLE IF NOT EXISTS practice_materials (question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS taxonomy_labels (
     facet TEXT NOT NULL, label TEXT NOT NULL, term_id TEXT NOT NULL, topic_id TEXT,
@@ -163,6 +167,9 @@ DROP TABLE IF EXISTS projection_state;
 DROP TABLE IF EXISTS practice_materials;
 DROP TABLE IF EXISTS taxonomy_labels;
 DROP TABLE IF EXISTS question_tags;
+DROP TABLE IF EXISTS question_curriculum;
+DROP TABLE IF EXISTS question_geometry;
+DROP TABLE IF EXISTS question_formula_roles;
 DROP TABLE IF EXISTS question_documents;
 DROP TABLE IF EXISTS question_postings;
 DROP TABLE IF EXISTS question_formulas;
@@ -185,6 +192,8 @@ pub struct QuestionFilter {
     pub group: String,
     pub chapter: String,
     pub lesson: String,
+    pub curriculum_node: String,
+    pub curriculum_unassigned: bool,
     pub knowledge: String,
     pub method: String,
     pub difficulty: Option<i64>,
@@ -200,6 +209,8 @@ impl Default for QuestionFilter {
             group: String::new(),
             chapter: String::new(),
             lesson: String::new(),
+            curriculum_node: String::new(),
+            curriculum_unassigned: false,
             knowledge: String::new(),
             method: String::new(),
             difficulty: None,
@@ -292,6 +303,7 @@ pub(crate) fn project_question_tracking_catalog(
     identity: i64,
     record: &Value,
 ) -> Result<bool, CoreError> {
+    if crate::curriculum::exists(connection,"retrieval_profiles")? { crate::retrieval::refresh_question(connection,record)?; }
     let mut catalog = crate::course_catalog::navigation_record(record);
     catalog["id"] = identity.into();
     let encoded_catalog = serde_json::to_string(&catalog)?;
@@ -358,6 +370,7 @@ pub(crate) fn project_question_tracking_catalog(
     }
     refresh_tags(connection, Some(identity))?;
     document::project(connection, identity, record)?;
+    crate::curriculum::project(connection, identity, record)?;
     Ok(catalog_changed)
 }
 
@@ -384,7 +397,7 @@ pub(crate) fn rebuild(connection: &Connection) -> Result<(), CoreError> {
     crate::taxonomy::rebuild(connection)?;
     connection.execute_batch(
         "DELETE FROM question_index; DELETE FROM question_knowledge; DELETE FROM question_methods; DELETE FROM question_catalog;
-         DELETE FROM practice_materials; DELETE FROM question_documents; DELETE FROM question_postings; DELETE FROM question_formulas; DELETE FROM question_tags;",
+         DELETE FROM question_curriculum; DELETE FROM question_geometry; DELETE FROM question_formula_roles; DELETE FROM practice_materials; DELETE FROM question_documents; DELETE FROM question_postings; DELETE FROM question_formulas; DELETE FROM question_tags;",
     )?;
     let mut statement = connection.prepare("SELECT id,payload FROM questions ORDER BY id")?;
     let mut rows = statement.query([])?;
@@ -454,6 +467,13 @@ fn list_internal(
     let page_size = filter.page_size.clamp(1, 100);
     let mut clauses = Vec::new();
     let mut arguments: Vec<rusqlite::types::Value> = Vec::new();
+    if !filter.curriculum_node.is_empty() {
+        clauses.push("EXISTS(SELECT 1 FROM question_curriculum qc WHERE qc.question_id=p.question_id AND qc.node_id IN (WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL SELECT n.id FROM curriculum_nodes n JOIN tree t ON json_extract(n.payload,'$.parent_id')=t.id) SELECT id FROM tree))".into());
+        arguments.push(filter.curriculum_node.clone().into());
+    }
+    if filter.curriculum_unassigned {
+        clauses.push("NOT EXISTS(SELECT 1 FROM question_curriculum qc WHERE qc.question_id=p.question_id AND qc.origin <> 'chapter_range')".into());
+    }
     for (column, value) in [
         ("category", &filter.group),
         ("chapter", &filter.chapter),

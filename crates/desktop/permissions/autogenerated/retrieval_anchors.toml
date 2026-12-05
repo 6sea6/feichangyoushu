@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-retrieval-anchors"
+description = "Enables the retrieval_anchors command without any pre-configured scope."
+commands.allow = ["retrieval_anchors"]
+
+[[permission]]
+identifier = "deny-retrieval-anchors"
+description = "Denies the retrieval_anchors command without any pre-configured scope."
+commands.deny = ["retrieval_anchors"]

@@ -1,3 +1,5 @@
+import type {RetrievalInfo,RetrievalPreview,RetrievalSidecar,SolutionReview,RecommendationFeedback} from './shared/retrievalTypes';
+import type {CurriculumTree,QuestionCurriculum,CurriculumRequest,CurriculumLessonRequest} from './shared/curriculumTypes';
 import {invoke as rawInvoke, isTauri} from '@tauri-apps/api/core';
 import {listen, type UnlistenFn} from '@tauri-apps/api/event';
 import type {
@@ -185,6 +187,17 @@ const basketChanged = (record: Id) => announce('math-baskets-changed', {ids: [re
 const mistakeChanged = (record: Id) => announce('math-mistakes-changed', {ids: [record.id]});
 
 const definitions = {
+  retrieval_anchors: noArgs<Record<string,unknown>[]>('read'),
+  retrieval_question: command<Id,RetrievalInfo>('read',{validate:checkId}),
+  retrieval_preview: noArgs<RetrievalPreview|null>('file'),
+  retrieval_apply: command<{sidecar:RetrievalSidecar;token:string},{applied:number;unchanged:number}>('write',{session:true,success:()=>announce('math-questions-changed',{})}),
+  solution_review: command<{request:SolutionReview},{ok:boolean;state:string}>('write',{session:true,success:(_,a)=>announce('math-questions-changed',{ids:[a.request.id]})}),
+  recommendation_feedback: command<{request:RecommendationFeedback},{ok:boolean}>('write',{session:true,success:()=>announce('math-questions-changed',{})}),
+  curriculum_tree: noArgs<CurriculumTree>('read'),
+  curriculum_question: command<Id,QuestionCurriculum>('read',{validate:checkId}),
+  curriculum_browse: command<Id & {limit:number},{items:Question[];message:string}>('read',{validate:checkId}),
+  curriculum_place: command<{request:CurriculumRequest},{ok:boolean;count:number}>('write',{session:true,success:()=>announce('math-questions-changed',{catalog:true})}),
+  curriculum_bind_lesson: command<{request:CurriculumLessonRequest},{ok:boolean;count:number}>('write',{session:true,success:()=>announce('math-questions-changed',{catalog:true})}),
   taxonomy_list: noArgs<TaxonomyTerm[]>('read'),
   taxonomy_create: command<{term: TaxonomyTerm}, Ack>('write', {session: true, success: () => announce('math-questions-changed', {taxonomy:true, catalog:false, metadata:false})}),
   taxonomy_update: command<{termId: string; term: TaxonomyTerm}, Ack>('write', {session: true, success: () => announce('math-questions-changed', {taxonomy:true, catalog:false, metadata:false})}),

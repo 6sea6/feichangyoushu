@@ -73,8 +73,8 @@ fn mistake_practice_merges_auto_conflicts_replacements_and_revisions() {
     assert_eq!(row(&confirmed, auto)["original_scope"], "第（1）问");
     assert_eq!(row(&confirmed, auto)["source"], "teacher");
     assert_eq!(row(&confirmed, auto)["assessment"], "unassessed");
-    assert_eq!(row(&initial,auto)["recommendation_tier"],"text_fallback");
-    assert_eq!(row(&initial,auto)["original_scope"],"整题");
+    assert_eq!(row(&initial,auto)["recommendation_tier"],"focused");
+    assert_eq!(row(&initial,auto)["original_scope"],"第（1）问");
     assert_eq!(row(&confirmed,auto)["recommendation_tier"],"confirmed");
     assert_eq!(row(&confirmed,auto)["evidence"],row(&initial,auto)["evidence"]);
     assert_eq!(

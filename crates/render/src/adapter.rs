@@ -193,7 +193,8 @@ impl ExportDocument {
                     });
                 }
             }
-            // The teacher edition prints every non-empty answer; answers need no separate review.
+            // Export input resolves formal answers or explicitly marked pending drafts.
+            // A student render never materializes answer blocks or their assets.
             let answer = if input.request.teacher {
                 match question
                     .get("answer_html")

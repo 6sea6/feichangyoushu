@@ -54,11 +54,11 @@ fn reverse_channels_and_safe_batch_feed_both_entries_immediately() {
     term(&ws);
     let result = lookup(&ws, vec![example["id"].as_i64().unwrap()], vec!["重心"]);
     let rows = result["items"].as_array().unwrap();
-    assert_eq!(rows.len(), 5, "{result}");
+    assert!(!rows.iter().any(|r|r["question"]["id"]==parent["id"]),"领域冲突不能靠大知识点进入可靠补标");
+    assert_eq!(rows.len(), 4, "{result}");
     for (q, text) in [
         (&a, "检索词项"),
         (&b, "检索词项"),
-        (&parent, "大知识点"),
         (&formula, "公式结构"),
         (&keyword, "检索词项"),
     ] {

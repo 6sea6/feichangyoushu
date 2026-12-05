@@ -1,0 +1,1679 @@
+{
+  "actions": [
+    {
+      "code": "reflect_endpoint",
+      "label": "反射一端",
+      "aliases": [
+        "作对称点",
+        "作一端的对称点"
+      ]
+    },
+    {
+      "code": "reflect_both",
+      "label": "反射两端",
+      "aliases": [
+        "分别作两端的对称点"
+      ]
+    },
+    {
+      "code": "translate_fixed",
+      "label": "平移消去固定段",
+      "aliases": [
+        "平移消河宽",
+        "平移消去河宽"
+      ]
+    },
+    {
+      "code": "straighten_path",
+      "label": "拉直路径",
+      "aliases": [
+        "两点之间线段最短转化"
+      ]
+    },
+    {
+      "code": "axis_reflection",
+      "label": "坐标轴反射",
+      "aliases": [
+        "关于坐标轴作对称点"
+      ]
+    },
+    {
+      "code": "oblique_reflection",
+      "label": "关于斜线反射",
+      "aliases": []
+    },
+    {
+      "code": "congruence_aas",
+      "label": "AAS全等",
+      "aliases": [
+        "用AAS证明全等"
+      ]
+    },
+    {
+      "code": "congruence_hl",
+      "label": "HL全等",
+      "aliases": [
+        "用HL证明全等"
+      ]
+    },
+    {
+      "code": "congruence_sas",
+      "label": "SAS全等",
+      "aliases": []
+    },
+    {
+      "code": "congruence_asa",
+      "label": "ASA全等",
+      "aliases": []
+    },
+    {
+      "code": "congruence_sss",
+      "label": "SSS全等",
+      "aliases": []
+    },
+    {
+      "code": "corresponding_vertices",
+      "label": "识别对应顶点",
+      "aliases": []
+    },
+    {
+      "code": "criterion_check",
+      "label": "核对全等判定条件",
+      "aliases": []
+    },
+    {
+      "code": "perpendicular_complement",
+      "label": "垂直转余角",
+      "aliases": []
+    },
+    {
+      "code": "construct_perpendiculars",
+      "label": "作两边的垂线",
+      "aliases": []
+    },
+    {
+      "code": "common_hypotenuse",
+      "label": "连接共同斜边",
+      "aliases": []
+    },
+    {
+      "code": "isosceles_axis",
+      "label": "等腰三线合一",
+      "aliases": []
+    },
+    {
+      "code": "angle30",
+      "label": "识别30度直角三角形",
+      "aliases": []
+    },
+    {
+      "code": "equal_sides_angles",
+      "label": "等边对等角",
+      "aliases": []
+    },
+    {
+      "code": "angle_equation",
+      "label": "角度方程",
+      "aliases": []
+    },
+    {
+      "code": "angle_chase",
+      "label": "角度追踪",
+      "aliases": []
+    },
+    {
+      "code": "right_angle_chase",
+      "label": "直角三角形角度追踪",
+      "aliases": []
+    },
+    {
+      "code": "exterior_angle_chase",
+      "label": "外角追踪",
+      "aliases": []
+    },
+    {
+      "code": "bisect_angle",
+      "label": "角平分",
+      "aliases": []
+    },
+    {
+      "code": "perpendicular_bisector",
+      "label": "利用垂直平分线",
+      "aliases": []
+    },
+    {
+      "code": "area_to_distance",
+      "label": "面积转等距",
+      "aliases": []
+    },
+    {
+      "code": "segment_subtract",
+      "label": "线段相减",
+      "aliases": []
+    },
+    {
+      "code": "perimeter_substitute",
+      "label": "周长线段替换",
+      "aliases": []
+    },
+    {
+      "code": "perimeter_eliminate",
+      "label": "周长消元",
+      "aliases": []
+    },
+    {
+      "code": "extension_equal",
+      "label": "延长段等长转化",
+      "aliases": []
+    },
+    {
+      "code": "counterexample",
+      "label": "反例检验",
+      "aliases": []
+    },
+    {
+      "code": "converse",
+      "label": "交换条件结论",
+      "aliases": []
+    },
+    {
+      "code": "factor_cross",
+      "label": "十字相乘",
+      "aliases": []
+    },
+    {
+      "code": "factor_common",
+      "label": "提公因式",
+      "aliases": []
+    },
+    {
+      "code": "factor_formula",
+      "label": "公式分解",
+      "aliases": []
+    },
+    {
+      "code": "factor_definition",
+      "label": "检验因式分解定义",
+      "aliases": []
+    },
+    {
+      "code": "expand_formula",
+      "label": "乘法公式展开",
+      "aliases": [
+        "整式乘法公式展开",
+        "平方差展开"
+      ]
+    },
+    {
+      "code": "combine_terms",
+      "label": "合并同类项",
+      "aliases": []
+    },
+    {
+      "code": "expand_verify",
+      "label": "展开核验",
+      "aliases": [
+        "复乘核验"
+      ]
+    },
+    {
+      "code": "expand_eliminate",
+      "label": "展开消元",
+      "aliases": []
+    },
+    {
+      "code": "perfect_square",
+      "label": "完全平方",
+      "aliases": []
+    },
+    {
+      "code": "square_coefficients",
+      "label": "完全平方配系数",
+      "aliases": []
+    },
+    {
+      "code": "square_identity",
+      "label": "平方恒等式转化",
+      "aliases": []
+    },
+    {
+      "code": "substitute",
+      "label": "代入求值",
+      "aliases": []
+    },
+    {
+      "code": "whole_substitution",
+      "label": "整体代换",
+      "aliases": []
+    },
+    {
+      "code": "split_exponents",
+      "label": "指数拆分",
+      "aliases": []
+    },
+    {
+      "code": "polynomial_divide",
+      "label": "整式除法",
+      "aliases": []
+    },
+    {
+      "code": "calendar_model",
+      "label": "日历关系代数化",
+      "aliases": []
+    },
+    {
+      "code": "base_nonzero",
+      "label": "核对底数非零",
+      "aliases": []
+    },
+    {
+      "code": "exponent_check",
+      "label": "核对指数运算",
+      "aliases": []
+    },
+    {
+      "code": "construct_altitude",
+      "label": "作高",
+      "aliases": []
+    },
+    {
+      "code": "pythagoras",
+      "label": "勾股定理计算",
+      "aliases": []
+    },
+    {
+      "code": "midline_substitute",
+      "label": "中位线转化",
+      "aliases": []
+    },
+    {
+      "code": "parallelogram_coordinates",
+      "label": "平行四边形坐标转化",
+      "aliases": []
+    },
+    {
+      "code": "fraction_multiply",
+      "label": "分式相乘约分",
+      "aliases": []
+    },
+    {
+      "code": "fraction_reciprocal",
+      "label": "除法转乘倒数",
+      "aliases": []
+    },
+    {
+      "code": "distance_to_area",
+      "label": "等距转面积",
+      "aliases": []
+    },
+    {
+      "code": "construct_axis",
+      "label": "连接顶点与底边中点",
+      "aliases": []
+    },
+    {
+      "code": "case_hypotenuse",
+      "label": "分类确定斜边",
+      "aliases": [
+        "斜边分类讨论"
+      ]
+    },
+    {
+      "code": "inverse_pythagoras",
+      "label": "平方关系判直角",
+      "aliases": [
+        "勾股逆定理判直角"
+      ]
+    },
+    {
+      "code": "distance_components",
+      "label": "横纵分量求距离",
+      "aliases": [
+        "网格直角边求距离"
+      ]
+    },
+    {
+      "code": "fold_isometry",
+      "label": "折叠转等距",
+      "aliases": [
+        "翻折保距"
+      ]
+    },
+    {
+      "code": "pythagorean_equation",
+      "label": "勾股列方程",
+      "aliases": [
+        "用勾股定理建立方程"
+      ]
+    },
+    {
+      "code": "unfold_surface",
+      "label": "侧面展开拉直",
+      "aliases": [
+        "展开表面求最短路"
+      ]
+    },
+    {
+      "code": "diagonal_bisection",
+      "label": "对角线互相平分",
+      "aliases": [
+        "利用对角线平分"
+      ]
+    },
+    {
+      "code": "parallelogram_test",
+      "label": "判定平行四边形",
+      "aliases": [
+        "平行四边形判定"
+      ]
+    },
+    {
+      "code": "midpoint_polygon",
+      "label": "中点图形转化",
+      "aliases": [
+        "连接中点转中位线"
+      ]
+    },
+    {
+      "code": "extend_median",
+      "label": "倍长中线构造",
+      "aliases": [
+        "延长中线一倍"
+      ]
+    },
+    {
+      "code": "triangle_inequality",
+      "label": "三边关系定范围",
+      "aliases": [
+        "三角形三边不等式"
+      ]
+    },
+    {
+      "code": "cut_extend",
+      "label": "截长补短",
+      "aliases": [
+        "延长线段补齐长度"
+      ]
+    },
+    {
+      "code": "rotate_congruence",
+      "label": "绕公共顶点旋转全等",
+      "aliases": [
+        "手拉手旋转全等"
+      ]
+    },
+    {
+      "code": "case_isosceles",
+      "label": "顶角底角分类",
+      "aliases": [
+        "等腰三角形分类讨论"
+      ]
+    },
+    {
+      "code": "isosceles_test",
+      "label": "等边判等腰",
+      "aliases": [
+        "判定等腰三角形"
+      ]
+    },
+    {
+      "code": "area_identity",
+      "label": "面积等量建立恒等式",
+      "aliases": []
+    },
+    {
+      "code": "case_congruent_positions",
+      "label": "分类全等顶点位置",
+      "aliases": []
+    },
+    {
+      "code": "composite_area",
+      "label": "图形面积分割相加减",
+      "aliases": []
+    },
+    {
+      "code": "count_axes",
+      "label": "逐轴核对对称性",
+      "aliases": []
+    },
+    {
+      "code": "definition_check",
+      "label": "按定义逐项核对",
+      "aliases": []
+    },
+    {
+      "code": "enumerate_reflections",
+      "label": "枚举格点反射",
+      "aliases": []
+    },
+    {
+      "code": "equal_height_area",
+      "label": "同高面积转换",
+      "aliases": [
+        "等高面积转化"
+      ]
+    },
+    {
+      "code": "fraction_cancel",
+      "label": "分式因式约分",
+      "aliases": []
+    },
+    {
+      "code": "integer_filter",
+      "label": "整数可行值筛选",
+      "aliases": []
+    },
+    {
+      "code": "parallel_bisector_isosceles",
+      "label": "平行与角平分构成等腰",
+      "aliases": [
+        "平行角平分造等腰"
+      ]
+    },
+    {
+      "code": "reflection_test",
+      "label": "折叠重合判轴对称",
+      "aliases": []
+    },
+    {
+      "code": "scientific_notation",
+      "label": "规范科学记数",
+      "aliases": []
+    },
+    {
+      "code": "segment_add",
+      "label": "线段相加",
+      "aliases": []
+    },
+    {
+      "code": "solve_inequality",
+      "label": "解不等式",
+      "aliases": []
+    },
+    {
+      "code": "solve_rational_equation",
+      "label": "去分母解方程并验根",
+      "aliases": []
+    },
+    {
+      "code": "case_equal_sides",
+      "label": "腰底边长分类",
+      "aliases": [
+        "分类确定等腰三角形腰长"
+      ]
+    }
+  ],
+  "conditions": [
+    {
+      "code": "one_line",
+      "label": "单直线约束",
+      "aliases": [
+        "一个直线边界",
+        "one_boundary"
+      ]
+    },
+    {
+      "code": "same_side",
+      "label": "两定点同侧",
+      "aliases": [
+        "同侧两定点"
+      ]
+    },
+    {
+      "code": "opposite_side",
+      "label": "两定点异侧",
+      "aliases": []
+    },
+    {
+      "code": "ordered_rays",
+      "label": "两射线依次访问",
+      "aliases": []
+    },
+    {
+      "code": "parallel_boundaries",
+      "label": "平行边界",
+      "aliases": []
+    },
+    {
+      "code": "perpendicular_bridge",
+      "label": "桥垂直两岸",
+      "aliases": []
+    },
+    {
+      "code": "same_endpoint",
+      "label": "起终点相同",
+      "aliases": []
+    },
+    {
+      "code": "distinct_endpoints",
+      "label": "起终点不同",
+      "aliases": []
+    },
+    {
+      "code": "two_altitudes",
+      "label": "两条高",
+      "aliases": []
+    },
+    {
+      "code": "extension_equal",
+      "label": "三处向外延长等长",
+      "aliases": []
+    },
+    {
+      "code": "equilateral_pair",
+      "label": "两组等边关系",
+      "aliases": []
+    },
+    {
+      "code": "collinear_interior",
+      "label": "内点共线",
+      "aliases": []
+    },
+    {
+      "code": "perpendicular_to_legs",
+      "label": "到两腰的垂线",
+      "aliases": []
+    },
+    {
+      "code": "common_hypotenuse",
+      "label": "共斜边",
+      "aliases": []
+    },
+    {
+      "code": "congruent_triangles",
+      "label": "全等三角形",
+      "aliases": []
+    },
+    {
+      "code": "axis_y",
+      "label": "关于y轴",
+      "aliases": []
+    },
+    {
+      "code": "axis_x",
+      "label": "关于x轴",
+      "aliases": []
+    },
+    {
+      "code": "axis_origin",
+      "label": "关于原点",
+      "aliases": []
+    },
+    {
+      "code": "line_y_neg_x",
+      "label": "关于y=-x",
+      "aliases": []
+    },
+    {
+      "code": "marked_correspondence",
+      "label": "对应边标记",
+      "aliases": []
+    },
+    {
+      "code": "known_correspondence",
+      "label": "已知对应边",
+      "aliases": []
+    },
+    {
+      "code": "base_midpoint",
+      "label": "底边中点",
+      "aliases": []
+    },
+    {
+      "code": "right_triangle",
+      "label": "直角三角形",
+      "aliases": []
+    },
+    {
+      "code": "isosceles_triangle",
+      "label": "等腰三角形",
+      "aliases": []
+    },
+    {
+      "code": "equilateral_triangle",
+      "label": "等边三角形",
+      "aliases": []
+    },
+    {
+      "code": "equal_legs",
+      "label": "等长直角边",
+      "aliases": []
+    },
+    {
+      "code": "side_adjacent_angles",
+      "label": "给定一边及相邻角",
+      "aliases": []
+    },
+    {
+      "code": "perpendicular_bisector",
+      "label": "边的垂直平分线",
+      "aliases": []
+    },
+    {
+      "code": "area_side_ratio",
+      "label": "面积比等于相邻边比",
+      "aliases": []
+    },
+    {
+      "code": "proposition_truth",
+      "label": "命题真假",
+      "aliases": []
+    },
+    {
+      "code": "quadratic_trinomial",
+      "label": "二次三项式",
+      "aliases": []
+    },
+    {
+      "code": "reciprocal_terms",
+      "label": "互为倒数的两项",
+      "aliases": []
+    },
+    {
+      "code": "simplify_evaluate",
+      "label": "先化简再求值",
+      "aliases": []
+    },
+    {
+      "code": "polynomial_product",
+      "label": "多项式乘法",
+      "aliases": []
+    },
+    {
+      "code": "polynomial_factor",
+      "label": "多项式化积",
+      "aliases": []
+    },
+    {
+      "code": "known_powers",
+      "label": "已知同底数幂",
+      "aliases": []
+    },
+    {
+      "code": "known_linear_combination",
+      "label": "已知线性组合",
+      "aliases": []
+    },
+    {
+      "code": "zero_exponent",
+      "label": "指数为零",
+      "aliases": []
+    },
+    {
+      "code": "integer_exponents",
+      "label": "整数指数运算",
+      "aliases": []
+    },
+    {
+      "code": "horizontal_step_one",
+      "label": "横邻差1",
+      "aliases": []
+    },
+    {
+      "code": "week_step_seven",
+      "label": "跨周差7",
+      "aliases": []
+    },
+    {
+      "code": "given_altitude",
+      "label": "已知高",
+      "aliases": []
+    },
+    {
+      "code": "midline",
+      "label": "三角形中位线",
+      "aliases": []
+    },
+    {
+      "code": "parallelogram",
+      "label": "平行四边形",
+      "aliases": []
+    },
+    {
+      "code": "coordinate_background",
+      "label": "坐标表示",
+      "aliases": []
+    },
+    {
+      "code": "triangle_criterion",
+      "label": "三角形全等判定辨析",
+      "aliases": []
+    },
+    {
+      "code": "equal_hypotenuse",
+      "label": "两直角三角形斜边相等",
+      "aliases": []
+    },
+    {
+      "code": "equal_acute_angle",
+      "label": "两直角三角形对应锐角相等",
+      "aliases": []
+    },
+    {
+      "code": "bisector_given",
+      "label": "已知角平分线",
+      "aliases": []
+    },
+    {
+      "code": "fraction_product",
+      "label": "分式乘法",
+      "aliases": []
+    },
+    {
+      "code": "fraction_division",
+      "label": "分式除法",
+      "aliases": []
+    },
+    {
+      "code": "unspecified_hypotenuse",
+      "label": "未指定斜边的两边",
+      "aliases": [
+        "两边未指明斜边"
+      ]
+    },
+    {
+      "code": "orthogonal_components",
+      "label": "已知横纵分量",
+      "aliases": [
+        "格点或坐标距离"
+      ]
+    },
+    {
+      "code": "three_sides",
+      "label": "已知三条边长",
+      "aliases": []
+    },
+    {
+      "code": "fold",
+      "label": "折叠保距条件",
+      "aliases": [
+        "翻折条件"
+      ]
+    },
+    {
+      "code": "rectangle_diagonal_fold",
+      "label": "矩形沿对角线折叠",
+      "aliases": []
+    },
+    {
+      "code": "opposite_vertices_fold",
+      "label": "矩形对角顶点重合",
+      "aliases": []
+    },
+    {
+      "code": "cuboid_surface",
+      "label": "长方体表面",
+      "aliases": []
+    },
+    {
+      "code": "cylinder_surface",
+      "label": "圆柱侧面",
+      "aliases": []
+    },
+    {
+      "code": "two_faces_only",
+      "label": "限定经过两个侧面",
+      "aliases": []
+    },
+    {
+      "code": "opposite_vertices",
+      "label": "立体相对顶点",
+      "aliases": []
+    },
+    {
+      "code": "half_circumference",
+      "label": "上下底面对径位置",
+      "aliases": []
+    },
+    {
+      "code": "diagonals_bisect",
+      "label": "对角线互相平分",
+      "aliases": []
+    },
+    {
+      "code": "symmetric_diagonal_points",
+      "label": "对角线上等距取点",
+      "aliases": []
+    },
+    {
+      "code": "one_diagonal_bisected",
+      "label": "一条对角线被平分",
+      "aliases": []
+    },
+    {
+      "code": "parallel_equal_pair",
+      "label": "一组对边平行且相等",
+      "aliases": []
+    },
+    {
+      "code": "triangle_two_midpoints",
+      "label": "三角形两边中点",
+      "aliases": []
+    },
+    {
+      "code": "triangle_three_midpoints",
+      "label": "三角形三边中点",
+      "aliases": []
+    },
+    {
+      "code": "known_three_vertices",
+      "label": "已知相邻顺序的三个顶点坐标",
+      "aliases": []
+    },
+    {
+      "code": "triangle_median",
+      "label": "三角形中线",
+      "aliases": []
+    },
+    {
+      "code": "supplementary_equal_pairs",
+      "label": "两组等边及互补夹角",
+      "aliases": []
+    },
+    {
+      "code": "half_angle_cut",
+      "label": "等邻边与半角截补构造",
+      "aliases": []
+    },
+    {
+      "code": "paired_right_isosceles",
+      "label": "共顶点两组等腰直角关系",
+      "aliases": []
+    },
+    {
+      "code": "unknown_apex_angle",
+      "label": "给定角未指顶角底角",
+      "aliases": []
+    },
+    {
+      "code": "moving_axis",
+      "label": "动点决定反射轴",
+      "aliases": []
+    },
+    {
+      "code": "parallel_auxiliaries",
+      "label": "辅助线平行",
+      "aliases": [
+        "平行辅助线"
+      ]
+    },
+    {
+      "code": "altitude_projection",
+      "label": "三边已知作高分段",
+      "aliases": []
+    },
+    {
+      "code": "angle_30",
+      "label": "含30度锐角",
+      "aliases": []
+    },
+    {
+      "code": "angle_60",
+      "label": "含60度夹角",
+      "aliases": []
+    },
+    {
+      "code": "area_tiling",
+      "label": "面积拼接不变量",
+      "aliases": []
+    },
+    {
+      "code": "axis_count",
+      "label": "对称轴条数",
+      "aliases": []
+    },
+    {
+      "code": "axis_figure",
+      "label": "单图形轴对称",
+      "aliases": []
+    },
+    {
+      "code": "broken_tree",
+      "label": "折断长度与残高相加",
+      "aliases": []
+    },
+    {
+      "code": "common_altitude",
+      "label": "共用垂直高度",
+      "aliases": []
+    },
+    {
+      "code": "common_triangle",
+      "label": "公共三角形面积",
+      "aliases": []
+    },
+    {
+      "code": "consecutive_product",
+      "label": "相邻整数乘积",
+      "aliases": []
+    },
+    {
+      "code": "corner_shortcut",
+      "label": "拐角折线与直线比较",
+      "aliases": []
+    },
+    {
+      "code": "equal_distances",
+      "label": "到两定点等距",
+      "aliases": []
+    },
+    {
+      "code": "equal_height",
+      "label": "同底线等高",
+      "aliases": []
+    },
+    {
+      "code": "equal_segments",
+      "label": "给定线段相等",
+      "aliases": []
+    },
+    {
+      "code": "extension_point",
+      "label": "边的外延点",
+      "aliases": []
+    },
+    {
+      "code": "exterior_right_isosceles",
+      "label": "外作等腰直角三角形",
+      "aliases": []
+    },
+    {
+      "code": "exterior_squares",
+      "label": "各边外作正方形",
+      "aliases": []
+    },
+    {
+      "code": "given_baseline",
+      "label": "给定固定基线",
+      "aliases": []
+    },
+    {
+      "code": "fixed_leg",
+      "label": "全等变式保留直角边",
+      "aliases": []
+    },
+    {
+      "code": "fixed_total_length",
+      "label": "斜边与直角边总长固定",
+      "aliases": []
+    },
+    {
+      "code": "four_congruent_tiles",
+      "label": "四个全等直角三角形拼图",
+      "aliases": []
+    },
+    {
+      "code": "fraction_scaling",
+      "label": "分式变量同比缩放",
+      "aliases": []
+    },
+    {
+      "code": "grid_reflection",
+      "label": "格点反射枚举",
+      "aliases": []
+    },
+    {
+      "code": "height_difference",
+      "label": "高度差与水平距离",
+      "aliases": []
+    },
+    {
+      "code": "hypotenuse_leg_difference",
+      "label": "斜边与直角边差已知",
+      "aliases": []
+    },
+    {
+      "code": "inequality_integer",
+      "label": "不等式与整数约束",
+      "aliases": []
+    },
+    {
+      "code": "integer_quantity",
+      "label": "数量为非负整数",
+      "aliases": []
+    },
+    {
+      "code": "known_hypotenuse_leg",
+      "label": "已知斜边和一直角边",
+      "aliases": []
+    },
+    {
+      "code": "known_product",
+      "label": "已知两量乘积",
+      "aliases": []
+    },
+    {
+      "code": "line_through_center",
+      "label": "直线经过对角线交点",
+      "aliases": []
+    },
+    {
+      "code": "linear_budget",
+      "label": "线性费用上限",
+      "aliases": []
+    },
+    {
+      "code": "parallel_equal_spacing",
+      "label": "等间距平行线",
+      "aliases": []
+    },
+    {
+      "code": "perpendicular_to_base",
+      "label": "给定底边垂线",
+      "aliases": []
+    },
+    {
+      "code": "perpendicular_to_line",
+      "label": "三垂线到同一直线",
+      "aliases": []
+    },
+    {
+      "code": "positive_sides",
+      "label": "三角形边长为正",
+      "aliases": []
+    },
+    {
+      "code": "positive_solution",
+      "label": "方程解为正",
+      "aliases": []
+    },
+    {
+      "code": "quadrilateral",
+      "label": "一般四边形",
+      "aliases": []
+    },
+    {
+      "code": "rational_equation",
+      "label": "分式方程",
+      "aliases": []
+    },
+    {
+      "code": "rectangle",
+      "label": "矩形",
+      "aliases": []
+    },
+    {
+      "code": "reflected_both",
+      "label": "分别关于两轴反射",
+      "aliases": []
+    },
+    {
+      "code": "reflection_definition",
+      "label": "轴对称定义",
+      "aliases": []
+    },
+    {
+      "code": "right_isosceles",
+      "label": "等腰直角三角形",
+      "aliases": []
+    },
+    {
+      "code": "semicircle_on_leg",
+      "label": "直角边为半圆直径",
+      "aliases": []
+    },
+    {
+      "code": "sliding_ladder",
+      "label": "定长梯杆滑动",
+      "aliases": []
+    },
+    {
+      "code": "small_decimal",
+      "label": "小数科学记数",
+      "aliases": []
+    },
+    {
+      "code": "square",
+      "label": "正方形",
+      "aliases": []
+    },
+    {
+      "code": "square_difference",
+      "label": "和差平方恒等式",
+      "aliases": []
+    },
+    {
+      "code": "sum_difference",
+      "label": "两量和差已知",
+      "aliases": []
+    },
+    {
+      "code": "symmetry_completion",
+      "label": "补条件成轴对称",
+      "aliases": []
+    },
+    {
+      "code": "two_adjacent_sides",
+      "label": "相邻边长已知",
+      "aliases": []
+    },
+    {
+      "code": "two_bisectors",
+      "label": "两个内角的平分线",
+      "aliases": []
+    },
+    {
+      "code": "two_figures_reflection",
+      "label": "两图形反射对应",
+      "aliases": []
+    },
+    {
+      "code": "two_hypotenuses",
+      "label": "两条斜边已知",
+      "aliases": []
+    },
+    {
+      "code": "two_legs",
+      "label": "两直角边已知",
+      "aliases": []
+    },
+    {
+      "code": "two_parallelograms",
+      "label": "两个平行四边形",
+      "aliases": []
+    },
+    {
+      "code": "two_right_triangles",
+      "label": "两个直角三角形",
+      "aliases": []
+    },
+    {
+      "code": "two_sides",
+      "label": "两条边长已知",
+      "aliases": []
+    },
+    {
+      "code": "two_squares",
+      "label": "两个正方形",
+      "aliases": []
+    },
+    {
+      "code": "unit_price",
+      "label": "单价数量关系",
+      "aliases": []
+    },
+    {
+      "code": "equidistant_sides",
+      "label": "到三边的距离相等",
+      "aliases": [
+        "内点到三边等距",
+        "内心等距"
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "code": "fixed_base",
+      "label": "固定底边",
+      "aliases": []
+    },
+    {
+      "code": "one_fixed_segment",
+      "label": "一次固定段",
+      "aliases": [
+        "单河造桥"
+      ]
+    },
+    {
+      "code": "two_fixed_segments",
+      "label": "两次固定段",
+      "aliases": [
+        "双河造桥"
+      ]
+    },
+    {
+      "code": "given_side_angle",
+      "label": "给定边与相邻角",
+      "aliases": []
+    },
+    {
+      "code": "given_two_sides",
+      "label": "给定两边",
+      "aliases": []
+    },
+    {
+      "code": "marked_correspondence",
+      "label": "图上边长标记确定对应",
+      "aliases": []
+    },
+    {
+      "code": "named_correspondence",
+      "label": "文字给出对应顶点",
+      "aliases": []
+    },
+    {
+      "code": "perimeter_reduction",
+      "label": "由周长差求线段",
+      "aliases": []
+    },
+    {
+      "code": "isosceles_angle_source",
+      "label": "等腰底角提供锐角相等",
+      "aliases": []
+    },
+    {
+      "code": "vertical_angle_source",
+      "label": "对顶角提供锐角相等",
+      "aliases": []
+    },
+    {
+      "code": "double_equal_side",
+      "label": "两组等边转角",
+      "aliases": []
+    },
+    {
+      "code": "triple_equal_side",
+      "label": "三组等边转角",
+      "aliases": []
+    },
+    {
+      "code": "construction_output",
+      "label": "需要画出构造",
+      "aliases": []
+    },
+    {
+      "code": "numeric_output",
+      "label": "需要计算数值",
+      "aliases": []
+    },
+    {
+      "code": "isosceles_result",
+      "label": "另需判定等腰",
+      "aliases": []
+    },
+    {
+      "code": "length_output",
+      "label": "求边长",
+      "aliases": []
+    },
+    {
+      "code": "area_output",
+      "label": "求面积",
+      "aliases": []
+    },
+    {
+      "code": "grid_input",
+      "label": "格点读出横纵距离",
+      "aliases": []
+    },
+    {
+      "code": "coordinate_input",
+      "label": "坐标给出横纵距离",
+      "aliases": []
+    },
+    {
+      "code": "property_to_test",
+      "label": "从性质转入判定",
+      "aliases": []
+    },
+    {
+      "code": "supplementary_construction",
+      "label": "额外辅助线构造",
+      "aliases": []
+    },
+    {
+      "code": "perimeter_output",
+      "label": "求周长",
+      "aliases": []
+    }
+  ],
+  "theorems": [
+    {
+      "code": "reflection_isometry",
+      "label": "轴对称保距",
+      "aliases": []
+    },
+    {
+      "code": "segment_shortest",
+      "label": "两点之间线段最短",
+      "aliases": []
+    },
+    {
+      "code": "translation_isometry",
+      "label": "平移保距",
+      "aliases": []
+    },
+    {
+      "code": "aas",
+      "label": "AAS",
+      "aliases": []
+    },
+    {
+      "code": "asa",
+      "label": "ASA",
+      "aliases": []
+    },
+    {
+      "code": "sas",
+      "label": "SAS",
+      "aliases": []
+    },
+    {
+      "code": "sss",
+      "label": "SSS",
+      "aliases": []
+    },
+    {
+      "code": "hl",
+      "label": "HL",
+      "aliases": []
+    },
+    {
+      "code": "ssa_insufficient",
+      "label": "SSA不充分",
+      "aliases": []
+    },
+    {
+      "code": "angle_sum",
+      "label": "三角形内角和",
+      "aliases": []
+    },
+    {
+      "code": "exterior_angle",
+      "label": "三角形外角",
+      "aliases": []
+    },
+    {
+      "code": "triangle_area",
+      "label": "三角形面积",
+      "aliases": []
+    },
+    {
+      "code": "congruent_angles",
+      "label": "全等三角形对应角相等",
+      "aliases": []
+    },
+    {
+      "code": "congruent_sides",
+      "label": "全等三角形对应边相等",
+      "aliases": []
+    },
+    {
+      "code": "complement_equal",
+      "label": "同角余角相等",
+      "aliases": []
+    },
+    {
+      "code": "perpendicular_bisector",
+      "label": "垂直平分线性质",
+      "aliases": []
+    },
+    {
+      "code": "isosceles_angles",
+      "label": "等腰三角形底角相等",
+      "aliases": []
+    },
+    {
+      "code": "isosceles_properties",
+      "label": "等腰三角形性质",
+      "aliases": []
+    },
+    {
+      "code": "equilateral_axis",
+      "label": "等边三角形三线合一",
+      "aliases": []
+    },
+    {
+      "code": "equilateral_test",
+      "label": "等边三角形判定",
+      "aliases": []
+    },
+    {
+      "code": "equilateral_properties",
+      "label": "等边三角形性质",
+      "aliases": []
+    },
+    {
+      "code": "segment_arithmetic",
+      "label": "线段和差",
+      "aliases": []
+    },
+    {
+      "code": "bisector_test",
+      "label": "角平分线判定",
+      "aliases": []
+    },
+    {
+      "code": "bisector_distance",
+      "label": "角平分线性质",
+      "aliases": []
+    },
+    {
+      "code": "axis_coordinates",
+      "label": "轴对称坐标变换",
+      "aliases": []
+    },
+    {
+      "code": "converse",
+      "label": "逆命题",
+      "aliases": []
+    },
+    {
+      "code": "half_hypotenuse",
+      "label": "30度所对边为斜边一半",
+      "aliases": []
+    },
+    {
+      "code": "angle30_converse",
+      "label": "直角三角形30度角性质的逆命题",
+      "aliases": []
+    },
+    {
+      "code": "factor_trinomial",
+      "label": "二次三项式因式分解",
+      "aliases": []
+    },
+    {
+      "code": "distributivity",
+      "label": "分配律",
+      "aliases": []
+    },
+    {
+      "code": "same_base_product",
+      "label": "同底数幂乘法",
+      "aliases": []
+    },
+    {
+      "code": "same_base_operations",
+      "label": "同底数幂乘除",
+      "aliases": []
+    },
+    {
+      "code": "factor_definition",
+      "label": "因式分解定义",
+      "aliases": []
+    },
+    {
+      "code": "polynomial_division",
+      "label": "多项式除单项式",
+      "aliases": []
+    },
+    {
+      "code": "perfect_square",
+      "label": "完全平方公式",
+      "aliases": []
+    },
+    {
+      "code": "power_of_power",
+      "label": "幂的乘方",
+      "aliases": []
+    },
+    {
+      "code": "difference_squares",
+      "label": "平方差公式",
+      "aliases": []
+    },
+    {
+      "code": "polynomial_product",
+      "label": "整式乘法",
+      "aliases": []
+    },
+    {
+      "code": "integer_steps",
+      "label": "整数数列步长",
+      "aliases": []
+    },
+    {
+      "code": "zero_power",
+      "label": "零指数幂",
+      "aliases": []
+    },
+    {
+      "code": "pythagoras",
+      "label": "勾股定理",
+      "aliases": []
+    },
+    {
+      "code": "midline",
+      "label": "三角形中位线定理",
+      "aliases": []
+    },
+    {
+      "code": "parallelogram_properties",
+      "label": "平行四边形性质",
+      "aliases": []
+    },
+    {
+      "code": "fraction_operations",
+      "label": "分式乘除法",
+      "aliases": []
+    },
+    {
+      "code": "vertical_angles",
+      "label": "对顶角相等",
+      "aliases": []
+    },
+    {
+      "code": "pythagoras_converse",
+      "label": "勾股定理的逆定理",
+      "aliases": [
+        "勾股逆定理"
+      ]
+    },
+    {
+      "code": "fold_isometry",
+      "label": "折叠保距",
+      "aliases": [
+        "翻折保距定理"
+      ]
+    },
+    {
+      "code": "parallelogram_diagonals",
+      "label": "平行四边形对角线互相平分",
+      "aliases": []
+    },
+    {
+      "code": "parallelogram_test",
+      "label": "平行四边形判定定理",
+      "aliases": []
+    },
+    {
+      "code": "midpoint_coordinates",
+      "label": "中点坐标公式",
+      "aliases": []
+    },
+    {
+      "code": "triangle_inequality",
+      "label": "三角形三边关系",
+      "aliases": []
+    },
+    {
+      "code": "rotation_isometry",
+      "label": "旋转保距保角",
+      "aliases": []
+    },
+    {
+      "code": "isosceles_test",
+      "label": "等边或等角判等腰",
+      "aliases": []
+    },
+    {
+      "code": "absolute_value",
+      "label": "绝对值定义",
+      "aliases": []
+    },
+    {
+      "code": "circle_area",
+      "label": "圆面积",
+      "aliases": []
+    },
+    {
+      "code": "equation_operations",
+      "label": "等式基本性质",
+      "aliases": []
+    },
+    {
+      "code": "fraction_domain",
+      "label": "分母与除式非零",
+      "aliases": []
+    },
+    {
+      "code": "inequality_operations",
+      "label": "不等式基本性质",
+      "aliases": []
+    },
+    {
+      "code": "negative_power",
+      "label": "负整数指数幂",
+      "aliases": []
+    },
+    {
+      "code": "parallel_angles",
+      "label": "平行线角性质",
+      "aliases": []
+    },
+    {
+      "code": "parallelogram_area",
+      "label": "平行四边形面积",
+      "aliases": []
+    },
+    {
+      "code": "perpendicular_bisector_definition",
+      "label": "垂直平分线定义",
+      "aliases": []
+    },
+    {
+      "code": "perpendicular_bisector_test",
+      "label": "等距点判垂直平分线",
+      "aliases": [
+        "垂直平分线判定"
+      ]
+    },
+    {
+      "code": "rectangle_area",
+      "label": "矩形面积",
+      "aliases": []
+    },
+    {
+      "code": "rectangle_properties",
+      "label": "矩形性质",
+      "aliases": []
+    },
+    {
+      "code": "reflection_axis",
+      "label": "反射轴垂直平分对应点连线",
+      "aliases": []
+    },
+    {
+      "code": "reflection_definition",
+      "label": "轴对称定义",
+      "aliases": []
+    },
+    {
+      "code": "scientific_notation",
+      "label": "科学记数法",
+      "aliases": []
+    },
+    {
+      "code": "square_properties",
+      "label": "正方形性质",
+      "aliases": []
+    },
+    {
+      "code": "trapezoid_area",
+      "label": "梯形面积",
+      "aliases": []
+    }
+  ],
+  "version": 1
+}

@@ -345,7 +345,7 @@ function WorkspaceApp({ restored }: { restored: boolean }) {
     { id: "basket", title: "组卷题篮", icon: <ClipboardList size={20} /> },
     { id: "mistakes", title: "错题本", icon: <ListChecks size={20} /> },
     { id: "import", title: "资料导入", icon: <FileUp size={20} /> },
-    { id: "taxonomy", title: "词表与补标", icon: <BookOpen size={20} /> },
+    { id: "taxonomy", title: "教材内容与归位", icon: <BookOpen size={20} /> },
     { id: "settings", title: "设置与备份", icon: <Settings size={20} /> },
   ];
   return (

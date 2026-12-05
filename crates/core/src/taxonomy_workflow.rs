@@ -64,6 +64,7 @@ struct Evidence {
     example_words: usize,
     shapes: usize,
     parent: bool,
+    profile_scopes: Vec<String>,
 }
 
 impl Workspace {
@@ -89,7 +90,7 @@ impl Workspace {
         let words: BTreeSet<_> = std::iter::once(&term.name)
             .chain(&term.aliases)
             .chain(&request.keywords)
-            .flat_map(|s| projection::frequencies(s).into_keys())
+            .flat_map(|s| projection::frequencies(&crate::geometry_evidence::search_text(s,crate::geometry_evidence::is_geometry(s))).into_keys())
             .collect();
         let (n, avg): (f64, f64) = tx.query_row(
             "SELECT count(*),coalesce(avg(token_count),0) FROM question_documents",
@@ -122,8 +123,8 @@ impl Workspace {
                 }
             }
         }
-        let mut shapes=tx.prepare("SELECT question_id,count(DISTINCT skeleton) FROM question_formulas WHERE skeleton IN
-            (SELECT skeleton FROM question_formulas WHERE question_id IN (SELECT value FROM json_each(?))) GROUP BY question_id")?;
+        let mut shapes=tx.prepare("SELECT f.question_id,count(DISTINCT f.skeleton) FROM question_formulas f JOIN question_formula_roles r USING(question_id,position) WHERE r.role='algebra' AND f.skeleton IN
+            (SELECT f.skeleton FROM question_formulas f JOIN question_formula_roles r USING(question_id,position) WHERE r.role='algebra' AND f.question_id IN (SELECT value FROM json_each(?))) GROUP BY f.question_id")?;
         for pair in shapes.query_map([&examples], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, usize>(1)?))
         })? {
@@ -141,6 +142,23 @@ impl Workspace {
                 hit.score += 0.5;
             }
         }
+        let (enrichments,quarantined)=crate::retrieval::read_profiles(&tx)?;
+        if request.example_ids.iter().any(|id|quarantined.contains(id)) {
+            return Ok(json!({"total":0,"items":[],"references":[],"retrieved_total":0,"message":"例题检索描述待复核，暂停反查配练"}));
+        }
+        // Controlled theorem/action evidence is a candidate source in its own
+        // right, including when no example and no theorem acronym occur in prose.
+        for (&id,profile) in &enrichments {
+            let scopes=crate::retrieval::term_support(profile,&term.name);
+            if !scopes.is_empty(){evidence.entry(id).or_default().profile_scopes=scopes;}
+        }
+        let mut feedback=BTreeMap::new();
+        for example in &request.example_ids {
+            let decisions=crate::retrieval::feedback_decisions(&tx,*example)?;
+            for (&id,d) in &decisions {if d.eligible {evidence.entry(id).or_default().parent=true;}}
+            feedback.insert(*example,decisions);
+        }
+        for example in &request.example_ids {if let Some(a)=enrichments.get(example){for (&id,b) in &enrichments {if crate::retrieval::compare(a,b).is_some(){evidence.entry(id).or_default().parent=true;}}}}
         let mut excluded=tx.prepare("SELECT question_id FROM question_tags WHERE term_id=? UNION SELECT question_id FROM practice_materials")?;
         for id in excluded.query_map([&term.id], |r| r.get::<_, i64>(0))? {
             evidence.remove(&id?);
@@ -150,17 +168,40 @@ impl Workspace {
         }
         let mut hits: Vec<_> = evidence
             .into_iter()
-            .filter(|(_, h)| {
-                h.parent || h.shapes > 0 || !h.words.is_empty() || h.example_words >= 2
+            .filter(|(id, h)| {
+                !quarantined.contains(id) && (!h.profile_scopes.is_empty() || h.parent || h.shapes > 0 || !h.words.is_empty() || h.example_words >= 2)
             })
             .collect();
-        hits.sort_by(|a, b| b.1.score.total_cmp(&a.1.score).then(a.0.cmp(&b.0)));
+        hits.sort_by(|a, b| a.1.profile_scopes.is_empty().cmp(&b.1.profile_scopes.is_empty())
+            .then(b.1.score.total_cmp(&a.1.score)).then(a.0.cmp(&b.0)));
         let total = hits.len();
-        hits.truncate(request.limit.unwrap_or(40).clamp(1, 200));
+        let limit=request.limit.unwrap_or(40).clamp(1, 200);
         let mut cards =
             projection::question_cards_map(&tx, &hits.iter().map(|x| x.0).collect::<Vec<_>>())?;
-        let mut items = Vec::new();
+        let mut items = Vec::new();let mut references=Vec::new();
+        let mut profile_query=tx.prepare("SELECT question_id,payload FROM question_geometry")?;
+        let mut profiles=BTreeMap::new();
+        for row in profile_query.query_map([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))?{let(id,p)=row?;profiles.insert(id,serde_json::from_str::<crate::geometry_evidence::Profile>(&p)?);}
+        let target_text=format!("{} {}",term.name,request.keywords.join(" "));
+        let target=crate::geometry_evidence::analyze(&target_text,&json!({"stem_html":target_text}));
         for (id, mut hit) in hits {
+            // A digest-bound teacher veto also applies to reverse lookup.
+            if feedback.values().any(|m|m.get(&id).is_some_and(|d|d.conflict)){continue;}
+            let candidate=&profiles[&id];
+            // A broad lexical overlap cannot substitute a different named theorem.
+            if !enrichments.get(&id).map(|p|crate::retrieval::term_compatible(p,&term.name))
+                .unwrap_or_else(||crate::geometry_evidence::term_compatible(candidate,&term.name)){continue;}
+            let decisions=request.example_ids.iter().map(|example|{
+                let local=crate::geometry_evidence::compare(&profiles[example],candidate);
+                feedback[example].get(&id).cloned().unwrap_or_else(||crate::retrieval::supported_decision(enrichments.get(example),enrichments.get(&id),local,&profiles[example],candidate))
+            }).collect::<Vec<_>>();
+            let geometric=target.geometry||candidate.geometry||request.example_ids.iter().any(|i|profiles[i].geometry);
+            let reliable=!geometric || decisions.iter().any(|d|d.eligible);
+            let candidate_geometry=enrichments.get(&id).map(|p|crate::retrieval::domain(p)=="geometry").unwrap_or(candidate.geometry);
+            let compatible_term_reference=!hit.profile_scopes.is_empty()
+                || crate::geometry_evidence::term_intent(&term.name).is_some();
+            if geometric && ((!compatible_term_reference&&!decisions.is_empty()&&decisions.iter().all(|d|d.conflict))
+                || target.geometry&&!candidate_geometry){continue;}
             let mut reasons = Vec::new();
             hit.words
                 .sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -185,10 +226,15 @@ impl Workspace {
                 reasons.push("属于同一大知识点范围，细考点需核对".into());
             }
             if let Some(card) = cards.remove(&id) {
-                items.push(json!({"question":card,"reasons":reasons}));
+                if geometric {reasons=vec![if reliable {decisions.iter().find(|d|d.eligible).unwrap().reason.clone()}
+                    else if !hit.profile_scopes.is_empty() {format!("制包自检路线明确使用{}（{}）；与例题未必可直接配练，仅供词条归位参考",term.name,hit.profile_scopes.join("、"))}
+                    else {format!("{}；尚无已核路线，仅供归位参考",crate::geometry_evidence::term_direction(&term.name))}];}
+                let row=json!({"question":card,"reasons":reasons,"evidence_level":if reliable{"supported"}else{"reference"}});
+                if reliable{items.push(row);}else{references.push(row);}
             }
         }
-        Ok(json!({"items":items,"total":total}))
+        let supported_total=items.len(); items.truncate(limit);references.truncate(limit);
+        Ok(json!({"total":supported_total,"items":items,"references":references,"retrieved_total":total}))
     }
 }
 

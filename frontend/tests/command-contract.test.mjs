@@ -115,6 +115,7 @@ test('all registered Rust commands match frontend method names, argument types, 
     ['TaxonomyTerm','taxonomy.rs'], ['LookupRequest','taxonomy_workflow.rs'], ['BatchTagRequest','taxonomy_workflow.rs'],
   ].map(([name,file])=>[name,structFields(name,file)]));
   const samples = {
+    sidecar: {format:'math-bank-retrieval',version:1,entries:[]}, token:'fixture',
     termId: 'local', term: {id:'local'}, id: 1, ids: [1], expectedRevision: 1, changes: {}, patch: {}, questionId: 1, mistakeId: 1, questionIds: [1], limit: 12,
     status: '', filter: {}, previewId: 'fixture', useIncoming: [], courseId: 'fixture', originalId: 'fixture',
     request: {format: 'pdf', source: {kind: 'catalog', question_ids: [1]}}, outputId: 'a'.repeat(32), dirty: false,

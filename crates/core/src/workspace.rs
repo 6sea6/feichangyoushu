@@ -191,6 +191,60 @@ pub struct Workspace {
     pub(crate) ui_catalog_cache: Mutex<Option<(i64, Value)>>,
 }
 
+/// Audit-only reader of an offline, checkpointed copy. No migration, recovery,
+/// directory creation or SQLite journal initialization is performed.
+pub struct ReadOnlySnapshot {
+    workspace: Workspace,
+    _source: crate::archive::AbsoluteFile,
+}
+impl ReadOnlySnapshot {
+    pub fn open(config:WorkspaceConfig)->Result<Self,CoreError>{
+        let unavailable=||CoreError::InvalidInput("数据库正在使用或存在未 checkpoint 的 WAL 日志，只读快照拒绝打开；请关闭数据库并对独立副本完成 checkpoint 后重试".into());
+        let has_journal=|| -> Result<bool,CoreError> {
+            for suffix in ["-wal","-shm","-journal"] {
+                if config.root().join(format!("bank.sqlite3{suffix}")).try_exists()? { return Ok(true); }
+            }
+            Ok(false)
+        };
+        if has_journal()? { return Err(unavailable()); }
+        std::fs::metadata(config.database_path()).map_err(|e|CoreError::InvalidInput(format!("无法读取只读快照数据库：{e}")))?;
+        let source=crate::archive::AbsoluteFile::open(config.database_path())
+            .map_err(|_|unavailable())?;
+        // The Windows source handle denies writes/deletes for this reader's life.
+        // Never use immutable=1 to ignore an active WAL or unfinished journal.
+        if has_journal()? { return Err(unavailable()); }
+        let name=config.database_path().to_string_lossy().replace('\\',"/");
+        let escaped=name.bytes().map(|b|if b.is_ascii_alphanumeric() || b"/:._-".contains(&b) {
+            (b as char).to_string()
+        }else{format!("%{b:02X}")}).collect::<String>();
+        let connection=Connection::open_with_flags(format!("file:{escaped}?mode=ro&immutable=1"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+        connection.pragma_update(None,"query_only","ON")?;
+        connection.pragma_update(None,"trusted_schema","OFF")?;
+        let version:Option<String>=connection.query_row("SELECT value FROM workspace_meta WHERE key='projection_version'",[],|r|r.get(0)).optional()?;
+        if version.as_deref()!=Some(projection::VERSION){
+            return Err(CoreError::InvalidInput("快照投影版本过旧，请先在独立可写副本完成升级并关闭后再审计".into()));
+        }
+        crate::retrieval::clear_read_cache(&connection)?;
+        let guard=source.reader().map_err(|e|CoreError::InvalidInput(e.to_string()))?;
+        let workspace=Workspace {
+            config, backup_validator:None,connection:Mutex::new(connection),
+            session:std::sync::RwLock::new(uuid::Uuid::new_v4().to_string()),
+            _workspace_lock:guard,_directories:Mutex::new(vec![]),_database_file:Mutex::new(None),
+            unavailable:AtomicBool::new(false),catalog_cache:Mutex::new(None),ui_catalog_cache:Mutex::new(None),
+        };
+        Ok(Self{workspace,_source:source})
+    }
+    pub fn recommendations_list(&self,id:i64,limit:i64)->Result<Value,CoreError>{
+        self.workspace.recommendations_list(id,limit)
+    }
+    pub fn retrieval_question(&self,id:i64)->Result<Value,CoreError>{self.workspace.retrieval_question(id)}
+    pub fn retrieval_validate_source(&self,s:&crate::retrieval::Sidecar)->Result<Value,CoreError>{self.workspace.retrieval_validate_source(s)}
+    pub fn taxonomy_reverse_lookup(&self,request:&crate::taxonomy_workflow::LookupRequest)->Result<Value,CoreError>{
+        self.workspace.taxonomy_reverse_lookup(request)
+    }
+}
+
 #[derive(Clone,Copy)]
 enum Maintenance { Pages(fn(&mut Value,&Map<String,Value>)->Result<(),CoreError>), FigureCaptions, FigureCaptionAssets, FigureSplits, ClassroomPagination }
 
@@ -355,6 +409,8 @@ impl Workspace {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute_batch(BASE_SCHEMA)?;
         crate::taxonomy::initialize(&transaction)?;
+        crate::curriculum::initialize(&transaction)?;
+        crate::retrieval::initialize(&transaction)?;
         initialize_question_sequence(&transaction)?;
         transaction.execute_batch(projection::PROJECTION_SCHEMA)?;
         transaction.execute_batch(crate::tasks::JOB_INDEX_SCHEMA)?;
@@ -389,7 +445,7 @@ impl Workspace {
             )
             .optional()?;
         let consistent: bool = transaction.query_row(
-            "SELECT (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_index) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_catalog) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_documents)",
+            "SELECT (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_index) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_catalog) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_documents) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_geometry) AND (SELECT COUNT(*) FROM question_formulas)=(SELECT COUNT(*) FROM question_formula_roles)",
             [],
             |row| row.get(0),
         )?;

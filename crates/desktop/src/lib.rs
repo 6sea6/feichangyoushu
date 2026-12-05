@@ -15,6 +15,8 @@ mod print_fonts;
 mod export_service;
 mod export_progress;
 mod course_cli;
+mod retrieval_cli;
+mod retrieval_commands;
 mod tasks;
 mod lifecycle;
 mod pdf;
@@ -194,6 +196,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let context = application_context();
     validate_application_identity(&context.config().identifier, cfg!(feature = "test-install"))?;
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.first().is_some_and(|value|value=="retrieval"){
+        let resources=std::env::current_exe()?.parent().ok_or("executable directory missing")?.join("resources");
+        return retrieval_cli::run(&arguments,&resources,context);
+    }
     if arguments.first().is_some_and(|value|value=="course"){
         let resources=std::env::current_exe()?.parent().ok_or("executable directory missing")?.join("resources");
         return course_cli::run(&arguments,&resources,context);
@@ -366,6 +372,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             business_commands::mistakes_update,
             business_commands::mistakes_delete,
             business_commands::mistake_review,
+            retrieval_commands::retrieval_anchors,
+            retrieval_commands::retrieval_question,
+            retrieval_commands::retrieval_preview,
+            retrieval_commands::retrieval_apply,
+            retrieval_commands::solution_review,
+            retrieval_commands::recommendation_feedback,
+            business_commands::curriculum_tree,
+            business_commands::curriculum_question,
+            business_commands::curriculum_browse,
+            business_commands::curriculum_place,
+            business_commands::curriculum_bind_lesson,
             business_commands::taxonomy_list,
             business_commands::taxonomy_create,
             business_commands::taxonomy_update,

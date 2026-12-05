@@ -246,7 +246,7 @@ impl ClassroomDocument {
                 source_group: question["source_group"].as_str().unwrap_or("").into(),
                 content_version:question["content_version"].as_u64().unwrap_or(0),
                 pages: {for page in &mut pages {page.html=math_bank_core::answer_slots::normalize_html(&page.html).html;}pages},
-                answer_html: question["answer_html"].as_str().unwrap_or("").into(),
+                answer_html: if input.request.teacher {question["answer_html"].as_str().unwrap_or("").into()}else{String::new()},
                 answer_reviewed: question["answer_reviewed"] == true,
                 classroom_layout: question
                     .get("classroom_layout")

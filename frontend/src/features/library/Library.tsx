@@ -1,3 +1,5 @@
+import {CurriculumPicker,useCurriculum} from '../curriculum/CurriculumControls';
+import '../curriculum/curriculum.css';
 import { commands } from "../../service";
 import { useQuestionCards, type QuestionStore } from "../../shared/useQuestionCards";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -56,7 +58,7 @@ export function Library({
     question_type: "",
     chapter: "",
     lesson: "",
-    knowledge: "",
+    knowledge: "", curriculum_node: "",
     method: "",
     difficulty: "",
   });
@@ -74,6 +76,7 @@ export function Library({
   useEffect(() => {
     if (libraryView === "catalog") setCatalogMounted(true);
   }, [libraryView]);
+  const curriculum = useCurriculum();
   const filterParams = useMemo(() => {
     const { difficulty, ...text } = filters;
     return {
@@ -237,12 +240,8 @@ export function Library({
                 options={meta.question_types}
                 placeholder="全部题型"
               />
-              <Select
-                value={filters.knowledge}
-                onChange={(v) => filter("knowledge", v)}
-                options={meta.knowledge}
-                placeholder="全部知识点"
-              />
+              <CurriculumPicker nodes={curriculum.nodes} value={filters.curriculum_node} onChange={v=>filter("curriculum_node",v)}/>
+              {curriculum.error && <span role="alert">{curriculum.error}</span>}
               <select
                 aria-label="全部难度"
                 value={filters.difficulty}
@@ -262,6 +261,7 @@ export function Library({
                     " · 已启用"}
                 </summary>
                 <div className="filter-row">
+                  <Select value={filters.knowledge} onChange={v=>filter("knowledge",v)} options={meta.knowledge} placeholder="旧知识点（兼容）"/>
                   <Select
                     value={filters.chapter}
                     onChange={(v) => filter("chapter", v)}
@@ -290,7 +290,7 @@ export function Library({
                       question_type: "",
                       chapter: "",
                       lesson: "",
-                      knowledge: "",
+                      knowledge: "", curriculum_node: "",
                       method: "",
                       difficulty: "",
                     });

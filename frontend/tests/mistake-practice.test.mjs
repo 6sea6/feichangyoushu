@@ -79,7 +79,7 @@ test('whole-exercise practice shows whole-question evidence and keeps the teache
   const card = id => panel.getByRole('article',{name:'推荐题 ' + id});
   await card(20).getByText('自动推荐，待核对').waitFor();
   await panel.getByText(/笔记　代入时漏乘系数/).waitFor();
-  await card(20).getByText('同大知识点参考').waitFor();
+  await card(20).getByText('相关内容参考').waitFor();
   await card(20).getByText(/1 个算式字面相同/).waitFor();
   assert.equal(await card(20).getByText(/共同步骤/).count(),0);
   await click(card(20),'预览候选题 20');
@@ -87,7 +87,7 @@ test('whole-exercise practice shows whole-question evidence and keeps the teache
   await click(card(20),'整题加入题篮');
   await card(20).getByRole('button',{name:'整题已入题篮'}).waitFor();
   await panel.getByLabel('原错题范围').selectOption('第（4）问');
-  await panel.getByText(/第（4）问没有匹配/).waitFor();
+  await panel.getByText(/第（4）问有效同类证据不足/).waitFor();
   await click(panel,'从本库添加类题');
   let editor = page.getByRole('dialog',{name:'从本库添加类题'});
   assert.equal(await editor.getByLabel('原错题范围').inputValue(),'第（4）问');

@@ -1,3 +1,5 @@
+import {RecommendationFeedbackButtons,RelatedPractice} from '../retrieval/RetrievalControls';
+import {CurriculumBrowse} from '../curriculum/CurriculumControls';
 import { useEffect, useState } from "react";
 import { Modal } from "../../Modal";
 import { commands } from "../../service";
@@ -53,12 +55,13 @@ export function LibraryPracticePanel({ questionId, store, refresh, selected, app
         {error ? <div role="alert" className="error-panel">
           读取推荐失败：{error} <Button onClick={() => setRetry(n => n + 1)}>重新读取</Button>
         </div> : !items && <p role="status">正在查找相似练习…</p>}
-        {visible?.length === 0 && <p>{items?.length ? `当前推荐中没有“${group}”练习。` : "当前没有达到推荐条件的题目。"}</p>}
+        {visible?.length === 0 && <p>{items?.length ? `当前推荐中没有“${group}”练习。` : "有效目标与结构证据不足，暂不推荐。可主动浏览同教材内容。"}</p>}
         {visible?.map(q => (
           <article className="practice-candidate" key={q.id} aria-label={`推荐题 ${q.id}`}>
             <header><strong>题 {q.id}</strong><span className="practice-status">{q.recommendation_group}</span></header>
             <PracticeCoverage item={q} showConfirmed />
             <QuestionPreview question={q} label={`候选题 ${q.id}`} />
+            <RecommendationFeedbackButtons original={questionId} candidate={q.id} originalScope={q.original_scope} candidateScope={q.candidate_scope}/>
             <div className="practice-actions">
               <Button disabled={selected.includes(q.id)} onClick={() => append([q.id])}>
                 {selected.includes(q.id) ? "整题已入题篮" : "整题加入题篮"}
@@ -67,6 +70,7 @@ export function LibraryPracticePanel({ questionId, store, refresh, selected, app
             </div>
           </article>
         ))}
+        <RelatedPractice id={questionId} onOpen={onEdit}/><CurriculumBrowse id={questionId} onOpen={onEdit} onAdd={id=>append([id])}/>
       </div>
     </Modal>
   );

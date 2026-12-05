@@ -417,3 +417,19 @@ fn applies_explicit_adjustable_resource_limits_and_rejects_unexpected_paths() {
         Err(BackupValidationError::InvalidStage)
     ));
 }
+
+#[test]
+fn curriculum_manifest_cannot_lose_business_authority_or_accept_broken_tree() {
+    let (_tmp,stage)=stage(true);
+    std::fs::write(stage.join("manifest.json"),br#"{"format":"math-bank-backup","version":1,"curriculum_version":1}"#).unwrap();
+    assert!(validate_staged_v1(&stage,&BackupValidationLimits::default()).is_err());
+    execute(&stage,"CREATE TABLE curriculum_nodes(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE curriculum_bindings(id TEXT PRIMARY KEY,payload TEXT NOT NULL);");
+    let db=Connection::open(stage.join("bank.sqlite3")).unwrap();
+    for n in math_bank_core::curriculum::seed(){db.execute("INSERT INTO curriculum_nodes VALUES (?,?)",rusqlite::params![n.id,serde_json::to_string(n).unwrap()]).unwrap();}
+    drop(db);
+    validate_staged_v1(&stage,&BackupValidationLimits::default()).unwrap();
+    let db=Connection::open(stage.join("bank.sqlite3")).unwrap();
+    db.execute("UPDATE curriculum_nodes SET payload=json_set(payload,'$.parent_id',id) WHERE id='pep:8a'",[]).unwrap();
+    drop(db);
+    assert!(validate_staged_v1(&stage,&BackupValidationLimits::default()).is_err());
+}

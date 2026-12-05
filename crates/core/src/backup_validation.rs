@@ -120,7 +120,7 @@ pub struct BackupValidationSummary {
 
 type Result<T> = std::result::Result<T, BackupValidationError>;
 
-const TABLES: [&str; 8] = [
+const TABLES: [&str; 13] = [
     "questions",
     "baskets",
     "snapshots",
@@ -129,6 +129,11 @@ const TABLES: [&str; 8] = [
     "settings",
     "datasets",
     "taxonomy_terms",
+    "curriculum_nodes",
+    "curriculum_bindings",
+    "retrieval_profiles",
+    "solution_drafts",
+    "recommendation_feedback",
 ];
 
 struct Column {
@@ -191,7 +196,7 @@ fn expected_columns(table: &str) -> Vec<Column> {
             },
             payload,
         ],
-        "datasets" | "taxonomy_terms" => vec![
+        "datasets" | "taxonomy_terms" | "curriculum_nodes" | "curriculum_bindings" | "retrieval_profiles" | "solution_drafts" | "recommendation_feedback" => vec![
             Column {
                 name: "id",
                 kind: "TEXT",
@@ -358,7 +363,7 @@ fn validate_schema(connection: &Connection) -> Result<(bool, Vec<String>)> {
             "questions" => Some(("source_key", "u")),
             "mistakes" => Some(("question_id", "u")),
             "settings" => Some(("key", "pk")),
-            "datasets" | "taxonomy_terms" => Some(("id", "pk")),
+            "datasets" | "taxonomy_terms" | "curriculum_nodes" | "curriculum_bindings" | "retrieval_profiles" | "solution_drafts" | "recommendation_feedback" => Some(("id", "pk")),
             _ => None,
         };
         let mut found_unique = false;
@@ -693,6 +698,9 @@ pub fn validate_staged_v1(
     connection.pragma_update(None, "query_only", true)?;
     let (legacy_without_datasets, ordinary_indexes) = validate_schema(&connection)?;
     let has_taxonomy = crate::taxonomy::exists(&connection)?;
+    let has_curriculum = crate::curriculum::exists(&connection,"curriculum_nodes").map_err(|e|BackupValidationError::Record(e.to_string()))?;
+
+    if manifest.get("curriculum_version").is_some_and(|v|v.as_u64()!=Some(1)||!has_curriculum){return Err(BackupValidationError::Schema("教材业务表版本不符或缺失".into()));}
     if manifest.get("taxonomy_version").is_some_and(|version| version.as_u64() != Some(2) || !has_taxonomy) {
         return Err(BackupValidationError::Schema("词表版本或权威表缺失".into()));
     }
@@ -703,10 +711,13 @@ pub fn validate_staged_v1(
     if checked != ["ok"] {
         return Err(BackupValidationError::IntegrityCheck);
     }
+    crate::retrieval::validate_persisted(&connection).map_err(|e|BackupValidationError::Record(e.to_string()))?;
+    let has_retrieval = crate::curriculum::exists(&connection,"retrieval_profiles").map_err(|e|BackupValidationError::Record(e.to_string()))?;
+    if manifest.get("retrieval_version").is_some_and(|v|v.as_u64()!=Some(1)||!has_retrieval){return Err(BackupValidationError::Schema("检索描述业务表缺失或版本无效".into()));}
     let mut counts = BTreeMap::new();
     let mut total_records = 0u64;
     for table in TABLES {
-        let count = if (table == "datasets" && legacy_without_datasets) || (table == "taxonomy_terms" && !has_taxonomy) {
+        let count = if (table == "datasets" && legacy_without_datasets) || (table == "taxonomy_terms" && !has_taxonomy) || (table.starts_with("curriculum_") && !has_curriculum) || (crate::retrieval::TABLES.contains(&table) && !has_retrieval) {
             0
         } else {
             connection.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
@@ -721,6 +732,7 @@ pub fn validate_staged_v1(
         }
         counts.insert(table.to_owned(), count);
     }
+    crate::curriculum::validate_persisted(&connection).map_err(|e|BackupValidationError::Record(e.to_string()))?;
     let mut warnings = Vec::new();
     if has_taxonomy {
         let mut query = connection.prepare("SELECT id,payload FROM taxonomy_terms")?;

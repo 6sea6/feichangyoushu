@@ -59,7 +59,8 @@ struct Document {
     expression: String,
     shape: String,
     has_operator: bool,
-    formulas: Vec<(String, String)>,
+    formula_text: String,
+    formulas: Vec<(String, String, String)>,
 }
 
 impl Document {
@@ -68,8 +69,10 @@ impl Document {
             self.formulas.push((
                 std::mem::take(&mut self.shape),
                 hash(self.expression.as_bytes()),
+                std::mem::take(&mut self.formula_text),
             ));
         }
+        self.formula_text.clear();
         self.shape.clear();
         self.expression.clear();
         self.has_operator = false;
@@ -87,6 +90,7 @@ impl Document {
                 continue;
             }
             self.has_operator |= operator;
+            self.formula_text.push_str(token);
             event(&mut self.expression, "t", token);
             event(
                 &mut self.shape,
@@ -103,6 +107,7 @@ impl Document {
     }
 
     fn marker(&mut self, side: &str, tag: &str) {
+        if side == "<" && tag == "sup" { self.formula_text.push('^'); }
         for buf in [&mut self.expression, &mut self.shape, &mut self.exact] {
             event(buf, side, tag);
         }
@@ -131,7 +136,8 @@ impl Document {
             };
             event(&mut self.exact, "img", &asset);
             self.text.push(' ');
-            self.text.push_str(node.attr("alt").unwrap_or(""));
+            // alt is accessibility/source metadata, never matching evidence.
+            // Preserve the original node and the image duplicate fingerprint above.
             self.text.push(' ');
             return;
         }
@@ -163,6 +169,8 @@ impl Document {
                         "math" | "semantics" | "mstyle" | "mspace" | "span" | "mi" | "mn" | "mo"
                     )));
         if structural {
+            if tag == "mfrac" { self.formula_text.push('/'); }
+            if matches!(tag,"msqrt"|"mroot") { self.formula_text.push('√'); }
             self.has_operator = true;
             for buf in [&mut self.expression, &mut self.shape, &mut self.exact] {
                 event(buf, "<", tag);
@@ -220,14 +228,14 @@ pub(super) fn project(db: &Connection, id: i64, record: &Value) -> Result<(), Co
             false,
         );
     } else {
-        for html in pages {
+        for html in &pages {
             doc.visit(&export_tree::parse(html), false);
             doc.end_expression();
             doc.text.push(' ');
         }
     }
     doc.end_expression();
-    if doc.text.trim().is_empty() {
+    if doc.text.trim().is_empty() && pages.is_empty() && record["stem_html"].as_str().unwrap_or("").trim().is_empty() {
         let plain = record["plain_text"].as_str().unwrap_or("");
         doc.text.push_str(plain);
         doc.symbols(plain, false);
@@ -242,7 +250,9 @@ pub(super) fn project(db: &Connection, id: i64, record: &Value) -> Result<(), Co
     if EXPLAINS.is_match(&doc.text) && !RESPONSE.is_match(&doc.text) {
         db.execute("INSERT INTO practice_materials VALUES (?)", [id])?;
     }
-    let terms = frequencies(&doc.text);
+    let profile=crate::geometry_evidence::analyze(&doc.text,record);
+    db.execute("INSERT INTO question_geometry VALUES (?,?) ON CONFLICT(question_id) DO UPDATE SET payload=excluded.payload",params![id,serde_json::to_string(&profile)?])?;
+    let terms = frequencies(&crate::geometry_evidence::search_text(&doc.text,profile.geometry));
     let length: usize = terms.values().sum();
     db.execute(
         "INSERT INTO question_documents VALUES (?,?,?) ON CONFLICT(question_id) DO UPDATE SET
@@ -257,8 +267,10 @@ pub(super) fn project(db: &Connection, id: i64, record: &Value) -> Result<(), Co
     }
     db.execute("DELETE FROM question_formulas WHERE question_id=?", [id])?;
     let mut insert = db.prepare_cached("INSERT INTO question_formulas VALUES (?,?,?,?)")?;
-    for (position, (shape, literal)) in doc.formulas.into_iter().enumerate() {
+    db.execute("DELETE FROM question_formula_roles WHERE question_id=?",[id])?;
+    for (position, (shape, literal,raw)) in doc.formulas.into_iter().enumerate() {
         insert.execute(params![id, position, shape, literal])?;
+        db.execute("INSERT INTO question_formula_roles VALUES (?,?,?)",params![id,position,crate::geometry_evidence::formula_role(&raw,profile.geometry)])?;
     }
     Ok(())
 }

@@ -1,3 +1,5 @@
+import {CurriculumWorkspace} from '../curriculum/CurriculumWorkspace';
+import '../curriculum/curriculum.css';
 import {useState} from 'react';
 import type {TaxonomyTerm,TermKind} from '../../shared/types';
 import {Button} from '../../shared/ui';
@@ -6,7 +8,9 @@ import {TermForm} from './TermForm';
 import {ReverseLookup} from './ReverseLookup';
 import './taxonomy.css';
 
-export function TaxonomyWorkspace() {
+export function TaxonomyWorkspace(){return <><CurriculumWorkspace/><details><summary>兼容区：原知识点与方法词表</summary><LegacyTaxonomyWorkspace/></details></>;}
+
+function LegacyTaxonomyWorkspace() {
   const {terms,error,retry}=useTerms();
   const [query,search]=useState(''),[selection,select]=useState(''),[tab,setTab]=useState<'knowledge'|'methods'>('knowledge');
   const [form,setForm]=useState<{term:TaxonomyTerm;creating:boolean}>();

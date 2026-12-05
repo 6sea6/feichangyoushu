@@ -218,7 +218,7 @@ fn dangerous_attribute(key: &str, value: &str) -> bool {
 }
 
 struct StrictAnswerSink<'assets> {
-    assets: &'assets Path,
+    assets: Option<&'assets Path>,
     classroom: bool,
     error: RefCell<Option<String>>,
 }
@@ -248,10 +248,10 @@ impl TokenSink for StrictAnswerSink<'_> {
                             if !managed_asset(value) {
                                 return Err("答案图片只能引用已导入的本地/assets素材".to_owned());
                             }
-                            archive::AbsoluteFile::open(
-                                self.assets.join(value.trim_start_matches("/assets/")),
-                            )
-                            .map_err(|_| format!("本地题图不存在或无法安全读取：{value}"))?;
+                            if let Some(assets)=self.assets {
+                                archive::AbsoluteFile::open(assets.join(value.trim_start_matches("/assets/")))
+                                    .map_err(|_| format!("本地题图不存在或无法安全读取：{value}"))?;
+                            }
                         } else if self.classroom && key == "style" {
                             if !safe_classroom_style(value) { return Err("课堂页包含不支持的样式".into()); }
                         } else if self.classroom && (matches!(key, "draggable" | "depth" | "data-asset-id" | "data-layout-revision" | "data-text-gap" | "data-original" | "data-print-repeat") || key.starts_with("data-base-") || key.starts_with("data-auto-")) {
@@ -294,6 +294,16 @@ fn safe_classroom_style(style: &str) -> bool {
 }
 
 pub(crate) fn validate_stored_html(source: &str, assets: &Path, classroom: bool) -> Result<(), CoreError> {
+    validate_markup(source,Some(assets),classroom)
+}
+
+/// Standalone sidecar validation checks the same markup contract; asset bytes
+/// are verified again against the receiving workspace during preview/apply.
+pub(crate) fn validate_answer_markup(source:&str)->Result<(),CoreError>{
+    validate_markup(source,None,false)
+}
+
+fn validate_markup(source:&str,assets:Option<&Path>,classroom:bool)->Result<(),CoreError>{
     let lowered = source.to_ascii_lowercase();
     if lowered.contains("<?") || lowered.contains("<!entity") {
         return Err(invalid("答案不允许处理指令或实体声明"));

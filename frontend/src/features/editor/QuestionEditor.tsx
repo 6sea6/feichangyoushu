@@ -1,3 +1,5 @@
+import {SolutionDraftPanel,TeacherAnswerPreview,RecommendationFeedbackButtons,RelatedPractice} from '../retrieval/RetrievalControls';
+import {CurriculumBrowse,QuestionPlacement} from '../curriculum/CurriculumControls';
 import { useUnsavedChanges, coordinateUnsaved } from "../../unsavedChanges";
 import { EditorTermPicker } from "../taxonomy/TermPicker";
 import { Modal } from "../../Modal";
@@ -154,6 +156,7 @@ export function QuestionEditor({
           </Button>
         </div>
       </div>
+      {!creating && <QuestionPlacement id={question.id}/>}
       <div className="tabs">
         {(
           [
@@ -177,6 +180,7 @@ export function QuestionEditor({
               <Preview html={draft.answer_html} height={200} title="答案预览" />
             </details>
           )}
+          {!creating && !draft.answer_html?.trim() && !dirty && <TeacherAnswerPreview id={draft.id}/> }
           {draft.transcription_status && (
             <p className="help-text">
               文字化状态：
@@ -234,6 +238,7 @@ export function QuestionEditor({
               <input value={draft[key] || ""} onChange={(e) => update(key, e.target.value)} />
             </Field>
           ))}
+          <details className="full"><summary>旧知识点与方法（兼容）</summary><div className="form-grid">
           <Field label="知识点标签" hint="多个标签用逗号或顿号分隔">
             <ListInput values={draft.knowledge || []} onChange={(v) => update("knowledge", v)} />
           </Field>
@@ -242,6 +247,7 @@ export function QuestionEditor({
           </Field>
           <EditorTermPicker facet="knowledge" values={draft.knowledge||[]} onChange={v=>update("knowledge",v)}/>
           <EditorTermPicker facet="methods" values={draft.methods||[]} onChange={v=>update("methods",v)}/>
+          </div></details>
           {draft.pages?.length ? (
             draft.pages.map((p, i) => (
               <div className="full" key={p.id || i}>
@@ -282,6 +288,7 @@ export function QuestionEditor({
           </label>
         </div>
       )}
+      {!creating && tab === "answer" && <SolutionDraftPanel question={baseline} disabled={dirty||operation.saving} onSaved={q=>{setBaseline(q);setDraft(q);onSaved(q);}}/>}
       {tab === "answer" && (
         <div className="stack">
           <Field label="参考答案 HTML">
@@ -313,22 +320,22 @@ export function QuestionEditor({
               placeholder="例如：先引导学生寻找等量关系，再讨论两种解法…"
             />
           </Field>
-          <h4>相关题目推荐</h4>
+          <h4>相似练习</h4>
           {recommendations.length ? (
             recommendations.slice(0, 5).map((r) => (
-              <button className="recommendation" key={r.id} onClick={() => onOpen(r.id)}>
+              <div key={r.id}><button className="recommendation" onClick={() => onOpen(r.id)}>
                 <BookOpen size={17} />
                 <div>
                   <b>查看题目 {r.id}</b>
                   <Tags values={r.knowledge} />
                   <small className="recommendation-reason">
-                    {r.recommendation_group} · {r.recommendation_tier && recommendationLabels[r.recommendation_tier]} · {r.recommendation_reason}
+                    {r.original_scope && `${r.original_scope} → ${r.candidate_scope} · `}{r.recommendation_group} · {r.recommendation_tier && recommendationLabels[r.recommendation_tier]} · {r.recommendation_reason}
                   </small>
                 </div>
                 <span>
                   {difficultyName(r.difficulty)} <ArrowRight size={13} />
                 </span>
-              </button>
+              </button><RecommendationFeedbackButtons original={question.id} candidate={r.id} originalScope={r.original_scope} candidateScope={r.candidate_scope}/></div>
             ))
           ) : (
             <p className="muted">
@@ -337,6 +344,7 @@ export function QuestionEditor({
           )}
         </div>
       )}
+      {tab === "notes" && <><RelatedPractice id={question.id} onOpen={onOpen}/><CurriculumBrowse id={question.id} onOpen={onOpen}/></>}
       <div className="modal-actions">
         <span className="muted">修改会保存在本机题库</span>
         <Button onClick={closeEditor}>关闭</Button>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-retrieval-preview"
+description = "Enables the retrieval_preview command without any pre-configured scope."
+commands.allow = ["retrieval_preview"]
+
+[[permission]]
+identifier = "deny-retrieval-preview"
+description = "Denies the retrieval_preview command without any pre-configured scope."
+commands.deny = ["retrieval_preview"]

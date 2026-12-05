@@ -57,7 +57,7 @@ test('both library views open ranked whole exercises, filter, preview, add to th
     const filter = panel.getByLabel('难度分组');
     await panel.getByText('题干／公式结构参考',{exact:true}).waitFor();
     assert.equal(await panel.getByRole('article').count(),3);
-    for (const [group,id,tier] of [['提升',5,'题干／公式结构参考'],['同类',3,'同大知识点参考'],['巩固',2,'细考点高度相似']]) {
+    for (const [group,id,tier] of [['提升',5,'题干／公式结构参考'],['同类',3,'相关内容参考'],['巩固',2,'共同任务与条件候选']]) {
       await filter.selectOption(group);
       await panel.getByRole('article',{name:'推荐题 ' + id}).getByText(tier,{exact:true}).waitFor();
       assert.equal(await panel.getByRole('article').count(),1);
@@ -82,7 +82,7 @@ test('both library views open ranked whole exercises, filter, preview, add to th
   }
   empty = true;
   await click(page.locator('.catalog-question-list article').first(),'相似练习');
-  await page.getByText('当前没有达到推荐条件的题目。',{exact:true}).waitFor();
+  await page.getByText('有效目标与结构证据不足，暂不推荐。可主动浏览同教材内容。',{exact:true}).waitFor();
   assert.deepEqual([...new Set(reads.map(([id])=>id))],[1,4]);
   assert.ok(reads.every(([,limit])=>limit===12));
 });

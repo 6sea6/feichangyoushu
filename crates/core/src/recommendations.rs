@@ -9,7 +9,8 @@ impl Workspace {
         let mut db = self.connection()?;
         let tx = db.transaction()?;
         let original = crate::learning::question_record(&tx, identity)?;
-        let ranked = practice_matching::rank(&tx, identity, limit.clamp(1, 50) as usize, &[])?;
+        let context = crate::retrieval::ReadContext::load(&tx,identity)?;
+        let ranked = practice_matching::rank_with_context(&tx, identity, limit.clamp(1, 50) as usize, &[], &context)?;
         let ids = ranked
             .items
             .iter()
@@ -35,6 +36,7 @@ impl Workspace {
                 "recommendation_reason",
                 "recommendation_score",
                 "evidence",
+                "match_kind", "original_scope", "candidate_scope", "step",
             ] {
                 card[field] = row[field].clone();
             }
@@ -42,9 +44,12 @@ impl Workspace {
             groups[group].as_array_mut().unwrap().push(card.clone());
             selected.push(card);
         }
+        let references=crate::retrieval::related(&tx,identity,limit.clamp(1,50) as usize,&context,&ids)?;
+        let message=if context.quarantined.contains(&identity) {"本题检索描述待复核或已拒答，暂停同类推荐和参考；确认条件后请重新制包核验。"}
+            else {"仅展示达到共同任务与结构条件的候选；证据不足时不推荐，可主动浏览同教材内容。"};
         tx.commit()?;
         Ok(
-            json!({"items":selected,"groups":groups,"total":ranked.total,"message":"按整题标签、题干和公式结构推荐。"}),
+            json!({"items":selected,"references":references,"groups":groups,"total":ranked.total,"message":message}),
         )
     }
 

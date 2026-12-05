@@ -173,12 +173,17 @@ fn legacy_tables_and_unknown_payload_fields_survive_rebuild_and_base_backup() {
         tables,
         [
             "baskets",
+            "curriculum_bindings",
+            "curriculum_nodes",
             "datasets",
             "jobs",
             "mistakes",
             "questions",
+            "recommendation_feedback",
+            "retrieval_profiles",
             "settings",
             "snapshots",
+            "solution_drafts",
             "taxonomy_terms"
         ]
     );

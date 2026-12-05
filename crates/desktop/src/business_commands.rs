@@ -240,3 +240,13 @@ pub(crate) async fn mistakes_list(
     })
     .await
 }
+
+read_command!(curriculum_tree, curriculum_tree);
+#[tauri::command]
+pub(crate) async fn curriculum_question(window:tauri::WebviewWindow,workspace:tauri::State<'_,Arc<Workspace>>,id:i64)->Result<Value,CommandError>{require_main(&window)?;query(workspace.inner().clone(),move|w|w.curriculum_question(id)).await}
+#[tauri::command]
+pub(crate) async fn curriculum_browse(window:tauri::WebviewWindow,workspace:tauri::State<'_,Arc<Workspace>>,id:i64,limit:i64)->Result<Value,CommandError>{require_main(&window)?;query(workspace.inner().clone(),move|w|w.curriculum_browse(id,limit)).await}
+#[tauri::command]
+pub(crate) async fn curriculum_place(window:tauri::WebviewWindow,workspace:tauri::State<'_,Arc<Workspace>>,workspace_session:String,request:math_bank_core::curriculum::PlacementRequest)->Result<Value,CommandError>{require_main(&window)?;query_in_session(workspace.inner().clone(),workspace_session,move|w|w.curriculum_place(&request)).await}
+#[tauri::command]
+pub(crate) async fn curriculum_bind_lesson(window:tauri::WebviewWindow,workspace:tauri::State<'_,Arc<Workspace>>,workspace_session:String,request:math_bank_core::curriculum::LessonRequest)->Result<Value,CommandError>{require_main(&window)?;query_in_session(workspace.inner().clone(),workspace_session,move|w|w.curriculum_bind_lesson(&request)).await}

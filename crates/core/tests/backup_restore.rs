@@ -519,3 +519,14 @@ fn failed_live_directory_switch_reopens_complete_old_workspace_and_can_retry() {
     assert_eq!(workspace.backup_restore(&backup,||false).unwrap()["ok"],true);
     assert_eq!(workspace.question_get(7).unwrap()["notes"],"个人笔记");
 }
+
+#[test]
+fn curriculum_authority_backup_restores_bindings_and_rebuilds_only_derived_indices() {
+    let tmp=tempfile::tempdir().unwrap();let config=WorkspaceConfig::new(tmp.path().join("workspace")).unwrap();let ws=Workspace::open(config.clone()).unwrap();
+    let q=ws.question_insert(json!({"source_key":"curriculum-test","stem_html":"<p>教材归位测试</p>","lesson":"周末作业","knowledge":["T01"],"answer_reviewed":true})).unwrap();let id=q["id"].as_i64().unwrap();
+    let place=|revision,node|ws.curriculum_place(&serde_json::from_value(json!({"targets":[{"id":id,"source_key":q["source_key"],"expected_revision":q["revision"],"expected_binding_revision":revision}],"scope":"整题","node_ids":[node]})).unwrap()).unwrap();
+    place(0,"pep:8a:practice94");let before=ws.curriculum_question(id).unwrap();let path=tmp.path().join("curriculum.zip");ws.backup_create(&path,||false).unwrap();
+    let backup=ValidatedBackup::open(&mut AbsoluteFile::open(path).unwrap(),tmp.path(),&Validator::default(),||false).unwrap();place(1,"pep:8b:20.1");ws.backup_restore(&backup,||false).unwrap();
+    assert_eq!(ws.curriculum_question(id).unwrap(),before);assert_eq!(ws.question_get(id).unwrap(),q);
+    let db=Connection::open(config.database_path()).unwrap();assert_eq!(db.query_row::<String,_,_>("SELECT node_id FROM question_curriculum WHERE question_id=?",[id],|r|r.get(0)).unwrap(),"pep:8a:practice94");
+}

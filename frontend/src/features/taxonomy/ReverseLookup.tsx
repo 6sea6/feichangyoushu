@@ -38,7 +38,7 @@ export function ReverseLookup({term}:{term:TaxonomyTerm}) {
     <Field label="例题号"><input placeholder="可选，如 12、35" value={examples} disabled={busy} onChange={e=>{clear();setExamples(e.target.value);}}/></Field>
     <Button onClick={()=>void lookup()} disabled={busy}>反查旧库</Button>
     {message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}
-    {result && <><p>找到 {result.total} 道候选题，显示 {result.items.length} 道。请核对题干后勾选。</p>
+    {result && <><p>可靠证据命中 {result.total} 道。请核对题干后勾选；弱检索命中仅供浏览。</p>
       {result.items.map(({question:q,reasons})=><article key={q.id} className="taxonomy-card">
         <label><input type="checkbox" aria-label={'选择题 '+q.id} disabled={busy} checked={selected.includes(q.id)}
           onChange={e=>select(e.target.checked?[...selected,q.id]:selected.filter(id=>id!==q.id))}/> <strong>题 {q.id}</strong> · 版本 {q.revision}</label>
@@ -46,6 +46,7 @@ export function ReverseLookup({term}:{term:TaxonomyTerm}) {
         <button type="button" className="btn" onClick={()=>setOpen(open===q.id?undefined:q.id)}>查看题干 {q.id}</button>
         {open===q.id && <Preview question={q} autoHeight/>}
       </article>)}
+      {!!result.references?.length && <details><summary>弱检索参考（{result.references.length}，不作为可靠补标依据）</summary>{result.references.map(({question:q,reasons})=><article key={q.id}><strong>题 {q.id}</strong><p>{reasons.join('；')}</p><button type="button" className="btn" onClick={()=>setOpen(open===q.id?undefined:q.id)}>查看题干 {q.id}</button>{open===q.id&&<Preview question={q} autoHeight/>}</article>)}</details>}
       {result.items.length>0 && <div className="taxonomy-submit"><p>为勾选的题目追加「{term.name}」。题目与答案的审阅状态均保持原值。</p>
         <Button className="primary" disabled={busy||!selected.length} onClick={()=>void apply()}>安全批量补标（{selected.length}）</Button></div>}
     </>}

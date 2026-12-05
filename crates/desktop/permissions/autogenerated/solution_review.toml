@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-solution-review"
+description = "Enables the solution_review command without any pre-configured scope."
+commands.allow = ["solution_review"]
+
+[[permission]]
+identifier = "deny-solution-review"
+description = "Denies the solution_review command without any pre-configured scope."
+commands.deny = ["solution_review"]
