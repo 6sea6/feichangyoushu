@@ -1,5 +1,5 @@
-export type BasketItem = {question_id:number; score:number; answer_space:number};
-export type PaperSettings = {default_score:number; answer_space:number; space_mode?:'auto'|'manual'; answer_placeholder?:boolean};
+export type BasketItem = {question_id:number; score?:number; score_source?:"manual"; answer_space:number};
+export type PaperSettings = {default_score?:number; answer_space:number; space_mode?:'auto'|'manual'; answer_placeholder?:boolean};
 export type Basket = {id:number; name:string; question_ids:number[]; items?:BasketItem[]; settings?:PaperSettings};
 export type BasketRow = {key:string; questionId:number; item?:BasketItem};
 
@@ -15,7 +15,6 @@ export function paperFromBasket(basket:Basket|null, previous:BasketRow[] = []) {
   const saved = basket?.settings;
   const settings:PaperSettings = {
     ...saved,
-    default_score:saved?.default_score ?? 5,
     answer_space:saved?.answer_space ?? 3,
     space_mode:saved?.space_mode || 'auto',
     answer_placeholder:saved?.answer_placeholder ?? false,
@@ -39,7 +38,6 @@ export function paperState(name:string, rows:BasketRow[], settings:PaperSettings
   const items = rows.map(({questionId,item})=>({
     ...item,
     question_id:questionId,
-    score:item?.score ?? settings.default_score,
     answer_space:item?.answer_space ?? settings.answer_space,
   }));
   return {name,settings,complete_items:true,question_ids:items.map(item=>item.question_id),items};

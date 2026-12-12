@@ -24,6 +24,8 @@ pub(super) fn relax_solutions(
     solution_layout::relax_solutions(document, metrics, office)
 }
 
+pub(super) use crate::rules::solution_layout::page_side_candidates as solution_side_candidates;
+
 pub(super) fn recover_solutions(
     document: &mut ExportDocument,
     metrics: &(impl PrintMetrics + ?Sized),
@@ -322,7 +324,8 @@ fn build_variant(
             )?;
             let owner = flow.first + flow.owner_offset;
             let mut started = false;
-            for u in units {
+            let tail = conservative.then(|| crate::box_contract::ends_in_docx_table(&crate::short_flow::body(flow, flow_join)));
+            for u in super::fitted_print_body(units, spec, tail) {
                 let start = if linked && u.figure {
                     Some(first + 1)
                 } else if linked && !started && !u.space {
@@ -369,13 +372,16 @@ fn build_variant(
                 let has_owner_diagram = anatomy.single.contains_key(&owner)
                     || anatomy.multi.contains_key(&owner)
                     || matches!(form, CandidateForm::Custom { .. });
-                for u in page_tail::selection_question_body_with_spec(
+                let shared = questions[..=offset].iter().rev().find(|q| q.figure_group_start).is_some_and(|q| q.keep_figure_group);
+                for u in page_tail::measured_question_body_with_spec(
                     q,
                     owner + 1,
                     leading,
                     conservative,
                     metrics,
+                    true,
                     spec,
+                    !shared,
                 )? {
                     let start = (!started && !u.space && !u.page_break && has_owner_diagram)
                         .then_some(owner);
@@ -401,6 +407,11 @@ fn build_variant(
                         pictures,
                     });
                 }
+                result.extend((0..q.working_line_count(doc.teacher)).map(|_| Step {
+                    unit: Unit::body(answer_line_mm, false),
+                    start: None,
+                    pictures: vec![],
+                }));
                 if doc.teacher {
                     if let Some(answer) = q.answer.as_ref().filter(|a| a.reviewed) {
                         for u in page_tail::selection_blocks_with_spec(
@@ -419,12 +430,6 @@ fn build_variant(
                             });
                         }
                     }
-                } else if q.kind == QuestionKind::Solution && q.answer_lines > 0 {
-                    result.extend((0..q.answer_lines).map(|_| Step {
-                        unit: Unit::body(answer_line_mm, false),
-                        start: None,
-                        pictures: vec![],
-                    }));
                 }
             }
         }
@@ -468,6 +473,11 @@ fn build_variant(
                     gap = 0.0;
                     pictures += step.unit.pictures;
                 }
+            }
+            if conservative {
+                let mut row = [Unit::space(leading), Unit::with_pictures(height, pictures), Unit::space(gap)];
+                super::keep_word_row_edges(&mut row, crate::box_contract::ends_in_docx_table(questions.last()?.body_blocks()));
+                [leading, height, gap] = row.map(|u| u.height);
             }
             if height > usable_height - SAFE_BOTTOM {
                 return None;
@@ -643,6 +653,7 @@ struct Cost {
     possible_separated: usize,
     short_separated: usize,
     shared_owners: usize,
+    shared_pairs: usize,
     sections: BTreeMap<usize, SectionCost>,
     height: [f64; 2],
     blank: [f64; 2],
@@ -808,6 +819,11 @@ fn apply_with_picture_guard(
     | CandidateForm::IndependentShared(owners) = &v.form
     {
         next.cost.shared_owners += owners.len();
+        // Count pairs so a single four-picture row outranks two pairs at
+        // equal page budgets. Only measured, protected short-question rows qualify.
+        if v.short_owners && !v.baseline {
+            next.cost.shared_pairs += owners.len() * (owners.len() - 1) / 2;
+        }
         for owner in owners {
             next.cost
                 .sections
@@ -854,6 +870,7 @@ fn compare(a: &State, b: &State) -> std::cmp::Ordering {
         .cmp(&b.cursor[1].page)
         .then(a.cursor[0].page.cmp(&b.cursor[0].page))
         .then(a.cost.possible_separated.cmp(&b.cost.possible_separated))
+        .then(b.cost.shared_pairs.cmp(&a.cost.shared_pairs))
         .then(a.cost.sparse_rows.cmp(&b.cost.sparse_rows))
         .then_with(|| b.cost.preferred_shared().cmp(&a.cost.preferred_shared()))
         .then(b.cost.width_recoveries.cmp(&a.cost.width_recoveries))
@@ -884,6 +901,7 @@ fn dominates(a: &State, b: &State) -> bool {
     a.after_flow == b.after_flow
         && a.pictures == b.pictures
         && a.cost.possible_separated <= b.cost.possible_separated
+        && a.cost.shared_pairs >= b.cost.shared_pairs
         && a.cost.sparse_rows <= b.cost.sparse_rows
         && a.cost.width_recoveries >= b.cost.width_recoveries
         && a.cost.borrowed_questions <= b.cost.borrowed_questions
@@ -947,6 +965,7 @@ fn score(s: &State) -> Value {
         "possible_separated_figures": s.cost.possible_separated,
         "possible_separated_short_figures": s.cost.short_separated,
         "shared_row_owners": s.cost.shared_owners,
+        "protected_shared_picture_pairs": s.cost.shared_pairs,
         "preferred_shared_row_owners": s.cost.preferred_shared(),
         "section_costs": s.cost.sections.iter().map(|(section, c)| json!({"section": section, "possible_separated": c.separated, "shared_owners": c.shared})).collect::<Vec<_>>(),
         "occupied_height_mm": s.cost.height,
@@ -1518,7 +1537,7 @@ fn select_reporting(
     }
     let mut report = json!({
         "status": "selected",
-        "objective": "pages, possible separated owners (union of profiles), sparse standalone rows below sixty percent, shared-row owners within sections with residual separation, terminal answer width recovery, occupied height plus text-side blank beyond two body lines, least borrowing on equal geometry, occupied height, nonfinal blank, baseline tie",
+        "objective": "pages, possible separated owners (union of profiles), pairs of pictures in protected shared short-question rows, sparse standalone rows below sixty percent, shared-row owners within sections with residual separation, terminal answer width recovery, occupied height plus text-side blank beyond two body lines, least borrowing on equal geometry, occupied height, nonfinal blank, baseline tie",
         "baseline": score(&base_score),
         "selected": score(&selected_state),
         "invalid_baseline_repair": retry_report,

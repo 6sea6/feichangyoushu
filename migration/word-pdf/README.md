@@ -7,13 +7,13 @@
 在项目根目录运行：
 
 ```powershell
-& .\migration\convert-word-to-pdf.ps1 -DocumentPath 'D:\资料\试卷.docx' -OutputDirectory 'D:\实验\1\qa\本次验收\word-render'
+& .\migration\convert-word-to-pdf.ps1 -DocumentPath 'D:\资料\试卷.docx' -OutputDirectory 'D:\Lab\1\qa\本次验收\word-render'
 ```
 
 也可将一份 DOCX 拖到根目录 `Word转PDF.cmd`，或运行：
 
 ```cmd
-Word转PDF.cmd "D:\资料\试卷.docx" "D:\实验\1\qa\本次验收\word-render"
+Word转PDF.cmd "D:\资料\试卷.docx" "D:\Lab\1\qa\本次验收\word-render"
 ```
 
 不指定输出目录时，保存到项目 `.build\word-pdf\文件名-内容哈希\`。输出同名 `.pdf` 和 `.render.json`；后者记录真实引擎路径、版本、页数、公式/图片数量、源文件前后SHA256、只读状态及进程退出情况。
@@ -42,4 +42,4 @@ Word转PDF.cmd "D:\资料\试卷.docx" "D:\实验\1\qa\本次验收\word-render"
 - 超时只终止本次工作进程及已确认归属、仍隐藏的自动化进程，不按 `wps.exe` 名称批量结束进程。失败保留独立诊断目录，不把旧PDF当作新成果。
 - 本工具用于 Word 实排验收。桌面程序的 Word 和 PDF 导出由内置布局及各格式的输出器完成，可在没有 WPS 的环境中运行。用其他 Office 阅读器打开或编辑 Word 后，分页以该阅读器的实排为准。
 
-实测记录见 `qa/word-pdf-tool-20261102/README.md`：两份试卷9页与用户手工WPS导出的PDF逐像素一致。
+历史实测确认两份试卷共 9 页经隐藏进程转换的 PDF 与手工 WPS 导出逐像素一致；最新跨入口 WPS 实排验收记录归档于 [docs/README.md](../../docs/README.md)。

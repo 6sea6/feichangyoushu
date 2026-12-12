@@ -116,3 +116,21 @@ test('mistakes mount four previews per frame, retain selections across pages and
   assert.equal(await page.getByLabel('选中错题2', {exact: true}).isChecked(), true);
   assert.ok(await page.getByRole('button', {name: '用选中错题组卷（1）'}).isVisible());
 });
+
+test('catalog teacher layout is sent only for the teacher edition', async t => {
+  const page = await fixturePage(t);
+  await page.evaluate(() => { window.exportRequests = []; window.fixtureCommands.export_start = ({request}) => { window.exportRequests.push(request); return null; }; });
+  await page.getByRole('button',{name:'原资料目录',exact:true}).click();
+  await page.getByLabel('原资料目录树').locator('[data-node-id="a"]').getByRole('checkbox').first().check();
+  await page.getByRole('button',{name:'教师版',exact:true}).click();
+  await page.getByLabel('打印答案排布').selectOption('end_compact');
+  await page.getByRole('button',{name:'选题 Word'}).click();
+  await page.waitForFunction(()=>window.exportRequests.length===1);
+  await page.getByRole('button',{name:'学生版',exact:true}).click();
+  await page.getByRole('button',{name:'选题 PDF'}).click();
+  await page.waitForFunction(()=>window.exportRequests.length===2);
+  const [teacher, student] = await page.evaluate(()=>window.exportRequests);
+  assert.equal(teacher.settings.answer_layout,'end_compact');
+  assert.deepEqual([teacher.teacher,student.teacher],[true,false]);
+  assert.equal(student.settings.answer_layout,undefined);
+});

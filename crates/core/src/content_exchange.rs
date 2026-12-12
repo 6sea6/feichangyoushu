@@ -252,6 +252,10 @@ impl TokenSink for StrictAnswerSink<'_> {
                                 archive::AbsoluteFile::open(assets.join(value.trim_start_matches("/assets/")))
                                     .map_err(|_| format!("本地题图不存在或无法安全读取：{value}"))?;
                             }
+                        } else if key == "data-print-width-mm" {
+                            if !value.trim().parse::<f64>().is_ok_and(|n| n.is_finite() && n > 0.) {
+                                return Err("图片打印宽度须为正的有限毫米数".into());
+                            }
                         } else if self.classroom && key == "style" {
                             if !safe_classroom_style(value) { return Err("课堂页包含不支持的样式".into()); }
                         } else if self.classroom && (matches!(key, "draggable" | "depth" | "data-asset-id" | "data-layout-revision" | "data-text-gap" | "data-original" | "data-print-repeat") || key.starts_with("data-base-") || key.starts_with("data-auto-")) {
@@ -280,6 +284,7 @@ impl TokenSink for StrictAnswerSink<'_> {
 }
 
 pub fn validate_answer_html(source: &str, assets: &Path) -> Result<(), CoreError> {
+    validate_answer_formulas(source)?;
     validate_stored_html(source, assets, false)
 }
 
@@ -300,7 +305,78 @@ pub(crate) fn validate_stored_html(source: &str, assets: &Path, classroom: bool)
 /// Standalone sidecar validation checks the same markup contract; asset bytes
 /// are verified again against the receiving workspace during preview/apply.
 pub(crate) fn validate_answer_markup(source:&str)->Result<(),CoreError>{
+    validate_answer_formulas(source)?;
     validate_markup(source,None,false)
+}
+
+/// The editable subset accepted by the native Word equation writer. Run on
+/// new answer content only, so reading historical workspaces stays lossless.
+pub(crate) fn validate_answer_formulas(source: &str) -> Result<(), CoreError> {
+    use crate::export_tree::{Node, Tree};
+    fn length(s: &str) -> Option<f64> {
+        if s == "0" { return Some(0.); }
+        for (unit,factor) in [("em",1.),("ex",0.5),("pt",1./10.5),("px",0.75/10.5)] {
+            if let Some(v)=s.strip_suffix(unit) {return v.parse::<f64>().ok().map(|n|n*factor).filter(|n|n.is_finite() && n.abs()<=32.);}
+        }
+        None
+    }
+    fn visit(n: &Node, math: bool, depth:usize, parent: &str) -> Result<(), CoreError> {
+        let math = math || n.tag == "math";
+        if math {
+            if n.tag == "annotation" { return Ok(()); }
+            let count = n.children.iter().filter_map(Tree::element).count();
+            if depth>64 || count>4096 {return Err(invalid("答案 MathML 超过公式嵌套或子项上限")); }
+            let elements=||n.children.iter().filter_map(Tree::element);
+            let has_text=n.children.iter().any(|t|matches!(t,Tree::Text(s) if !s.trim().is_empty()));
+            if has_text && !matches!(n.tag.as_str(),"mi"|"mo"|"mn"|"ms"|"mtext") { return Err(invalid("答案 MathML 容器含裸文本")); }
+            let valid = match n.tag.as_str() {
+                "math"|"mrow"|"mstyle"|"semantics"|"mpadded"|"mfenced"|"msqrt" => true,
+                "mtd" => parent == "mtr",
+                "mtr" => parent == "mtable" && (1..=32).contains(&count) && elements().all(|e|e.tag=="mtd"),
+                "mtable" => {
+                    let width=elements().next().map_or(0,|r|r.children.iter().filter_map(Tree::element).count());
+                    if !(1..=32).contains(&count) || !(1..=32).contains(&width)
+                        || !elements().all(|r| r.tag == "mtr" && r.children.iter().filter_map(Tree::element).count() == width) {
+                        return Err(invalid("答案矩阵须为不超过 32×32 的完整矩形"));
+                    }
+                    let align: Vec<_> = n.attr("columnalign").unwrap_or("").split_whitespace().collect();
+                    (0..width).all(|column| {
+                        let default = align.get(column).or(align.last()).copied().unwrap_or("center");
+                        let mut values = elements().filter_map(|row| row.children.iter().filter_map(Tree::element).nth(column))
+                            .map(|cell| cell.attr("columnalign").unwrap_or(default));
+                        let first = values.next();
+                        values.all(|next| Some(next) == first)
+                    })
+                },
+                "mi"|"mo"|"mn"|"mtext"|"ms"|"mspace" => count == 0,
+                "mfrac"|"msub"|"msup"|"mroot"|"munder"|"mover" => count == 2,
+                "msubsup"|"munderover" => count == 3,
+                _ => false,
+            };
+            if !valid { return Err(invalid(format!("答案 MathML <{}> 不支持或子节点数量无效",n.tag))); }
+            for (key,val) in &n.attrs {
+                let value = val.as_deref().unwrap_or("");
+                let ok = match key.as_str() {
+                    "xmlns"|"display"|"class"|"encoding"|"data-math-role"|"open"|"close"|"separators"|
+                    "rowalign" => true,
+                    "width" if n.tag=="mspace" => length(value).is_some_and(|v|v>=0.),
+                    "width" => length(value).is_some(),
+                    "columnalign" if n.tag=="mtd" => matches!(value,"left"|"center"|"right"),
+                    "columnalign" => value.split_whitespace().all(|a|matches!(a,"left"|"center"|"right")),
+                    "columnspacing"|"rowspacing"|"lspace"|"rspace"|"height"|"depth"|"voffset" => value.split_whitespace().all(|s|length(s).is_some()),
+                    "scriptlevel" => value.parse::<i8>().is_ok_and(|s|(-8..=8).contains(&s)),
+                    "form" => n.tag == "mo" && matches!(value, "prefix"|"infix"|"postfix"),
+                    "fence"|"separator"|"accent"|"accentunder"|"displaystyle"|"stretchy" => matches!(value,"true"|"false"),
+                    "mathvariant" => matches!(value, "normal"|"italic"),
+                    _ => false,
+                };
+                if !ok { return Err(invalid(format!("答案 MathML 不支持属性 {key}={value}"))); }
+            }
+        }
+        for c in n.children.iter().filter_map(Tree::element) { visit(c, math, if math {depth+1} else {0}, &n.tag)?; }
+        Ok(())
+    }
+    visit(&crate::export_tree::parse(source), false, 0, "")
 }
 
 fn validate_markup(source:&str,assets:Option<&Path>,classroom:bool)->Result<(),CoreError>{
@@ -734,7 +810,7 @@ impl ContentExchange {
             updated.as_object_mut().unwrap().remove("id");
             transaction.execute(
                 "UPDATE questions SET payload=? WHERE id=?",
-                params![serde_json::to_string(updated)?, *identity],
+                params![crate::stem::encode(updated)?, *identity],
             )?;
             if projection::project_question_tracking_catalog(&transaction, *identity, updated)? {
                 catalog_changed = true;
@@ -827,5 +903,18 @@ mod tests {
                 .unwrap(),
             question
         );
+    }
+}
+
+#[cfg(test)]
+mod answer_math_contract {
+    #[test]
+    fn formal_and_draft_ingress_share_equation_checks() {
+        let dir=tempfile::tempdir().unwrap();
+        for (body,ok) in [("<mfrac><mn>1</mn><mi>x</mi></mfrac>",true),("<menclose><mi>x</mi></menclose>",false),("<mphantom><mi>x</mi></mphantom>",false),("<mmultiscripts><mi>x</mi></mmultiscripts>",false),("<mi mathvariant='bold'>x</mi>",false),("<mtr><mtd><mi>x</mi></mtd></mtr>",false),("<mtable><mtr><mtd columnalign='left'><mn>1</mn></mtd></mtr><mtr><mtd columnalign='right'><mn>2</mn></mtd></mtr></mtable>",false),("<mfrac><mn>1</mn></mfrac>",false)] {
+            let html=format!("<p><math>{body}</math></p>");
+            assert_eq!(super::validate_answer_html(&html,dir.path()).is_ok(),ok,"{html}");
+            assert_eq!(super::validate_answer_markup(&html).is_ok(),ok,"{html}");
+        }
     }
 }

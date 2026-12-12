@@ -10,6 +10,17 @@ pub const LEGACY_CATALOG_SHA256: &str =
     "03d8afe179231b92dd216b5b4327664bf61fa7be4ed6df73173fa0ed17b664e5";
 const LEGACY_CATALOG: &str = include_str!("../resources/legacy_catalog.json");
 
+// Existing packages share these two category identities across imports. New
+// terms may reuse their display names and explicitly own their own courses.
+pub(crate) fn display_path(mut nodes: Vec<Value>) -> Vec<Value> {
+    if nodes.first().is_some_and(|node| node["kind"] == "course" && matches!(node["id"].as_str(),
+        Some("math-weekend-and-lesson-practice-20261012:weekend-homework" |
+             "math-weekend-and-lesson-practice-20261012:lesson-practice"))) {
+        nodes.insert(0, json!({"kind":"term","id":"2026-2027-grade8-1","title":"2026～2027八上"}));
+    }
+    nodes
+}
+
 #[derive(Clone)]
 pub struct LegacyCatalog {
     aliases: HashMap<String, String>,
@@ -61,7 +72,7 @@ fn validate_path(path: &Value) -> Result<(), CoreError> {
     let nodes = path
         .as_array()
         .ok_or_else(|| invalid("题目目录路径必须为数组"))?;
-    if nodes.len() > 10 {
+    if nodes.len() > 10 + usize::from(nodes.first().is_some_and(|n| n["kind"] == "term")) {
         return Err(invalid("题目目录路径层级超出范围"));
     }
     for node in nodes {
@@ -187,6 +198,11 @@ impl LegacyCatalog {
         Ok(path)
     }
 
+    pub fn display_navigation_path(&self, question: &Value) -> Result<Vec<Value>, CoreError> {
+        let Value::Array(nodes) = self.navigation_path(question)? else { unreachable!() };
+        Ok(display_path(nodes))
+    }
+
     pub(crate) fn legacy_path_before_title_removal(&self, question: &Value) -> Result<Value, CoreError> {
         let mut path = self.navigation_path(question)?;
         if question.get("catalog_path").is_some_and(truthy)
@@ -218,7 +234,7 @@ impl LegacyCatalog {
             .get("course_id")
             .filter(|value| truthy(value))
             .cloned()
-            .or_else(|| path.as_array().unwrap().first().map(|node| node["id"].clone()))
+            .or_else(|| path.as_array().unwrap().iter().find(|node| node["kind"] != "term").map(|node| node["id"].clone()))
             .unwrap_or_else(|| json!("original"));
         let known_legacy = question
             .get("source_key")
@@ -287,6 +303,7 @@ impl LegacyCatalog {
     ) -> Result<(), CoreError> {
         #[derive(Eq, Hash, PartialEq)]
         struct ChapterKey {
+            term_id: Option<String>,
             course_id: String,
             chapter_id: String,
         }
@@ -308,8 +325,9 @@ impl LegacyCatalog {
 
         for (index, slot) in slots.iter().enumerate() {
             let question = slot.as_ref().unwrap();
-            let path = self.navigation_path(question)?;
-            let nodes = path.as_array().unwrap();
+            let path = self.display_navigation_path(question)?;
+            let term = path.first().filter(|n| n["kind"] == "term");
+            let nodes = &path[usize::from(term.is_some())..];
             if nodes.len() < 3
                 || nodes[0]["kind"] != "course"
                 || nodes[1]["kind"] != "chapter"
@@ -318,6 +336,7 @@ impl LegacyCatalog {
                 continue;
             }
             let chapter_key = ChapterKey {
+                term_id: term.and_then(|n| n["id"].as_str()).map(str::to_owned),
                 course_id: nodes[0]["id"].as_str().unwrap().to_owned(),
                 chapter_id: nodes[1]["id"].as_str().unwrap().to_owned(),
             };
@@ -392,16 +411,17 @@ impl LegacyCatalog {
             if seen.contains(&question_id) {
                 continue;
             }
-            let path = self.navigation_path(question)?;
-            if path.as_array().unwrap().is_empty() {
+            let path = self.display_navigation_path(question)?;
+            if path.is_empty() {
                 continue;
             }
             seen.insert(question_id.clone());
             let source = self.navigation_source(question)?;
             let mut display_path = Vec::new();
-            for node in path.as_array().unwrap() {
-                display_path.push(node.clone());
-                if node["kind"] == "lesson" {
+            for node in path {
+                let is_lesson = node["kind"] == "lesson";
+                display_path.push(node);
+                if is_lesson {
                     let mut source_node = source.clone();
                     source_node["kind"] = json!("source");
                     display_path.push(source_node);
@@ -418,7 +438,7 @@ impl LegacyCatalog {
                 let kind = text(&entry, "kind")?;
                 let entry_id = text(&entry, "id")?;
                 let identity = if prefix.is_empty() {
-                    format!("course:{entry_id}")
+                    format!("{kind}:{entry_id}")
                 } else {
                     format!("{prefix}:{kind}:{entry_id}")
                 };
@@ -780,8 +800,8 @@ fn ordered_nodes(first: &[CatalogNode], second: &[CatalogNode]) -> Vec<String> {
     ordered
 }
 
-fn path_titles(path: &Value) -> Vec<Value> {
-    path.as_array().unwrap().iter().map(|node| node["title"].clone()).collect()
+fn path_titles(path: &[Value]) -> Vec<Value> {
+    path.iter().map(|node| node["title"].clone()).collect()
 }
 
 pub fn preview_structure(existing: &[Value], changes: &[Value]) -> Result<Value, CoreError> {
@@ -816,8 +836,8 @@ pub fn preview_structure(existing: &[Value], changes: &[Value]) -> Result<Value,
                 projected[index][field] = incoming[field].clone();
             }
             affected_before.insert(identity.clone());
-            let before_path = legacy.navigation_path(old)?;
-            let after_path = legacy.navigation_path(incoming)?;
+            let before_path = legacy.display_navigation_path(old)?;
+            let after_path = legacy.display_navigation_path(incoming)?;
             if before_path != after_path {
                 let before_titles = path_titles(&before_path);
                 let after_titles = path_titles(&after_path);

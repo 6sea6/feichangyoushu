@@ -14,6 +14,92 @@ const TOOLS: &str = "<div class=\"fig-tools\"><button data-act=\"copy\">复制</
 fn invalid(message: impl Into<String>) -> RenderError {
     RenderError::Invalid(message.into())
 }
+
+fn style_classroom_relations(node: &mut Node, in_math: bool) {
+    if node.tag == "svg" { return; }
+    if node.tag=="mfenced" && node.attr("open")==Some("{") && node.attr("close")==Some("") && node.children.iter().filter_map(Tree::element).count()==1 {
+        let mut open=Node::new("mo");
+        open.children.push(Tree::Text("{".into()));
+        node.tag="mrow".into();
+        node.attrs.retain(|(k,_)|!matches!(k.as_str(),"open"|"close"|"separators"));
+        node.children.insert(0,open.into());
+    }
+    if node.tag == "mrow" {
+        let mut elements=node.children.iter_mut().filter_map(Tree::element_mut);
+        if let (Some(open),Some(rows))=(elements.next(),elements.next()) {
+            if open.tag=="mo" && open.text().trim()=="{" && rows.tag=="mtable" {
+                open.set_attr("stretchy","true");
+                open.set_attr("fence","true");
+                open.set_attr("form","prefix");
+            }
+        }
+    }
+    if matches!(node.tag.as_str(),"mi"|"mo"|"mtext") {
+        for child in &mut node.children {
+            if let Tree::Text(s)=child { *s=s.replace('⟂',"⊥"); }
+        }
+        if crate::fonts::upright_text_symbol(&node.text()) { node.set_attr("mathvariant","normal"); }
+    }
+    let in_math = in_math || node.tag == "math";
+    let token = in_math && matches!(node.tag.as_str(), "mi" | "mo" | "mn" | "mtext" | "ms");
+    if token {
+        let text = node.text();
+        if !text.chars().any(|c| crate::relation_glyph(c).is_some()) { return; }
+        let mut parts: Vec<Tree> = Vec::new();
+        for (part, glyph) in crate::fonts::relation_parts(&text) {
+            let mut run = node.clone();
+            run.children = vec![Tree::Text(match glyph {
+                Some(glyph) => {
+                    let class = crate::fonts::relation_class(glyph);
+                    if !run.has_class(class) {
+                        run.set_attr("class", format!("{} {class}", run.attr("class").unwrap_or("")).trim());
+                    }
+                    run.set_attr("mathvariant", "normal");
+                    glyph.to_string()
+                }
+                None => part.to_owned(),
+            })];
+            parts.push(run.into());
+        }
+        if parts.len() == 1 {
+            *node = parts.pop().unwrap().element().unwrap().clone();
+        } else {
+            *node = Node::new("mrow");
+            node.children = parts;
+        }
+        return;
+    }
+    if node.has_class("parallel-symbol") || node.has_class("congruent-symbol") {
+        if let [Tree::Text(text)] = &mut node.children[..] {
+            if text.chars().count() == 1 {
+                if let Some(glyph) = text.chars().next().and_then(crate::relation_glyph) {
+                    *text = glyph.to_string();
+                    return;
+                }
+            }
+        }
+    }
+    let mut children = Vec::with_capacity(node.children.len());
+    for mut child in std::mem::take(&mut node.children) {
+        match &mut child {
+            Tree::Element(element) => style_classroom_relations(element, in_math),
+            Tree::Text(text) if !in_math && text.chars().any(|c| crate::relation_glyph(c).is_some()) => {
+                for (part, glyph) in crate::fonts::relation_parts(text) {
+                    children.push(if let Some(glyph) = glyph {
+                        let mut span = Node::new("span");
+                        span.set_attr("class", crate::fonts::relation_class(glyph));
+                        span.children.push(Tree::Text(glyph.to_string()));
+                        span.into()
+                    } else { Tree::Text(part.to_owned()) });
+                }
+                continue;
+            }
+            _ => {}
+        }
+        children.push(child);
+    }
+    node.children = children;
+}
 fn esc(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -176,6 +262,9 @@ impl Builder<'_> {
             return Ok(image.clone());
         }
         let asset = (self.assets)(source)?;
+        self.register_image(source, canonical, asset)
+    }
+    fn register_image(&mut self, source: &str, canonical: Option<&str>, asset: ClassroomAsset) -> Result<(String, ClassroomAsset)> {
         if ![
             "image/png",
             "image/webp",
@@ -222,6 +311,11 @@ impl Builder<'_> {
         {
             return Ok(vec![]);
         }
+        if node.tag == "svg" {
+            let mut svg = crate::svg::inline_drawing(node)?;
+            for key in crate::answer_figures::PRINT_ATTRS { if let Some(value)=node.attr(key){svg.set_attr(key,value);} }
+            return Ok(vec![svg.into()]);
+        }
         let in_math = in_math || node.tag == "math";
         let blank =
             !in_math && (node.has_class("blank") || node.attr("data-math-role") == Some("blank"));
@@ -244,7 +338,7 @@ impl Builder<'_> {
             };
         let mut output = Node::new(&node.tag);
         for (key, value) in &node.attrs {
-            if let Some(value) = value.as_deref().filter(|value| !value.is_empty()) {
+            if let Some(value) = value.as_deref().filter(|value| !value.is_empty() || in_math && key == "close") {
                 if [
                     "class",
                     "alt",
@@ -262,6 +356,8 @@ impl Builder<'_> {
                     "data-math-role",
                 ]
                 .contains(&key.as_str())
+                    || in_math && key == "form" && matches!(value, "prefix"|"infix"|"postfix")
+                    || in_math && matches!(key.as_str(),"lspace"|"rspace") && parse_math_length_em(Some(value)).is_some()
                     || in_math && key == "stretchy" && ["true", "false"].contains(&value)
                     || in_math
                         && matches!(key.as_str(), "fence" | "separator")
@@ -272,7 +368,7 @@ impl Builder<'_> {
                         && value
                             .split_whitespace()
                             .all(|align| ["left", "center", "right"].contains(&align))
-                    || ["data-print-role","data-print-complexity","data-print-panel-rows","data-print-panel-columns"].contains(&key.as_str())
+                    || crate::answer_figures::PRINT_ATTRS.contains(&key.as_str())
                     || allow_layout && key == "style"
                     || allow_layout && (["data-figure-id","data-original","data-layout-revision","data-asset-id","data-text-gap"].contains(&key.as_str()) || key.starts_with("data-auto-") || key.starts_with("data-base-"))
                 {
@@ -354,14 +450,16 @@ impl Builder<'_> {
         if source.len() > 16 * 1024 * 1024 {
             return Err(invalid("课堂正文超过输入预算"));
         }
-        self.safe(
+        let mut root = self.safe(
             &math_bank_core::export_tree::parse(&math_bank_core::answer_slots::normalize_html(source).html).into(),
             allow_layout,
             false,
         )?
         .pop()
         .and_then(|tree| tree.element().cloned())
-        .ok_or_else(|| invalid("课堂正文根节点无效"))
+        .ok_or_else(|| invalid("课堂正文根节点无效"))?;
+        style_classroom_relations(&mut root, false);
+        Ok(root)
     }
     fn pack_tree(&mut self, node: &mut Node) -> Result<()> {
         if node.tag == "img" {
@@ -467,9 +565,10 @@ impl Builder<'_> {
             y = placement.y;
             width = placement.width;
         }
+        let minimum_width = if layout == "answer" {20.0} else {100.0};
         if !(0.0..=1500.).contains(&x)
             || !(90.0..=760.).contains(&y)
-            || !(100.0..=1450.).contains(&width)
+            || !(minimum_width..=1450.).contains(&width)
         {
             return Err(invalid(format!("题图位置超出课堂画布：{fid}")));
         }
@@ -606,6 +705,51 @@ impl Builder<'_> {
         }
         Ok(())
     }
+    /// Retain the drawing's reading-order marker until measured page breaks are known.
+    fn answer_drawings(&mut self, node: &mut Node, pid: &str, serial: &mut usize, inherited: (&str, &str)) -> Result<()> {
+        if node.tag == "table" {
+            // A cell image is part of the table's meaning; keep the whole table atomic.
+            return self.pack_tree(node);
+        }
+        let role = node.attr("data-print-role").unwrap_or(inherited.0).to_owned();
+        let complexity = node.attr("data-print-complexity").unwrap_or(inherited.1).to_owned();
+        if matches!(node.tag.as_str(), "svg" | "img") {
+            *serial += 1;
+            let id = format!("{pid}-fig-{serial}");
+            let (src, alt, asset) = if node.tag == "svg" {
+                let bytes = crate::svg::inline_drawing(node)?.serialize().into_bytes();
+                let (w, h, _) = crate::course_assets::svg_dimensions(&bytes)?;
+                let src = format!("inline:{}", hex::encode(Sha256::digest(&bytes)));
+                let (_, asset) = self.register_image(&src, Some(&id), ClassroomAsset {
+                    bytes, mime:"image/svg+xml".into(), width:w.into(), height:h.into()
+                })?;
+                (src, node.attr("aria-label").unwrap_or("答案图").to_owned(), asset)
+            } else {
+                let src = node.attr("src").unwrap_or("").to_owned();
+                let (_, asset) = self.image(&src, Some(&id))?;
+                (src, node.attr("alt").unwrap_or("答案图").to_owned(), asset)
+            };
+            let edge = match (role.as_str(), complexity.as_str()) {
+                ("grid", _) | (_, "complex") => 440., (_, "simple") => 340., _ => 390.,
+            };
+            let spec = FigureSpec { id, src, alt, asset_id:String::new(), label:String::new(),
+                placement:None, layout_revision:"answer-sidebar-v1".into(), role:Some(role) };
+            let placement = json!({"figure_height":edge * asset.height / asset.width.max(asset.height),
+                "figure_top":140., "figure_center_x":1230., "figure_right":1514.});
+            let html = self.figure(&spec, 0, 1, "answer", Some(&placement), false)?;
+            *node = math_bank_core::export_tree::parse(&html).children.into_iter()
+                .find_map(|tree|tree.element().cloned()).ok_or_else(||invalid("答案图结构无效"))?;
+            node.set_attr("data-auto-min-left","955");
+            return Ok(());
+        }
+        if node.has_class("figure-group") {
+            node.set_attr("class", "answer-illustration");
+        }
+        for child in node.children.iter_mut().filter_map(Tree::element_mut) {
+            self.answer_drawings(child, pid, serial, (&role,&complexity))?;
+        }
+        Ok(())
+    }
     fn render_question(&mut self, index: usize, parent: &str) -> Result<String> {
         self.number += 1;
         let number = self.number;
@@ -734,10 +878,14 @@ impl Builder<'_> {
         }
         if self.document.teacher && !question.answer_html.trim().is_empty() {
             let pid = self.unique(&format!("{}-answer", question.id));
-            let mut answer = self.safe_html(&question.answer_html, false)?;
-            self.pack_tree(&mut answer)?;
-            let answer = answer.serialize();
-            self.add(pid.clone(),"question",Some(parent),format!("<section class=\"slide question\" id=\"{pid}\"><div class=\"slide-head\"><div class=\"slide-title\">{} · 参考答案</div></div><div class=\"qtext\">{answer}</div>{}</section>",esc(&label),back(Some(parent))),format!("{number} / {} · 参考答案",self.document.questions.len()));
+            let view = crate::answer::Answer::parse(&question.answer_html);
+            let mut answer = self.safe_html(&view.root.serialize(), false)?;
+            self.answer_drawings(&mut answer, &pid, &mut 0, ("diagram","standard"))?;
+            let origin = ids.first().ok_or_else(||invalid("答案页缺少原题入口"))?;
+            let group = if question.source_group.is_empty() { "lesson-practice" } else { &question.source_group };
+            let html = format!("<section class=\"slide question answer-slide\" id=\"{pid}\" data-question-id=\"{}\" data-group-id=\"{}\" data-answer-source=\"1\"><div class=\"slide-head\"><div class=\"slide-title\">{} · {}</div><div class=\"lesson-label\">{}</div></div><div class=\"qtext\">{}</div><button class=\"jump back-link\" data-jump=\"{}\">返回原题</button></section>",
+                esc(&question.id),esc(group),esc(&label),view.heading(),esc(&question.lesson_title),answer.serialize(),esc(origin));
+            self.add(pid.clone(),"question",Some(parent),html,format!("{number} / {} · 参考答案",self.document.questions.len()));
             self.question_order.push(pid);
         }
         ids.into_iter()
@@ -985,12 +1133,12 @@ fn filtered(node: &CatalogNode, source: &str, questions: &[ClassroomQuestion]) -
     node
 }
 fn tree(document: &ClassroomDocument) -> (CatalogNode, HashMap<usize, String>) {
-    // Navigation starts at the deepest shared course/chapter/lesson. A single
+    // Navigation starts at the deepest shared term/course/chapter/lesson. A single
     // lesson export must not contain intermediary cards for its ancestors.
     // Topics and sections stay inside the lesson's question-number directory.
     let first = document.questions.first().map(|question|question.path.as_slice()).unwrap_or(&[]);
     let common_depth = first.iter().enumerate().take_while(|(index,node)| {
-        !node.id.is_empty() && matches!(node.kind.as_str(),"course"|"chapter"|"lesson") &&
+        !node.id.is_empty() && matches!(node.kind.as_str(),"term"|"course"|"chapter"|"lesson") &&
         document.questions.iter().all(|question|question.path.get(*index)
             .is_some_and(|entry|entry.id==node.id && entry.kind==node.kind))
     }).count();
@@ -1014,7 +1162,7 @@ fn tree(document: &ClassroomDocument) -> (CatalogNode, HashMap<usize, String>) {
             let position = node
                 .children
                 .iter()
-                .position(|child| child.id == entry.id)
+                .position(|child| child.id == entry.id && child.kind == entry.kind)
                 .unwrap_or_else(|| {
                     node.children.push(CatalogNode {
                         id: entry.id.clone(),
@@ -1082,6 +1230,9 @@ mod scope_tests {
     #[test]
     fn shared_ancestors_are_trimmed_by_identity_while_lesson_groups_are_retained() {
         let cases=[
+            (vec![vec![("term","year"),("course","weekend")],vec![("term","year"),("course","practice")]],"term",2),
+            (vec![vec![("term","one"),("course","same")],vec![("term","two"),("course","same")]],"",2),
+            (vec![vec![("term","same"),("course","weekend")],vec![("course","same"),("chapter","other")]],"",2),
             (vec![vec![("course","c"),("chapter","ch"),("lesson","l"),("section","a")],vec![("course","c"),("chapter","ch"),("lesson","l"),("section","b")]],"lesson",2),
             (vec![vec![("course","c"),("chapter","ch"),("lesson","one"),("section","a")],vec![("course","c"),("chapter","ch"),("lesson","two"),("section","a")]],"chapter",2),
             (vec![vec![("course","c"),("chapter","one"),("lesson","l"),("section","a")],vec![("course","c"),("chapter","two"),("lesson","l"),("section","a")]],"course",2),
@@ -1217,12 +1368,6 @@ pub(super) fn export(
             serialized(&json!(page.html))?
         ));
     }
-    let mut encoded = String::new();
-    for (key, value) in &builder.encoded {
-        encoded.push_str(&format!(
-            "<script type=\"application/octet-stream\" id=\"packed-asset-{key}\">{value}</script>"
-        ));
-    }
     let root_html = builder
         .pages
         .iter()
@@ -1232,7 +1377,8 @@ pub(super) fn export(
         .html
         .replacen("class=\"slide ", "class=\"slide active ", 1);
     let mut font_resources = String::new();
-    font_resources.push_str(&format!("<style>{}</style>",fonts.glyph_css()));
+    let number_labels = builder.pages.iter().any(|(_, page)| crate::fonts::contains_number_label(&page.html));
+    font_resources.push_str(&format!("<style>{}</style>",fonts.glyph_css(number_labels)));
     for face in fonts.faces() {
         if let Some(data) = &face.data {
             let mime = if data.starts_with(b"OTTO") {
@@ -1243,16 +1389,25 @@ pub(super) fn export(
             font_resources.push_str(&format!("<style>@font-face{{font-family:'{}';src:url(data:{mime};base64,{});font-display:block;}}body{{font-family:'{}','{}',serif;}}math{{font-family:'{}',math;}}</style><template class=\"font-license\">{}</template>",face.family,STANDARD.encode(data),fonts.latin.family,fonts.chinese.family,fonts.math.family,esc(face.license.as_deref().unwrap_or(""))));
         }
     }
-    Ok(format!(
-        "<!DOCTYPE html><html data-courseware-version=\"1\" data-device=\"classroom-touch\" lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><title>{}</title>{}{font_resources}<script type=\"application/json\" id=\"course-data\">{}</script><script type=\"application/json\" id=\"portable-state\">{{\"ink\":{{}},\"figures\":{{}}}}</script><script type=\"application/json\" id=\"pack-data\">{}</script></head><body><div id=\"viewport\"><main id=\"deck\">{root_html}{}</main></div>{}<div id=\"packed-pages\" hidden>{records}</div><script id=\"course-runtime\">{}</script><div id=\"packed-assets\" hidden>{encoded}</div></body></html>",
+    let mut output=format!(
+        "<!DOCTYPE html><html data-courseware-version=\"1\" data-device=\"classroom-touch\" lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><title>{}</title>{}{font_resources}<script type=\"application/json\" id=\"course-data\">{}</script><script type=\"application/json\" id=\"portable-state\">{{\"ink\":{{}},\"figures\":{{}}}}</script><script type=\"application/json\" id=\"pack-data\">{}</script></head><body><div id=\"viewport\"><main id=\"deck\">{root_html}{}</main></div>{}<div id=\"packed-pages\" hidden>{records}</div><script id=\"course-runtime\">{}</script><div id=\"packed-assets\" hidden>",
         esc(&document.title),
         include_str!("../../resources/classroom/style.html"),
         serialized(&course)?,
         serialized(&pack)?,
         include_str!("../../resources/classroom/shell.html"),
         include_str!("../../resources/classroom/arrows.html"),
-        concat!(include_str!("../../resources/classroom/layout.js"),"\n",include_str!("../../resources/classroom/runtime.js"))
-    ))
+        format!("{}\n{}\n{}\n{}", include_str!("../../resources/classroom/layout.js"),
+            include_str!("../../../../frontend/src/answerTypography.js").trim_start_matches("export "),
+            include_str!("../../resources/classroom/answer_pages.js"), include_str!("../../resources/classroom/runtime.js"))
+    );
+    use std::fmt::Write as _;
+    output.reserve(builder.encoded.values().map(|v|v.len()+128).sum());
+    for (key,value) in builder.encoded {
+        write!(output,r#"<script type="application/octet-stream" id="packed-asset-{key}">{value}</script>"#).unwrap();
+    }
+    output.push_str("</div></body></html>");
+    Ok(output)
 }
 
 fn trim_tree_outer_ws(slice: &[Tree]) -> &[Tree] {

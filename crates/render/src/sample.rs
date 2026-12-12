@@ -99,6 +99,7 @@ pub fn prototype_document() -> ExportDocument {
         auto_figures:vec![],auto_solutions:vec![],figure_choices_done:false,
         layout_spec: Default::default(),
         short_flows: vec![],
+        answer_appendix: vec![],
         title: "Rust 数学导出技术原型".into(),
         generator_revision: option_env!("MATH_BANK_BUILD_REVISION")
             .unwrap_or("prototype-unversioned")
@@ -107,23 +108,26 @@ pub fn prototype_document() -> ExportDocument {
         questions: vec![
             ExportQuestion {
                 stable_id: "prototype-complex".into(),
-                figure_group_start:false,figure_group_end:false,keep_figure_group:false,trim_figure_tail:false,compact_spacing:false,spacing_reduction:0,tight_line_spacing:false,allow_neighbour_flow:false,tail_policy:crate::TailPolicy::Protected,flow_context:String::new(),keep_short_intro:false,
+                figure_group_start:false,figure_group_end:false,keep_figure_group:false,trim_figure_tail:false,compact_spacing:false,spacing_reduction:0,extra_leading_pt:0,extra_working_line_percent:0,tight_line_spacing:false,allow_neighbour_flow:false,tail_policy:crate::TailPolicy::Protected,flow_context:String::new(),keep_short_intro:false,keep_question_body:false,
                 original_number: "17".into(),
                 number_embedded:false,
+                section_heading:None,
                 kind: QuestionKind::Solution,
                 score: Some(8.0),
                 blocks: content,
                 answer_lines: 2,
                 answer: Some(ReviewedAnswer {
                     reviewed: false,
+                    pending: false,
                     blocks: vec![paragraph("未审核答案不得输出")],
                 }),
             },
             ExportQuestion {
                 stable_id: "prototype-multipage".into(),
-                figure_group_start:false,figure_group_end:false,keep_figure_group:false,trim_figure_tail:false,compact_spacing:false,spacing_reduction:0,tight_line_spacing:false,allow_neighbour_flow:false,tail_policy:crate::TailPolicy::Protected,flow_context:String::new(),keep_short_intro:false,
+                figure_group_start:false,figure_group_end:false,keep_figure_group:false,trim_figure_tail:false,compact_spacing:false,spacing_reduction:0,extra_leading_pt:0,extra_working_line_percent:0,tight_line_spacing:false,allow_neighbour_flow:false,tail_policy:crate::TailPolicy::Protected,flow_context:String::new(),keep_short_intro:false,keep_question_body:false,
                 original_number: "18".into(),
                 number_embedded:false,
+                section_heading:None,
                 kind: QuestionKind::Solution,
                 score: None,
                 blocks: continuation,

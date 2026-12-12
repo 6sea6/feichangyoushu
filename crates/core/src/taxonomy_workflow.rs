@@ -153,10 +153,14 @@ impl Workspace {
             if !scopes.is_empty(){evidence.entry(id).or_default().profile_scopes=scopes;}
         }
         let mut feedback=BTreeMap::new();
+        let mut static_edges=BTreeMap::new();
         for example in &request.example_ids {
+            let edges=crate::retrieval::edge_decisions(&tx,*example,&enrichments)?;
             let decisions=crate::retrieval::feedback_decisions(&tx,*example)?;
             for (&id,d) in &decisions {if d.eligible {evidence.entry(id).or_default().parent=true;}}
+            for (&id,d) in &edges.selected {if d.eligible {evidence.entry(id).or_default().parent=true;}}
             feedback.insert(*example,decisions);
+            static_edges.insert(*example,edges);
         }
         for example in &request.example_ids {if let Some(a)=enrichments.get(example){for (&id,b) in &enrichments {if crate::retrieval::compare(a,b).is_some(){evidence.entry(id).or_default().parent=true;}}}}
         let mut excluded=tx.prepare("SELECT question_id FROM question_tags WHERE term_id=? UNION SELECT question_id FROM practice_materials")?;
@@ -192,12 +196,24 @@ impl Workspace {
             if !enrichments.get(&id).map(|p|crate::retrieval::term_compatible(p,&term.name))
                 .unwrap_or_else(||crate::geometry_evidence::term_compatible(candidate,&term.name)){continue;}
             let decisions=request.example_ids.iter().map(|example|{
-                let local=crate::geometry_evidence::compare(&profiles[example],candidate);
-                feedback[example].get(&id).cloned().unwrap_or_else(||crate::retrieval::supported_decision(enrichments.get(example),enrichments.get(&id),local,&profiles[example],candidate))
+                // Pairing rejection limits promotion; term-compatible references
+                // remain independently eligible. Only teacher veto is global here.
+                feedback[example].get(&id).or_else(||static_edges[example].selected.get(&id)).cloned()
+                    .unwrap_or_else(||crate::retrieval::edges::fallback(enrichments.get(example).map(AsRef::as_ref),enrichments.get(&id).map(AsRef::as_ref),&profiles[example],candidate,static_edges[example].rejected.get(&id)))
             }).collect::<Vec<_>>();
-            let geometric=target.geometry||candidate.geometry||request.example_ids.iter().any(|i|profiles[i].geometry);
-            let reliable=!geometric || decisions.iter().any(|d|d.eligible);
-            let candidate_geometry=enrichments.get(&id).map(|p|crate::retrieval::domain(p)=="geometry").unwrap_or(candidate.geometry);
+            let is_geom=|qid:i64|enrichments.get(&qid).map(|p|crate::retrieval::domain(p)=="geometry").unwrap_or(profiles[&qid].geometry);
+            let candidate_geometry=is_geom(id);
+            let geometric=target.geometry||candidate_geometry||request.example_ids.iter().any(|&i|is_geom(i));
+            // A positive pairing of another part is not evidence for this term.
+            // Preserve V1's existing ranking; V2 carries explicit scoped intent.
+            let supports_scope=|d:&&crate::geometry_evidence::Decision| {
+                d.eligible && (enrichments.get(&id).is_none_or(|p|p.semantic_version!=2)
+                    || d.candidate_scope=="整题"
+                    || hit.profile_scopes.iter().any(|s|s==&d.candidate_scope
+                        || s.strip_prefix(&d.candidate_scope).is_some_and(|tail|tail.starts_with('·'))))
+            };
+            let reliable_decision=decisions.iter().find(supports_scope);
+            let reliable=!geometric || reliable_decision.is_some();
             let compatible_term_reference=!hit.profile_scopes.is_empty()
                 || crate::geometry_evidence::term_intent(&term.name).is_some();
             if geometric && ((!compatible_term_reference&&!decisions.is_empty()&&decisions.iter().all(|d|d.conflict))
@@ -226,7 +242,7 @@ impl Workspace {
                 reasons.push("属于同一大知识点范围，细考点需核对".into());
             }
             if let Some(card) = cards.remove(&id) {
-                if geometric {reasons=vec![if reliable {decisions.iter().find(|d|d.eligible).unwrap().reason.clone()}
+                if geometric {reasons=vec![if reliable {reliable_decision.unwrap().reason.clone()}
                     else if !hit.profile_scopes.is_empty() {format!("制包自检路线明确使用{}（{}）；与例题未必可直接配练，仅供词条归位参考",term.name,hit.profile_scopes.join("、"))}
                     else {format!("{}；尚无已核路线，仅供归位参考",crate::geometry_evidence::term_direction(&term.name))}];}
                 let row=json!({"question":card,"reasons":reasons,"evidence_level":if reliable{"supported"}else{"reference"}});
@@ -349,6 +365,7 @@ impl Workspace {
                 continue;
             };
             let mut record = crate::strict_json::parse(payload.as_bytes(), payload.len())?;
+            crate::hydrate_stem_html(&mut record);
             if source != target.source_key
                 || target.source_key.is_empty()
                 || record["source_key"] != source
@@ -391,7 +408,7 @@ impl Workspace {
         for (id, record) in changes {
             tx.execute(
                 "UPDATE questions SET payload=? WHERE id=?",
-                params![serde_json::to_string(&record)?, id],
+                params![crate::stem::encode(&record)?, id],
             )?;
             catalog_changed |= projection::project_question_tracking_catalog(&tx, id, &record)?;
             ids.push(id);

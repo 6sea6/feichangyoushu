@@ -14,6 +14,8 @@ pub struct ExportDocument {
     pub generator_revision: String,
     pub teacher: bool,
     pub questions: Vec<ExportQuestion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answer_appendix: Vec<Block>,
     /// Physical print groups only; saved question content remains independent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub short_flows: Vec<ShortQuestionFlow>,
@@ -68,6 +70,8 @@ pub struct ExportQuestion {
     pub number_embedded: bool,
     pub kind: QuestionKind,
     pub score: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_heading: Option<String>,
     pub blocks: Vec<Block>,
     pub answer_lines: u8,
     pub answer: Option<ReviewedAnswer>,
@@ -86,6 +90,12 @@ pub struct ExportQuestion {
     pub compact_spacing: bool,
     #[serde(default)]
     pub spacing_reduction: u8,
+    /// Extra height for existing writing lines, including calculation cells on an underfilled sheet.
+    #[serde(default)]
+    pub extra_working_line_percent: u8,
+    /// Additional space above an ordinary question, in whole typographic points.
+    #[serde(default)]
+    pub extra_leading_pt: u8,
     /// Short-question line spacing selected by an export page-fit trial.
     #[serde(default)]
     pub tight_line_spacing: bool,
@@ -98,9 +108,41 @@ pub struct ExportQuestion {
     /// Measured export-only heading/first-subquestion relationship.
     #[serde(default)]
     pub keep_short_intro: bool,
+    /// The measured reading body fits a fresh sheet in the selected output profile.
+    /// Working lines appended after the body paginate independently.
+    #[serde(default)]
+    pub keep_question_body: bool,
+}
+
+pub(crate) fn contains_page_break(body: &[Block]) -> bool {
+    body.iter().any(|block| match block {
+        Block::PageBreak => true,
+        Block::Table { value } => value.rows.iter().flatten().any(|c| contains_page_break(&c.content)),
+        Block::FlowBox { content, .. } => contains_page_break(content),
+        _ => false,
+    })
+}
+
+/// Terminal working lines are free to cross a page boundary after the reading body.
+pub(crate) fn split_working_tail(body: &[Block]) -> (&[Block], &[Block]) {
+    let end = body.iter().rposition(|block| !matches!(block, Block::AnswerSpace { .. }))
+        .map_or(0, |last| last + 1);
+    body.split_at(end)
 }
 
 impl ExportQuestion {
+    pub(crate) fn working_line_height(&self, natural_mm: f64) -> f64 {
+        natural_mm * (1. + f64::from(self.extra_working_line_percent) / 100.)
+    }
+
+    pub(crate) fn working_line_count(&self, teacher: bool) -> usize {
+        let (_, tail) = split_working_tail(self.body_blocks());
+        let explicit = tail.iter().map(|block| match block {
+            Block::AnswerSpace { lines } => usize::from(*lines),
+            _ => 0,
+        }).sum::<usize>();
+        explicit + if !teacher && self.kind == QuestionKind::Solution { usize::from(self.answer_lines) } else { 0 }
+    }
     pub(crate) fn starts_new_page(&self) -> bool {
         matches!(self.blocks.first(), Some(Block::PageBreak))
     }
@@ -136,6 +178,8 @@ pub enum QuestionKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReviewedAnswer {
     pub reviewed: bool,
+    #[serde(default)]
+    pub pending: bool,
     pub blocks: Vec<Block>,
 }
 
@@ -146,6 +190,7 @@ pub enum Block {
     /// lay out its content naturally; empty fragments reserve explicit space.
     FlowBox { content: Vec<Block>, height_mm: f64, gap_before_mm: f64 },
     Paragraph { content: Vec<Inline> },
+    AnswerHeading { content: Vec<Inline> },
     Caption { content: Vec<Inline> },
     Formula { value: Math },
     Figure { value: Figure },
@@ -416,6 +461,18 @@ impl PngBytes {
         }
     }
 
+    /// Construct a `PngBytes` already pixel-verified by the caller (e.g., workspace export
+    /// cache or freshly encoded PNG) so `ExportDocument::validate` avoids a redundant second decode.
+    pub fn from_verified_arc_with_sha256(bytes: Arc<[u8]>, sha256: [u8; 32]) -> Self {
+        let valid = Arc::new(OnceLock::new());
+        let _ = valid.set(());
+        Self {
+            bytes,
+            sha256,
+            png_valid: valid,
+        }
+    }
+
     #[inline]
     pub fn as_slice(&self) -> &[u8] {
         &self.bytes
@@ -655,6 +712,9 @@ impl ExportDocument {
                 }
                 grouped = false;
             }
+            if question.extra_working_line_percent > 50 || question.extra_leading_pt > 4 {
+                return Err(RenderError::Invalid("页尾作答行和题间距超出舒展上限".into()));
+            }
             if question.spacing_reduction > max_reduction {
                 return Err(RenderError::Invalid(format!(
                     "整页间距压缩不得超过{max_reduction}%"
@@ -687,6 +747,7 @@ impl ExportDocument {
         if grouped {
             return Err(RenderError::Invalid("题图共排组未结束".into()));
         }
+        validate_blocks(&self.answer_appendix, &self.layout_spec)?;
         Ok(())
     }
 
@@ -694,11 +755,13 @@ impl ExportDocument {
         hash_str(hash, &self.title);
         hash_str(hash, &self.generator_revision);
         hash.update([u8::from(self.teacher), u8::from(self.figure_choices_done)]);
+        hash_blocks(hash, &self.answer_appendix);
         self.layout_spec.write_layout_hash(hash);
         hash.update((self.questions.len() as u64).to_le_bytes());
         for q in &self.questions {
             hash_str(hash, &q.stable_id);
             hash_str(hash, &q.original_number);
+            hash_str(hash, q.section_heading.as_deref().unwrap_or(""));
             hash_str(hash, &q.flow_context);
             hash.update([
                 u8::from(q.number_embedded),
@@ -710,10 +773,13 @@ impl ExportDocument {
                 u8::from(q.trim_figure_tail),
                 u8::from(q.compact_spacing),
                 q.spacing_reduction,
+                q.extra_leading_pt,
+                q.extra_working_line_percent,
                 u8::from(q.tight_line_spacing),
                 u8::from(q.allow_neighbour_flow),
                 q.tail_policy as u8,
                 u8::from(q.keep_short_intro),
+                u8::from(q.keep_question_body),
                 u8::from(q.score.is_some()),
             ]);
             if let Some(score) = q.score {
@@ -722,7 +788,7 @@ impl ExportDocument {
             hash_blocks(hash, &q.blocks);
             hash.update([u8::from(q.answer.is_some())]);
             if let Some(answer) = &q.answer {
-                hash.update([u8::from(answer.reviewed)]);
+                hash.update([u8::from(answer.reviewed),u8::from(answer.pending)]);
                 hash_blocks(hash, &answer.blocks);
             }
         }
@@ -762,6 +828,7 @@ impl ExportDocument {
             + self.generator_revision.len()
             + self.questions.len() * std::mem::size_of::<ExportQuestion>()
             + self.short_flows.len() * std::mem::size_of::<ShortQuestionFlow>();
+        total += blocks_bytes(&self.answer_appendix, &mut seen_pngs);
         for q in &self.questions {
             total += q.stable_id.len() + q.original_number.len() + q.flow_context.len();
             total += blocks_bytes(&q.blocks, &mut seen_pngs);
@@ -803,6 +870,7 @@ pub(crate) fn hash_blocks(hash: &mut Sha256, blocks: &[Block]) {
                 hash.update([1]);
                 hash_inlines(hash, content);
             }
+            Block::AnswerHeading { content } => { hash.update([8]); hash_inlines(hash,content); }
             Block::Caption { content } => {
                 hash.update([2]);
                 hash_inlines(hash, content);
@@ -913,7 +981,7 @@ fn blocks_bytes(blocks: &[Block], seen_pngs: &mut HashSet<usize>) -> usize {
     for block in blocks {
         match block {
             Block::FlowBox { content, .. } => bytes += blocks_bytes(content, seen_pngs),
-            Block::Paragraph { content } | Block::Caption { content } => {
+            Block::Paragraph { content } | Block::AnswerHeading { content } | Block::Caption { content } => {
                 bytes += std::mem::size_of_val(content.as_slice());
                 for item in content {
                     if let Inline::Text { text, .. } | Inline::StyledText { text, .. } = item {
@@ -982,7 +1050,7 @@ fn validate_blocks_at(blocks: &[Block], depth: usize, spec: &PrintLayoutSpec) ->
                 }
                 validate_blocks_at(content, depth + 1, spec)?;
             }
-            Block::Paragraph { content } | Block::Caption { content } => {
+            Block::Paragraph { content } | Block::AnswerHeading { content } | Block::Caption { content } => {
                 for inline in content {
                     match inline {
                         Inline::Text { text, .. } => validate_text(text)?,

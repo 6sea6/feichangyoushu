@@ -1,6 +1,9 @@
 mod docx;
 mod adapter;
+mod answer;
+mod answer_figures;
 mod anatomy;
+pub mod asset_normalize;
 mod box_contract;
 mod course_assets;
 pub mod classroom;
@@ -22,9 +25,14 @@ mod sample;
 mod svg;
 mod xml;
 
-pub use docx::{docx_bytes, docx_bytes_with_fonts, write_docx, write_docx_with_fonts};
-pub use course_assets::{CourseAssetExpectation, CourseAssetKind, ValidatedCourseAsset, validate_course_asset, validate_workspace_asset, validate_workspace_asset_serving, prepare_course_asset, inspect_course_asset};
-pub use fonts::{ExportFonts, FontFace};
+pub use docx::{stream_docx, docx_bytes, docx_bytes_with_fonts, write_docx, write_docx_with_fonts};
+pub use asset_normalize::{
+    DEFAULT_LINEART_COLORS, DEFAULT_PHOTO_WEBP_QUALITY, LossyWebpEncoder, NormalizationRoute,
+    NormalizedAsset, SvgOptimizer, is_lossy_webp, normalize_question_asset,
+    normalize_question_asset_with_encoders, normalize_question_asset_with_webp,
+};
+pub use course_assets::{CourseAssetExpectation, CourseAssetKind, ValidatedCourseAsset, validate_course_asset, validate_workspace_asset, validate_workspace_asset_export, validate_workspace_asset_serving, prepare_course_asset, inspect_course_asset};
+pub use fonts::{ExportFonts, FontFace, relation_glyph};
 pub use html::{print_html, print_html_with_fonts, print_html_with_vectors};
 pub use layout_spec::PrintLayoutSpec;
 pub use page_fit::measured_group_trials;
@@ -39,7 +47,7 @@ pub use pdf::{
     KNOWN_SKIA_SRGB_SHA256, PdfPostprocessReport, add_page_numbers, add_page_numbers_with_report,
 };
 pub use sample::{prototype_document, prototype_print_html};
-pub use svg::{svg_to_png,svg_to_vector};
+pub use svg::{svg_pdf_placeholder_png, svg_to_png, svg_to_print_png, svg_to_vector};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {

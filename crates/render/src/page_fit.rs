@@ -353,6 +353,7 @@ pub(crate) struct Unit {
     pub figure: bool,
     pub pictures: usize,
     pub page_break: bool,
+    whole_body: bool,
 }
 
 impl Unit {
@@ -366,6 +367,7 @@ impl Unit {
             figure: pictures > 0,
             pictures,
             page_break: false,
+            whole_body: false,
         }
     }
     pub fn space(height: f64) -> Self {
@@ -375,6 +377,7 @@ impl Unit {
             figure: false,
             pictures: 0,
             page_break: false,
+            whole_body: false,
         }
     }
     pub fn page_break() -> Self {
@@ -384,6 +387,7 @@ impl Unit {
             figure: false,
             pictures: 0,
             page_break: true,
+            whole_body: false,
         }
     }
 }
@@ -443,11 +447,16 @@ impl Cursor {
                 self.space = self.space.max(unit.height);
                 continue;
             }
-            if !unit.height.is_finite() || unit.height > page_height - bottom {
+            // The bottom reserve protects cumulative rounding. A complete question
+            // that physically fits an empty sheet does not need an extra page.
+            let limit = if unit.whole_body && unit.height > page_height - bottom {
+                page_height
+            } else { page_height - bottom };
+            if !unit.height.is_finite() || unit.height > limit {
                 return None;
             }
             let gap = if self.used > 0. { self.space } else { 0. };
-            if self.used + gap + unit.height > page_height - bottom {
+            if self.used + gap + unit.height > limit {
                 self.page += 1;
                 self.used = 0.;
                 self.space = 0.;
@@ -537,7 +546,7 @@ fn east_asian(c: char) -> bool {
     matches!(
         c as u32,
         0x2e80..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef | 0x20000..=0x323af
-    ) || c == '∥'
+    ) || crate::relation_glyph(c).is_some()
 }
 
 pub(crate) fn reader_lines(
@@ -1025,6 +1034,65 @@ fn unbroken_units(units: &[Unit]) -> Option<[Unit; 3]> {
     Some([Unit::space(leading), Unit::with_pictures(height, pictures), Unit::space(gap)])
 }
 
+fn fitted_body(units: &[Unit], spec: &PrintLayoutSpec) -> Option<[Unit; 3]> {
+    let mut row = unbroken_units(units)?;
+    if row[1].height <= 0. || row[1].height > spec.usable_height_mm() { return None; }
+    row[1].whole_body = true;
+    Some(row)
+}
+
+/// A section heading and its first physical reading unit share a page when they fit.
+fn with_section_heading(q: &ExportQuestion, mut units: Vec<Unit>, spec: &PrintLayoutSpec,
+    metrics: &(impl PrintMetrics + ?Sized)) -> Option<Vec<Unit>> {
+    let Some(title) = &q.section_heading else { return Some(units); };
+    let text = [Inline::StyledText { text: title.clone(),
+        formatting: crate::TextFormatting { bold: true, ..Default::default() } }];
+    let height: f64 = lines(&text, spec.body_width_mm(), spec.body_font_pt, metrics, false)?.iter().sum();
+    let before = Unit::space(f64::from(crate::layout_spec::SECTION_BEFORE_PT) * PT_MM);
+    let gap = f64::from(crate::layout_spec::SECTION_AFTER_PT) * PT_MM;
+    if let Some(i) = units.iter().position(|u| !u.space) {
+        let leading = units[..i].iter().map(|u| u.height).fold(gap, f64::max);
+        let first = units[i];
+        let joined = height + leading + first.height;
+        if !first.page_break && joined <= spec.usable_height_mm() - SAFE_BOTTOM {
+            let mut group = Unit::with_pictures(joined, first.pictures);
+            group.whole_body = first.whole_body;
+            units.splice(..=i, [before, group]);
+            return Some(units);
+        }
+    }
+    units.splice(..0, [before, Unit::body(height, false), Unit::space(gap)]);
+    Some(units)
+}
+
+#[cfg(test)]
+fn keep_fitting_body(units: Vec<Unit>, spec: &PrintLayoutSpec) -> Vec<Unit> {
+    fitted_print_body(units, spec, None)
+}
+
+/// A paragraph outside a table shares its boundary gap with its neighbour.
+/// Inside Word's keep row both end gaps belong to the cell. A terminal nested
+/// table also requires the one-twip paragraph emitted by the DOCX writer.
+fn fitted_print_body(units: Vec<Unit>, spec: &PrintLayoutSpec, word_row_tail: Option<bool>) -> Vec<Unit> {
+    let Some(mut row) = fitted_body(&units, spec) else { return units };
+    if let Some(ends_in_table) = word_row_tail {
+        keep_word_row_edges(&mut row, ends_in_table);
+        if row[1].height > spec.usable_height_mm() { return units; }
+    }
+    row.to_vec()
+}
+
+fn keep_word_row_edges(row: &mut [Unit; 3], ends_in_table: bool) {
+    row[1].height += row[0].height + row[2].height + if ends_in_table { PT_MM / 20. } else { 0. };
+    row[0].height = 0.;
+    row[2].height = 0.;
+}
+
+fn word_question_row_tail(reading: &[Block], office: bool) -> Option<bool> {
+    (office && crate::box_contract::needs_question_row(reading))
+        .then(|| crate::box_contract::ends_in_docx_table(reading))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn blocks_with_cell_leading_and_spec(
     contents: &[Block],
@@ -1064,7 +1132,7 @@ fn blocks_with_cell_leading_and_spec(
                 out.push(Unit::space(*gap_before_mm));
                 out.push(Unit::with_pictures(measured, picture_count(content)));
             }
-            Block::Paragraph { content } => {
+            Block::Paragraph { content } | Block::AnswerHeading { content } => {
                 let line_spacing = if spacing.tight_line_spacing {
                     spec.tight_line_spacing
                 } else {
@@ -1452,9 +1520,9 @@ fn blocks_with_cell_leading_and_spec(
     Some(out)
 }
 
-fn append_working_lines(units: &mut Vec<Unit>, question: &ExportQuestion, line_height: f64) {
+fn append_working_lines(units: &mut Vec<Unit>, question: &ExportQuestion, teacher: bool, line_height: f64) {
     // Working lines can start a new page independently of the last reading unit.
-    units.extend((0..question.answer_lines).map(|_| Unit::body(line_height, false)));
+    units.extend((0..question.working_line_count(teacher)).map(|_| Unit::body(question.working_line_height(line_height), false)));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1475,10 +1543,13 @@ fn group(
         if question.starts_new_page() {
             units.push(Unit::page_break());
         }
-        units.push(Unit::space(spacing.leading_pt * PT_MM));
+        let body_start = units.len();
+        if question.section_heading.is_none() {
+            units.push(Unit::space(spacing.leading_pt * PT_MM));
+        }
         let body = question.numbered_body_blocks(first + offset + 1);
-        units.extend(blocks_with_cell_leading_and_spec(
-            &body,
+        let reading = blocks_with_cell_leading_and_spec(
+            crate::model::split_working_tail(&body).0,
             body_width,
             spacing,
             scale,
@@ -1487,7 +1558,13 @@ fn group(
             0.,
             spec,
             Some(question),
-        )?);
+        )?;
+        units.extend(fitted_print_body(reading, spec, word_question_row_tail(crate::model::split_working_tail(&body).0, spacing.office)));
+        if question.section_heading.is_some() {
+            let body = units.split_off(body_start);
+            units.extend(with_section_heading(question, body, spec, metrics)?);
+        }
+        append_working_lines(&mut units, question, teacher, spec.answer_line_height_mm);
         if teacher {
             if let Some(answer) = question.answer.as_ref().filter(|answer| answer.reviewed) {
                 units.extend(blocks_with_cell_leading_and_spec(
@@ -1502,8 +1579,6 @@ fn group(
                     None,
                 )?);
             }
-        } else if question.kind == crate::QuestionKind::Solution {
-            append_working_lines(&mut units, question, spec.answer_line_height_mm);
         }
     }
     Some(units)
@@ -1557,14 +1632,25 @@ pub fn fit_print_pages_for_output_with_progress(
     office: bool,
     progress: &mut dyn FnMut(LayoutProgress),
 ) -> Value {
+    fit_cancellable(document,metrics,office,progress,&||false)
+}
+
+pub(crate) fn fit_cancellable(
+    document: &mut ExportDocument,
+    metrics: &impl PrintMetrics,
+    office: bool,
+    progress: &mut dyn FnMut(LayoutProgress),
+    cancelled: &dyn Fn()->bool,
+) -> Value {
     let pass_metrics = PassMetrics::new(metrics);
     let metrics = &pass_metrics;
     let preexisting = document
         .questions
         .iter()
-        .any(|q| q.compact_spacing || q.spacing_reduction > 0 || q.tight_line_spacing);
+        .any(|q| q.compact_spacing || q.spacing_reduction > 0 || q.tight_line_spacing || q.extra_leading_pt > 0 || q.extra_working_line_percent > 0);
     let original = document.clone();
-    let (mut report, reserved) = fit_reporting(document, metrics, progress);
+    let (mut report, reserved) = fit_reporting(document, metrics, progress,cancelled);
+    if cancelled(){return Value::Null;}
     if !preexisting {
         progress(LayoutProgress {
             stage: "恢复无效压缩",
@@ -1592,6 +1678,10 @@ pub fn fit_print_pages_for_output_with_progress(
     }
     progress(LayoutProgress { stage: "复核解答题正文", percent: 99, done: 0, total: 0 });
     report["solution_text_preference"] = figure_choices::relax_solutions(document, metrics, office);
+    if !preexisting {
+        report["page_spacing_expansion"] = page_tail::expand_output_tail(document, metrics, office);
+    }
+    page_tail::mark_fitting_bodies(document, metrics, office);
     progress(LayoutProgress {
         stage: "排版完成",
         percent: 100,
@@ -1603,13 +1693,14 @@ pub fn fit_print_pages_for_output_with_progress(
 
 pub fn fit_print_pages(document: &mut ExportDocument, metrics: &impl PrintMetrics) -> Value {
     let pass_metrics = PassMetrics::new(metrics);
-    fit_reporting(document, &pass_metrics, &mut |_| {}).0
+    fit_reporting(document, &pass_metrics, &mut |_| {},&||false).0
 }
 
 fn fit_reporting(
     document: &mut ExportDocument,
     metrics: &(impl PrintMetrics + ?Sized),
     progress: &mut dyn FnMut(LayoutProgress),
+    cancelled: &dyn Fn()->bool,
 ) -> (Value, Vec<(usize, usize)>) {
     let body_font_pt = document.layout_spec.body_font_pt;
     let mut report = json!({
@@ -1660,6 +1751,7 @@ fn fit_reporting(
     if !document.figure_choices_done {
         crate::short_flow::arrange(document, metrics);
     }
+    if cancelled(){return (Value::Null,vec![]);}
     let free_automatic = page_tail::resizable_owners(&original_choices);
     let whole = page_tail::arrange_with_progress(
         document,
@@ -1679,6 +1771,7 @@ fn fit_reporting(
     );
     report["whole_page_tail"] = whole.report;
     let mut reselections = vec![];
+    if cancelled(){return (Value::Null,vec![]);}
     for failed in whole.exhausted {
         progress(LayoutProgress {
             stage: "复核页尾排版方案",
@@ -1708,7 +1801,9 @@ fn fit_reporting(
     }
     report["whole_page_tail"]["layout_reselection_attempts"] = reselections.into();
     progress(LayoutProgress { stage: "检查解答题分页", percent: 58, done: 0, total: 0 });
+    if cancelled(){return (Value::Null,vec![]);}
     report["individual_solution_recovery"] = figure_choices::recover_solutions(document, metrics);
+    if cancelled(){return (Value::Null,vec![]);}
     report["additional_page_tail"] = page_tail::arrange_with_progress(
         document,
         metrics,
@@ -1725,6 +1820,7 @@ fn fit_reporting(
             });
         },
     ).report;
+    if cancelled(){return (Value::Null,vec![]);}
     report["single_reader_page_tail"] = page_tail::arrange_with_progress(
         document,
         metrics,
@@ -1741,6 +1837,7 @@ fn fit_reporting(
             });
         },
     ).report;
+    if cancelled(){return (Value::Null,vec![]);}
     report["combined_page_tail"] = page_tail::combine_with_progress(
         document,
         metrics,
@@ -1754,6 +1851,7 @@ fn fit_reporting(
             });
         },
     );
+    if cancelled(){return (Value::Null,vec![]);}
     let joint = page_tail::joint_reselect(
         document,
         metrics,
@@ -1768,6 +1866,7 @@ fn fit_reporting(
             });
         },
     );
+    if cancelled(){return (Value::Null,vec![]);}
     report["joint_page_tail"] = joint.report;
     if crate::layout_engine::detailed_report() {
         report["page_tail_trace"] = report["whole_page_tail"]["trace"].clone();

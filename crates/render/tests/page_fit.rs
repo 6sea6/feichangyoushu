@@ -40,9 +40,16 @@ fn sizes(doc:&ExportDocument)->Vec<(f64,f64,Vec<u8>)>{
 }
 #[test]
 fn comfortable_and_unknown_geometry_leave_the_export_unchanged(){
-    for (height,known) in [(150.,true),(204.,false),(230.,true)]{
+    for (height,known) in [(150.,true),(204.,false)]{
         let mut doc=fixture(height,"Figure label");let before=doc.clone();fit_print_pages(&mut doc,&Metrics(known));assert_eq!(doc,before);
     }
+    // A nearly full-page diagram may need its surrounding gap tightened under
+    // the title. Both diagrams and their original dimensions must survive.
+    let mut tall = fixture(230., "Figure label");
+    let original = tall.clone();
+    fit_print_pages(&mut tall, &Metrics(true));
+    for q in &mut tall.questions { q.spacing_reduction = 0; }
+    assert_eq!(tall, original);
     struct NoHeight;
     impl PrintMetrics for NoHeight{
         fn text_width_pt(&self,text:&str,font:f64)->Option<f64>{Metrics(true).text_width_pt(text,font)}

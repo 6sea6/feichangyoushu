@@ -5,35 +5,41 @@ use crate::{
     export_tree::{self, Node, Tree},
     learning::question_record,
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, types::ValueRef};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap},
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::OnceLock,
 };
 
 mod vocabulary;
-mod cache;
+pub(crate) mod cache;
 mod quality;
+pub mod models;
+pub mod edges;
+mod candidates;
 pub use quality::semantic_text;
 
 pub const NOTE: &str = "【AI参考解析（待教师审核）】";
-pub const TABLES: [&str; 3] = [
+pub const TABLES: [&str; 4] = [
     "retrieval_profiles",
     "solution_drafts",
     "recommendation_feedback",
+    "recommendation_edges",
 ];
 pub(crate) fn initialize(db: &Connection) -> Result<(), CoreError> {
     cache::clear(db)?;
-    for table in TABLES {
+    for table in &TABLES[..3] {
         db.execute_batch(&format!(
             "CREATE TABLE IF NOT EXISTS {table}(id TEXT PRIMARY KEY,payload TEXT NOT NULL);"
         ))?;
     }
-    Ok(())
+    edges::initialize(db)
 }
 fn invalid(s: impl Into<String>) -> CoreError {
     CoreError::InvalidInput(s.into())
@@ -84,6 +90,18 @@ pub struct Route {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Part {
+    /// Explicit empty means this part does not use a taxonomy capability.
+    /// Missing preserves the catalogue's conservative compatibility default.
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub taxonomy_intents: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub model_id: Option<String>,
+    #[serde(default, skip_serializing_if="Vec::is_empty")]
+    pub secondary_models: Vec<String>,
+    #[serde(default, skip_serializing_if="String::is_empty")]
+    pub solution_summary: String,
+    #[serde(default, skip_serializing_if="Vec::is_empty")]
+    pub anchors: Vec<String>,
     #[serde(default)]
     pub variants: Vec<String>,
     pub scope: String,
@@ -140,8 +158,8 @@ pub struct Sidecar {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct StoredProfile {
-    pub profile: Profile,
+pub struct StoredProfile<P=Profile> {
+    pub profile: P,
     pub state: String,
     /// Verified at import, never supplied by the sidecar. A changed raw body falls
     /// back to the semantic digest (layout edits may still be equivalent).
@@ -191,8 +209,9 @@ pub fn anchors() -> &'static Value {
     })
 }
 pub fn parse(bytes: &[u8]) -> Result<Sidecar, CoreError> {
-    let raw =
+    let mut raw =
         crate::strict_json::parse(bytes, 16 * 1024 * 1024).map_err(|e| invalid(e.to_string()))?;
+    models::normalize_input(&mut raw)?;
     let s: Sidecar = serde_json::from_value(raw)?;
     validate(&s)?;
     if s.entries.iter().any(|p|p.quality_version==1 && p.status=="usable" && p.solution_draft.is_none()) {
@@ -204,7 +223,7 @@ fn unknown_domain() -> String { "unknown".into() }
 fn is_zero(n:&u32)->bool{*n==0}
 pub fn validate(s: &Sidecar) -> Result<(), CoreError> {
     if s.format != "math-bank-retrieval"
-        || s.version != 1
+        || !matches!(s.version,1|2)
         || s.entries.is_empty()
         || s.entries.len() > 10000
     {
@@ -212,7 +231,10 @@ pub fn validate(s: &Sidecar) -> Result<(), CoreError> {
     }
     let mut seen = BTreeSet::new();
     for p in &s.entries {
-        vocabulary::validate(p)?;
+        if s.version==2 { models::validate(p)?; } else {
+            if p.semantic_version==2 || p.parts.iter().any(|x|x.model_id.is_some()){return Err(invalid("V2模型须使用version 2"));}
+            vocabulary::validate(p)?;
+        }
         quality::profile(p)?;
         if !text(&p.source_key)
             || !seen.insert(&p.source_key)
@@ -308,7 +330,7 @@ pub fn validate(s: &Sidecar) -> Result<(), CoreError> {
         }
         for part in &p.parts {
             if !text(&part.scope)
-                || !matches!(
+                || !(p.semantic_version==2 && models::valid_goal(&part.goal)) && !matches!(
                     part.goal.as_str(),
                     "min_path"
                         | "min_perimeter"
@@ -359,7 +381,7 @@ pub fn validate(s: &Sidecar) -> Result<(), CoreError> {
             }
         }
         if p.status == "usable"
-            && !p
+            && p.semantic_version!=2 && !p
                 .parts
                 .iter()
                 .any(|part| part.routes.iter().any(|r| r.status == "checked"))
@@ -520,12 +542,89 @@ fn source_basis(q:&Value)->String {
         .unwrap_or_else(||vec![q["stem_html"].as_str().unwrap_or("")]);
     hash(serde_json::to_vec(&(1,htmls)).unwrap())
 }
+/// Verified before/after binding for a sanctioned, in-place asset normalization.
+pub(crate) struct AssetRebinding {
+    old_digest: String,
+    old_legacy_digest: String,
+    old_asset_hashes: BTreeMap<String, String>,
+    old_answer_digest: String,
+    old_source_basis: String,
+    pub(crate) new_digest: String,
+    pub(crate) new_asset_hashes: BTreeMap<String, String>,
+    new_answer_digest: String,
+    new_source_basis: String,
+}
+
+impl AssetRebinding {
+    pub(crate) fn new(before: &Value, after: &Value, assets: &Path) -> Result<Self, CoreError> {
+        let (old_digest, old_asset_hashes) = content_digest(before, assets)?;
+        let (new_digest, new_asset_hashes) = content_digest(after, assets)?;
+        Ok(Self {
+            old_digest,
+            old_asset_hashes,
+            old_legacy_digest: legacy_digest(before, assets)?,
+            old_answer_digest: answer_digest(before),
+            old_source_basis: source_basis(before),
+            new_digest,
+            new_asset_hashes,
+            new_answer_digest: answer_digest(after),
+            new_source_basis: source_basis(after),
+        })
+    }
+
+    pub(crate) fn matches_digest(&self, previous: &str) -> bool {
+        previous == self.old_digest || previous == self.old_legacy_digest
+    }
+
+    pub(crate) fn matches_endpoint(&self, digest: &str, assets: &BTreeMap<String, String>) -> bool {
+        self.matches_digest(digest) && *assets == self.old_asset_hashes
+    }
+
+    pub(crate) fn refresh_digest(&self, digest: &mut Value) -> bool {
+        if digest.as_str().is_some_and(|old| old != self.new_digest && self.matches_digest(old)) {
+            *digest = self.new_digest.clone().into();
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn refresh_profile(&self, stored: &mut Value) -> Result<bool, CoreError> {
+        let profile = &stored["profile"];
+        if stored["state"] == "stale" || !profile["content_digest"].as_str().is_some_and(|digest| {
+            self.matches_digest(digest)
+        }) || profile["asset_hashes"] != serde_json::to_value(&self.old_asset_hashes)? {
+            return Ok(false);
+        }
+        // Match the existing runtime binding, including the canonical fallback for
+        // layout-only differences and legacy sidecars.
+        let old_basis = stored["source_basis"].as_str();
+        let canonical = stored["canonical_digest"].as_str();
+        if old_basis != Some(&self.old_source_basis)
+            && !canonical.map_or_else(|| self.matches_digest(profile["content_digest"].as_str().unwrap()),
+                |digest| digest == self.old_digest)
+        {
+            return Ok(false);
+        }
+
+        let answer_matches = profile["answer_digest"] == self.old_answer_digest;
+        let previous = stored.clone();
+        stored["profile"]["content_digest"] = self.new_digest.clone().into();
+        stored["profile"]["asset_hashes"] = serde_json::to_value(&self.new_asset_hashes)?;
+        if answer_matches {
+            stored["profile"]["answer_digest"] = self.new_answer_digest.clone().into();
+        }
+        stored["canonical_digest"] = self.new_digest.clone().into();
+        stored["source_basis"] = self.new_source_basis.clone().into();
+        Ok(*stored != previous)
+    }
+}
 fn binding_current(q:&Value,p:&StoredProfile,assets:&Path,checked:&mut HashMap<String,Option<String>>,batch:Option<&cache::AssetBatch>)->bool {
     binding_with_basis(q,p,assets,checked,batch,&source_basis(q))
 }
-fn binding_with_basis(q:&Value,p:&StoredProfile,assets:&Path,checked:&mut HashMap<String,Option<String>>,batch:Option<&cache::AssetBatch>,basis:&str)->bool {
+fn binding_with_basis<P:std::borrow::Borrow<Profile>>(q:&Value,p:&StoredProfile<P>,assets:&Path,checked:&mut HashMap<String,Option<String>>,batch:Option<&cache::AssetBatch>,basis:&str)->bool {
+    let profile=p.profile.borrow();
     if p.source_basis.as_deref()==Some(basis) {
-        return p.profile.asset_hashes.iter().all(|(name,expected)| {
+        return profile.asset_hashes.iter().all(|(name,expected)| {
             let actual=checked.entry(name.clone()).or_insert_with(|| {
                 let relative=name.strip_prefix("/assets/")?;
                 crate::course_validation::asset_name(&format!("assets/{relative}"),false).ok()?;
@@ -535,8 +634,8 @@ fn binding_with_basis(q:&Value,p:&StoredProfile,assets:&Path,checked:&mut HashMa
         });
     }
     let canonical=content_digest(q,assets).map(|v|v.0).ok();
-    canonical.as_deref()==Some(p.canonical_digest.as_deref().unwrap_or(&p.profile.content_digest))
-        || p.canonical_digest.is_none() && legacy_digest(q,assets).ok().as_deref()==Some(&p.profile.content_digest)
+    canonical.as_deref()==Some(p.canonical_digest.as_deref().unwrap_or(&profile.content_digest))
+        || p.canonical_digest.is_none() && legacy_digest(q,assets).ok().as_deref()==Some(&profile.content_digest)
 }
 pub fn answer_digest(q: &Value) -> String {
     hash(q["answer_html"].as_str().unwrap_or("").trim().as_bytes())
@@ -602,18 +701,104 @@ fn read<T: serde::de::DeserializeOwned>(
     table: &str,
     key: &str,
 ) -> Result<Option<T>, CoreError> {
-    let p: Option<String> = db
-        .query_row(
-            &format!("SELECT payload FROM {table} WHERE id=?"),
-            [key],
-            |r| r.get(0),
-        )
-        .optional()?;
-    p.map(|p| serde_json::from_str(&p).map_err(CoreError::from))
-        .transpose()
+    let mut stmt = db.prepare_cached(&format!("SELECT payload FROM {table} WHERE id=?"))?;
+    let mut rows = stmt.query([key])?;
+    let Some(row) = rows.next()? else { return Ok(None); };
+    let value = row.get_ref(0)?;
+    let payload = if table == "solution_drafts" {
+        decode_draft_payload(value, MAX_DRAFT_BYTES)?
+    } else {
+        Cow::Borrowed(value.as_str().map_err(|_| invalid("检索记录不是文本"))?)
+    };
+    Ok(Some(serde_json::from_str(&payload)?))
 }
+
+pub(crate) const MAX_DRAFT_BYTES: usize = 16 * 1024 * 1024;
+
+pub(crate) fn decode_draft_payload(value: ValueRef<'_>, limit: usize) -> Result<Cow<'_, str>, CoreError> {
+    let limit = limit.min(MAX_DRAFT_BYTES);
+    let bytes = match value {
+        ValueRef::Text(bytes) if bytes.len() <= limit => Cow::Borrowed(bytes),
+        ValueRef::Blob(bytes) if bytes.starts_with(&[0x1f, 0x8b]) => {
+            let mut decoder = flate2::bufread::GzDecoder::new(bytes);
+            let mut raw = Vec::new();
+            decoder.by_ref().take(limit as u64 + 1).read_to_end(&mut raw)
+                .map_err(|e| invalid(format!("草稿 gzip 无效：{e}")))?;
+            if raw.len() > limit || !decoder.into_inner().is_empty() {
+                return Err(invalid("草稿超出解压限制或 gzip 包含多余数据"));
+            }
+            Cow::Owned(raw)
+        }
+        _ => return Err(invalid("草稿存储格式无效或超出长度限制")),
+    };
+    match bytes {
+        Cow::Borrowed(raw) => Ok(Cow::Borrowed(std::str::from_utf8(raw).map_err(|e| invalid(e.to_string()))?)),
+        Cow::Owned(raw) => Ok(Cow::Owned(String::from_utf8(raw).map_err(|e| invalid(e.to_string()))?)),
+    }
+}
+
+pub(crate) fn encode_draft_payload(payload: &str) -> Result<Vec<u8>, CoreError> {
+    if payload.len() > MAX_DRAFT_BYTES {
+        return Err(invalid("草稿超过存储长度限制"));
+    }
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(payload.as_bytes())?;
+    Ok(encoder.finish()?)
+}
+
+/// Measure logical payload savings, optionally converting legacy records in the caller's transaction.
+pub(crate) fn compress_legacy_drafts(db: &Connection, apply: bool) -> Result<(usize, u64), CoreError> {
+    if !crate::curriculum::exists(db, "solution_drafts")? {
+        return Ok((0, 0));
+    }
+    let mut cursor = None::<i64>;
+    let mut count = 0;
+    let mut savings = 0i64;
+    loop {
+        let previous = cursor;
+        let sql = if cursor.is_some() {
+            "SELECT rowid,payload FROM solution_drafts WHERE rowid>? AND typeof(payload)='text' ORDER BY rowid LIMIT 32"
+        } else {
+            "SELECT rowid,payload FROM solution_drafts WHERE typeof(payload)='text' ORDER BY rowid LIMIT 32"
+        };
+        let mut stmt = db.prepare_cached(sql)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(cursor))?;
+        let mut updates = Vec::new();
+        while let Some(row) = rows.next()? {
+            let row_id = row.get(0)?;
+            let raw = decode_draft_payload(row.get_ref(1)?, MAX_DRAFT_BYTES)?;
+            let compressed = encode_draft_payload(&raw)?;
+            savings += raw.len() as i64 - compressed.len() as i64;
+            count += 1;
+            cursor = Some(row_id);
+            if apply {
+                updates.push((row_id, compressed));
+            }
+        }
+        drop(rows);
+        if apply {
+            let mut write = db.prepare_cached("UPDATE solution_drafts SET payload=? WHERE rowid=?")?;
+            for (id, compressed) in updates {
+                write.execute(params![compressed, id])?;
+            }
+        }
+        if cursor == previous {
+            break;
+        }
+    }
+    Ok((count, savings.max(0) as u64))
+}
+
 fn write<T: Serialize>(db: &Connection, table: &str, key: &str, v: &T) -> Result<(), CoreError> {
-    db.execute(&format!("INSERT INTO {table}(id,payload) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload"),params![key,serde_json::to_string(v)?])?;
+    let raw = serde_json::to_string(v)?;
+    let mut stmt = db.prepare_cached(&format!(
+        "INSERT INTO {table}(id,payload) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload"
+    ))?;
+    if table == "solution_drafts" {
+        stmt.execute(params![key, encode_draft_payload(&raw)?])?;
+    } else {
+        stmt.execute(params![key, raw])?;
+    }
     Ok(())
 }
 fn question_by_source(db: &Connection, key: &str) -> Result<Value, CoreError> {
@@ -700,6 +885,7 @@ pub(crate) fn prepare_export(
             "retrieval_profile",
             "solution_drafts",
             "retrieval_profiles",
+            "recommendation_edges",
         ] {
             o.remove(k);
         }
@@ -758,13 +944,28 @@ fn preview(db: &Connection, s: &Sidecar, assets: &Path) -> Result<Value, CoreErr
         json!({"token":hash(serde_json::to_vec(&json!([s,baselines]))?),"items":items,"conflicts":items.iter().filter(|v|v["status"]=="conflict").count()}),
     )
 }
+/// Called after parsing has passed all strict format and export checks.
+pub fn validation_summary(s: &Sidecar) -> Value {
+    let mut report=quality::StyleReport::default();
+    for p in &s.entries { report.entry(p,None); }
+    report.finish(s.entries.len(),false)
+}
+
 impl Workspace {
     /// Reads every source page without changing the question or enrichment tables.
     pub fn retrieval_validate_source(&self,s:&Sidecar)->Result<Value,CoreError>{
         validate(s)?;
         let db=self.connection()?;
-        for p in &s.entries { quality::bound(&question_by_source(&db,&p.source_key)?,p)?; }
-        Ok(json!({"valid":true,"entries":s.entries.len(),"source_checked":true,"teacher_reviewed":false}))
+        let mut report=quality::StyleReport::default();
+        for p in &s.entries {
+            let q=question_by_source(&db,&p.source_key)?;quality::bound(&q,p)?;
+            report.entry(p,Some(&q));
+            if s.version==2 {
+                edges::bound(&q,&p.content_digest,&p.asset_hashes,&self.config().assets_path())?;
+                if answer_digest(&q)!=p.answer_digest {return Err(invalid("原答案摘要不一致"));}
+            }
+        }
+        Ok(report.finish(s.entries.len(),true))
     }
     pub fn retrieval_preview(&self, s: &Sidecar) -> Result<Value, CoreError> {
         {
@@ -922,7 +1123,7 @@ impl Workspace {
             updated.as_object_mut().unwrap().remove("id");
             tx.execute(
                 "UPDATE questions SET payload=? WHERE id=?",
-                params![serde_json::to_string(&updated)?, r.id],
+                params![crate::stem::encode(&updated)?, r.id],
             )?;
             crate::projection::project_question_tracking_catalog(&tx, r.id, &updated)?;
             d.state = "adopted".into();
@@ -966,7 +1167,7 @@ impl Workspace {
     }
 }
 
-pub(crate) fn validate_persisted(db: &Connection) -> Result<(), CoreError> {
+pub(crate) fn validate_persisted(db: &Connection, max_payload: usize) -> Result<(), CoreError> {
     let exists: Vec<_> = TABLES
         .iter()
         .map(|t| crate::curriculum::exists(db, t))
@@ -974,14 +1175,22 @@ pub(crate) fn validate_persisted(db: &Connection) -> Result<(), CoreError> {
     if exists.iter().all(|e| !*e) {
         return Ok(());
     }
-    if exists.iter().any(|e| !*e) {
+    if exists[..3].iter().any(|e| !*e) {
         return Err(invalid("检索业务表不完整"));
     }
-    for table in TABLES {
+    for table in &TABLES[..3] {
+        if !crate::curriculum::exists(db,table)? {continue;}
         let mut query = db.prepare(&format!("SELECT id,payload FROM {table}"))?;
-        for row in query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
-            let (key, raw) = row?;
-            match table {
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(0)?;
+            let value = row.get_ref(1)?;
+            let raw = if *table == "solution_drafts" {
+                decode_draft_payload(value, max_payload)?
+            } else {
+                Cow::Borrowed(value.as_str().map_err(|_| invalid("检索记录不是文本"))?)
+            };
+            match *table {
                 "retrieval_profiles" => {
                     let p: StoredProfile = serde_json::from_str(&raw)?;
                     if key != p.profile.source_key
@@ -997,7 +1206,7 @@ pub(crate) fn validate_persisted(db: &Connection) -> Result<(), CoreError> {
                     }
                     validate(&Sidecar {
                         format: "math-bank-retrieval".into(),
-                        version: 1,
+                        version: if p.profile.semantic_version==2 {2}else{1},
                         entries: vec![p.profile],
                     })?;
                 }
@@ -1029,10 +1238,10 @@ pub(crate) fn validate_persisted(db: &Connection) -> Result<(), CoreError> {
             }
         }
     }
-    Ok(())
+    edges::validate_persisted(db)
 }
 
-pub(crate) fn read_profiles(db: &Connection) -> Result<(HashMap<i64, Profile>, BTreeSet<i64>), CoreError> {
+pub(crate) fn read_profiles(db: &Connection) -> Result<(HashMap<i64,std::sync::Arc<Profile>>, BTreeSet<i64>), CoreError> {
     let assets = assets_for(db)?;
     let rows = cache::profile_rows(db)?;
     let mut result = HashMap::new();
@@ -1048,10 +1257,12 @@ pub(crate) fn read_profiles(db: &Connection) -> Result<(HashMap<i64, Profile>, B
     }
     Ok((result,quarantined))
 }
+pub(crate) fn track_read_cache(db:&Connection)->Result<(),CoreError>{cache::track(db)}
 pub(crate) fn clear_read_cache(db:&Connection)->Result<(),CoreError>{cache::clear(db)}
 
 pub(crate) fn compare(a: &Profile, b: &Profile) -> Option<crate::geometry_evidence::Decision> {
     if domain(a) != domain(b) { return None; }
+    if a.semantic_version==2 || b.semantic_version==2 {return models::compare(a,b,true);}
     let mut best = None;
     for x in &a.parts {
         for y in &b.parts {
@@ -1120,6 +1331,10 @@ pub(crate) fn compare(a: &Profile, b: &Profile) -> Option<crate::geometry_eviden
     best.map(|(_,d)|d)
 }
 pub(crate) fn term_compatible(p:&Profile,term:&str)->bool{
+    if p.semantic_version==2 {
+        if let Some(scopes)=models::term_support(p,term){return !scopes.is_empty();}
+        return true;
+    }
     if crate::geometry_evidence::term_intent(term).is_some() {return !term_support(p,term).is_empty();}
     let has=|kind,code|vocabulary::contains_code(p,kind,code);
     let focus=crate::geometry_evidence::focused_concept(term);
@@ -1131,6 +1346,7 @@ pub(crate) fn term_compatible(p:&Profile,term:&str)->bool{
 /// Read-time inverted capability evidence from controlled, checked routes. Background
 /// conditions alone cannot claim use of a theorem, nor its converse.
 pub(crate) fn term_support(p:&Profile,term:&str)->Vec<String>{
+    if p.semantic_version==2 {return models::term_support(p,term).unwrap_or_default();}
     use crate::geometry_evidence::TermIntent::*;
     let Some(intent)=crate::geometry_evidence::term_intent(term) else{return vec![];};
     p.parts.iter().filter(|part|part.routes.iter().any(|r|{
@@ -1152,34 +1368,61 @@ pub(crate) fn term_support(p:&Profile,term:&str)->Vec<String>{
         }
     })).map(|part|part.scope.clone()).collect()
 }
-pub(crate) fn domain(p: &Profile) -> &str { vocabulary::domain(p) }
+pub(crate) fn domain(p: &Profile) -> &str { if p.semantic_version==2 {&p.domain}else{vocabulary::domain(p)} }
 pub(crate) fn supported_decision(
     a: Option<&Profile>, b: Option<&Profile>, local: crate::geometry_evidence::Decision,
     local_a: &crate::geometry_evidence::Profile, local_b: &crate::geometry_evidence::Profile,
 ) -> crate::geometry_evidence::Decision {
+    let semantic=a.zip(b).and_then(|(a,b)|compare(a,b));
+    supported_with_semantic(a,b,local,local_a,local_b,semantic)
+}
+fn supported_with_semantic(
+    a:Option<&Profile>,b:Option<&Profile>,local:crate::geometry_evidence::Decision,
+    local_a:&crate::geometry_evidence::Profile,local_b:&crate::geometry_evidence::Profile,
+    semantic:Option<crate::geometry_evidence::Decision>,
+)->crate::geometry_evidence::Decision{
     let deny = |reason: &str| crate::geometry_evidence::Decision {
         eligible:false, conflict:true, reason:reason.into(), original_scope:"整题".into(), candidate_scope:"整题".into(), match_kind:"insufficient".into()
     };
+    let whole_text = || crate::geometry_evidence::Decision {
+        eligible: true, conflict: false, reason: String::new(),
+        original_scope: "整题".into(), candidate_scope: "整题".into(), match_kind: "text_reference".into(),
+    };
     match (a,b) {
         (Some(a),Some(b)) => {
-            if let Some(d) = compare(a,b) { return d; }
+            if let Some(d) = semantic { return d; }
             if domain(a) == "geometry" || domain(b) == "geometry" {
                 let mut d=deny("制包自检路线未达到默认配练门槛，教材词条契合须单独核验");
                 d.conflict=domain(a)!=domain(b);
                 return d;
             }
+            if a.semantic_version == 2 && b.semantic_version == 2 {
+                if models::is_concept_only(a) != models::is_concept_only(b)
+                    || !models::shares_primary_model(a, b)
+                {
+                    let mut d = deny("V2代数模型或任务类型不一致，暂不经文本回退默认配练");
+                    d.conflict = false;
+                    return d;
+                }
+            }
             // Validated algebra profiles override visual-background heuristics. Lexical/formula
             // evidence still has to pass the normal ranking threshold (no zero-score promotion).
-            let mut d = local;
-            d.eligible=true; d.conflict=false; d.reason.clear(); d.match_kind="text_reference".into(); d
+            whole_text()
         }
         (Some(p),None)|(None,Some(p)) => {
             let other = if a.is_some() { local_b } else { local_a };
             if domain(p) == "geometry" {
-                return deny("仅一侧有检验路线，旧题条件不足以确认同类；可浏览教材参考");
+                let mut d = deny("仅一侧有检验路线，旧题条件不足以确认同类；可浏览教材参考");
+                d.conflict = !other.geometry;
+                return d;
+            }
+            if p.semantic_version == 2 && models::is_concept_only(p) {
+                let mut d = deny("概念定义题暂不经文本回退直接配练");
+                d.conflict = other.geometry;
+                return d;
             }
             if !other.geometry {
-                let mut d=local;d.eligible=true;d.conflict=false;d.reason.clear();d.match_kind="text_reference".into();return d;
+                return whole_text();
             }
             deny("旧题领域或任务与制包描述不一致")
         }
@@ -1188,14 +1431,48 @@ pub(crate) fn supported_decision(
 }
 
 pub(crate) struct ReadContext {
-    pub profiles: HashMap<i64, Profile>,
+    // One source and one immutable rejection set per request.
+    semantic:std::cell::RefCell<HashMap<(i64,bool,bool),Option<crate::geometry_evidence::Decision>>>,
+    pub profiles: HashMap<i64,std::sync::Arc<Profile>>,
     pub quarantined: BTreeSet<i64>,
     pub feedback: HashMap<i64, crate::geometry_evidence::Decision>,
+    pub edges: HashMap<i64, crate::geometry_evidence::Decision>,
+    pub equivalent_edges: BTreeSet<i64>,
+    pub edge_rejections: edges::ScopeRejections,
+    pub reverse_text_veto: BTreeSet<i64>,
 }
 impl ReadContext {
     pub fn load(db: &Connection, id: i64) -> Result<Self, CoreError> {
         let (profiles,quarantined)=read_profiles(db)?;
-        Ok(Self { profiles, quarantined, feedback: feedback_decisions(db,id)? })
+        let edges::Judgements {selected:edges,equivalent:equivalent_edges,rejected:edge_rejections,reverse_text_veto}=edges::decisions(db,id,&profiles)?;
+        Ok(Self { semantic:Default::default(),edges, equivalent_edges, edge_rejections, reverse_text_veto, profiles, quarantined, feedback: feedback_decisions(db,id)? })
+    }
+    pub fn semantic_pair(&self,id:i64,other:i64,filtered:bool,automatic:bool)->Option<crate::geometry_evidence::Decision>{
+        let rejected=self.edge_rejections.get(&other).filter(|set|filtered && !set.is_empty());
+        self.semantic.borrow_mut().entry((other,rejected.is_some(),automatic)).or_insert_with(||{
+            let (a,b)=self.profiles.get(&id).zip(self.profiles.get(&other))?;
+            if automatic && rejected.is_none(){compare(a,b)}
+            else {models::compare_filtered(a,b,automatic,&|x,y|edges::scope_allowed(rejected,x,y))}
+        }).clone()
+    }
+    pub fn fallback(&self,id:i64,other:i64,a:&crate::geometry_evidence::Profile,b:&crate::geometry_evidence::Profile)->crate::geometry_evidence::Decision {
+        let left=self.profiles.get(&id).map(AsRef::as_ref);
+        let right=self.profiles.get(&other).map(AsRef::as_ref);
+        let rejected=self.edge_rejections.get(&other);
+        let d=if rejected.is_some_and(|set|!set.is_empty()){
+            edges::fallback(left,right,a,b,rejected)
+        }else{
+            supported_with_semantic(left,right,crate::geometry_evidence::compare(a,b),a,b,self.semantic_pair(id,other,false,true))
+        };
+        if d.match_kind == "text_reference" && self.reverse_text_veto.contains(&other) {
+            return crate::geometry_evidence::Decision {
+                eligible: false, conflict: false,
+                reason: "反向已有精判拒绝，暂不经文本回退默认配练".into(),
+                original_scope: "整题".into(), candidate_scope: "整题".into(),
+                match_kind: "insufficient".into(),
+            };
+        }
+        d
     }
 }
 
@@ -1203,22 +1480,53 @@ pub(crate) fn related(db: &Connection, id: i64, limit: usize, context: &ReadCont
     let profiles = &context.profiles;
     let mut result = vec![];
     let feedback = &context.feedback;
-    let Some(original) = profiles.get(&id) else {
-        return Ok(result);
-    };
-    let mut ids: Vec<_> = profiles.keys().copied().collect();
-    ids.sort_unstable();
+    if context.quarantined.contains(&id){return Ok(result);}
+    let original=profiles.get(&id);
+    let mut unjudged_references=0;
+    let mut ids: Vec<_> = profiles.keys().chain(context.edges.keys()).chain(feedback.keys()).copied().collect();
+    ids.sort_unstable();ids.dedup();
+    // Reviewed references precede unjudged model browsing, just as default items do.
+    ids.sort_by_key(|id| (if feedback.contains_key(id) {0} else if context.edges.contains_key(id) {1} else {2},*id));
     for other in ids {
         if other == id || selected.contains(&other) || feedback.get(&other).is_some_and(|d| d.conflict) {
             continue;
         }
-        let candidate = &profiles[&other];
-        if domain(original) != domain(candidate) || compare(original, candidate).is_some() {
+        if context.quarantined.contains(&other) {continue;}
+        let override_decision=feedback.get(&other).or_else(||context.edges.get(&other));
+        if let Some(d)=override_decision {
+            if d.conflict || d.eligible {continue;}
+            let mut q=question_record(db,other)?;
+            crate::projection::strip_to_card_record(&mut q);
+            q["original_scope"]=d.original_scope.clone().into();q["candidate_scope"]=d.candidate_scope.clone().into();
+            q["match_kind"]=d.match_kind.clone().into();q["recommendation_reason"]=if context.edges.contains_key(&other) && !feedback.contains_key(&other) {format!("静态精判参考：{}",d.reason)}else{d.reason.clone()}.into();
+            result.push(q);if result.len()>=limit{break;}continue;
+        }
+        let Some((original,candidate))=original.zip(profiles.get(&other)) else {continue;};
+        if original.semantic_version==2 || candidate.semantic_version==2 {
+            if context.semantic_pair(id,other,true,true).is_none() && unjudged_references<models::UNJUDGED_REFERENCE_LIMIT {
+                if let Some(d)=context.semantic_pair(id,other,true,false) {
+                    let mut q=question_record(db,other)?;crate::projection::strip_to_card_record(&mut q);
+                    q["original_scope"]=d.original_scope.into();q["candidate_scope"]=d.candidate_scope.into();
+                    q["match_kind"]="related".into();q["recommendation_reason"]=d.reason.into();
+                    unjudged_references+=1;result.push(q);if result.len()>=limit{break;}
+                }
+            }continue;
+        }
+        let comparable = if context.edge_rejections.contains_key(&other) {
+            original.parts.iter().any(|a| candidate.parts.iter().any(|b| {
+                if !edges::scope_allowed(context.edge_rejections.get(&other), &a.scope, &b.scope) {return false;}
+                let mut x=original.as_ref().clone();x.parts=vec![a.clone()];
+                let mut y=candidate.as_ref().clone();y.parts=vec![b.clone()];
+                compare(&x,&y).is_some()
+            }))
+        } else {context.semantic_pair(id,other,false,true).is_some()};
+        if domain(original) != domain(candidate) || comparable {
             continue;
         }
         let mut found = None;
         for a in &original.parts {
             for b in &candidate.parts {
+                if !edges::scope_allowed(context.edge_rejections.get(&other),&a.scope,&b.scope){continue;}
                 let geometry=domain(original)=="geometry";
                 let quality = a.routes.iter().filter(|r|r.status=="checked").flat_map(|r|b.routes.iter().filter(|s|s.status=="checked").filter_map(move |s|vocabulary::related_route(a,b,r,s,geometry).then(||(vocabulary::pairing_quality(a,b,r,s),vocabulary::route_difference_label(a,b,r,s))))).max_by_key(|v|v.0);
                 let Some((quality,difference))=quality else {
@@ -1312,3 +1620,5 @@ pub(crate) fn feedback_decisions(
     }
     Ok(result)
 }
+
+pub(crate) fn edge_decisions(db:&Connection,id:i64,profiles:&HashMap<i64,std::sync::Arc<Profile>>)->Result<edges::Judgements,CoreError>{edges::decisions(db,id,profiles)}

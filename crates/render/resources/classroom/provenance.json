@@ -10,9 +10,9 @@
   "fit": "max(0.1,min((innerWidth-138)/1600,(innerHeight-24)/900))",
   "files": {
     "arrows.html": "6f5545f1c87e706183cb61ff4e41725c01b7a96219605300e0711bb8db56cade",
-    "runtime.js": "71ee4ea7af0459e5cf9fb75545c295fe4462310dc703beb4135943b124faebdf",
-    "shell.html": "46f9148130b1c667b717c840553248d9667f624bb03e3ef690637d2599f8ac28",
-    "style.html": "6bd4d9ad5153796e198fc19f3b92335e5523ed1773caeefadd8e0bfd62f5cde8"
+    "runtime.js": "fc3224ee6a9e967e41e36d3bf3197dcaf1e21b48f10e68341f162900e06bf82b",
+    "shell.html": "d3d338f5c4fa73b4229e7360882e022618f2be13fe05ee0cc56a1277450dbb28",
+    "style.html": "3e6966ba52dbda3134328b13e7da09fda5e7de354d00317847ece713236a8122"
   },
   "runtime_adaptations": "Original runtime retained; deep-link startup checks declared packed page IDs so a fresh offline reopen can mount the saved question instead of falling back to the root. Editable fallback A-D paragraphs use measured 4/2/1 columns; original page layouts are unchanged.",
   "catalog_adaptations": "Keep semantic paths; flatten sections/topics to inline column subheadings and direct question links. Preserve reference header DOM and styles; reserve touch and footer space through shared catalog planning. Single-source exports omit the unnecessary source selector.",

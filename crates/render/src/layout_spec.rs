@@ -7,6 +7,9 @@ use crate::{RenderError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub(crate) const SECTION_BEFORE_PT: u16 = 8;
+pub(crate) const SECTION_AFTER_PT: u16 = 3;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PrintLayoutSpec {
     pub page_width_mm: f64,

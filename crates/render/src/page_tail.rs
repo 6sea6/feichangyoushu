@@ -12,6 +12,12 @@ pub(super) fn resizable_owners(document: &ExportDocument) -> HashSet<usize> {
     }).collect()
 }
 pub(super) fn audit(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized))->Value{balance::audit(d,m)}
+pub(crate) fn balanced_solution_reflow(before:&ExportDocument,after:&ExportDocument,m:&(impl PrintMetrics + ?Sized))->bool{
+    balance::balanced_solution_reflow(before,after,m)
+}
+pub(super) fn expand_output_tail(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{
+    balance::expand_output_tail(d,m,office)
+}
 pub(super) fn keep_shared_groups(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{balance::keep_shared_groups(d,m,office)}
 pub(super) fn balance_tail(d:&mut ExportDocument,original:&ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{
     balance::balance_tail(d,original,m,office,balance::TailAlternatives::All)
@@ -102,12 +108,36 @@ struct Entry {
 fn one_based_question<S: serde::Serializer>(index: &usize, serializer: S) -> std::result::Result<S::Ok, S::Error> {
     serializer.serialize_u64((*index + 1) as u64)
 }
+// Dense question indices let a complete view share one lookup for both
+// measurements. Preserve first-match semantics even for duplicate starts.
+struct FlowIndex<'a> {
+    starts: Vec<Option<&'a crate::ShortQuestionFlow>>,
+    joins: Vec<bool>,
+}
+impl<'a> FlowIndex<'a> {
+    fn new(d: &'a ExportDocument) -> Self {
+        let mut starts = vec![None; d.questions.len()];
+        let mut joins = vec![false; d.questions.len()];
+        for flow in &d.short_flows {
+            if let Some(slot) = starts.get_mut(flow.first) {
+                slot.get_or_insert(flow);
+            }
+            if let Some(join) = joins.get_mut(flow.first + flow.count) {
+                *join |= crate::short_flow::can_follow_flow(d, flow);
+            }
+        }
+        Self { starts, joins }
+    }
+}
 fn entries(d: &ExportDocument) -> Vec<Entry> {
+    indexed_entries(d, &FlowIndex::new(d))
+}
+fn indexed_entries(d: &ExportDocument, flows: &FlowIndex) -> Vec<Entry> {
     let mut out = vec![];
     let mut first = 0;
     while first < d.questions.len() {
         let mut end = first + 1;
-        if let Some(f) = d.short_flows.iter().find(|f| f.first == first) {
+        if let Some(f) = flows.starts[first] {
             end = first + f.count;
         } else if d.questions[first].figure_group_start {
             while end < d.questions.len() && !d.questions[end - 1].figure_group_end {
@@ -188,13 +218,19 @@ fn write_metrics_probe_hash(
     }
 }
 fn units_for_measurement(d:&ExportDocument,e:Entry,office:bool,m:&(impl PrintMetrics + ?Sized),include_tail:bool,reserve_flow_reference:bool)->Option<Vec<Unit>>{
+    measure_indexed(d,e,office,m,include_tail,reserve_flow_reference,None)
+}
+fn measure_indexed(d:&ExportDocument,e:Entry,office:bool,m:&(impl PrintMetrics + ?Sized),include_tail:bool,reserve_flow_reference:bool,index:Option<&FlowIndex>)->Option<Vec<Unit>>{
     let spec = &d.layout_spec;
     let body_width = spec.body_width_mm();
     let max_red = spec.max_spacing_reduction_pct;
     let answer_line_mm = spec.answer_line_height_mm;
     let mut result = vec![];
-    if d.short_flows.iter().any(|f| f.first == e.first) {
-        let flow=d.short_flows.iter().find(|f|f.first==e.first)?;
+    let flow = match index {
+        Some(index) => index.starts[e.first],
+        None => d.short_flows.iter().find(|f| f.first == e.first),
+    };
+    if let Some(flow) = flow {
         let can_follow = crate::short_flow::can_follow_flow(d, flow);
         let mut h = sha2::Sha256::new();
         use sha2::Digest;
@@ -205,7 +241,7 @@ fn units_for_measurement(d:&ExportDocument,e:Entry,office:bool,m:&(impl PrintMet
         spec.write_layout_hash(&mut h);
         write_metrics_probe_hash(&mut h, m, spec);
         let key: [u8; 32] = h.finalize().into();
-        return cached_pass_units(key, || {
+        let units = cached_pass_units(key, || {
             measured_blocks_with_spec(
                 &crate::short_flow::body(flow, can_follow),
                 body_width,
@@ -216,8 +252,9 @@ fn units_for_measurement(d:&ExportDocument,e:Entry,office:bool,m:&(impl PrintMet
                 0.,
                 reserve_flow_reference,
                 spec,
-            )
-        });
+            ).map(|units| fitted_print_body(units, spec, office.then(|| crate::box_contract::ends_in_docx_table(&crate::short_flow::body(flow, can_follow)))))
+        })?;
+        return with_section_heading(&d.questions[e.first], units, spec, &Reader(m, office));
     }
     for i in e.first..e.end {
         let q = &d.questions[i];
@@ -225,17 +262,22 @@ fn units_for_measurement(d:&ExportDocument,e:Entry,office:bool,m:&(impl PrintMet
         if q.starts_new_page() {
             result.push(Unit::page_break());
         }
-        result.extend(measured_question_body_with_spec(q,i+1,!crate::short_flow::joins_after_flow(d,i),office,m,reserve_flow_reference,spec)?);
+        result.extend(measured_question_body_with_spec(q,i+1,!index.map_or_else(|| crate::short_flow::joins_after_flow(d,i), |idx| idx.starts[i].is_none() && idx.joins[i]),office,m,reserve_flow_reference,spec, !d.questions[e.first].keep_figure_group)?);
+        if include_tail || i + 1 < e.end || d.teacher {
+            super::append_working_lines(&mut result, q, d.teacher, answer_line_mm);
+        }
         if d.teacher {
             if let Some(a) = q.answer.as_ref().filter(|a| a.reviewed) {
                 result.extend(measured_blocks_with_spec(&a.blocks,body_width,reduction,1.,office,m,0.,reserve_flow_reference,spec)?);
             }
-        } else if q.kind == crate::QuestionKind::Solution && (include_tail || i+1<e.end) {
-            super::append_working_lines(&mut result, q, answer_line_mm);
         }
     }
     if d.questions[e.first].keep_figure_group {
-        return Some(unbroken_units(&result)?.to_vec());
+        let mut row = unbroken_units(&result)?;
+        if office {
+            keep_word_row_edges(&mut row, crate::box_contract::ends_in_docx_table(d.questions[e.end-1].body_blocks()));
+        }
+        return Some(row.to_vec());
     }
     Some(result)
 }
@@ -246,16 +288,20 @@ pub(crate) fn selection_question_body(q:&ExportQuestion,number:usize,with_leadin
     selection_question_body_with_spec(q,number,with_leading,office,m,&PrintLayoutSpec::standard_a4())
 }
 pub(crate) fn selection_question_body_with_spec(q:&ExportQuestion,number:usize,with_leading:bool,office:bool,m:&(impl PrintMetrics + ?Sized),spec:&PrintLayoutSpec)->Option<Vec<Unit>>{
-    measured_question_body_with_spec(q,number,with_leading,office,m,true,spec)
+    measured_question_body_with_spec(q,number,with_leading,office,m,true,spec,true)
 }
-fn measured_question_body_with_spec(q:&ExportQuestion,number:usize,with_leading:bool,office:bool,m:&(impl PrintMetrics + ?Sized),reserve_flow_reference:bool,spec:&PrintLayoutSpec)->Option<Vec<Unit>>{
+pub(super) fn measured_question_body_with_spec(q:&ExportQuestion,number:usize,with_leading:bool,office:bool,m:&(impl PrintMetrics + ?Sized),reserve_flow_reference:bool,spec:&PrintLayoutSpec,standalone:bool)->Option<Vec<Unit>>{
+    let with_leading = with_leading && q.section_heading.is_none();
     let mut h = sha2::Sha256::new();
     use sha2::Digest;
     h.update([
         b'Q',
+        u8::from(standalone),
         u8::from(q.number_embedded),
         u8::from(q.score.is_some()),
         q.spacing_reduction,
+        q.extra_leading_pt,
+        q.extra_working_line_percent,
         u8::from(q.compact_spacing),
         u8::from(q.tight_line_spacing),
         u8::from(q.trim_figure_tail),
@@ -273,23 +319,23 @@ fn measured_question_body_with_spec(q:&ExportQuestion,number:usize,with_leading:
     spec.write_layout_hash(&mut h);
     write_metrics_probe_hash(&mut h, m, spec);
     let key: [u8; 32] = h.finalize().into();
-    cached_pass_units(key, || {
+    let units = cached_pass_units(key, || {
+        let mut expanded;
+        let spec = if q.extra_working_line_percent == 0 {spec} else {
+            expanded = spec.clone();
+            expanded.answer_line_height_mm = q.working_line_height(spec.answer_line_height_mm);
+            &expanded
+        };
         let body_width = spec.body_width_mm();
-        let max_safe = spec.usable_height_mm() - SAFE_BOTTOM;
         let reduction=q.spacing_reduction.max(if q.compact_spacing{spec.max_spacing_reduction_pct}else{0});
-        let leading=if with_leading{Spacing::reduced(reduction,office).leading_pt*PT_MM}else{0.};
+        let leading=if with_leading{(Spacing::reduced(reduction,office).leading_pt + f64::from(q.extra_leading_pt))*PT_MM}else{0.};
         let body=q.numbered_body_blocks(number);
         let inside=office&&matches!(body.first(),Some(Block::Table{value}) if value.role==TableRole::Layout&&value.rows.first().and_then(|r|r.first()).is_some_and(|c|matches!(c.content.first(),Some(Block::Paragraph{..}))));
         let mut units=vec![];
         if !inside{units.push(Unit::space(leading));}
         let spacing=Spacing{reserve_flow_reference,tight_line_spacing:q.tight_line_spacing&&spec.allow_tight_line_spacing,..Spacing::reduced(reduction,office)};
-        units.extend(blocks_with_cell_leading_and_spec(&body,body_width,spacing,1.,&Reader(m,office),false,
+        units.extend(blocks_with_cell_leading_and_spec(crate::model::split_working_tail(&body).0,body_width,spacing,1.,&Reader(m,office),false,
             if inside{leading}else{0.},spec,Some(q))?);
-        if crate::model::picture_choice_panel(&body) {
-            if let Some(together) = unbroken_units(&units).filter(|units| units[1].height <= max_safe) {
-                return Some(together.to_vec());
-            }
-        }
         if q.trim_figure_tail {
             if office {
                 // The generated Word caption row normally reserves its 2mm
@@ -297,8 +343,28 @@ fn measured_question_body_with_spec(q:&ExportQuestion,number:usize,with_leading:
                 if let Some(last)=units.iter_mut().rev().find(|u|!u.space){if last.pictures>0{last.height=(last.height-Spacing::reduced(reduction,office).figure_after).max(0.);}}
             }else if let Some(last)=units.last_mut().filter(|u|u.space){last.height=0.;}
         }
-        Some(units)
-    })
+        let tail = word_question_row_tail(crate::model::split_working_tail(&body).0, office && standalone);
+        Some(fitted_print_body(units, spec, tail))
+    })?;
+    with_section_heading(q, units, spec, &Reader(m, office))
+}
+
+/// Derive the physical writer's decision after page-tail or solution geometry changes.
+pub(super) fn mark_fitting_bodies(d: &mut ExportDocument, m: &(impl PrintMetrics + ?Sized), office: bool) {
+    for i in 0..d.questions.len() {
+        let units = if let Some(flow) = d.short_flows.iter().find(|flow| flow.first == i) {
+            units_with_tail(d, Entry { first: i, end: i + flow.count }, office, m, false)
+        } else {
+            measured_question_body_with_spec(&d.questions[i], i + 1, !crate::short_flow::joins_after_flow(d, i),
+                office, m, false, &d.layout_spec, true)
+        };
+        // The heading can require a separate page when a body fills an entire
+        // sheet. The measured body itself still carries its keep contract.
+        d.questions[i].keep_question_body = units.as_ref().map_or_else(
+            || !crate::model::contains_page_break(d.questions[i].body_blocks()),
+            |units| units.iter().any(|unit| unit.whole_body),
+        );
+    }
 }
 #[cfg(test)]
 pub(super) fn reader_blocks(body:&[Block],width:f64,reduction:u8,scale:f64,office:bool,m:&(impl PrintMetrics + ?Sized))->Option<Vec<Unit>> {
@@ -377,18 +443,29 @@ fn simulate_with_bottom(d:&ExportDocument,es:&[Entry],m:&(impl PrintMetrics + ?S
     Some(([c[0].page, c[1].page], pictures))
 }
 pub(crate) fn separated_question(d:&ExportDocument,owner:usize,m:&(impl PrintMetrics + ?Sized))->Option<bool>{
+    picture_boundary(d, owner, m).map(|(separated, _)| separated)
+}
+/// A fitting whole body can defer its picture to the following page even when
+/// the body and picture stay together. A narrower layout can reclaim that page.
+pub(crate) fn picture_boundary(d:&ExportDocument,owner:usize,m:&(impl PrintMetrics + ?Sized))->Option<(bool, bool)>{
     let usable = d.layout_spec.usable_height_mm();
-    let mut cursors=initial(d,m)?;let mut separated=false;
+    let mut cursors=initial(d,m)?;
+    let mut separated=false;
+    let mut deferred=false;
     for e in entries(d){
         for mode in 0..2{
+            let entering = cursors[mode].page;
             let mut start=None;
             for unit in units(d,e,mode==0,m)?{
                 cursors[mode].advance_in_page(&[unit], usable, SAFE_BOTTOM)?;
                 if !unit.space&&!unit.page_break{start.get_or_insert(cursors[mode].page);}
-                if e.first==owner&&e.end==owner+1&&unit.figure{separated|=start.is_some_and(|p|cursors[mode].page>p);}
+                if e.first==owner&&e.end==owner+1&&unit.figure {
+                    separated |= start.is_some_and(|p| cursors[mode].page > p);
+                    deferred |= start.is_some_and(|p| p > entering);
+                }
             }
         }
-        if e.first==owner&&e.end==owner+1{return Some(separated);}
+        if e.first==owner&&e.end==owner+1{return Some((separated, deferred));}
     }
     None
 }
@@ -397,10 +474,12 @@ pub(crate) fn complete_solution_height(q:&ExportQuestion,owner:usize,m:&(impl Pr
     complete_solution_height_with_spec(q,owner,m,office,&PrintLayoutSpec::standard_a4())
 }
 pub(crate) fn complete_solution_height_with_spec(q:&ExportQuestion,owner:usize,m:&(impl PrintMetrics + ?Sized),office:bool,spec:&PrintLayoutSpec)->Option<f64>{
-    let units=measured_question_body_with_spec(q,owner+1,true,office,m,true,spec)?;
+    let units=measured_question_body_with_spec(q,owner+1,true,office,m,true,spec,true)?;
     let(mut height,mut gap)=(0.,0_f64);
     for u in units{if u.page_break{return None;}if u.space{gap=gap.max(u.height);}else{height+=gap+u.height;gap=0.;}}
-    if q.answer_lines>0{height+=gap+q.answer_lines as f64*spec.answer_line_height_mm;}Some(height)
+    let lines = q.working_line_count(false);
+    if lines > 0 { height += gap + lines as f64 * q.working_line_height(spec.answer_line_height_mm); }
+    Some(height)
 }
 #[allow(dead_code)]
 pub(crate) fn solution_overlap_height(q:&ExportQuestion,body:&[Block],width:f64,m:&(impl PrintMetrics + ?Sized),office:bool)->Option<f64>{
@@ -454,7 +533,7 @@ fn safe_blocks(bs: &[Block]) -> bool {
         Block::Paragraph { .. }
         | Block::Formula { .. }
         | Block::Figure { .. }
-        | Block::Caption { .. } => true,
+        | Block::AnswerHeading { .. } | Block::Caption { .. } => true,
         Block::Table { value } => {
             if value.is_plain_calculation(){return true;}
             matches!(
@@ -565,28 +644,41 @@ fn collect_pictures<'a>(bs:&'a [Block],out:&mut Vec<&'a crate::Figure>){
     }}
 }
 fn restore_picture_sizes(reference:&[ExportQuestion],target:&mut [ExportQuestion])->bool{
-    fn restore<'a>(bs:&mut [Block],sizes:&mut impl Iterator<Item=&'a crate::Figure>)->bool{
+    fn restore<'a>(bs:&mut [Block],sizes:&mut impl Iterator<Item=&'a crate::Figure>,available:f64)->bool{
         for b in bs{match b{
             Block::Figure{value}=>{
                 let Some(original)=sizes.next()else{return false;};
                 if original.png!=value.png{return false;}
-                value.width_mm=original.width_mm;value.height_mm=original.height_mm;
+                let scale = (available / original.width_mm).min(1.);
+                value.width_mm=original.width_mm * scale; value.height_mm=original.height_mm * scale;
             },
-            Block::FlowBox{content,..}=>if !restore(content,sizes){return false;},
-            Block::Table{value}=>for c in value.rows.iter_mut().flatten(){if !restore(&mut c.content,sizes){return false;}},_=>{}
+            Block::FlowBox{content,..}=>if !restore(content,sizes,available){return false;},
+            Block::Table{value}=>for row in &mut value.rows {
+                let mut col = 0;
+                for cell in row {
+                    let end = col + usize::from(cell.column_span);
+                    let width = if value.role == TableRole::Figures {
+                        let Some(cols) = value.columns_mm.get(col..end) else {return false;};
+                        available.min(cols.iter().sum())
+                    } else {available};
+                    if !restore(&mut cell.content,sizes,width) {return false;}
+                    col = end;
+                }
+            },_=>{}
         }}
         true
     }
     let mut original=vec![];for q in reference{collect_pictures(&q.blocks,&mut original);}
     let mut sizes=original.into_iter();
-    for q in target{if !restore(&mut q.blocks,&mut sizes){return false;}}
+    for q in target{if !restore(&mut q.blocks,&mut sizes,f64::INFINITY){return false;}}
     sizes.next().is_none()
 }
 fn physical_picture_sizes_match(reference:&[ExportQuestion],d:&ExportDocument,first:usize,end:usize)->bool{
     let(mut original,mut physical)=(vec![],vec![]);
     for q in reference{collect_pictures(&q.blocks,&mut original);}
-    for e in entries(d).into_iter().filter(|e|e.first>=first&&e.end<=end){
-        if let Some(flow)=d.short_flows.iter().find(|f|f.first==e.first){
+    let flows = FlowIndex::new(d);
+    for e in indexed_entries(d,&flows).into_iter().filter(|e|e.first>=first&&e.end<=end){
+        if let Some(flow)=flows.starts[e.first]{
             collect_pictures(&flow.prefix,&mut physical);
             for cell in flow.table.rows.iter().flatten(){collect_pictures(&cell.content,&mut physical);}
             collect_pictures(&flow.suffix,&mut physical);
@@ -976,7 +1068,7 @@ pub(super) fn reselect(
     // Flow tables cache physical copies, including pictures deferred from an
     // owner outside the nominal scaled range. Never silently resize a frozen
     // band or leave a cap-seeded copy behind it.
-    if !physical_picture_sizes_match(&original.questions[first..end],&alternative,first,end){
+    if !physical_picture_sizes_match(&alternative.questions[first..end],&alternative,first,end){
         diagnostic["status"]="scaled-picture-cached-in-frozen-flow".into();return None;
     }
     let mut tail = arrange(&mut alternative, m, automatic);

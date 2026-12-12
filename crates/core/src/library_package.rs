@@ -260,6 +260,7 @@ impl QuestionSerializer {
         for field in [
             "number",
             "question_type",
+            "score",
             "knowledge",
             "methods",
             "difficulty",
@@ -723,12 +724,14 @@ impl Workspace {
             let qid = identity("q", source);
             let mut path = catalog.navigation_path(&question)?;
             let mut nodes = path.as_array().cloned().unwrap_or_default();
+            let term_depth = usize::from(nodes.first().is_some_and(|node| node["kind"] == "term"));
             // Complete only missing levels; existing logical paths remain unchanged.
             for (index, kind, fallback) in [
                 (0, "course", "未分类资料"),
                 (1, "chapter", "未分类章节"),
                 (2, "lesson", "未分类课时"),
             ] {
+                let index = index + term_depth;
                 if nodes.get(index).is_none_or(|node| node["kind"] != kind) {
                     nodes.insert(
                         index,
@@ -776,8 +779,8 @@ impl Workspace {
                 *index
             } else {
                 let index = manifest["chapters"].as_array().unwrap().len();
-                manifest["chapters"].as_array_mut().unwrap().push(json!({"id":identity("c",&group),"title":path[1]["title"],
-                    "lessons":[{"id":lid,"title":path[2]["title"],"sections":[{"id":sid,"title":path.as_array().unwrap().last().unwrap()["title"],"question_ids":[]}]}]}));
+                manifest["chapters"].as_array_mut().unwrap().push(json!({"id":identity("c",&group),"title":path[term_depth+1]["title"],
+                    "lessons":[{"id":lid,"title":path[term_depth+2]["title"],"sections":[{"id":sid,"title":path.as_array().unwrap().last().unwrap()["title"],"question_ids":[]}]}]}));
                 manifest["course"]["catalog"]["paths"][&sid] = path;
                 manifest["course"]["catalog"]["section_sources"][&sid] = source_node;
                 groups.insert(group, index);

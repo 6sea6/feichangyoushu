@@ -292,7 +292,7 @@ impl CourseImports {
                 merged.as_object_mut().unwrap().remove("id");
                 let identity = if let Some(existing) = existing {
                     let identity = existing["id"].as_i64().unwrap();
-                    transaction.execute("UPDATE questions SET payload=? WHERE id=?",params![serde_json::to_string(&merged)?,identity])?;
+                    transaction.execute("UPDATE questions SET payload=? WHERE id=?",params![crate::stem::encode(&merged)?,identity])?;
                     if *kind != ChangeKind::Unchanged {
                         let count = if *kind == ChangeKind::Conflict && !adopted {"kept_local"} else {"updated"};
                         result[count] = (result[count].as_u64().unwrap()+1).into();

@@ -17,6 +17,7 @@ mod export_progress;
 mod course_cli;
 mod retrieval_cli;
 mod retrieval_commands;
+mod workspace_cli;
 mod tasks;
 mod lifecycle;
 mod pdf;
@@ -203,6 +204,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if arguments.first().is_some_and(|value|value=="course"){
         let resources=std::env::current_exe()?.parent().ok_or("executable directory missing")?.join("resources");
         return course_cli::run(&arguments,&resources,context);
+    }
+    if arguments.first().is_some_and(|value|value=="workspace"){
+        let resources=std::env::current_exe()?.parent().ok_or("executable directory missing")?.join("resources");
+        return workspace_cli::run(&arguments,&resources);
     }
     let splash = Arc::new(splash::DesktopSplash::start_if_interactive(arguments.is_empty()));
     let install_smoke = test_install_report(&arguments)?;

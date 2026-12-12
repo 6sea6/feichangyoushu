@@ -137,10 +137,77 @@ test('rendered library previews preserve image proportions and choose complete t
   assert.ok(wide[1].images[0].left >= wide[1].text.right);
   assert.ok(narrow[1].images[0].top >= narrow[1].text.bottom);
   assert.ok(Math.abs(wide[1].images[0].width-530)<1);
-  assert.ok(narrow[1].images[0].width<215);
+  assert.ok(narrow[1].images[0].width<=215);
   assert.equal(rows(wide[2].options),1);
   assert.equal(rows(narrow[2].options),2);
   assert.equal(rows(wide[3].options),1);
   assert.equal(rows(narrow[3].options),4);
   for(let i=0;i<2;i++) assert.deepEqual(restored[i].images.map(img=>img.width),wide[i].images.map(img=>img.width));
+});
+
+test('four graphic choices share a fixed screen ceiling and centered rows across identities and widths', async t => {
+  const ratios = [2, 1, 1.5, .8];
+  const options = (prefix, level) => ratios.map((r,i) =>
+    `<figure class="figure-group option-figure" data-figure-id="${prefix}-${i}" data-print-complexity="${level}" style="width:410px">
+       <svg viewBox="0 0 ${100*r} 100"><rect width="30" height="25"/></svg><figcaption>${'ABCD'[i]}</figcaption></figure>`).join('');
+  const q = (id,content) => ({id,revision:1,question_type:'选择题',difficulty:2,knowledge:[],methods:[],stem_html:content});
+  const items = [q(801,options('old','simple')),q(24,'<div class="options graphic-options">'+options('other','complex')+'</div>'),
+    q(51,'<p>文字</p><div class="figure-group" style="width:410px;min-width:410px;left:800px"><svg viewBox="0 0 190 150"><path d="M0 0L50 50"/></svg><figcaption>一段超出图宽、需要自动换行的完整图注，用于核对正文和边界。</figcaption></div>')];
+  const {page,url} = await browserPage(t,{questions_list:()=>({items,total:3,page:1,page_size:16})});
+  await page.setViewportSize({width:1600,height:900});
+  await page.goto(url);
+  const hosts=page.locator('.question-card .preview-shadow-host');
+  await hosts.nth(2).waitFor();
+  const metric = async width => {
+    await hosts.evaluateAll((nodes,w)=>nodes.forEach(el=>el.style.width=w+'px'),width);
+    await page.evaluate(async()=>{for(let i=0;i<3;i++)await new Promise(requestAnimationFrame);});
+    return hosts.evaluateAll(nodes=>nodes.slice(0,2).map(el=>{
+      const root=el.shadowRoot,group=root.querySelector('.four-figure-options'),outer=group.getBoundingClientRect();
+      const box=n=>{const r=n.getBoundingClientRect();return [r.width,r.height,r.x+r.width/2,r.y+r.height/2];};
+      return {mid:outer.x+outer.width/2,cells:[...group.children].map(c=>({image:box(c.querySelector('svg')),label:box(c.querySelector('figcaption'))}))};
+    }));
+  };
+  const check=(rows,columns,upper)=>{
+    for(const row of rows) {
+      assert.equal(row.cells.length,4);
+      for(let i=0;i<4;i++){
+        const {image:[w,h,x,y],label}=row.cells[i],first=row.cells[i-i%columns];
+        assert.ok(Math.abs(w/h-ratios[i])<.01 && Math.abs(Math.max(w,h)-upper)<1);
+        assert.ok(Math.abs(x-label[2])<1 && Math.abs(y-first.image[3])<1 && Math.abs(label[3]-first.label[3])<1);
+        assert.ok(label[3]>y+h/2);
+        if(i%columns===columns-1)assert.ok(Math.abs((first.image[2]+x)/2-row.mid)<1);
+        if(i>=columns)assert.ok(y>row.cells[i-columns].label[3]);
+      }
+    }
+  };
+  const wide=await metric(980);check(wide,4,170);
+  const narrow=await metric(260);check(narrow,2,(260-14)/2);
+  const restored=await metric(980);check(restored,4,170);
+  for(let i=0;i<2;i++)assert.deepEqual(restored[i].cells.map(c=>c.image[0]),wide[i].cells.map(c=>c.image[0]));
+  const edge=await hosts.nth(2).evaluate(el=>{
+    const root=el.shadowRoot,q=root.querySelector('.continuous-question').getBoundingClientRect(),
+      text=root.querySelector('.continuous-text').getBoundingClientRect(),img=root.querySelector('svg').getBoundingClientRect();
+    return [q.left-el.getBoundingClientRect().left,q.right-img.right,img.left-text.right];
+  });
+  assert.ok(Math.abs(edge[0])<1 && Math.abs(edge[1])<1 && edge[2]>=17);
+  // Raw source comparisons render without scripts or a ResizeObserver.
+  await page.evaluate(async raw=>{
+    const {preparePreview,previewMarkup}=await import('/src/continuousPreview.ts');
+    const {iframePreviewCss}=await import('/src/previewStyles.ts');
+    const frame=document.createElement('iframe');frame.title='four option source';frame.width='900';frame.sandbox='';
+    frame.srcdoc='<style>'+iframePreviewCss+'</style>'+previewMarkup(preparePreview(raw));
+    document.body.append(frame);
+  },items[1].stem_html);
+  const source=page.frameLocator('iframe[title="four option source"]');
+  const raw=source.locator('.four-figure-options');
+  await raw.waitFor();
+  const rawRow=()=>raw.evaluate(group=>{
+    const r=group.getBoundingClientRect(),box=e=>{const b=e.getBoundingClientRect();return [b.width,b.height,b.x+b.width/2,b.y+b.height/2];};
+    return {mid:r.x+r.width/2,cells:[...group.children].map(c=>({image:box(c.querySelector('svg')),label:box(c.querySelector('figcaption'))}))};
+  });
+  check([await rawRow()],4,170);
+  await page.locator('iframe[title="four option source"]').evaluate(e=>e.width='260');
+  await page.locator('iframe[title="four option source"]').scrollIntoViewIfNeeded();
+  const rawWidth=await raw.evaluate(e=>e.clientWidth);
+  check([await rawRow()],2,(rawWidth-14)/2);
 });

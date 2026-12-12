@@ -2,6 +2,7 @@
 use super::*;
 use std::collections::HashMap;
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct View{pages:usize,questions:Vec<[usize;3]>,body_clearance:Vec<f64>,pictures:Vec<usize>,blank:Vec<(usize,f64,bool)>}
 pub(super) struct InlineMetrics<'a, M: PrintMetrics + ?Sized>(pub(super) &'a M);
 impl<M: PrintMetrics + ?Sized> PrintMetrics for InlineMetrics<'_, M> {
@@ -62,6 +63,7 @@ pub(super) fn audit(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized))->Value{
             "picture_count":v.pictures.len()});
         if crate::layout_engine::detailed_report() {
             result["question_pages"] = v.questions.into();
+            result["question_body_clearance_mm"] = v.body_clearance.into();
             result["picture_pages"] = v.pictures.into();
             result["nonfinal_page_tails"] = v.blank.iter().map(|(page,blank,short)|json!({"page":page,"blank_mm":blank,"short_question_tail":short,"review":*short&&*blank>target_mm})).collect::<Vec<_>>().into();
         }
@@ -70,16 +72,60 @@ pub(super) fn audit(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized))->Value{
     json!({"estimated_geometry":true,"actual_render_verified":false,"profiles":profiles})
 }
 fn view(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool,bottom:f64)->Option<View>{
+    replay(d,m,office,bottom,&Fragments::new(d),None,None,&mut 0)
+}
+
+struct Fragments<'a> {
+    flows: FlowIndex<'a>,
+    items: Vec<Entry>,
+}
+impl<'a> Fragments<'a> {
+    fn new(d: &'a ExportDocument) -> Self {
+        let flows = FlowIndex::new(d);
+        let mut items = Vec::new();
+        for e in indexed_entries(d, &flows) {
+            if d.questions[e.first].keep_figure_group || flows.starts[e.first].is_some() {
+                items.push(e);
+            } else {
+                items.extend((e.first..e.end).map(|first| Entry { first, end:first+1 }));
+            }
+        }
+        Self { flows, items }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Checkpoint {
+    cursor: Cursor,
+    last_short: bool,
+    trailing_after: f64,
+    pictures: usize,
+    blanks: usize,
+}
+
+fn replay(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool,bottom:f64,
+    fragments:&Fragments, resume:Option<(usize, &View, Checkpoint)>,
+    mut capture:Option<(usize, &mut Option<Checkpoint>)>, count:&mut usize)->Option<View>{
     let usable = d.layout_spec.usable_height_mm();
-    let mut c=initial(d,m)?[usize::from(!office)];
-    let mut v=View{pages:c.page,questions:vec![[0;3];d.questions.len()],body_clearance:vec![0.;d.questions.len()],pictures:vec![],blank:vec![]};
-    let mut last_short=false;
-    let mut trailing_after = 0.;
-    let fragments=entries(d).into_iter().flat_map(|e|if d.questions[e.first].keep_figure_group||d.short_flows.iter().any(|f|f.first==e.first){vec![e]}else{(e.first..e.end).map(|first|Entry{first,end:first+1}).collect()}).collect::<Vec<_>>();
-    for e in fragments{
+    let mut v=View{pages:0,questions:vec![[0;3];d.questions.len()],body_clearance:vec![0.;d.questions.len()],pictures:vec![],blank:vec![]};
+    let (offset,mut c,mut last_short,mut trailing_after) = if let Some((offset,base,state)) = resume {
+        let end = fragments.items[offset].first;
+        v.questions[..end].copy_from_slice(&base.questions[..end]);
+        v.body_clearance[..end].copy_from_slice(&base.body_clearance[..end]);
+        v.pictures.extend_from_slice(&base.pictures[..state.pictures]);
+        v.blank.extend_from_slice(&base.blank[..state.blanks]);
+        (offset,state.cursor,state.last_short,state.trailing_after)
+    } else {
+        (0,initial(d,m)?[usize::from(!office)],false,0.)
+    };
+    for (i,&e) in fragments.items.iter().enumerate().skip(offset) {
+        if let Some((at,slot)) = &mut capture && i == *at {
+            **slot = Some(Checkpoint { cursor:c,last_short,trailing_after,pictures:v.pictures.len(),blanks:v.blank.len() });
+        }
+        *count += 1;
         let start=c;let mut body=c;let mut first=None;
-        for u in units_with_tail(d,e,office,m,false)?{body.advance_in_page(&[u],usable,bottom)?;if !u.space&&!u.page_break{first.get_or_insert(body.page);}}
-        for u in units(d,e,office,m)?{
+        for u in measure_indexed(d,e,office,m,false,false,Some(&fragments.flows))?{body.advance_in_page(&[u],usable,bottom)?;if !u.space&&!u.page_break{first.get_or_insert(body.page);}}
+        for u in measure_indexed(d,e,office,m,true,false,Some(&fragments.flows))?{
             let before=c;v.pictures.extend(c.advance_in_page(&[u],usable,bottom)?);
             if c.page>before.page&&!u.page_break{v.blank.push((before.page,(usable-bottom-before.used+trailing_after).max(0.),last_short));}
             if !u.space&&!u.page_break{last_short=d.questions[e.end-1].kind!=crate::QuestionKind::Solution&&d.questions[e.end-1].answer_lines==0;trailing_after=0.;}
@@ -89,7 +135,7 @@ fn view(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool,bottom:f64
             v.body_clearance[index]=usable-body.used;
         }
         let last = &d.questions[e.end - 1];
-        if office && !last.trim_figure_tail && !d.short_flows.iter().any(|flow| flow.first == e.first)
+        if office && !last.trim_figure_tail && fragments.flows.starts[e.first].is_none()
             && matches!(last.blocks.last(), Some(Block::Table { value }) if value.uses_figure_rows()) {
             // A caption's paragraph-after occupies its Word table cell. It
             // still counts as visible page-tail white space below the text.
@@ -171,7 +217,7 @@ pub(super) fn keep_shared_groups(d:&mut ExportDocument,m:&(impl PrintMetrics + ?
     if d.teacher{return json!({"groups":groups});}
     for e in entries(d) {
         let first=&d.questions[e.first];
-        if !(2..=4).contains(&(e.end-e.first))||!first.figure_group_start||first.keep_figure_group||!d.questions[e.end-1].figure_group_end
+        if !(2..=math_bank_core::print_rules::short_figure_rows::MAX_SHARED_SPAN).contains(&(e.end-e.first))||!first.figure_group_start||first.keep_figure_group||!d.questions[e.end-1].figure_group_end
             ||d.short_flows.iter().any(|f|f.first<e.end&&f.first+f.count>e.first)
             ||d.questions[e.first..e.end].iter().any(|q|q.kind==crate::QuestionKind::Solution||q.kind!=first.kind||q.flow_context!=first.flow_context||q.tail_policy!=crate::TailPolicy::AutoFigures||q.answer_lines>0||q.starts_new_page()){continue;}
         if d.questions[e.first..e.end-1].iter().any(|q|figures(&q.blocks)>0)||figures(&d.questions[e.end-1].blocks)<2{continue;}
@@ -203,6 +249,31 @@ fn tail_cost(view: &View) -> f64 {
 fn tail_cost_with_target(view: &View, target_mm: f64) -> f64 {
     tail_cost_excluding(view, target_mm, None)
 }
+fn nonfinal_space_cost(view: &View, target: f64, reserve_page: Option<usize>) -> f64 {
+    view.blank.iter().filter(|(page,_,_)| Some(*page) != reserve_page)
+        .map(|(_, gap, _)| (gap - target).max(0.).powi(2)).sum()
+}
+
+fn accepts_solution_tail_cost(before: &View, after: &View, target: f64, page: usize, marginal: bool) -> bool {
+    // The current correction deliberately restores one line of clearance
+    // around an already admitted panel. Neighboring sheets retain their guard.
+    let reserve_page = marginal.then_some(page);
+    nonfinal_space_cost(after, target, reserve_page) <= nonfinal_space_cost(before, target, reserve_page) + 0.01
+}
+
+// A side layout selected for both readers can save a page in one while
+// producing a larger empty solution page in the other. Compare the actual
+// unoccupied space after the existing writing lines in the unchanged reader.
+pub(super) fn balanced_solution_reflow(before: &ExportDocument, after: &ExportDocument, m: &(impl PrintMetrics + ?Sized)) -> bool {
+    let metrics = InlineMetrics(m);
+    [true,false].into_iter().all(|office| {
+        let Some(old) = view(before, &metrics, office, SAFE_BOTTOM) else {return false;};
+        let Some(new) = view(after, &metrics, office, SAFE_BOTTOM) else {return false;};
+        new.pages < old.pages || new.pages == old.pages && nonfinal_space_cost(&new,before.layout_spec.page_tail_target_mm,None)
+            <= nonfinal_space_cost(&old,before.layout_spec.page_tail_target_mm,None) + 0.01
+    })
+}
+
 fn tail_cost_excluding(view: &View, target_mm: f64, excluded_page: Option<usize>) -> f64 {
     view.blank
         .iter()
@@ -220,12 +291,25 @@ fn solution_tail_space_does_not_outweigh_a_short_question_page() {
     assert!(tail_cost(&pages(4.7, 36.22)) < tail_cost(&pages(6.59, 17.29)));
     assert_eq!(tail_cost(&pages(4.7, 36.22)), tail_cost(&pages(4.7, 17.29)));
 }
+
+#[test]
+fn rounding_clearance_at_a_solution_entrance_does_not_displace_the_next_page_hole() {
+    let budget = |current, following| View {
+        pages: 3, questions: vec![[1,1,1],[2,2,2],[3,3,3]], body_clearance: vec![],
+        pictures: vec![1], blank: vec![(1, current, false), (2, following, false)],
+    };
+    let nominal = budget(0.3, 4.);
+    let real_clearance = budget(6., 4.);
+    assert!(accepts_solution_tail_cost(&nominal,&real_clearance,5.,1,true));
+    assert!(!accepts_solution_tail_cost(&nominal,&real_clearance,5.,1,false));
+    assert!(!accepts_solution_tail_cost(&nominal,&budget(6.,12.),5.,1,true));
+}
 fn has_text_columns(blocks: &[Block]) -> bool {
     blocks.iter().any(|block| matches!(block, Block::Table { value }
         if value.role == TableRole::Layout || value.rows.iter().flatten().any(|cell| has_text_columns(&cell.content))))
 }
 fn physical<'a>(d:&'a ExportDocument)->Vec<&'a crate::Figure>{
-    let mut out=vec![];for e in entries(d){if let Some(f)=d.short_flows.iter().find(|f|f.first==e.first){
+    let mut out=vec![];let flows=FlowIndex::new(d);for e in indexed_entries(d,&flows){if let Some(f)=flows.starts[e.first]{
         collect_pictures(&f.prefix,&mut out);for c in f.table.rows.iter().flatten(){collect_pictures(&c.content,&mut out);}collect_pictures(&f.suffix,&mut out);
     }else{for q in &d.questions[e.first..e.end]{collect_pictures(&q.blocks,&mut out);}}}out
 }
@@ -306,6 +390,7 @@ fn rebuild(d:&mut ExportDocument,source:&ExportDocument,first:usize,end:usize,m:
     d.short_flows.sort_by_key(|f|f.first);Some(())
 }
 fn trial(
+    clones:&mut usize,
     source:&ExportDocument,
     first:usize,
     end:usize,
@@ -316,20 +401,71 @@ fn trial(
     m:&(impl PrintMetrics + ?Sized),
 )->Option<ExportDocument>{
     let min_prose = source.layout_spec.min_side_prose_mm;
+    *clones += 1;
     let mut d=source.clone();picture_scales(&mut d,first,end,scales,automatic);
     for i in first..end{if automatic.contains(&i){resize_columns_with_spec(&mut d.questions[i].blocks,min_prose,m)?;}}
     for i in first..end{if !source.short_flows.iter().any(|f|f.first<=i&&i<f.first+f.count){d.questions[i].spacing_reduction=gaps[i];}}
     rebuild_cached(&mut d,source,first,end,scales,flow_cache,m)?;same_images(source,&d).then_some(d)
 }
-fn snapshots(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized))->Option<Vec<View>>{[SAFE_BOTTOM,PHYSICAL_BOTTOM].into_iter().flat_map(|bottom|[true,false].into_iter().map(move|office|(bottom,office))).map(|(bottom,office)|view(d,m,office,bottom)).collect()}
-fn guarded(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized),before:&[View],target:usize,_goal:[usize;2],owners:&[Option<usize>])->bool{
-    snapshots(d,m).is_some_and(|after|after.iter().zip(before).all(|(a,b)|reading_guard(a,b,owners))
-        &&after.iter().zip(before).any(|(a,b)|a.pictures.iter().zip(&b.pictures).any(|(a,b)|a<b)||a.questions[..=target].iter().zip(&b.questions).any(|(a,b)|a[1]<b[1])))
+const MODES: [(f64,bool);4] = [(SAFE_BOTTOM,true),(SAFE_BOTTOM,false),(PHYSICAL_BOTTOM,true),(PHYSICAL_BOTTOM,false)];
+
+struct JointBaseline {
+    prefix: Vec<Entry>,
+    views: Vec<(View, Option<Checkpoint>)>,
 }
-fn alternative(source:&ExportDocument,original:&ExportDocument,first:usize,end:usize,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>)->Option<ExportDocument>{
+
+impl JointBaseline {
+    fn measure(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized),restart:usize,count:&mut usize)->Option<Self> {
+        let fragments = Fragments::new(d);
+        let offset = fragments.items.partition_point(|e| e.end <= restart);
+        let views = MODES.into_iter().map(|(bottom,office)| {
+            let mut state = None;
+            let view = replay(d,m,office,bottom,&fragments,None,Some((offset,&mut state)),count)?;
+            Some((view,state))
+        }).collect::<Option<_>>()?;
+        Some(Self { prefix:fragments.items[..offset].to_vec(),views })
+    }
+
+    fn guarded(&self,d:&ExportDocument,m:&(impl PrintMetrics + ?Sized),target:usize,
+        owners:&[Option<usize>],full:bool,count:&mut usize)->bool {
+        let fragments = Fragments::new(d);
+        let offset = self.prefix.len();
+        let reuse = !full && offset > 0 && fragments.items.len() > offset
+            && self.prefix.iter().zip(&fragments.items).all(|(a,b)| a.first==b.first && a.end==b.end);
+        let mut improved = false;
+        let mut safe = true;
+        for ((bottom,office),(b,state)) in MODES.into_iter().zip(&self.views) {
+            let resume = state.filter(|_| reuse).map(|s| (offset,b,s));
+            let Some(a) = replay(d,m,office,bottom,&fragments,resume,None,count) else {return false;};
+            safe &= reading_guard(&a,b,owners);
+            improved |= a.pictures.iter().zip(&b.pictures).any(|(a,b)|a<b)
+                || a.questions[..=target].iter().zip(&b.questions).any(|(a,b)|a[1]<b[1]);
+        }
+        safe && improved
+    }
+}
+#[cfg(test)]
+pub(super) fn assert_prefix_equivalence(
+    source: &ExportDocument, candidate: &ExportDocument, restart: usize, m: &impl PrintMetrics,
+) {
+    let baseline = JointBaseline::measure(source, m, restart, &mut 0).unwrap();
+    let fragments = Fragments::new(candidate);
+    let offset = baseline.prefix.len();
+    assert!(offset > 0);
+    for ((bottom, office), (base, state)) in MODES.into_iter().zip(&baseline.views) {
+        let mut count = 0;
+        let resumed = replay(candidate, m, office, bottom, &fragments,
+            Some((offset, base, state.unwrap())), None, &mut count);
+        assert_eq!(count, fragments.items.len() - offset);
+        assert_eq!(resumed.unwrap(), view(candidate, m, office, bottom).unwrap());
+    }
+}
+
+fn alternative(clones:&mut usize,source:&ExportDocument,original:&ExportDocument,first:usize,end:usize,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>)->Option<ExportDocument>{
     let min_prose = source.layout_spec.min_side_prose_mm;
     let max_red = source.layout_spec.max_spacing_reduction_pct;
     let min_scale = source.layout_spec.auto_picture_scale_range.0;
+    *clones += 1;
     let mut d=source.clone();d.questions[first..end].clone_from_slice(&original.questions[first..end]);
     d.short_flows.retain(|f|f.first>=end||f.first+f.count<=first);
     d.auto_figures=original.auto_figures.iter().filter(|a|a.question>=first&&a.question<end).cloned().collect();
@@ -355,7 +491,7 @@ fn invalidate_joint_prefix(d: &ExportDocument, first: usize, es: &mut Vec<Entry>
 pub(super) fn recover(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,original:Option<&ExportDocument>,progress:&mut dyn FnMut(usize,usize))->JointPass{
     let mut reserved = Vec::new();
     let mut changes=vec![];let mut rejected=vec![];
-    if d.teacher{return JointPass { report: json!({"adjustments":changes}), reserved };}
+    if d.teacher{return JointPass { report: json!({"adjustments":changes,"replayed_items":0,"candidate_clones":0,"full_reviews":0}), reserved };}
     let min_prose = d.layout_spec.min_side_prose_mm;
     let max_red = d.layout_spec.max_spacing_reduction_pct;
     let min_scale = d.layout_spec.auto_picture_scale_range.0;
@@ -364,6 +500,9 @@ pub(super) fn recover(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),auto
     let owners=original.unwrap_or(d).questions.iter().enumerate().flat_map(|(i,q)|{let mut p=vec![];collect_pictures(&q.blocks,&mut p);std::iter::repeat_n((automatic.contains(&i)&&q.kind!=crate::QuestionKind::Solution).then_some(i),p.len())}).collect::<Vec<_>>();
     let mut entry_visits = 0;
     let mut candidate_count = 0;
+    let mut replayed_items = 0;
+    let mut candidate_clones = 0;
+    let mut full_reviews = 0;
     let mut guard_rejections = 0;
     let mut exhausted_count = 0;
     for round in 0..2{
@@ -378,7 +517,7 @@ pub(super) fn recover(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),auto
                 let cursor = history.last().map_or(header, |prior| prior.end);
                 entry_visits += 1;
                 let Some(record) = page_entry_with_bottom(d, es[history.len()], cursor, m, PHYSICAL_BOTTOM) else {
-                    return JointPass { report: json!({"adjustments":changes,"entry_visits":entry_visits,"reason":"unknown-geometry"}), reserved };
+                    return JointPass { report: json!({"adjustments":changes,"entry_visits":entry_visits,"reason":"unknown-geometry","replayed_items":replayed_items,"candidate_clones":candidate_clones,"full_reviews":full_reviews}), reserved };
                 };
                 history.push(record);
             }
@@ -386,10 +525,13 @@ pub(super) fn recover(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),auto
             if !can_adjust(d,e,automatic)||!(0..2).any(|mode|r.body_end[mode].page>r.before[mode].page&&r.before[mode].used>0.){at+=1;continue;}
             let allowed=es.iter().map(|e|can_adjust(d,*e,automatic)).collect::<Vec<_>>();
             let begin=page_begin(d,&es,&history,&allowed,at,true);let first=es[begin].first;
-            let Some(before)=snapshots(d,m)else{break;};let mut source=d.clone();let goal=r.before.map(|c|c.page);
+            // Invalidate one whole adjacent entry, even when split into fragments.
+            let restart = es[begin.saturating_sub(1)].first;
+            let Some(before)=JointBaseline::measure(d,m,restart,&mut replayed_items) else {break;};
+            let mut source=d.clone();
             let mut feasible = |candidate: &ExportDocument| {
                 candidate_count += 1;
-                let accepted = guarded(candidate, m, &before, e.end-1, goal, &owners);
+                let accepted = before.guarded(candidate,m,e.end-1,&owners,false,&mut replayed_items);
                 if !accepted { guard_rejections += 1; }
                 accepted
             };
@@ -399,21 +541,24 @@ pub(super) fn recover(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),auto
             let mut reselected=false;
             for scale in (min_scale..100).rev(){
                 scales[first..e.end].fill(scale);
-                let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,&mut flow_cache,m)else{continue;};
+                let Some(candidate)=trial(&mut candidate_clones,&source,first,e.end,&scales,&gaps,automatic,&mut flow_cache,m)else{continue;};
                 if feasible(&candidate){accepted=Some(candidate);break;}
             }
             if accepted.is_none(){
-                if let Some(candidate)=original.and_then(|o|alternative(&source,o,first,e.end,m,automatic)).filter(&mut feasible){
+                if let Some(candidate)=original.and_then(|o|alternative(&mut candidate_clones,&source,o,first,e.end,m,automatic)).filter(&mut feasible){
                     // Preserve the cap-seeded physical layout unless a complete
                     // original-size reconstruction is proven equally safe.
+                    candidate_clones += 1;
                     let mut natural=candidate.clone();
                     let restored=restore_picture_sizes(&source.questions[first..e.end],&mut natural.questions[first..e.end])
                         &&natural.questions[first..e.end].iter_mut().enumerate().all(|(offset,q)|!automatic.contains(&(first+offset))||resize_columns_with_spec(&mut q.blocks,min_prose,m).is_some())
                         &&rebuild(&mut natural,&candidate,first,e.end,m).is_some();
                     let mut natural_cache = HashMap::new();
-                    let retry=restored.then(||trial(&natural,first,e.end,&scales,&gaps,automatic,&mut natural_cache,m)).flatten().filter(&mut feasible);
+                    let retry=restored.then(||trial(&mut candidate_clones,&natural,first,e.end,&scales,&gaps,automatic,&mut natural_cache,m)).flatten().filter(&mut feasible);
                     if let Some(retry)=retry{source=natural;flow_cache=natural_cache;accepted=Some(retry);reselected=true;}
                     else{
+                        full_reviews += 1;
+                        if !before.guarded(&candidate,m,e.end-1,&owners,true,&mut replayed_items) { at+=1; continue; }
                         *d=candidate;
                         invalidate_joint_prefix(d, first, &mut es, &mut history);
                         reserved.push((first, e.end));
@@ -434,16 +579,19 @@ pub(super) fn recover(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),auto
                 let old=scales[part.first..part.end].to_vec();
                 for scale in (old.iter().copied().min().unwrap_or(100)..=100).rev(){
                     scales[part.first..part.end].fill(scale);
-                    if let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,&mut flow_cache,m).filter(&mut feasible){accepted=Some(candidate);break;}
+                    if let Some(candidate)=trial(&mut candidate_clones,&source,first,e.end,&scales,&gaps,automatic,&mut flow_cache,m).filter(&mut feasible){accepted=Some(candidate);break;}
                     scales[part.first..part.end].clone_from_slice(&old);
                 }
             }
             for part in &es[begin..=at]{for gap in 0..=max_red{
                 let old=gaps[part.first..part.end].to_vec();gaps[part.first..part.end].fill(gap);
-                if let Some(candidate)=trial(&source,first,e.end,&scales,&gaps,automatic,&mut flow_cache,m).filter(&mut feasible){accepted=Some(candidate);break;}
+                if let Some(candidate)=trial(&mut candidate_clones,&source,first,e.end,&scales,&gaps,automatic,&mut flow_cache,m).filter(&mut feasible){accepted=Some(candidate);break;}
                 gaps[part.first..part.end].clone_from_slice(&old);
             }}
-            *d=accepted.unwrap();
+            let candidate = accepted.unwrap();
+            full_reviews += 1;
+            if !before.guarded(&candidate,m,e.end-1,&owners,true,&mut replayed_items) { at+=1; continue; }
+            *d=candidate;
             invalidate_joint_prefix(d, first, &mut es, &mut history);
             reserved.push((first, e.end));
                     changes.push(json!({"round":round+1,"first_question":first+1,"last_question":e.end,"layout_reselected":reselected,"picture_scale_percent":scales[first..e.end],"spacing_reduction_percent":gaps[first..e.end]}));changed=true;at+=1;
@@ -451,6 +599,7 @@ pub(super) fn recover(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),auto
         if !changed{break;}
     }
     let mut report = json!({"adjustments":changes,"entry_visits":entry_visits,"evaluated_candidates":candidate_count,
+        "replayed_items":replayed_items,"candidate_clones":candidate_clones,"full_reviews":full_reviews,
         "guard_rejections":guard_rejections,"exhausted_ranges":exhausted_count});
     if crate::layout_engine::detailed_report() { report["rejected"] = rejected.into(); }
     JointPass { report, reserved }
@@ -716,7 +865,7 @@ pub(super) fn balance_tail(
         };
         if alternatives.rows() {
             for first in 0..document.questions.len() {
-                for count in 2..=4 {
+                for count in 2..=math_bank_core::print_rules::short_figure_rows::MAX_SHARED_SPAN {
                     let end = first + count;
                     if end > document.questions.len() || before.questions[first][0] != page
                         || before.questions[first..end].iter().any(|question| question[1] > page + 1)
@@ -793,19 +942,99 @@ pub(super) fn balance_tail(
     }
     json!({"profile":if office{"word"}else{"pdf"},"target_blank_mm":target_mm,"adjustments":adjustments})
 }
+/// Once the next complete body cannot be recovered, return some of the unused
+/// paper to existing writing areas. On pages without writing space, widen only
+/// the ordinary gaps between separate questions.
+pub(super) fn expand_output_tail(document: &mut ExportDocument, metrics: &(impl PrintMetrics + ?Sized), office: bool) -> Value {
+    let inline = InlineMetrics(metrics);
+    let mut changes = Vec::new();
+    if document.teacher { return json!(changes); }
+    let Some(initial) = view(document, &inline, office, SAFE_BOTTOM) else {return json!(changes);};
+    let target = document.layout_spec.page_tail_target_mm;
+    let line_height = document.layout_spec.answer_line_height_mm;
+    let reserve = target + document.layout_spec.body_font_pt * PT_MM;
+    for (page, _, _) in initial.blank {
+        let Some(before) = view(document, &inline, office, SAFE_BOTTOM) else { break; };
+        let Some((_, blank, _)) = before.blank.iter().find(|(p,_,_)| *p == page) else {continue;};
+        let available = blank - reserve;
+        if available < line_height { continue; }
+        let mut writing = Vec::new();
+        let mut ordinary = Vec::new();
+        for entry in entries(document) {
+            let index = entry.first;
+            let q = &document.questions[index];
+            if entry.end != index + 1 || before.questions[index] != [page; 3]
+                || q.tail_policy == crate::TailPolicy::Protected || q.starts_new_page()
+                || document.short_flows.iter().any(|flow| flow.first == index)
+            { continue; }
+            let mut embedded = Vec::new();
+            embedded_working_lines(crate::model::split_working_tail(q.body_blocks()).0, &mut embedded);
+            let count = q.working_line_count(false) + embedded.iter().map(|n| usize::from(*n)).sum::<usize>();
+            if q.kind == crate::QuestionKind::Solution && count > 0 {
+                writing.push((index, count));
+            } else if index > 0 && q.section_heading.is_none()
+                && before.questions[index-1][2] == page && !crate::short_flow::joins_after_flow(document, index)
+                && !q.tight_line_spacing && q.spacing_reduction == 0
+                && matches!(q.body_blocks().first(), Some(Block::Paragraph { .. }))
+            {
+                ordinary.push(index);
+            }
+        }
+        let working = !writing.is_empty();
+        let (targets, max_step, per_step) = if working {
+            let total: usize = writing.iter().map(|(_, count)| count).sum();
+            let interior = writing.iter().copied().filter(|(i,_)| before.questions.get(i+1).is_some_and(|q| q[0] == page)).collect::<Vec<_>>();
+            let writing = if interior.is_empty() || available >= total as f64 * line_height / 2. {writing} else {interior};
+            let lines: usize = writing.iter().map(|(_, count)| count).sum();
+            (writing.into_iter().map(|(i,_)| i).collect(), 50, lines as f64 * line_height / 100.)
+        } else if ordinary.len() >= 2 {
+            let count = ordinary.len();
+            (ordinary, 4, count as f64 * PT_MM)
+        } else { continue; };
+        let Some(physical) = view(document, &inline, office, PHYSICAL_BOTTOM) else {continue;};
+        let placements_match = |a:&View,b:&View| a.pages==b.pages && a.questions==b.questions && a.pictures==b.pictures;
+        let test = |step:u8| {
+            let mut trial = document.clone();
+            for i in &targets {
+                if working { trial.questions[*i].extra_working_line_percent = step; }
+                else { trial.questions[*i].extra_leading_pt = step; }
+            }
+            let after = view(&trial,&inline,office,SAFE_BOTTOM)?;
+            let remaining = after.blank.iter().find(|(p,_,_)| *p==page)?.1;
+            if remaining < reserve || remaining + 0.1 >= *blank || !placements_match(&after,&before) { return None; }
+            let physical_after = view(&trial,&inline,office,PHYSICAL_BOTTOM)?;
+            placements_match(&physical_after,&physical).then_some((trial,remaining))
+        };
+        let mut limit = (available / per_step).floor().clamp(0., f64::from(max_step)) as u8;
+        let mut best = None;
+        while limit > 0 {
+            if let Some(accepted) = test(limit) {best = Some(accepted); break;}
+            limit /= 2;
+        }
+        if let Some((trial,remaining)) = best {
+            changes.push(json!({"page":page, "questions":targets.iter().map(|n| n+1).collect::<Vec<_>>(),
+                "working_lines_increase_percent":if working {limit} else {0},
+                "question_gap_increase_pt":if working {0} else {limit}, "before_mm":blank, "after_mm":remaining}));
+            *document=trial;
+        }
+    }
+    json!(changes)
+}
+
 fn holes(d:&ExportDocument,office:bool,m:&(impl PrintMetrics + ?Sized))->Option<f64>{
     let spec = &d.layout_spec;
-    entries(d).iter().map(|e|if let Some(f)=d.short_flows.iter().find(|f|f.first==e.first){super::super::figure_choices::text_void_with_spec(&crate::short_flow::body(f,false),office,m,spec)}else{d.questions[e.first..e.end].iter().map(|q|super::super::figure_choices::text_void_with_spec(&q.blocks,office,m,spec)).sum()}).sum()
+    let flows=FlowIndex::new(d);
+    indexed_entries(d,&flows).iter().map(|e|if let Some(f)=flows.starts[e.first]{super::super::figure_choices::text_void_with_spec(&crate::short_flow::body(f,false),office,m,spec)}else{d.questions[e.first..e.end].iter().map(|q|super::super::figure_choices::text_void_with_spec(&q.blocks,office,m,spec)).sum()}).sum()
 }
 
 // A split solution can end with a diagram even when the page's last text is
 // already part of the solution. Appended working lines lie outside body_blocks().
 fn ends_in_solution_picture(q: &ExportQuestion) -> bool {
+    let (mut body, _) = crate::model::split_working_tail(q.body_blocks());
     if q.kind != crate::QuestionKind::Solution || q.tail_policy == crate::TailPolicy::Protected
-        || q.starts_new_page() || visible_heading(&q.blocks) || !safe_blocks(&q.blocks) {
+        || q.starts_new_page() || visible_heading(body) || !safe_blocks(body) {
         return false;
     }
-    let mut body = q.body_blocks();
     if let Some((Block::Caption { .. }, rest)) = body.split_last() {
         body = rest;
     }
@@ -989,7 +1218,7 @@ pub(super) fn recover_output_tail(
         });
         let (target, marginal) = match (split, boundary) {
             (Some(entry), _) => (entry, false),
-            (None, Some(index)) if *short && *gap > target_mm
+            (None, Some(index)) if *gap > target_mm
                 && before.questions[entries[index].first][0] == page + 1 => (entries[index], false),
             (None, Some(index)) if !office && !short && *gap <= target_mm && index >= 2
                 && last_recovered_page == Some(page - 1) => {
@@ -1015,6 +1244,7 @@ pub(super) fn recover_output_tail(
         let question = &document.questions[target.first];
         let solution = question.kind == crate::QuestionKind::Solution;
         let split_solution = split.is_some() && solution;
+        let solution_picture = solution && ends_in_solution_picture(question);
         let calculation_entry=solution&&split.is_none()&&matches!(question.body_blocks(),[Block::Paragraph{content},Block::Table{value},..]
             if value.is_plain_calculation()&&super::super::single_line(content,body_width,metrics));
         let finish = if split.is_some() { target.end } else { target.first + 1 };
@@ -1024,13 +1254,16 @@ pub(super) fn recover_output_tail(
             if !split_solution && !can_adjust_content(document, target, &automatic, true) { continue; }
             document.clone()
         } else if resize_target {
-            let Some(candidate) = super::super::figure_choices::page_side_candidate(document, original, target.first, target.end, metrics) else { continue; };
-            candidate
+            match super::super::figure_choices::page_side_candidate(document, original, target.first, target.end, metrics) {
+                Some(candidate) => candidate,
+                None if target.end == target.first + 1 && can_adjust_content(document, target, &automatic, true) => document.clone(),
+                None => continue,
+            }
         } else {
             // Text-only short questions and ordinary solution bodies can also
             // use this space. Their appended working lines can continue.
             if target.end != target.first + 1 || question.tail_policy == crate::TailPolicy::Protected
-                || question.starts_new_page() || !safe_blocks(&question.blocks) || visible_heading(&question.blocks)
+                || question.starts_new_page() || !safe_blocks(crate::model::split_working_tail(question.body_blocks()).0) || visible_heading(&question.blocks)
                 || (!solution && figures(&question.blocks) != 0 && !crate::model::picture_choice_panel(question.body_blocks()))
             {
                 continue;
@@ -1062,12 +1295,18 @@ pub(super) fn recover_output_tail(
         for entry in entries.iter().rev().filter(|entry| entry.end <= target.first) {
             let on_page = before.questions[entry.first][0] == page
                 && before.questions[entry.end - 1][2] == page;
-            let same_work = spacing_context(&document.questions[entry.first], question);
-            if on_page && (!(calculation_entry || split_solution) || same_work)
-                && can_adjust_content(document, *entry, &automatic, true)
+            let first = &document.questions[entry.first];
+            let same_work = spacing_context(first, question);
+            // Prior solutions can donate ordinary paragraph gaps while keeping
+            // all fixed diagrams, explicit breaks and writing lines intact.
+            let solution_spacing = entry.end == entry.first + 1 && first.kind == crate::QuestionKind::Solution
+                && first.tail_policy != crate::TailPolicy::Protected && !first.starts_new_page()
+                && safe_blocks(crate::model::split_working_tail(first.body_blocks()).0) && !visible_heading(&first.blocks);
+            if on_page && (!(calculation_entry || solution_picture) || same_work)
+                && (solution_spacing || can_adjust_content(document, *entry, &automatic, true))
                 && !document.short_flows.iter().any(|f| f.first == entry.first) {
                 prefix.push(*entry);
-            } else if split_solution {
+            } else if solution_picture {
                 // Only borrow from the contiguous run immediately before this solution.
                 break;
             }
@@ -1079,6 +1318,12 @@ pub(super) fn recover_output_tail(
         let recovery = RecoveryTarget { first: target.first, end: finish, page, goal: if calculation_entry {
             RecoveryGoal::CalculationEntrance
         } else { RecoveryGoal::CompleteBody { reserve_mm: candidate_bottom } } };
+        let recovery = if resize_target && !office && !calculation_entry {
+            // At a newly reopened figure boundary, reserve the printed caption
+            // tail as well as the normal rounding margin before restoring scale.
+            let extra = Spacing::reduced(max_red, false).figure_after;
+            RecoveryTarget {goal: RecoveryGoal::CompleteBody {reserve_mm: candidate_bottom + extra}, ..recovery}
+        } else {recovery};
         let baseline = RecoveryBaseline { document, safe: &before, physical: &physical, owners: &owners, fixed: &fixed, office };
         let reject=|reason:RecoveryRejection,after:Option<&View>|{
             let reason = reason.name();
@@ -1098,7 +1343,9 @@ pub(super) fn recover_output_tail(
             // improvement: the guards already forbid later text/pictures or
             // extra pages. A different later table break must not veto it by
             // decorative white-space cost alone.
-            let tail_cost_ok = if split.is_some() {
+            let tail_cost_ok = if solution && !short && split.is_none() {
+                accepts_solution_tail_cost(&before, &after, target_mm, page, marginal)
+            } else if split.is_some() {
                 tail_cost_excluding(&after, target_mm, Some(page))
                     <= tail_cost_excluding(&before, target_mm, Some(page)) + 0.01
             } else {
@@ -1167,8 +1414,11 @@ pub(super) fn recover_output_tail(
         let mut prefix_scale = None;
         let mut tight_lines = false;
         let side_alternatives = || {
+            if solution && target.end == target.first + 1 {
+                return super::super::figure_choices::solution_side_candidates(&source, target.first, metrics);
+            }
             if !resize_target { return Vec::new(); }
-            if split.is_none() {
+            if split.is_none() && target.end > target.first + 1 {
                 if target.end - target.first < 3 { return Vec::new(); }
                 return super::super::figure_choices::page_side_candidate(
                     document, original, target.first, target.end, metrics)
@@ -1194,12 +1444,29 @@ pub(super) fn recover_output_tail(
             let candidates = sides.get_or_insert_with(side_alternatives);
             candidates.iter().find_map(|draft| search(draft, false))
         }).or_else(|| {
-            for entry in prefix.iter().rev().filter(|entry| entry.end > entry.first + 1) {
-                let Some(alternative) = super::super::figure_choices::page_side_candidate(&source, original, entry.first, entry.end, metrics) else { continue; };
-                if same_images(document, &alternative) {
+            for entry in prefix.iter().rev() {
+                let options = if source.questions[entry.first].kind == crate::QuestionKind::Solution {
+                    super::super::figure_choices::solution_side_candidates(&source, entry.first, metrics)
+                } else if automatic.contains(&entry.first) {
+                    super::super::figure_choices::page_side_candidate(&source, original, entry.first, entry.end, metrics)
+                        .into_iter().collect()
+                } else {continue;};
+                for alternative in options {
+                    if alternative.questions[entry.first..entry.end] == source.questions[entry.first..entry.end]
+                        || !same_images(document, &alternative) { continue; }
                     if let Some(trial) = search(&alternative, false) {
                         reopened = Some([entry.first + 1, entry.end]);
                         return Some(trial);
+                    }
+                    // A side layout upstream and one in the incoming unit can
+                    // save enough space together even if each alone cannot.
+                    for next in sides.get_or_insert_with(side_alternatives).iter() {
+                        let mut combined = alternative.clone();
+                        combined.questions[target.first..target.end].clone_from_slice(&next.questions[target.first..target.end]);
+                        if let Some(trial) = search(&combined, false) {
+                            reopened = Some([entry.first + 1, entry.end]);
+                            return Some(trial);
+                        }
                     }
                 }
             }
@@ -1350,9 +1617,13 @@ pub(super) fn recover_following_solutions(document: &mut ExportDocument, origina
         // already finish them. Guard each trial against the latest commit.
         let Some(before) = view(document, metrics, office, SAFE_BOTTOM) else { break; };
         let Some(physical) = view(document, metrics, office, PHYSICAL_BOTTOM) else { break; };
-        if document.questions[target].spacing_reduction != 0
-            || before.questions[target][0] >= before.questions[target][1] { continue; }
-        let page = before.questions[target][0];
+        if document.questions[target].spacing_reduction != 0 { continue; }
+        let [start, body_end, _] = before.questions[target];
+        let page = if start < body_end {
+            start
+        } else if target > 0 && before.questions[target - 1][2] + 1 == start {
+            start - 1
+        } else { continue };
         let recovery = RecoveryTarget { first: target, end: target+1, page, goal: RecoveryGoal::CompleteBody { reserve_mm: 0. } };
         let baseline = RecoveryBaseline { document, safe: &before, physical: &physical, owners: &owners, fixed: &fixed, office };
         for &tight in tight_modes {

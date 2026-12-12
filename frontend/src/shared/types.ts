@@ -20,6 +20,7 @@ export type Question = RankedQuestion & Omit<PreviewQuestion, 'pages'> & {
   revision?: number;
   source_key?: string;
   plain_text?: string;
+  score?: number | null;
   stem_html: string;
   pages?: {id: string; html: string}[];
   group: string;
@@ -126,20 +127,22 @@ export type AppInfo = {version: string; source_revision: string; phase: string; 
 export type AppState = {dirty: boolean; busy: boolean};
 export type SavedFile = {filename: string; bytes: number; count?: number};
 export type ExportFormat = 'html' | 'docx' | 'pdf';
+export type AnswerLayout = "inline_full" | "end_compact" | "end_full";
 export type ExportRequest = {
   source: {kind: 'catalog'; question_ids: number[]} | {kind: 'basket'; basket_id: number; draft?: BasketPatch};
-  format: ExportFormat; teacher?: boolean; title?: string; settings?: Record<string, unknown>;
+  format: ExportFormat; teacher?: boolean; title?: string; settings?: Record<string, unknown> & { answer_layout?: AnswerLayout };
 };
 export type ExportResult = SavedFile & {
   output_id: string; saved_path: string; questions: number; image_body_question_ids?: number[];
 };
-export type ExportDownloadResult = ExportResult | {files: ExportResult[]; questions: number};
+export type ExportDownloadResult = (ExportResult | {files: ExportResult[]; questions: number}) & {task_history_warning?: string};
 export type ServiceError = {code?: string; message?: string; details?: unknown};
 export type ExportTaskProgress = {
   format: ExportFormat; completed_files: number; total_files: number; current_file: number;
   filename: string; items_done: number; items_total: number;
 };
 export type DesktopTask = {
+  task_history_warning?: string;
   id: number; task_id: string; kind: string; request: unknown;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   stage: string; progress: number; can_cancel: boolean; error?: ServiceError; export_progress?: ExportTaskProgress;

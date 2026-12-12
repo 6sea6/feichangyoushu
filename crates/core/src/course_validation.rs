@@ -321,7 +321,8 @@ fn validate_catalog(catalog: &Value, sections: &HashSet<String>) -> Result<(), C
     let mut titles = HashMap::<Vec<(String, String)>, String>::new();
     for path in paths.values() {
         let nodes = array(path, "逻辑目录层级")?;
-        if !(4..=10).contains(&nodes.len()) {
+        let term_depth = usize::from(nodes.first().is_some_and(|node| node["kind"] == "term"));
+        if !(4 + term_depth..=10 + term_depth).contains(&nodes.len()) {
             return Err(invalid("逻辑目录层级无效"));
         }
         let mut seen = HashSet::new();
@@ -336,8 +337,9 @@ fn validate_catalog(catalog: &Value, sections: &HashSet<String>) -> Result<(), C
             let identity = identifier(&node["id"], true)?;
             title(&node["title"], "目录名称")?;
             let kind = text(&node["kind"], "目录层级类型")?;
-            if (index < 3 && kind != ["course", "chapter", "lesson"][index])
-                || (index >= 3 && !["topic", "section"].contains(&kind))
+            let level = index.checked_sub(term_depth);
+            if level.is_some_and(|i| i < 3 && kind != ["course", "chapter", "lesson"][i])
+                || (level.is_some_and(|i| i >= 3) && !["topic", "section"].contains(&kind))
                 || (index + 1 == nodes.len() && kind != "section")
             {
                 return Err(invalid("逻辑目录须为资料类别、章、课时及栏目"));
@@ -643,6 +645,7 @@ pub fn validate_manifest_structure(document: &Value) -> Result<(), CoreError> {
                 "answer_reviewed",
                 "print_layout",
                 "question_type",
+                "score",
                 "source_key",
                 "current_content",
                 "classroom_layout",
@@ -693,6 +696,11 @@ pub fn validate_manifest_structure(document: &Value) -> Result<(), CoreError> {
             if !QUESTION_TYPES.contains(&text(kind, "题型")?) {
                 return Err(invalid("题型无效"));
             }
+        }
+        if question.get("score").is_some_and(|v| {
+            v.as_f64().is_none_or(|score| !(0.0..=1000.0).contains(&score))
+        }) {
+            return Err(invalid("题目分值须为0至1000的数字，未标注可省略"));
         }
         if let Some(difficulty) = question.get("difficulty") {
             if difficulty

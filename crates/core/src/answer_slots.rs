@@ -79,7 +79,7 @@ fn detach_open(n:&Node)->Option<(Node,Node)> {
         let (part,fence)=detach_open(last)?;prefix.children[index]=part.into();Some((prefix,fence))
     }
 }
-fn visit(n: &mut Node) {
+pub(crate) fn visit(n: &mut Node) {
     if excluded(n) || n.tag=="math" {return;}
     if n.has_class("blank") {
         let text=n.text();

@@ -705,6 +705,14 @@ pub(crate) fn candidate_including(
         }
         let recovered_answer=rows[b..].iter().any(|r|r.question==owner&&r.content.iter().any(|b|
             matches!(b,Block::Paragraph{content}if matches!(content.last(),Some(Inline::AnswerSlot{right_align:Some(_),..})))));
+        // Captions and panel padding alone do not justify absorbing the next
+        // question into a frozen band. Its text must share the drawing itself.
+        if required_end <= owner + 1 && affected_end > affected_first + 1 && above == 0 && below == 0
+            && !rows[a..b].iter().any(|r| r.question != owner && r.key != usize::MAX
+                && r.top + r.gap < top + 1. + photo_height && r.bottom() > top + 1.)
+        {
+            continue;
+        }
         let answer_recovery=above==0&&below==0&&recovered_answer;
         let clearance=if answer_recovery{rows[b..].first().map_or(0.,|r|r.height)}else{0.};
         // Ordinary borrowing must save a full line locally. A composed

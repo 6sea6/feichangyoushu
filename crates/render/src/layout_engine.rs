@@ -6,11 +6,11 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, sync::Mutex, time::Instant};
 
-pub const LAYOUT_ENGINE_REVISION: &str = "print-profiles-22";
+pub const LAYOUT_ENGINE_REVISION: &str = "print-profiles-24";
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
 struct Entry { key: String, document: ExportDocument, report: Value, bytes: usize }
 #[derive(Default)]
-pub struct LayoutEngine { cache: Mutex<VecDeque<Entry>> }
+pub struct LayoutEngine { cache: Mutex<VecDeque<std::sync::Arc<Entry>>> }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutReportLevel { Summary, Detailed }
@@ -37,6 +37,11 @@ impl LayoutEngine {
     pub fn layout_with_report(&self, document: &mut ExportDocument, metrics: &impl PrintMetrics,
         font_signature: Option<&str>, office: bool, level: LayoutReportLevel,
         progress: &mut dyn FnMut(LayoutProgress)) -> Result<Value> {
+        self.layout_cancellable(document,metrics,font_signature,office,level,progress,&||false)
+    }
+    pub fn layout_cancellable(&self, document: &mut ExportDocument, metrics: &impl PrintMetrics,
+        font_signature: Option<&str>, office: bool, level: LayoutReportLevel,
+        progress: &mut dyn FnMut(LayoutProgress), cancelled:&dyn Fn()->bool) -> Result<Value> {
         let _scope = ReportScope(REPORT_LEVEL.replace(level));
         let started = Instant::now();
         let key = font_signature.map(|fonts| {
@@ -57,10 +62,18 @@ impl LayoutEngine {
             let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(index) = cache.iter().position(|e| &e.key == key) {
                 let entry = cache.remove(index).unwrap();
+                cache.push_back(entry.clone());
+                drop(cache);
                 *document = entry.document.clone();
                 let mut report = entry.report.clone();
-                cache.push_back(entry);
+
+                if let Some(joint) = report.get_mut("joint_page_tail") {
+                    for field in ["replayed_items", "candidate_clones", "full_reviews"] {
+                        joint[field] = 0.into();
+                    }
+                }
                 report["layout_engine"]["cache_hit"] = true.into();
+                report["layout_engine"]["replayed_questions"]=document.questions.len().into();
                 report["layout_engine"]["layout_ms"] = started.elapsed().as_millis().into();
                 report["layout_engine"]["stage_ms"] = json!({});
                 report["layout_engine"]["planning_ms"] = 0.into();
@@ -72,14 +85,16 @@ impl LayoutEngine {
         let mut stage_ms = std::collections::BTreeMap::<&str, f64>::new();
         let mut stage = "准备排版";
         let mut since = Instant::now();
-        let mut report = crate::page_fit::fit_print_pages_for_output_with_progress(document, metrics, office, &mut |p| {
+        let mut report = crate::page_fit::fit_cancellable(document, metrics, office, &mut |p| {
             if p.stage != stage {
                 *stage_ms.entry(stage).or_default() += since.elapsed().as_secs_f64() * 1000.;
                 stage = p.stage;
                 since = Instant::now();
             }
             progress(p);
-        });
+        }, cancelled);
+        *stage_ms.entry(stage).or_default() += since.elapsed().as_secs_f64()*1000.;
+        if cancelled(){return Err(crate::RenderError::Invalid("已取消".into()));}
         document.validate()?;
         let planning_ms = started.elapsed().as_millis();
         let audit_start = Instant::now();
@@ -87,7 +102,7 @@ impl LayoutEngine {
         let audit_ms = audit_start.elapsed().as_millis();
         report["layout_engine"] = json!({"name":"内置打印排版", "revision":LAYOUT_ENGINE_REVISION,
             "measurement":"DirectWrite/font metrics", "output_profile":if office{"word"}else{"native-pdf"},
-            "estimated_geometry":true,"actual_render_verified":false,"cache_hit":false,
+            "replayed_questions":0,"estimated_geometry":true,"actual_render_verified":false,"cache_hit":false,
             "report_level":if detailed_report(){"detailed"}else{"summary"},
             "stage_ms":stage_ms,"planning_ms":planning_ms,"audit_ms":audit_ms,
             "cache_enabled":key.is_some(),"layout_ms":started.elapsed().as_millis()});
@@ -97,7 +112,7 @@ impl LayoutEngine {
                 let mut cache = self.cache.lock().unwrap_or_else(|e|e.into_inner());
                 while !cache.is_empty() && (cache.len() >= 4 || cache.iter().map(|e|e.bytes).sum::<usize>() + bytes > CACHE_BYTES) { cache.pop_front(); }
                 // Concurrent exports may have completed the same key meanwhile.
-                if !cache.iter().any(|e|e.key==key) { cache.push_back(Entry {key, document:document.clone(), report:report.clone(), bytes}); }
+                if !cache.iter().any(|e|e.key==key) { cache.push_back(std::sync::Arc::new(Entry {key, document:document.clone(), report:report.clone(), bytes})); }
             }
         }
         Ok(report)
@@ -154,6 +169,9 @@ mod tests {
             assert_eq!(cached, detailed_doc);
             assert_eq!(hit["layout_engine"]["cache_hit"], true);
             assert_eq!(hit["layout_engine"]["planning_ms"], 0);
+            for field in ["replayed_items", "candidate_clones", "full_reviews"] {
+                assert_eq!(hit["joint_page_tail"][field], 0);
+            }
             assert_eq!(hit["layout_engine"]["stage_ms"], json!({}));
             assert_eq!(hit.get("page_tail_trace").is_some(), level == LayoutReportLevel::Detailed);
         }

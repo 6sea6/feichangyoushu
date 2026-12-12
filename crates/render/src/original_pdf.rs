@@ -123,6 +123,16 @@ fn validate_file(pdfium: &Pdfium, mut file: File) -> Result<ValidatedOriginalPdf
     })
 }
 
+fn receive_validation(response:mpsc::Receiver<Result<ValidatedOriginalPdf>>,timeout:std::time::Duration)->Result<ValidatedOriginalPdf>{
+    response.recv_timeout(timeout).map_err(failure)?
+}
+
+#[test]
+fn stalled_worker_times_out(){
+    let (_sender,response)=mpsc::sync_channel(1);
+    assert!(receive_validation(response,std::time::Duration::from_millis(10)).is_err());
+}
+
 impl PdfiumWorker {
     pub fn from_directory(directory: &Path) -> Result<Self> {
         let mut global = WORKER.lock().map_err(failure)?;
@@ -159,25 +169,34 @@ impl PdfiumWorker {
                     let _ = request.reply.send(result);
                 }
             })?;
-        ready_receiver.recv().map_err(failure)?.map_err(failure)?;
+        ready_receiver.recv_timeout(std::time::Duration::from_secs(60)).map_err(failure)?.map_err(failure)?;
         let worker = Self { sender };
         *global = Some((path, worker.clone()));
         Ok(worker)
     }
 
+    fn enqueue(&self,mut request:Request)->Result<()>{
+        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(60);
+        loop {
+            match self.sender.try_send(request){
+                Ok(())=>return Ok(()),
+                Err(mpsc::TrySendError::Full(pending)) if std::time::Instant::now()<deadline=>{
+                    request=pending;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(error)=>return Err(failure(error)),
+            }
+        }
+    }
     pub fn validate(&self, bytes: Vec<u8>) -> Result<ValidatedOriginalPdf> {
         let (reply, response) = mpsc::sync_channel(1);
-        self.sender
-            .send(Request { input: PdfInput::Bytes(bytes), reply })
-            .map_err(failure)?;
-        response.recv().map_err(failure)?
+        self.enqueue(Request {input:PdfInput::Bytes(bytes),reply})?;
+        receive_validation(response,std::time::Duration::from_secs(60))
     }
 
     pub fn validate_file(&self, file: File) -> Result<ValidatedOriginalPdf> {
         let (reply, response) = mpsc::sync_channel(1);
-        self.sender
-            .send(Request { input: PdfInput::File(file), reply })
-            .map_err(failure)?;
-        response.recv().map_err(failure)?
+        self.enqueue(Request {input:PdfInput::File(file),reply})?;
+        receive_validation(response,std::time::Duration::from_secs(60))
     }
 }

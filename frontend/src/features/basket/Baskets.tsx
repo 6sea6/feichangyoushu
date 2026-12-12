@@ -1,3 +1,5 @@
+import { AnswerLayoutSelect } from "../../shared/AnswerLayoutSelect";
+import type { AnswerLayout } from "../../shared/types";
 import { useUnsavedChanges, coordinateUnsaved } from "../../unsavedChanges";
 import { askChoice } from "../../choiceDialog";
 import { useSaveOperation, mergeAcknowledged } from "../../draftSave";
@@ -55,6 +57,7 @@ export function Baskets({
   };
   const [busy, setBusy] = useState(false);
   const settingsRef = useRef<HTMLDetailsElement>(null);
+  const [answerLayout, setAnswerLayout] = useState<AnswerLayout>("inline_full");
   const [teacher, setTeacher] = useState(false);
   const [format, setFormat] = useState("docx");
   const paper = useMemo(() => paperState(name, rows, settings), [name, rows, settings]);
@@ -238,7 +241,7 @@ export function Baskets({
     }
     setBusy(true);
     try {
-      const saved = await exportFile({ source, format: format as ExportFormat, teacher });
+      const saved = await exportFile({ source, format: format as ExportFormat, teacher, ...(teacher ? { settings: { answer_layout: answerLayout } } : {}) });
       if (saved) {
         const files = savedExportFiles(saved);
         const images = files.reduce((n, f) => n + (f.image_body_question_ids?.length ?? 0), 0);
@@ -263,7 +266,6 @@ export function Baskets({
         item: {
           ...row.item,
           question_id: row.questionId,
-          score: row.item?.score ?? settings.default_score,
           answer_space: lines,
         },
       })),
@@ -275,7 +277,7 @@ export function Baskets({
       [next[index], next[index + offset]] = [next[index + offset], next[index]];
       return next;
     });
-  const changeScore = (key: string, score: number) =>
+  const changeScore = (key: string, score: number | null) =>
     setRows((rows) =>
       rows.map((row) =>
         row.key === key
@@ -285,13 +287,17 @@ export function Baskets({
                 ...row.item,
                 question_id: row.questionId,
                 answer_space: row.item?.answer_space ?? settings.answer_space,
-                score,
+                score: score ?? undefined,
+                score_source: score === null ? undefined : "manual",
               },
             }
           : row,
       ),
     );
-  const total = paper.items.reduce((sum, item) => sum + item.score, 0);
+  const scores = rows.map(({questionId, item}) =>
+    questions[questionId]?.score ?? (item?.score_source === "manual" ? (item.score ?? null) : null));
+  const total = scores.every((score) => score !== null)
+    ? Number(scores.reduce<number>((sum, score) => sum + (score ?? 0), 0).toFixed(9)) : null;
   return (
     <>
       <div className="page-heading workspace-heading basket-page-heading">
@@ -308,7 +314,7 @@ export function Baskets({
               />
             </Field>
             <span className="inline-stats">
-              {ids.length} 道 · 总分 <b>{total}</b> 分
+              {ids.length} 道{total === null ? " · 部分题目分值未标注" : <> · 总分 <b>{total}</b> 分</>}
             </span>
             <Button className="primary" onClick={save} disabled={busy}>
               <Save size={17} /> 保存题篮
@@ -363,6 +369,7 @@ export function Baskets({
               />
               <span>行</span>
             </label>
+            {teacher && <AnswerLayoutSelect value={answerLayout} onChange={setAnswerLayout} />}
             <div className="basket-version">
               <div className="segmented">
                 <button className={!teacher ? "active" : ""} onClick={() => setTeacher(false)}>
@@ -396,21 +403,6 @@ export function Baskets({
             </summary>
             <div className="basket-settings-grid">
               <div className="basket-settings-group">
-                <div className="two-fields">
-                  <Field label="默认分值">
-                    <input
-                      type="number"
-                      min={0}
-                      value={settings.default_score}
-                      onChange={(e) =>
-                        setSettings((v) => ({
-                          ...v,
-                          default_score: Math.max(0, Number(e.target.value)),
-                        }))
-                      }
-                    />
-                  </Field>
-                </div>
                 <label className="placeholder-setting">
                   <input
                     type="checkbox"
@@ -465,7 +457,7 @@ export function Baskets({
             />
           ) : (
             <div className="basket-items">
-              {rows.map(({ questionId: id, key, item }, i) => (
+              {rows.map(({ questionId: id, key }, i) => (
                 <div className="basket-item" key={key}>
                   <span className="order-number">{String(i + 1).padStart(2, "0")}</span>
                   <div className="basket-item-content">
@@ -480,9 +472,12 @@ export function Baskets({
                           aria-label={`第${i + 1}题分值`}
                           type="number"
                           min={0}
-                          step={0.5}
-                          value={item?.score ?? settings.default_score}
-                          onChange={(e) => changeScore(key, Math.max(0, Number(e.target.value)))}
+                          max={1000}
+                          step="any"
+                          readOnly={questions[id]?.score != null}
+                          placeholder="未标注"
+                          value={scores[i] ?? ""}
+                          onChange={(e) => changeScore(key, e.target.value === "" ? null : Math.min(1000, Math.max(0, Number(e.target.value))))}
                         />
                       </label>
                       <div className="reorder">

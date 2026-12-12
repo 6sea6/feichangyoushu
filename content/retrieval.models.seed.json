@@ -1,0 +1,928 @@
+{
+  "format": "math-bank-models",
+  "version": 1,
+  "models": [
+    {
+      "id": "coordinate_reflection",
+      "domain": "geometry",
+      "label_zh": "坐标轴对称求坐标",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": true
+    },
+    {
+      "id": "reflection_shortest",
+      "domain": "geometry",
+      "label_zh": "单直线反射最短路径",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": true,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": true
+    },
+    {
+      "id": "double_reflection_shortest",
+      "domain": "geometry",
+      "label_zh": "两边界反射最短路径",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": true
+    },
+    {
+      "id": "translation_bridge",
+      "domain": "geometry",
+      "label_zh": "平移消去定长段求最短路径",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": true,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": true
+    },
+    {
+      "id": "surface_unfolding",
+      "domain": "geometry",
+      "label_zh": "立体侧面展开最短路",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "folding_pythagoras",
+      "domain": "geometry",
+      "label_zh": "折叠保距与勾股方程",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": true
+    },
+    {
+      "id": "distance_pythagoras",
+      "domain": "geometry",
+      "label_zh": "坐标或网格距离",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": true,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": true
+    },
+    {
+      "id": "pythagoras_converse",
+      "domain": "geometry",
+      "label_zh": "勾股逆定理判直角",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "pythagoras_cases",
+      "domain": "geometry",
+      "label_zh": "未指斜边的勾股分类",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "pythagoras_application",
+      "domain": "geometry",
+      "label_zh": "梯子旗杆等勾股应用",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "altitude_pythagoras",
+      "domain": "geometry",
+      "label_zh": "作高分解直角三角形",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "hl_congruence",
+      "domain": "geometry",
+      "label_zh": "斜边直角边全等",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [
+        "hl"
+      ],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "congruence_criteria",
+      "domain": "geometry",
+      "label_zh": "三角形全等判定辨析",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "congruence_correspondence",
+      "domain": "geometry",
+      "label_zh": "全等三角形对应元素",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "aas_perpendiculars",
+      "domain": "geometry",
+      "label_zh": "一线三垂直全等转化",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [
+        "congruence_test"
+      ],
+      "allow_unjudged_reference": true
+    },
+    {
+      "id": "median_extension",
+      "domain": "geometry",
+      "label_zh": "倍长中线构造全等",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [
+        "congruence_test"
+      ],
+      "allow_unjudged_reference": true
+    },
+    {
+      "id": "rotation_congruence",
+      "domain": "geometry",
+      "label_zh": "旋转拼接全等",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": true
+    },
+    {
+      "id": "cut_extend_congruence",
+      "domain": "geometry",
+      "label_zh": "截长补短构造全等",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": true
+    },
+    {
+      "id": "midpoint_aas",
+      "domain": "geometry",
+      "label_zh": "中点两侧平行或垂线全等",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [
+        "congruence_test"
+      ],
+      "allow_unjudged_reference": true
+    },
+    {
+      "id": "perpendicular_bisector",
+      "domain": "geometry",
+      "label_zh": "垂直平分线保距转化",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "angle_bisector_distance",
+      "domain": "geometry",
+      "label_zh": "角平分线到边等距",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "angle_bisector_test",
+      "domain": "geometry",
+      "label_zh": "等距判定角平分线",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [
+        "angle_test"
+      ],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "isosceles_angles",
+      "domain": "geometry",
+      "label_zh": "等腰三角形角度关系",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "isosceles_cases",
+      "domain": "geometry",
+      "label_zh": "腰底或顶底角分类讨论",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "isosceles_axis",
+      "domain": "geometry",
+      "label_zh": "等腰三线合一",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "equilateral_properties",
+      "domain": "geometry",
+      "label_zh": "等边三角形性质",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "isosceles_parallel",
+      "domain": "geometry",
+      "label_zh": "角平分线与平行推出等腰",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": true
+    },
+    {
+      "id": "parallelogram_diagonals",
+      "domain": "geometry",
+      "label_zh": "平行四边形对角线平分",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "parallelogram_properties",
+      "domain": "geometry",
+      "label_zh": "平行四边形边角性质",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "parallelogram_test",
+      "domain": "geometry",
+      "label_zh": "平行四边形判定",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "parallelogram_coordinates",
+      "domain": "geometry",
+      "label_zh": "平行四边形顶点坐标",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "triangle_midline",
+      "domain": "geometry",
+      "label_zh": "三角形中位线转化",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "midpoint_quadrilateral",
+      "domain": "geometry",
+      "label_zh": "中点四边形",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "rectangle_properties",
+      "domain": "geometry",
+      "label_zh": "矩形性质与判定",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "rhombus_properties",
+      "domain": "geometry",
+      "label_zh": "菱形性质与判定",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "square_properties",
+      "domain": "geometry",
+      "label_zh": "正方形性质与判定",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "symmetry_concepts",
+      "domain": "geometry",
+      "label_zh": "轴对称定义与性质辨析",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "symmetry_construction",
+      "domain": "geometry",
+      "label_zh": "轴对称作图",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "paper_folding_holes",
+      "domain": "geometry",
+      "label_zh": "折纸穿孔与展开",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "triangle_inequality",
+      "domain": "geometry",
+      "label_zh": "三角形三边关系",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "angle_chasing",
+      "domain": "geometry",
+      "label_zh": "三角形内外角计算",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "area_transformation",
+      "domain": "geometry",
+      "label_zh": "等底等高与面积转化",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "geometry_statements",
+      "domain": "geometry",
+      "label_zh": "几何命题真假辨析",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "polynomial_operations",
+      "domain": "algebra",
+      "label_zh": "整式运算",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "multiplication_identity",
+      "domain": "algebra",
+      "label_zh": "乘法公式计算",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "area_identity",
+      "domain": "algebra",
+      "label_zh": "面积拼图验证恒等式",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "factorization",
+      "domain": "algebra",
+      "label_zh": "因式分解综合与应用",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "factorization_concepts",
+      "domain": "algebra",
+      "label_zh": "因式分解概念与公因式辨析",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "factorization_common_factor",
+      "domain": "algebra",
+      "label_zh": "提公因式法分解因式",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "factorization_diff_squares",
+      "domain": "algebra",
+      "label_zh": "平方差公式分解因式",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "factorization_perfect_square",
+      "domain": "algebra",
+      "label_zh": "完全平方公式分解因式",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "factorization_multi_step",
+      "domain": "algebra",
+      "label_zh": "综合多步与分组十字分解",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "fraction_operations",
+      "domain": "algebra",
+      "label_zh": "分式运算与化简求值",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "radical_operations",
+      "domain": "algebra",
+      "label_zh": "二次根式运算",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "linear_equations",
+      "domain": "algebra",
+      "label_zh": "一次方程或方程组",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "rational_equations",
+      "domain": "algebra",
+      "label_zh": "分式方程与应用",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "function_graph",
+      "domain": "algebra",
+      "label_zh": "函数图象与坐标关系",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "algebra_parameters",
+      "domain": "algebra",
+      "label_zh": "代数恒等与参数求值",
+      "chapter_hints": [
+        16,
+        17,
+        18,
+        19,
+        22,
+        23
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "folding_angle",
+      "domain": "geometry",
+      "label_zh": "折叠保角与角度关系",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "perpendicular_bisector_test",
+      "domain": "geometry",
+      "label_zh": "等距判定垂直平分线",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "triangle_congruence",
+      "domain": "geometry",
+      "label_zh": "三角形全等证明与对应量",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "geometry_concepts",
+      "domain": "geometry",
+      "label_zh": "几何概念与定义填空",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    },
+    {
+      "id": "composite_unassigned",
+      "domain": "mixed",
+      "label_zh": "综合或独立题型（待归属）",
+      "chapter_hints": [
+        14,
+        15,
+        20,
+        21
+      ],
+      "auto_pair_default": false,
+      "taxonomy_intents": [],
+      "allow_unjudged_reference": false
+    }
+  ]
+}

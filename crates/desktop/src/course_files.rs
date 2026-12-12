@@ -57,22 +57,19 @@ const MAX_VERIFIED_WORKSPACE_ASSETS: usize = 4096;
 
 #[derive(Hash, Eq, PartialEq)]
 struct VerifiedAssetKey {
-    path: PathBuf,
-    len: u64,
-    modified: Option<std::time::SystemTime>,
+    digest: [u8;32], extension: String, validator_version: u8,
 }
 
 static VERIFIED_WORKSPACE_ASSETS: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashSet<VerifiedAssetKey>>,
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
 
-fn asset_cache_key(path: PathBuf, file: &File) -> Option<VerifiedAssetKey> {
-    let metadata = file.metadata().ok()?;
-    Some(VerifiedAssetKey {
-        path,
-        len: metadata.len(),
-        modified: metadata.modified().ok(),
-    })
+fn asset_cache_key(name: &str, bytes: &[u8]) -> Result<VerifiedAssetKey, CoreError> {
+    use sha2::{Digest, Sha256};
+    let (expected, extension) = name.rsplit_once('.').ok_or_else(||invalid("素材名称无效"))?;
+    let digest = Sha256::digest(bytes);
+    if format!("{digest:x}") != expected { return Err(invalid("素材摘要不匹配")); }
+    Ok(VerifiedAssetKey { digest: digest.into(), extension: extension.into(), validator_version: 1 })
 }
 
 fn is_verified_workspace_asset(key: &VerifiedAssetKey) -> bool {
@@ -104,28 +101,25 @@ pub(crate) fn respond(app:&tauri::AppHandle,label:&str,request:&tauri::http::Req
             return Err(invalid("素材协议只允许主窗口只读请求"));
         }
         let workspace=app.try_state::<std::sync::Arc<math_bank_core::Workspace>>().ok_or_else(||invalid("工作区尚未就绪"))?;
-        let (name, file, workspace_key, is_workspace)=match resource_path(request.uri().path())? {
+        let (name, file, is_workspace)=match resource_path(request.uri().path())? {
             Resource::Workspace{name} => {
                 let asset_path = workspace.config().assets_path().join(&name);
                 let file=math_bank_core::archive::AbsoluteFile::open(&asset_path).map_err(invalid)?.reader().map_err(invalid)?;
-                let key = asset_cache_key(asset_path, &file);
-                (name, file, key, true)
+                (name, file, true)
             },
             Resource::Preview{token,name} => {
                 let imports=app.try_state::<std::sync::Arc<math_bank_core::course_import::CourseImports>>().ok_or_else(||invalid("预览服务尚未就绪"))?;
                 let file=imports.preview_asset(&workspace,&token,&format!("assets/{name}"))?;
-                (name, file, None, false)
+                (name, file, false)
             },
         };
         let bytes=asset_bytes(file)?;
         let path=format!("assets/{name}");
         if is_workspace {
-            let verified = workspace_key.as_ref().is_some_and(is_verified_workspace_asset);
-            if !verified {
+            let key = asset_cache_key(&name, &bytes)?;
+            if !is_verified_workspace_asset(&key) {
                 math_bank_render::validate_workspace_asset_serving(&bytes, &path).map_err(invalid)?;
-                if let Some(key) = workspace_key {
-                    remember_verified_workspace_asset(key);
-                }
+                remember_verified_workspace_asset(key);
             }
         } else {
             math_bank_render::validate_workspace_asset(&bytes, &path).map_err(invalid)?;
@@ -160,6 +154,14 @@ impl math_bank_core::question_edit::EditedAssetValidator for NativeEditedAssetVa
         let path=format!("assets/{}.{}",hex::encode(Sha256::digest(bytes)),extension);
         math_bank_render::validate_workspace_asset(bytes,&path).map_err(invalid)?;
         Ok(())
+    }
+    fn normalize_inline(
+        &self,
+        bytes: Vec<u8>,
+        extension: &'static str,
+    ) -> Result<(Vec<u8>, &'static str), CoreError> {
+        let normalized = math_bank_render::normalize_question_asset(&bytes, extension).map_err(invalid)?;
+        Ok((normalized.bytes, normalized.extension))
     }
 }
 
@@ -279,30 +281,12 @@ mod tests {
         assert_eq!(cache_control_header(false, true), "no-store");
         assert_eq!(cache_control_header(false, false), "no-store");
 
-        let dir = tempfile::tempdir().unwrap();
-        let asset_path = dir.path().join("sample.png");
-        std::fs::write(&asset_path, b"first-payload").unwrap();
-        let first_file = File::open(&asset_path).unwrap();
-        let first_key = asset_cache_key(asset_path.clone(), &first_file).unwrap();
-        assert!(!is_verified_workspace_asset(&first_key));
-        remember_verified_workspace_asset(first_key);
-
-        let same_file = File::open(&asset_path).unwrap();
-        let repeat_key = asset_cache_key(asset_path.clone(), &same_file).unwrap();
-        assert!(is_verified_workspace_asset(&repeat_key));
-
-        // Changing length must miss even if mtime has coarse resolution on Windows.
-        std::fs::write(&asset_path, b"mutated-longer-payload").unwrap();
-        let mutated_file = File::open(&asset_path).unwrap();
-        let mutated_key = asset_cache_key(asset_path.clone(), &mutated_file).unwrap();
-        assert!(!is_verified_workspace_asset(&mutated_key));
-
-        // Also verify same-length overwrite with bumped mtime misses.
-        let bumped_key = VerifiedAssetKey {
-            path: asset_path,
-            len: repeat_key.len,
-            modified: repeat_key.modified.map(|t| t + std::time::Duration::from_secs(5)),
-        };
-        assert!(!is_verified_workspace_asset(&bumped_key));
+        use sha2::{Digest,Sha256};
+        let a = b"<svg width='1' height='2'/>";
+        let b = b"<svg width='2' height='1'/>";
+        let name = format!("{:x}.svg",Sha256::digest(a));
+        remember_verified_workspace_asset(asset_cache_key(&name,a).unwrap());
+        assert!(is_verified_workspace_asset(&asset_cache_key(&name,a).unwrap()));
+        assert!(asset_cache_key(&name,b).is_err());
     }
 }

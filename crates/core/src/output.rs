@@ -2,12 +2,16 @@ use crate::{CoreError,WorkspaceConfig,archive};
 use std::{io::Write,path::Path};
 
 pub fn write_atomic(config:&WorkspaceConfig,target:&Path,bytes:&[u8],replace:bool)->Result<u64,CoreError> {
+    write_atomic_stream(config,target,replace,|file|{file.write_all(bytes)?;Ok(())}).map(|v|v.0)
+}
+pub fn write_atomic_stream<T>(config:&WorkspaceConfig,target:&Path,replace:bool,write:impl FnOnce(&mut std::fs::File)->Result<T,CoreError>)->Result<(u64,T),CoreError>{
     let _guard=target_guard(config,target,replace)?;
     let mut temporary=tempfile::NamedTempFile::new_in(target.parent().ok_or(CoreError::InvalidWorkspace)?)?;
-    temporary.write_all(bytes)?;
+    let value=write(temporary.as_file_mut())?;
+    let length=temporary.as_file().metadata()?.len();
     temporary.as_file().sync_all()?;
     publish(temporary,target,replace)?;
-    Ok(bytes.len() as u64)
+    Ok((length,value))
 }
 
 pub(crate) fn target_guard(config:&WorkspaceConfig,target:&Path,replace:bool)->Result<archive::DirectoryGuard,CoreError> {

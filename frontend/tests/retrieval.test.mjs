@@ -12,13 +12,13 @@ test('pending draft is separate from the official editor, adoption sends identit
  });
  await page.goto(url);await page.getByRole('button',{name:'查看题目',exact:true}).click();
  await page.getByText('展开教师参考解析',{exact:true}).click();
- await page.frameLocator('iframe[title="教师参考解析预览"]').getByText(note,{exact:true}).waitFor();
+ await page.getByRole('region',{name:'教师参考解析预览',exact:true}).getByText(note,{exact:true}).waitFor();
  await page.getByRole('button',{name:'答案与 LaTeX',exact:true}).click();
- await page.frameLocator('iframe[title="教师版待审解析预览"]').getByText(note,{exact:true}).waitFor();
+ await page.getByRole('region',{name:'教师版待审解析预览',exact:true}).getByText(note,{exact:true}).waitFor();
  await page.getByText('编辑后审核采纳',{exact:true}).click();await page.getByLabel('AI解析HTML').fill('<p>解：教师修订</p>');await page.getByRole('button',{name:'审核采纳（去掉 AI 备注）',exact:true}).click();
  await page.getByText('已采纳为正式答案',{exact:true}).waitFor();
  assert.equal(request.workspaceSession,'fixture');assert.equal(request.request.expected_revision,2);assert.equal(request.request.profile_revision,3);assert.equal(request.request.content_digest,'a'.repeat(64));assert.equal(request.request.html,'<p>解：教师修订</p>');
- assert.equal(await page.locator('iframe[title="教师版待审解析预览"]').count(),0);
+ assert.equal(await page.getByRole('region',{name:'教师版待审解析预览',exact:true}).count(),0);
 });
 test('sidecar import shows conflicts and repeat counts without writing official answers',async t=>{
  let conflict=true,applied=0;

@@ -9,6 +9,66 @@ fn xml(doc: &ExportDocument) -> String {
 fn paragraph<'a>(xml: &'a str, marker: &str) -> &'a str {
     let at=xml.find(marker).unwrap();let start=xml[..at].rfind("<w:p>").unwrap();let end=at+xml[at..].find("</w:p>").unwrap();&xml[start..end]
 }
+
+#[test]
+fn measured_question_keeps_reading_together_but_releases_working_lines_and_oversize_bodies() {
+    use math_bank_core::{export_tree::Node, print_rules::PrintMetrics};
+    struct Metrics;
+    impl PrintMetrics for Metrics {
+        fn text_width_pt(&self, s: &str, f: f64) -> Option<f64> { Some(s.chars().count() as f64 * f) }
+        fn text_height_pt(&self, _: &str, f: f64) -> Option<f64> { Some(f * 1.2) }
+        fn math_size_pt(&self, _: &Node, f: f64) -> Option<(f64, f64)> { Some((f, f)) }
+        fn image_size_px(&self, _: &str) -> Option<(f64, f64)> { None }
+    }
+    let mut source = prototype_document();
+    let mut q = source.questions[0].clone();
+    q.answer = None;
+    q.answer_lines = 0;
+    q.kind = QuestionKind::Solution;
+    let mut fig = q.blocks.iter().find_map(|b| match b {
+        Block::Figure { value } => Some(value.clone()), _ => None,
+    }).unwrap();
+    fig.height_mm = 60.;
+    fig.width_mm = 32.;
+    q.blocks = vec![p("READING_START"), p("(1) FIRST_TASK"), Block::Figure { value: fig }, p("(2) READING_END"),
+        Block::AnswerSpace { lines: 16 }];
+    q.answer_lines = 12;
+    let mut long = q.clone();
+    long.blocks = (0..80).map(|i| p(&format!("LONG_READING_PART_{i}"))).collect();
+    long.answer_lines = 0;
+    let mut forced = q.clone();
+    forced.blocks = vec![p("FORCED_FIRST"), Block::PageBreak, p("FORCED_SECOND")];
+    forced.answer_lines = 0;
+    let mut before = q.clone();
+    before.answer_lines = 0;
+    before.blocks = vec![p("PRECEDING"), Block::FlowBox { content: vec![], height_mm: 105., gap_before_mm: 0. }];
+    source.questions = vec![before, q, long, forced];
+    for office in [true, false] {
+        let mut doc = source.clone();
+        let report = math_bank_render::LayoutEngine::default().layout(&mut doc, &Metrics, None, office, &mut |_| {}).unwrap();
+        let profile = &report["layout_audit"]["profiles"][usize::from(!office)];
+        let pages = profile["question_pages"].as_array().unwrap();
+        assert_eq!(pages[1][0], pages[1][1], "{profile}");
+        assert!(pages[1][2].as_u64() > pages[1][1].as_u64(), "{profile}");
+        assert!(pages[2][1].as_u64() > pages[2][0].as_u64(), "{profile}");
+        assert!(doc.questions[1].keep_question_body);
+        assert!(!doc.questions[2].keep_question_body && !doc.questions[3].keep_question_body);
+        assert_eq!(doc.questions[1].blocks, source.questions[1].blocks);
+        let out = xml(&doc);
+        let start = out.find("READING_START").unwrap();
+        let end = out.find("READING_END").unwrap();
+        let row = out[..start].rfind("<w:tr>").unwrap();
+        assert!(out[row..start].contains("<w:cantSplit"));
+        assert!(!out[start..end].contains("</w:tr>"));
+        let tail = &out[end..out.find("LONG_READING_PART_0").unwrap()];
+        assert!(tail.find("</w:tr>").unwrap() < tail.find("w:line=\"312\"").unwrap());
+        assert_eq!(tail.matches("w:line=\"312\"").count(), 28);
+        assert!(!paragraph(&out, "LONG_READING_PART_1<").contains("w:keepNext"));
+        let html = math_bank_render::print_html(&doc).unwrap();
+        assert!(html.contains("class=\"question-body-keep\""));
+        assert!(html[html.find("READING_END").unwrap()..].contains("</p></div><div class=\"answer-space\">"));
+    }
+}
 #[test]
 fn a_page_end_caption_can_drop_only_its_decorative_after_space(){
     let mut d=prototype_document();let mut q=d.questions.remove(0);

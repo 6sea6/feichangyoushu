@@ -19,6 +19,29 @@ fn vector_body_number_is_not_prefixed_a_second_time_in_either_print_writer(){
     doc.questions[0].number_embedded=false;assert!(print_html(&doc).unwrap().contains("1. （8分）"));
 }
 #[test]
+fn congruence_aliases_use_the_same_upright_chinese_glyph_in_text_and_math() {
+    let mut doc = prototype_document();
+    doc.questions.truncate(1);
+    for alias in ["≅", "≌"] {
+        let math = parse_mathml(&format!("<math><mi>x</mi><mo mathvariant=\"italic\">{alias}</mo><mi>y</mi></math>")).unwrap();
+        doc.questions[0].blocks = vec![Block::Paragraph { content: vec![
+            Inline::Text { text: format!("x{alias}y≈z"), style: TextStyle::Variable },
+            Inline::Formula { value: math },
+        ] }];
+        let html = print_html(&doc).unwrap();
+        assert!(html.contains("<span class=\"congruent-symbol\">≌</span>"));
+        assert!(html.contains("<mo mathvariant=\"normal\" class=\"congruent-symbol\">≌</mo>"));
+        let xml = document_xml(docx_bytes(&doc).unwrap());
+        for (open, end, style) in [("<w:r>", "<w:t xml:space=\"preserve\">≌</w:t>", "<w:i w:val=\"0\"/>"),
+                                  ("<m:r>", "<m:t xml:space=\"preserve\">≌</m:t>", "<m:nor/><m:sty m:val=\"p\"/>")] {
+            let before = xml.split_once(end).unwrap().0;
+            let run = before.rsplit_once(open).unwrap().1;
+            assert!(run.contains("w:ascii=\"宋体\" w:hAnsi=\"宋体\" w:eastAsia=\"宋体\"") && run.contains(style));
+        }
+        assert!(xml.contains("y≈z") && !xml.contains('≅'));
+    }
+}
+#[test]
 fn circled_labels_keep_one_face_and_stay_upright_without_changing_variables(){
     let mut doc=prototype_document();doc.questions.truncate(1);
     let math=parse_mathml("<math mathvariant=\"italic\"><mi>①</mi><mi>x</mi><mn>②</mn></math>").unwrap();

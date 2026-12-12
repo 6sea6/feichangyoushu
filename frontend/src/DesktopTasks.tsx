@@ -45,7 +45,7 @@ export default function DesktopTasks({navigate,toast}:{navigate:(view:'import'|'
             }catch(error){if(valid()){confirm();if((error as {code?:string}).code!=='exit_pending')toast((error as Error).message,true);}}
         };
         for(const subscription of [
-            onTaskProgress(task=>{if(!disposed)dispatch({type:'progress',task});}),
+            onTaskProgress(task=>{if(!disposed){dispatch({type:'progress',task});if(task.task_history_warning)toast(task.task_history_warning,true);}}),
             onCloseRequested(()=>{if(!disposed)void requestClose();}),
         ])void subscription.then(unlisten=>{if(disposed)unlisten();else cleanups.push(unlisten);}).catch(error=>{if(!disposed)toast(error.message,true);});
         refresh(true);

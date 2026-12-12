@@ -21,9 +21,9 @@ fn legacy_basket_rows_match_preview_and_export_and_can_be_cleared() {
     let two = questions[1]["id"].as_i64().unwrap();
     let ids = [two, one, two];
     let db = rusqlite::Connection::open(workspace.config().database_path()).unwrap();
-    for (settings, expected_score, expected_space) in [
-        (json!({}), 5.0, 3),
-        (json!({"default_score":2.5,"answer_space":0,"space_mode":"manual"}), 2.5, 0),
+    for (settings, expected_space) in [
+        (json!({}), 3),
+        (json!({"default_score":2.5,"answer_space":0,"space_mode":"manual"}), 0),
     ] {
         let mut record = json!({"name":"旧题篮","question_ids":ids});
         if settings != json!({}) {
@@ -40,7 +40,7 @@ fn legacy_basket_rows_match_preview_and_export_and_can_be_cleared() {
         ] {
             assert_eq!(rows.iter().map(|row| row["id"].as_i64().unwrap()).collect::<Vec<_>>(), ids);
             for row in rows {
-                assert_eq!(row["score"].as_f64(), Some(expected_score));
+                assert!(row["score"].is_null());
                 assert_eq!(row["answer_space"], expected_space);
             }
         }
@@ -98,6 +98,40 @@ fn former_native_pdf_requests_resolve_to_the_single_pdf_format() {
     let format: ExportFormat = serde_json::from_value(json!("native_pdf")).unwrap();
     assert_eq!(format, ExportFormat::Pdf);
     assert_eq!(serde_json::to_value(format).unwrap(), json!("pdf"));
+}
+
+#[test]
+fn only_complete_catalog_papers_and_composed_baskets_emit_scored_sections() {
+    let (_dir, workspace, _) = setup();
+    let mut ids = Vec::new();
+    for (n, kind, value) in [(1,"解答题",Some(8.5)),(2,"选择题",Some(3.)),(3,"填空题",None),(4,"选择题",Some(0.)),(5,"填空题",Some(2.5))] {
+        let q = workspace.question_insert(json!({
+            "source_key":format!("neutral-{n}"), "question_type":kind, "number":n.to_string(), "score":value,
+            "stem_html":"<p>题干</p>", "catalog_path":[{"kind":"lesson","id":"arbitrary","title":"摸底A"},
+                {"kind":"section","id":kind,"title":match kind {"选择题"=>"一、选择题","填空题"=>"二、填空题",_=>"三、解答题"}}]
+        })).unwrap();
+        ids.push(q["id"].as_i64().unwrap());
+    }
+    let cat = |ids: Vec<i64>| request(ExportSource::Catalog {question_ids:ids});
+    let full = workspace.export_input(&cat(ids.clone())).unwrap();
+    let heads = |rows: &[Value]| rows.iter().filter_map(|q|q["_print_section_heading"].as_str().map(str::to_owned)).collect::<Vec<_>>();
+    assert_eq!(heads(&full.questions), ["一、选择题（共3分）","二、填空题","三、解答题（共8.5分）"]);
+    assert_eq!(full.questions.iter().map(|q|q["id"].as_i64().unwrap()).collect::<Vec<_>>(),[ids[1],ids[3],ids[2],ids[4],ids[0]]);
+    let visible: Vec<_> = full.questions.iter().map(|q|
+        math_bank_core::export_input::question_number_score(q).and_then(Value::as_f64)).collect();
+    assert_eq!(visible, [Some(3.), Some(0.), None, Some(2.5), Some(8.5)]);
+    let mut loose = cat(ids[..2].to_vec());
+    loose.settings = Some(json!({"default_score":5}));
+    let loose = workspace.export_input(&loose).unwrap();
+    assert!(heads(&loose.questions).is_empty() && loose.questions.iter().all(|q| q["score"].is_null()));
+    let saved = workspace.basket_create(&json!({"question_ids":ids,"name":"手组试卷"})).unwrap();
+    let basket = workspace.export_input(&request(ExportSource::Basket{basket_id:saved["id"].as_i64().unwrap(),draft:None})).unwrap();
+    assert_eq!(heads(&full.questions), heads(&basket.questions));
+    assert_eq!(workspace.basket_get(saved["id"].as_i64().unwrap()).unwrap()["question_ids"],json!(ids));
+    let mut class = cat(ids.clone()); class.format = ExportFormat::Html;
+    let class = workspace.export_input(&class).unwrap();
+    assert!(heads(&class.questions).is_empty());
+    assert_eq!(class.questions[0]["id"], ids[0]);
 }
 
 #[test]
@@ -167,7 +201,7 @@ fn basket_draft_and_current_content_keep_order_scores_and_spaces() {
     let (_directory, workspace, questions) = setup();
     let one = questions[0]["id"].as_i64().unwrap();
     let two = questions[1]["id"].as_i64().unwrap();
-    let basket=workspace.basket_create(&json!({"name":"已保存题篮","question_ids":[two,one],"items":[{"question_id":two,"score":6.5,"answer_space":0},{"question_id":one,"score":8,"answer_space":2}],"settings":{"space_mode":"manual","default_score":5,"answer_space":3}})).unwrap();
+    let basket=workspace.basket_create(&json!({"name":"已保存题篮","question_ids":[two,one],"items":[{"question_id":two,"score":6.5,"score_source":"manual","answer_space":0},{"question_id":one,"score":8,"answer_space":2}],"settings":{"space_mode":"manual","default_score":5,"answer_space":3}})).unwrap();
     let id = basket["id"].as_i64().unwrap();
     workspace
         .question_update(
@@ -189,7 +223,7 @@ fn basket_draft_and_current_content_keep_order_scores_and_spaces() {
     assert_eq!(current.questions[0]["score"], 6.5);
     assert_eq!(current.questions[1]["answer_space"], 2);
     assert_eq!(current.questions[1]["stem_html"], "<p>后来修改</p>");
-    let draft=workspace.export_input(&request(ExportSource::Basket{basket_id:id,draft:Some(json!({"question_ids":[one,two],"settings":{"space_mode":"manual","answer_space":2,"default_score":7},"items":[{"question_id":one,"score":10,"answer_space":2},{"question_id":two,"score":11,"answer_space":0}]}))})).unwrap();
+    let draft=workspace.export_input(&request(ExportSource::Basket{basket_id:id,draft:Some(json!({"question_ids":[one,two],"settings":{"space_mode":"manual","answer_space":2,"default_score":7},"items":[{"question_id":one,"score":10,"score_source":"manual","answer_space":2},{"question_id":two,"score":11,"answer_space":0}]}))})).unwrap();
     assert_eq!(draft.questions[0]["id"], one);
     assert_eq!(draft.questions[0]["score"].as_f64(), Some(10.0));
     assert_eq!(
@@ -250,4 +284,19 @@ fn invalid_export_requests_do_not_mutate_records_and_filename_is_portable() {
         })),
         Err(CoreError::NotFound(99999))
     ));
+}
+
+#[test]
+fn catalog_chunk_boundary_preserves_first_occurrence_and_missing_id(){
+    let (_directory,w,questions)=setup();
+    let a=questions[0]["id"].as_i64().unwrap();
+    let b=questions[1]["id"].as_i64().unwrap();
+    let mut ids=vec![b;256];
+    ids.extend([a,b]);
+    let resolve=|question_ids|w.export_input(&request(ExportSource::Catalog{question_ids}));
+    let input=resolve(ids.clone()).unwrap();
+    assert_eq!(input.questions.iter().map(|q|q["id"].as_i64().unwrap()).collect::<Vec<_>>(),[b,a]);
+    assert_eq!(input.is_multi_file_download(),input.download_files().len()>1);
+    ids.push(i64::MAX);
+    assert!(matches!(resolve(ids),Err(CoreError::NotFound(i64::MAX))));
 }

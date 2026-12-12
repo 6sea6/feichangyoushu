@@ -34,7 +34,7 @@ test('content review retains confirmations across pages, defers the original and
   const pager = page.getByRole('navigation', {name:'核对题目分页'});
   await rows.first().waitFor();
   assert.equal(await rows.count(), 20);
-  assert.equal(await rows.locator('iframe').count(), 40);
+  assert.equal(await rows.getByRole('region',{name:/当前答案|填写后答案/}).count(), 40);
   const original = rows.first().locator('iframe[title="题1原题对照"]');
   const summary = rows.first().getByText('对照原题、图片与续页');
   await summary.click();

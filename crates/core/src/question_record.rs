@@ -84,9 +84,11 @@ pub(crate) fn migrate_database(connection: &Connection) -> Result<bool, CoreErro
         };
         for (identity, payload) in rows {
             let mut value = crate::strict_json::parse(payload.as_bytes(), payload.len())?;
+            if table == "questions" { crate::hydrate_stem_html(&mut value); }
             let before = value.clone();
             if table == "questions" { retire_stored_question(&mut value)?; } else { stored_collections(&mut value)?; }
             if value != before {
+                if table == "questions" { crate::compact_stem_html(&mut value); }
                 connection.execute(&format!("UPDATE {table} SET payload=? WHERE {key}=?"), params![serde_json::to_string(&value)?,identity])?;
                 changed = true;
             }

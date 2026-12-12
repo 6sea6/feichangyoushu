@@ -180,7 +180,7 @@ pub(crate) fn normalize_basket(
         Some(existing) => existing,
         None => json!({
             "name":"新练习", "question_ids":[], "items":[],
-            "settings":{"default_score":5,"answer_space":3,"space_mode":"auto"},
+            "settings":{"answer_space":3,"space_mode":"auto"},
             "created_at":timestamp()?
         }),
     };
@@ -205,7 +205,9 @@ pub(crate) fn normalize_basket(
         return Err(invalid("答题空间模式无效"));
     }
     crate::answer_slots::enabled(&settings)?;
-    settings["default_score"] = score(settings.get("default_score").unwrap_or(&json!(5)))?;
+    if let Some(value) = settings.get("default_score") {
+        settings["default_score"] = score(value)?;
+    }
     settings["answer_space"] =
         answer_lines(settings.get("answer_space").unwrap_or(&json!(3)), true)?;
 
@@ -249,7 +251,7 @@ pub(crate) fn normalize_basket(
                     .cloned()
                     .unwrap_or_default();
                 *occurrence += 1;
-                for field in ["question_id", "score", "answer_space"] {
+                for field in ["question_id", "score", "score_source", "answer_space"] {
                     merged.remove(field);
                 }
                 merged.extend(incoming.clone());
@@ -307,10 +309,9 @@ pub(crate) fn normalize_basket(
                     .ok_or_else(|| invalid("题篮项目缺少question_id"))?,
             )?;
             question_record(connection, identity)?;
-            item.insert(
-                "score".into(),
-                score(item.get("score").unwrap_or(&settings["default_score"]))?,
-            );
+            if let Some(value) = item.get("score") {
+                item.insert("score".into(), score(value)?);
+            }
             item.insert(
                 "answer_space".into(),
                 answer_lines(
@@ -350,10 +351,9 @@ fn frozen_questions_internal(
                 Some(ids) => ids.as_array().ok_or_else(|| invalid("题号列表必须为数组"))?.as_slice(),
             };
             let settings = &basket["settings"];
-            let default_score = score(settings.get("default_score").unwrap_or(&json!(5)))?;
             let space = answer_lines(settings.get("answer_space").unwrap_or(&json!(3)), true)?;
             legacy_items = ids.iter().map(|id| json!({
-                "question_id": id, "score": default_score, "answer_space": space,
+                "question_id": id, "answer_space": space,
             })).collect::<Vec<_>>();
             &legacy_items
         }
@@ -380,13 +380,16 @@ fn frozen_questions_internal(
         };
         if matches!(view, BasketQuestionView::Export) {
             question["_print_source_answer_space"] = question["answer_space"].clone();
+            question["_print_source_score"] = question["score"].clone();
+            if question["_print_source_score"].is_null() && item["score_source"] == "manual" {
+                question["_print_source_score"] = item["score"].clone();
+            }
         }
-        for field in ["score", "answer_space"] {
-            question[field] = item
-                .get(field)
-                .cloned()
-                .ok_or_else(|| invalid("题篮分值或留白缺失"))?;
+        if let Some(value) = item.get("score") {
+            question["score"] = value.clone();
         }
+        question["answer_space"] = item.get("answer_space").cloned()
+            .ok_or_else(|| invalid("题篮留白缺失"))?;
         questions.push(question);
     }
     Ok(questions)
@@ -700,7 +703,7 @@ mod tests {
             .unwrap();
         let basket_id = basket["id"].as_i64().unwrap();
         assert_eq!(basket["question_ids"], json!([second, first]));
-        assert_eq!(basket["items"][0]["score"], 2.5);
+        assert!(basket["items"][0].get("score").is_none());
         assert_eq!(basket["items"][0]["answer_space"], 0);
         let connection = workspace.connection().unwrap();
         let mut personal = basket.clone();
@@ -792,7 +795,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(updated["items"][0]["answer_space"], 2);
-        assert_eq!(updated["items"][0]["score"], 4.5);
+        assert!(updated["items"][0].get("score").is_none());
         assert!(matches!(
             workspace.mistake_create(&json!({"question_id":999999})),
             Err(CoreError::NotFound(999999))

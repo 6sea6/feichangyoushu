@@ -60,13 +60,125 @@ fn markup(n:&Node)->Result<(),CoreError>{
 }
 pub(super) fn draft(html:&str)->Result<(),CoreError>{
     let tree=export_tree::parse(html);markup(&tree)?;
-    balanced_math(&render(&tree,false))?;
+    // Preserve the semantic transcription used for citations. Only the
+    // balance check discounts the opening delimiter of a genuine cases table.
+    let mut checked = tree.clone();
+    fn cases(n: &mut Node) {
+        let elements: Vec<_> = n.children.iter().filter_map(Tree::element).collect();
+        let table = |i| elements.get(i).is_some_and(|e: &&Node| e.tag == "mtable");
+        if n.tag == "mfenced" && n.attr("open") == Some("{") && n.attr("close") == Some("") && table(0) && elements.len() == 1 {
+            n.set_attr("open", "");
+        } else if n.tag == "mrow" && elements.first().is_some_and(|e| e.tag == "mo" && e.text().trim() == "{") && table(1)
+            && (elements.len() == 2 || elements.len() == 3 && elements[2].tag == "mo" && matches!(elements[2].text().trim(), ","|"，"|"."|"．"|"。"|";"|"；")) {
+            n.children.iter_mut().find_map(Tree::element_mut).unwrap().children.clear();
+        }
+        for e in n.children.iter_mut().filter_map(Tree::element_mut) { cases(e); }
+    }
+    cases(&mut checked);
+    balanced_math(&render(&checked,false))?;
     let text=compact(&tree.text());
     for forbidden in ["本草稿","未附新作图","未附作图","仅供检索","制包自检","后台骨架","教师审核后","待教师审核","缺失原答案图","原答案图所示","core_actions","support_steps","content_digest","source_key","retrieval_profile","needs_review"] {
         if text.contains(forbidden){return Err(invalid(format!("标准答案正文含审核元话术或内部字段：{forbidden}；请移至reasons或provenance")));}
     }
     Ok(())
 }
+/// Advisory diagnostics for authors. Never used to reject or mutate a draft.
+#[derive(Default)]
+pub(super) struct StyleReport {
+    items: Vec<Value>,
+    counts: BTreeMap<&'static str, usize>,
+}
+
+impl StyleReport {
+    pub(super) fn entry(&mut self, profile: &Profile, source: Option<&Value>) {
+        if let Some(d) = &profile.solution_draft {
+            let source = source.map(source_html).unwrap_or_default();
+            for (code, (message, count)) in style_checks(&d.html, &source) {
+                *self.counts.entry(code).or_default() += count;
+                self.items.push(serde_json::json!({"source_key":profile.source_key,"code":code,"message":message,"count":count}));
+            }
+        }
+    }
+    pub(super) fn finish(self, entries: usize, source_checked: bool) -> Value {
+        serde_json::json!({"valid":true,"entries":entries,"source_checked":source_checked,"teacher_reviewed":false,
+            "style_warnings":self.items,"style_warning_counts":self.counts})
+    }
+}
+
+fn style_checks(html: &str, source: &str) -> BTreeMap<&'static str, (&'static str, usize)> {
+    fn walk<'a>(n: &'a Node, out: &mut Vec<&'a Node>) {
+        if n.tag == "svg" || export_tree::SKIP_TAGS.contains(&n.tag.as_str()) { return; }
+        out.push(n);
+        for child in n.children.iter().filter_map(Tree::element) { walk(child, out); }
+    }
+    let root = export_tree::parse(html);
+    let mut nodes = Vec::new();
+    walk(&root, &mut nodes);
+    let mut issues = BTreeMap::new();
+    let mut warn = |code, message| { issues.entry(code).or_insert((message, 0)).1 += 1; };
+    let mut paragraphs = Vec::new();
+    for n in &nodes {
+        match n.tag.as_str() {
+            "mi" => {
+                let token = n.text(); let t = token.trim();
+                let upright = n.attr("mathvariant")==Some("normal") &&
+                    matches!(t,"sin"|"cos"|"tan"|"cot"|"lg"|"ln"|"log"|"min"|"max"|"Rt"|"cm"|"mm"|"km"|"kg"|"km/h"|"m/s");
+                if t.len()>1 && t.chars().all(|c|c.is_ascii_alphabetic()) && !upright {
+                    warn("multi_letter_mi","每个变量或点名分别使用一个 mi，函数与单位用正体");
+                }
+                if t.contains(['±','×','÷','△','∠','⊥','⟂','∥','≌','≅','∽','⊙','∵','∴','+','−','=','≤','≥']) {
+                    warn("operator_in_mi","数学运算与几何符号请使用 mo");
+                }
+            }
+            "mo" if n.text().trim()=="-" => warn("symbol_form","减号请使用 −"),
+            "msup" if n.children.iter().filter_map(Tree::element).nth(1).is_some_and(|e|e.text().trim()=="∘") =>
+                warn("symbol_form","角度请使用 °"),
+            "p" => {
+                let t = render(n, false); let t=t.trim().to_owned();
+                if t.chars().filter(|c|!c.is_whitespace()).count()>150 { warn("long_paragraph","超过 150 字的段落请按步骤分行"); }
+                paragraphs.push(t);
+            }
+            _ => {}
+        }
+    }
+    let text=render(&root,false);
+    if text.contains('⟂') {warn("symbol_form","垂直符号请使用 ⊥");}
+    if text.contains('。') {warn("symbol_form","数学解答句末请使用实心句点");}
+    if text.trim_start().starts_with("参考答案") || text.trim_start().starts_with("答案：") || text.trim_start().starts_with("答案:") {
+        warn("redundant_heading","正文请直接给出简答或解题步骤");
+    }
+    let proof = text.contains("证明：") || text.contains("证明:") ||
+        ((text.contains("≌")||text.contains("≅")||text.contains("∥")) && ["所以","从而","因此"].iter().filter(|w|text.contains(**w)).count()>=2);
+    if proof && !(paragraphs.iter().any(|p|p.contains('∵')&&!p.contains('∴')) && paragraphs.iter().any(|p|p.contains('∴')&&!p.contains('∵'))) {
+        warn("proof_steps","请将证明条件与推论分别写成 ∵、∴ 段");
+    }
+    let src=semantic_text(source);
+    let rational = [&text,&src].iter().any(|s|s.contains("分式方程") || s.contains("最简公分母") ||
+        (s.contains("解方程") && s.contains(")/(") && s.split(")/(").skip(1).any(|d|d.split(')').next().unwrap_or("").chars().any(|c|c.is_ascii_lowercase()))));
+    if rational && !paragraphs.iter().any(|p|p.trim_start().starts_with("检验：") || p.trim_start().starts_with("检验:")) {
+        warn("rational_check","解分式方程应另起检验段，核对分母及原方程");
+    }
+    issues
+}
+
+#[cfg(test)]
+mod style_tests {
+    use super::*;
+    #[test]
+    fn advisories_cover_each_category() {
+        let draft=format!("<div class='answer-key'><p>答案：A。</p></div><p>证明：{}⟂<math><mi>ABC</mi><mi>±</mi><mo>-</mo><msup><mn>30</mn><mo>∘</mo></msup></math></p>","边".repeat(151));
+        let issues=style_checks(&draft,"解分式方程");
+        assert_eq!(issues.len(),7);
+        assert_eq!(issues["symbol_form"].1,4);
+        assert_eq!(issues["operator_in_mi"].1,1);
+    }
+    #[test]
+    fn structured_proof_and_independent_check_have_no_advisories() {
+        let html=r#"<div class="answer-key"><p>2</p></div><div class="answer-solution"><p>证明：∵ <math><mi>A</mi><mi>B</mi><mo>⊥</mo><mi>C</mi><mi>D</mi></math>，</p><p>∴ 两直线所成的角是直角.</p><p>检验：分母非零.</p><p><math><mi mathvariant="normal">sin</mi><mi>α</mi><mo>=</mo><mn>1</mn></math>.</p></div>"#;
+        assert!(style_checks(html,"解分式方程").is_empty());
+    }
+}
+
 fn balanced_math(s:&str)->Result<(),CoreError>{
     let mut stack=vec![];
     for c in s.chars(){match c {
@@ -317,5 +429,19 @@ mod tests{
         assert_eq!(leaves(&labels(&source_html(&q))),BTreeSet::from(["第（1）问·①".into(),"第（1）问·②".into(),"第（2）问".into()]));
         let example="<p>阅读理解：示例（1）方法。（2）①试算；②试算。</p><p>仿照以上方法，完成练习：</p><p>（1）求值，如图①。</p><p>①</p><p>（2）①求边长；②求面积。</p>";
         assert_eq!(leaves(&labels(example)),BTreeSet::from(["第（1）问".into(),"第（2）问·①".into(),"第（2）问·②".into()]));
+    }
+}
+
+#[cfg(test)]
+mod cases_tests {
+    #[test]
+    fn balance_exempts_only_the_structural_cases_fence() {
+        let table="<mtable><mtr><mtd><mi>x</mi></mtd></mtr></mtable>";
+        for body in [format!("<mrow><mo>{{</mo>{table}<mo>，</mo></mrow>"),format!("<mfenced open='{{' close=''>{table}</mfenced>")] {
+            super::draft(&format!("<math>{body}</math>")).unwrap();
+        }
+        for html in ["<math><mrow><mo>{</mo><mi>x</mi></mrow></math>","<p>[x)</p>","<p>(x</p>","<math><mfenced open='{' close=''><mi>x</mi></mfenced></math>","<p>}</p>"] {
+            assert!(super::draft(html).is_err(),"{html}");
+        }
     }
 }

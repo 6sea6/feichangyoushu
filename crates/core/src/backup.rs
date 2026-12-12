@@ -100,10 +100,20 @@ fn write_backup_zip(workspace:&Workspace,target:&Path,is_cancelled:&mut impl FnM
     let staging = tempfile::Builder::new().prefix("backup-").tempdir_in(parent)?;
     let database = staging.path().join("bank.sqlite3");
     database_snapshot(&source, &database)?;
+    // Upgrade the backup snapshot independently of the live workspace.
+    let mut snapshot = Connection::open(&database)?;
+    snapshot.pragma_update(None, "foreign_keys", true)?;
+    let tx = snapshot.transaction()?;
+    crate::retrieval::edges::migrate(&tx)?;
+    crate::retrieval::compress_legacy_drafts(&tx, true)?;
+    crate::retrieval::edges::prune_dictionaries(&tx)?;
+    tx.commit()?;
+    snapshot.execute_batch("VACUUM")?;
+    snapshot.close().map_err(|(_, error)| CoreError::Sqlite(error))?;
     let timestamp = time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(|error| invalid(error.to_string()))?;
-    let manifest = json!({"format":"math-bank-backup","version":1,"taxonomy_version":2,"curriculum_version":1,"retrieval_version":1,"created_at":timestamp,"excludes":["private","exports"]});
+    let manifest = json!({"format":"math-bank-backup","version":1,"taxonomy_version":2,"curriculum_version":1,"retrieval_version":1,"edges_version":2,"created_at":timestamp,"excludes":["private","exports"]});
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     {
         let mut archive = ZipWriter::new(temporary.as_file_mut());

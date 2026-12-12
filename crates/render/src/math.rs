@@ -398,19 +398,21 @@ impl Math {
                     MathTokenKind::Operator => "mo",
                     MathTokenKind::Text => "mtext",
                 };
-                let mut attributes=vec![(
-                        "mathvariant",
-                        if *style == MathStyle::Italic && !crate::fonts::upright_text_symbol(text) {
-                            "italic"
-                        } else {
-                            "normal"
-                        },
-                    )];
-                if text=="∥"{attributes.push(("class","parallel-symbol"));}
-                if let Some(form) = form { attributes.push(("form", form.as_str())); }
-                xml.start(name,&attributes)?;
-                xml.text(text)?;
-                xml.end(name)?;
+                let mixed = crate::fonts::relation_parts(text).nth(1).is_some();
+                if mixed { xml.start("mrow", &[])?; }
+                for (part, relation) in crate::fonts::relation_parts(text) {
+                    let variant = if *style == MathStyle::Italic && !crate::fonts::upright_text_symbol(part) {
+                        "italic"
+                    } else { "normal" };
+                    let mut attributes = vec![("mathvariant", variant)];
+                    if let Some(glyph) = relation { attributes.push(("class", crate::fonts::relation_class(glyph))); }
+                    if let Some(form) = form { attributes.push(("form", form.as_str())); }
+                    xml.start(name, &attributes)?;
+                    let mut encoded = [0; 4];
+                    xml.text(relation.map_or(part, |glyph| glyph.encode_utf8(&mut encoded)))?;
+                    xml.end(name)?;
+                }
+                if mixed { xml.end("mrow")?; }
             }
             Self::Row { children } => {
                 xml.start("mrow", &[])?;
@@ -524,7 +526,7 @@ impl Math {
                 for(text,family)in xml.font_runs(text){
                 xml.start("m:r", &[])?;
                 xml.start("m:rPr", &[])?;
-                if text=="∥"{xml.empty("m:nor",&[])?;}
+                if text.chars().all(|c| crate::relation_glyph(c).is_some()){xml.empty("m:nor",&[])?;}
                 xml.empty(
                     "m:sty",
                     &[(
@@ -869,8 +871,8 @@ fn convert(node: &ParsedNode, inherited: Option<MathStyle>) -> Result<Math> {
                 _ => MathTokenKind::Text,
             };
             Ok(Math::Token {
-                text: node.text.clone(),
-                style: style.unwrap_or(if node.tag == "mi" {
+                text: node.text.replace('⟂', "⊥"),
+                style: style.unwrap_or(if node.tag == "mi" && node.text.chars().count() == 1 && !crate::fonts::upright_text_symbol(&node.text) {
                     MathStyle::Italic
                 } else {
                     MathStyle::Upright
@@ -886,6 +888,13 @@ fn convert(node: &ParsedNode, inherited: Option<MathStyle>) -> Result<Math> {
             if node.tag=="mpadded" {if let Some(width)=node.attributes.get("width"){math_length(width)?;}}
             // TeX padding wrappers are presentation hints; native Word limits
             // center and size labels themselves. Keep all editable children.
+            if node.tag == "mrow" && node.children.first().is_some_and(|n| n.tag == "mo" && n.text.trim() == "{")
+                && node.children.get(1).is_some_and(|n| n.tag == "mtable")
+                && (node.children.len() == 2 || node.children.len() == 3 && node.children[2].tag == "mo"
+                    && matches!(node.children[2].text.trim(), ","|"，"|"."|"．"|"。"|";"|"；")) {
+                let cases = Math::Fenced { open: "{".into(), close: String::new(), separator: String::new(), children: vec![convert(&node.children[1],style)?] };
+                return if let Some(mark) = node.children.get(2) { Ok(Math::Row { children: vec![cases,convert(mark,style)?] }) } else { Ok(cases) };
+            }
             if node.tag=="mrow" && node.children.first().is_some_and(|n|n.tag=="mo"&&n.attributes.get("fence").is_some_and(|v|v=="true")) {
                 let first=&node.children[0];let last=node.children.last().unwrap();
                 let pair=matches!((first.text.as_str(),last.text.as_str()),("(",")")|("[","]")|("{","}")|("|","|")|("∥","∥"));

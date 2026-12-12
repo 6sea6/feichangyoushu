@@ -1,6 +1,123 @@
 use super::*;
 
 #[test]
+fn underfilled_pages_prefer_existing_working_lines_and_keep_every_page_boundary() {
+    for office in [true, false] {
+        for writing in [true, false] {
+            let mut d = fixture(1.);
+            let mut short = d.questions[0].clone();
+            short.blocks = vec![p("A complete question."); 3];
+            short.tail_policy = crate::TailPolicy::SpacingOnly;
+            if writing {
+                short.kind = QuestionKind::Solution;
+                short.answer_lines = 3;
+                short.blocks.push(Block::AnswerSpace {lines: 1});
+            }
+            let mut last = atomic_question(&short, 190.);
+            last.answer_lines = 0;
+            last.tail_policy = crate::TailPolicy::Protected;
+            d.questions = vec![short.clone(), short.clone(), short.clone(), short, last];
+            if writing {
+                let q = &mut d.questions[0];
+                q.answer_lines = 0;
+                q.blocks = vec![p("Calculate each result."), Block::Table {value: Table {
+                    role: TableRole::Calculations, caption:None, columns_mm:vec![175.],
+                    rows: vec![vec![TableCell {content:vec![p("(1)"), Block::AnswerSpace {lines:2}],
+                        column_span:1,row_span:1,header:false}]],
+                }}];
+            }
+            let before = d.clone();
+            let old = audit(&before, &Metrics(true));
+            let adjustments = balance::expand_output_tail(&mut d, &Metrics(true), office);
+            let report = &adjustments[0];
+            assert_eq!(report["page"], 1, "office={office} writing={writing} {old} {adjustments}");
+            assert!(report["after_mm"].as_f64() < report["before_mm"].as_f64());
+            assert_eq!(d.questions[4], before.questions[4]);
+            let profile = usize::from(!office);
+            assert_eq!(old["profiles"][profile]["question_pages"], audit(&d,&Metrics(true))["profiles"][profile]["question_pages"]);
+            assert!(d.questions.iter().zip(&before.questions).all(|(q,b)| q.blocks == b.blocks && q.answer_lines == b.answer_lines));
+            let html = crate::print_html(&d).unwrap();
+            if writing {
+                assert_eq!(report["working_lines_increase_percent"], 50);
+                assert!(d.questions[0].extra_working_line_percent > 0, "Give existing writing areas room");
+                assert!(html.contains("--working-line-height:8.25mm"));
+            } else {
+                assert_eq!(report["question_gap_increase_pt"], 4);
+                assert_eq!(d.questions[0].extra_leading_pt, 0);
+                assert!(html.contains("padding-top:4pt"));
+            }
+            crate::docx_bytes(&d).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_solution_side_layout_can_pull_the_whole_question_back_at_fixed_width_and_working_count() {
+    let build = |height| {
+        let mut d = fixture(height);
+        d.layout_spec.max_spacing_reduction_pct = 0;
+        d.questions[0].tail_policy = crate::TailPolicy::Protected;
+        let q = &mut d.questions[1];
+        q.kind = QuestionKind::Solution;
+        q.tail_policy = crate::TailPolicy::SpacingOnly;
+        q.blocks.splice(0..0, [p("First separate condition."), p("Second separate condition.")]);
+        q.answer_lines = 3;
+        d.auto_solutions = vec![crate::AutoSolution{question:1, target_lines:3, logical_columns:1}];
+        d
+    };
+    let mut recovered = false;
+    for h in boundary_heights(&Metrics(true), build) {
+        let original = build(h);
+        let mut d = original.clone();
+        let positions = audit(&d, &Metrics(true));
+        if positions["profiles"][0]["question_pages"][1][0] != 2 {continue;}
+        let report = balance::recover_output_tail(&mut d,&original,&Metrics(true),true);
+        if !report.as_array().unwrap().iter().any(|r| r["status"] == "recovered") {continue;}
+        assert!(matches!(d.questions[1].blocks.last(), Some(Block::Table{value}) if value.role == TableRole::Layout));
+        assert_eq!(pictures(&original),pictures(&d));
+        assert_eq!(d.questions[1].answer_lines,3);
+        assert_eq!(audit(&d,&Metrics(true))["profiles"][0]["question_pages"][1][1],1);
+        recovered = true;
+        break;
+    }
+    assert!(recovered);
+}
+
+#[test]
+fn word_keep_cell_retains_both_paragraph_gaps_and_nested_table_terminator() {
+    let spec = PrintLayoutSpec::standard_a4();
+    let raw = vec![Unit::space(8. * PT_MM), Unit::body(15., false), Unit::space(3. * PT_MM)];
+    for (tail, expected) in [(None, 15.), (Some(false), 15. + 11. * PT_MM),
+        (Some(true), 15. + 11. * PT_MM + PT_MM / 20.)] {
+        let units = fitted_print_body(raw.clone(), &spec, tail);
+        assert!((units[1].height - expected).abs() < 1e-8);
+        let collapsed = tail.is_some();
+        assert_eq!(units[0].height == 0., collapsed);
+        assert_eq!(units[2].height == 0., collapsed);
+    }
+}
+
+#[test]
+fn a_body_as_tall_as_the_sheet_is_kept_and_a_taller_one_can_split() {
+    let spec = PrintLayoutSpec::standard_a4();
+    let page = spec.usable_height_mm();
+    for height in [page - 0.25, page, page + 0.25] {
+        let units = keep_fitting_body(vec![Unit::body(50., false), Unit::body(height - 50., false)], &spec);
+        let mut cursor = Cursor { page: 1, used: 60., space: 0., known: true };
+        cursor.advance_in_page(&units, page, SAFE_BOTTOM).unwrap();
+        assert_eq!(cursor.page, 2);
+        if height <= page {
+            assert_eq!(cursor.used, height);
+            assert_eq!(units.iter().filter(|u| u.whole_body).count(), 1);
+        } else {
+            assert_eq!(cursor.used, height - 50.);
+            assert!(units.iter().all(|u| !u.whole_body));
+        }
+    }
+}
+
+
+#[test]
 fn calculation_entrance_can_recover_a_complete_row_without_moving_its_working_budget(){
     let metrics=Metrics(true);
     for office in [false,true]{
@@ -10,12 +127,17 @@ fn calculation_entrance_can_recover_a_complete_row_without_moving_its_working_bu
             let cell=|label:&str|TableCell{content:vec![p(label),Block::AnswerSpace{lines:3}],column_span:1,row_span:1,header:false};
             let q=&mut original.questions[1];q.kind=QuestionKind::Solution;q.tail_policy=crate::TailPolicy::SpacingOnly;
             q.blocks=vec![p("Calculate:"),Block::Table{value:Table{role:TableRole::Calculations,caption:None,columns_mm:vec![87.5,87.5],rows:vec![vec![cell("(1) x+y"),cell("(2) x-y")],vec![cell("(3) x*x"),cell("(4) y*y")]]}}];
+            // Only an oversized calculation can spill rows. Repeat the same row
+            // geometry until the full reading body is taller than a fresh sheet.
+            let Block::Table { value } = &mut q.blocks[1] else { unreachable!() };
+            let rows = value.rows.clone();
+            for _ in 0..5 { value.rows.extend(rows.clone()); }
             let before=audit(&original,&metrics);
-            if before["profiles"][profile]["question_pages"][1]!=json!([2,2,2]){continue;}
+            if before["profiles"][profile]["question_pages"][1][0]!=2 {continue;}
             let mut d=original.clone();let report=balance::recover_output_tail(&mut d,&original,&metrics,office);
             if !report.as_array().unwrap().iter().any(|a|a["calculation_entry"]==true&&a["status"]=="recovered"){continue;}
             let after=audit(&d,&metrics);assert_eq!(after["profiles"][profile]["question_pages"][1][0],1);
-            assert_eq!(after["profiles"][profile]["question_pages"][1][1],2,"Only a complete first row needs to enter the short-question tail");
+            assert!(after["profiles"][profile]["question_pages"][1][1].as_u64().unwrap() >= 2,"Remaining rows naturally continue");
             assert_eq!(d.questions[1].blocks,original.questions[1].blocks);assert_eq!(d.questions[1].answer_lines,original.questions[1].answer_lines);
             assert!(after["profiles"][profile]["estimated_pages"].as_u64()<=before["profiles"][profile]["estimated_pages"].as_u64());
             let mut renamed=original.clone();for q in &mut renamed.questions{q.stable_id="unrelated".into();q.original_number="999".into();}
@@ -49,7 +171,7 @@ fn shared_picture_scaling_requires_permission_from_the_original_owner() {
 }
 
 #[test]
-fn a_split_solution_keeps_its_fixed_diagram_and_all_working_lines() {
+fn a_deferred_solution_keeps_its_fixed_diagram_and_all_working_lines() {
     let metrics = Metrics(true);
     let sample = |height| {
         let mut doc = roomy_fixture(height);
@@ -64,12 +186,12 @@ fn a_split_solution_keeps_its_fixed_diagram_and_all_working_lines() {
     for height in boundary_heights(&metrics, sample) {
         let original = sample(height);
         let before = audit(&original, &metrics);
-        if before["profiles"][0]["question_pages"][1][0] != 1 || before["profiles"][0]["question_pages"][1][1] != 2 {
+        if before["profiles"][0]["question_pages"][1][0] != 2 || before["profiles"][0]["question_pages"][1][1] != 2 {
             continue;
         }
         let mut solved = original.clone();
         let report = balance::recover_output_tail(&mut solved, &original, &metrics, true);
-        if !report.as_array().unwrap().iter().any(|r| r["split_solution_picture"] == true && r["status"] == "recovered") {
+        if !report.as_array().unwrap().iter().any(|r| r["status"] == "recovered") {
             continue;
         }
         assert_eq!(solved.questions[1].answer_lines, 4);
@@ -110,7 +232,7 @@ fn following_solution_pictures_recover_without_spending_working_lines() {
             original.questions[0].answer_lines = 3;
             original.questions[1].kind = QuestionKind::Solution;
             let profile = usize::from(!office);
-            if audit(&original, &metrics)["profiles"][profile]["question_pages"][1] != json!([1, 2, 2]) {
+            if audit(&original, &metrics)["profiles"][profile]["question_pages"][1] != json!([2, 2, 2]) {
                 continue;
             }
             let mut document = original.clone();
@@ -198,7 +320,7 @@ fn page_balance_compares_joint_rows_when_one_row_cannot_reach_the_target() {
 }
 
 #[test]
-fn output_boundary_finishes_a_started_short_question_before_its_follower() {
+fn output_boundary_recovers_a_whole_short_question_before_its_follower() {
     let metrics = Metrics(true);
     for (office, profile) in [(true, 0), (false, 1)] {
         for illustrated in [false, true] {
@@ -219,7 +341,7 @@ fn output_boundary_finishes_a_started_short_question_before_its_follower() {
                     question.blocks[1] = p(&"B. Complete answer option ".repeat(10));
                     original.auto_figures.clear();
                 }
-                if audit(&original, &metrics)["profiles"][profile]["question_pages"][1] != json!([1, 2, 2]) {
+                if audit(&original, &metrics)["profiles"][profile]["question_pages"][1] != json!([2, 2, 2]) {
                     continue;
                 }
                 let mut repaired = original.clone();
@@ -257,7 +379,7 @@ fn output_boundary_finishes_a_started_short_question_before_its_follower() {
                 checked = true;
                 break;
             }
-            assert!(checked, "No recoverable split for office={office}, illustrated={illustrated}");
+            assert!(checked, "No recoverable whole body for office={office}, illustrated={illustrated}");
         }
     }
 }
@@ -388,6 +510,8 @@ fn joint_page_pictures_recover_a_tail_that_target_only_scaling_cannot_fit(){
         if report["adjustments"].as_array().unwrap().is_empty(){continue;}
         let (old,new)=(picture_pages(&original,&Metrics(true)).unwrap(),picture_pages(&d,&Metrics(true)).unwrap());
         assert!((0..2).all(|i|new.0[i]<=old.0[i]&&new.1[i].iter().zip(&old.1[i]).all(|(a,b)|a<=b)));
+        assert_eq!(report["full_reviews"], json!(report["adjustments"].as_array().unwrap().len()));
+        assert!(report["candidate_clones"].as_u64().unwrap() >= report["evaluated_candidates"].as_u64().unwrap());
         let committed=d.clone();let reserved=report["adjustments"].as_array().unwrap().iter().map(|a|(a["first_question"].as_u64().unwrap()as usize-1,a["last_question"].as_u64().unwrap()as usize)).collect::<Vec<_>>();
         for office in [false,true]{let mut output=committed.clone();restore_after_joint(&mut output,&original,&Metrics(true),office,&reserved);assert_eq!(output,committed,"Reader restoration cannot undo a jointly recovered feeding page");}
         let mut renamed=original.clone();for q in &mut renamed.questions{q.stable_id="renamed".into();q.original_number="707".into();}
@@ -395,6 +519,25 @@ fn joint_page_pictures_recover_a_tail_that_target_only_scaling_cannot_fit(){
     }
     assert!(found,"Joint sizing must recover at least one boundary missed by target-only scaling");
 }
+#[test]
+fn joint_prefix_preserves_picture_order_working_lines_and_page_tails() {
+    let mut source = fixture(70.);
+    source.questions = source.questions.iter().cycle().take(12).cloned().collect();
+    source.questions[2].kind = QuestionKind::Solution;
+    source.questions[2].answer_lines = 60;
+    for renamed in [false, true] {
+        if renamed {
+            for (index, q) in source.questions.iter_mut().enumerate() {
+                q.stable_id = format!("replacement-{index}");
+            }
+        }
+        let mut candidate = source.clone();
+        candidate.questions[8].spacing_reduction = 10;
+        scale_figures(&mut candidate.questions[8].blocks, 0.9);
+        balance::assert_prefix_equivalence(&source, &candidate, 7, &Metrics(true));
+    }
+}
+
 #[test]
 fn joint_visits_each_unmodified_entry_once() {
     let mut doc = fixture(1.);
@@ -1051,10 +1194,10 @@ fn word_side_layout_leading_is_inside_the_text_cell(){
     let image=fixture(40.).questions[1].blocks.last().unwrap().clone();
     d.questions[0].blocks=vec![Block::Table{value:Table{role:TableRole::Layout,caption:None,columns_mm:vec![130.,45.],rows:vec![vec![TableCell{content:vec![p("Short prompt")],column_span:1,row_span:1,header:false},TableCell{content:vec![image],column_span:1,row_span:1,header:false}]]}}];
     let es=entries(&d);let u=units(&d,es[0],true,&Metrics(true)).unwrap();
-    assert!(!u[0].space,"The leading belongs to the left cell, not above the tall diagram");
+    assert!(u.iter().take_while(|u| u.space).all(|u| u.height == 0.), "Leading belongs to the text cell, outside the tall diagram");
     let body=d.questions[0].numbered_body_blocks(1);
     let without=reader_blocks(&body,175.,0,1.,true,&Metrics(true)).unwrap();
-    assert!((u.iter().map(|u|u.height).sum::<f64>()-without.iter().map(|u|u.height).sum::<f64>()).abs()<1e-8);
+    assert!((u.iter().map(|u|u.height).sum::<f64>()-without.iter().map(|u|u.height).sum::<f64>()-PT_MM/20.).abs()<1e-8, "The outer cell ends with the required one-twip paragraph after its inner table");
 }
 #[test]
 fn supplemental_spacing_crosses_metadata_sections_without_crossing_hard_boundaries(){
@@ -1318,8 +1461,13 @@ fn unsuccessful_tightening_restores_pictures_and_spacing_without_moving_reading_
 #[test]
 fn output_specific_restoration_preserves_a_real_recovery_and_undoes_only_collateral_tightening(){
     let m=Metrics(true);let mut found=false;
-    for h in boundary_heights(&m,roomy_fixture){
-        let original=roomy_fixture(h);let mut tightened=original.clone();
+    let build = |h| {
+        let mut d = roomy_fixture(h);
+        d.questions[0].blocks.splice(0..0, (0..4).map(|_| p("Independent short condition.")));
+        d
+    };
+    for h in boundary_heights(&m,build){
+        let original=build(h);let mut tightened=original.clone();
         let before=picture_pages(&original,&m).unwrap();
         if before.1!=[vec![1,1],vec![1,2]]{continue;}
         arrange(&mut tightened,&m,&HashSet::from([1]));
@@ -1442,7 +1590,9 @@ fn restoration_keeps_text_formula_and_answer_budget_recovery(){
 #[test]
 fn restoration_respects_preexisting_choices_frozen_bands_and_column_width(){
     let mut manual=fixture(230.);manual.questions[0].spacing_reduction=7;
-    let old=manual.clone();super::super::fit_print_pages_for_output(&mut manual,&Metrics(true),true);assert_eq!(old,manual);
+    let mut old=manual.clone();
+    mark_fitting_bodies(&mut old,&Metrics(true),true);
+    super::super::fit_print_pages_for_output(&mut manual,&Metrics(true),true);assert_eq!(old,manual);
     let original=fixture(230.);let mut d=original.clone();
     for q in &mut d.questions{q.spacing_reduction=20;}
     let table=Table{role:TableRole::ShortFlow,caption:None,columns_mm:vec![175.],rows:vec![vec![TableCell{content:d.questions[1].numbered_body_blocks(2),column_span:1,row_span:1,header:false}]]};
@@ -1660,12 +1810,17 @@ fn paragraph_before_an_anchored_row_uses_the_same_break_as_the_output() {
     let panel = Block::Table { value: Table { role: TableRole::Layout, caption: None,
         columns_mm: vec![80.], rows: vec![row(), row()] } };
     let metrics = PassMetrics::new(&Metrics(true));
-    let measure = |q: &ExportQuestion, office| selection_question_body(q, 3, true, office, &metrics)
-        .unwrap().into_iter().filter(|u| !u.space).collect::<Vec<_>>();
+    // These fragment contracts apply to oversized questions, after whole-body keeping releases.
+    let measure = |q: &ExportQuestion, office| {
+        let mut oversized = q.clone();
+        oversized.blocks.extend(std::iter::repeat_n(p("Further material."), 70));
+        selection_question_body(&oversized, 3, true, office, &metrics)
+            .unwrap().into_iter().filter(|u| !u.space).collect::<Vec<_>>()
+    };
     question.blocks = vec![p("Read the diagram."), panel.clone(), p("Continue the calculation.")];
     for office in [true, false] {
         let units = measure(question, office);
-        assert_eq!(units.iter().map(|u| u.pictures).collect::<Vec<_>>(), [1, 1, 0]);
+        assert_eq!(units.iter().take(3).map(|u| u.pictures).collect::<Vec<_>>(), [1, 1, 0]);
         let mut cursor = Cursor { page: 1, used: PAGE_HEIGHT - 10., space: 0., known: true };
         assert_eq!(cursor.advance(&units[..1]).unwrap(), [2]);
     }
@@ -1702,7 +1857,7 @@ fn oversized_keep_and_explicit_page_break_leave_legal_breaks_available() {
 }
 
 #[test]
-fn split_choice_options_recover_even_when_safe_bottom_gap_is_within_five_mm() {
+fn choice_stem_and_all_option_rows_move_as_one_unit_at_a_page_boundary() {
     let metrics = Metrics(true);
     let mut checked = false;
     let cell = |label: &str| TableCell {
@@ -1733,22 +1888,22 @@ fn split_choice_options_recover_even_when_safe_bottom_gap_is_within_five_mm() {
                 },
             },
         ];
-        // Verify the opening prompt + first option row merges into one unit matching keepNext.
+        // The first and last option stay with the prompt during page-tail trials.
         let body_units = units(&original, Entry { first: 1, end: 2 }, true, &metrics).unwrap();
         let non_space_count = body_units.iter().filter(|u| !u.space).count();
         assert_eq!(
-            non_space_count, 2,
-            "Choice stem must merge with first Options row into 1 unit + 1 trailing row unit"
+            non_space_count, 1,
+            "The entire choice question must use one body unit"
         );
 
         let before = audit(&original, &metrics);
-        if before["profiles"][0]["question_pages"][1] != json!([1, 2, 2]) {
+        if before["profiles"][0]["question_pages"][1] != json!([2, 2, 2]) {
             continue;
         }
         let gap = before["profiles"][0]["nonfinal_page_tails"][0]["blank_mm"]
             .as_f64()
             .unwrap();
-        if gap > 5.0 {
+        if gap < 5.0 {
             continue;
         }
 
@@ -1766,7 +1921,7 @@ fn split_choice_options_recover_even_when_safe_bottom_gap_is_within_five_mm() {
         assert_eq!(
             after["profiles"][0]["question_pages"][1],
             json!([1, 1, 1]),
-            "Started split Choice options must finish on page 1 even with gap={gap:.2}mm <= 5mm"
+            "All options must fit together with gap={gap:.2}mm"
         );
         assert!(
             after["profiles"][0]["estimated_pages"].as_u64().unwrap()
@@ -1793,6 +1948,6 @@ fn split_choice_options_recover_even_when_safe_bottom_gap_is_within_five_mm() {
     }
     assert!(
         checked,
-        "Expected a split Choice options fixture with page-1 gap <= 5mm to recover"
+        "Expected a complete choice body to recover at the page boundary"
     );
 }

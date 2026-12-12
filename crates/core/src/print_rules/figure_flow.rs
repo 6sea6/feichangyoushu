@@ -17,10 +17,12 @@ fn prose_paragraph(node:&Node)->bool {
     fn blank(node:&Node)->bool{node.has_class("blank")||node.attr("data-math-role")==Some("blank")||node.children.iter().filter_map(Tree::element).any(blank)}
     node.tag=="p"&&(!node.text().trim().is_empty()||blank(node))
 }
+fn protected_figure_container(node: &Node) -> bool {
+    ["table", "math"].contains(&node.tag.as_str()) || prose_paragraph(node)
+        || classes(node, &["options", "graphic-options", "source-panel", "anchored-figure", "anchored-figure-panel"])
+}
 fn collect(node: &Node, protected: bool, figures: &mut Vec<Node>) {
-    let protected = protected
-        || ["table", "math"].contains(&node.tag.as_str()) || prose_paragraph(node)
-        || classes(node, &["options", "graphic-options", "source-panel", "anchored-figure", "anchored-figure-panel"]);
+    let protected = protected || protected_figure_container(node);
     if node.has_class("figure-group") {
         if !protected && !node.has_class("option-figure") && node.attr("data-print-role")!=Some("option") {
             figures.push(node.clone());
@@ -32,6 +34,9 @@ fn collect(node: &Node, protected: bool, figures: &mut Vec<Node>) {
     }
 }
 fn detach(node: &mut Node, figures: &[Node], wrappers: &[&str]) {
+    // A protected occurrence may reference the very same pixels and dimensions
+    // as a free figure. Use the same scope boundary for collecting and moving.
+    if protected_figure_container(node) { return; }
     let mut children = vec![];
     for mut child in std::mem::take(&mut node.children) {
         if child.has_class("anchored-figure")||child.has_class("anchored-figure-panel"){children.push(child);continue;}
@@ -406,6 +411,20 @@ pub(crate) fn question_in(pages: &mut [Node], question: &Value, number: usize, m
         }
         *source = tree;
     }
+    Ok(())
+}
+
+/// Arrange a single answer on its own export copy. Zero suppresses generated
+/// question captions and numbering in prose measurements.
+pub fn layout_answer(root: &mut Node, metrics: &impl PrintMetrics, area: super::FigureArea) -> Result<(), String> {
+    let pages = std::slice::from_mut(root);
+    let kind = "解答题";
+    super::figure_size::prepare_auto_sizes(pages, kind, metrics)?;
+    super::figure_size::size_figures_in(pages, kind, 0, metrics, area.width_mm)?;
+    anchored_in(pages, metrics, area.width_mm)?;
+    super::table_layout::prepare_in(&mut pages[0], metrics, area.width_mm);
+    solution_in(pages, &serde_json::json!({"question_type": kind}), 0, metrics, area)?;
+    normalize_side_panels_in(pages, area);
     Ok(())
 }
 

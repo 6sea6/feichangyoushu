@@ -202,6 +202,7 @@ pub fn build(
                         "difficulty",
                         "answer_reviewed",
                         "question_type",
+                        "score",
                     ] {
                         if let Some(value) = question.get(key) {
                             q[key] = value.clone();

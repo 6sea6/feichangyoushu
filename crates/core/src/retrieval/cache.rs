@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::{collections::{BTreeMap,HashMap}, fs::File, io::Read, path::{Path,PathBuf}, sync::{Arc,LazyLock,Mutex}};
 
 type DigestValue=(String,BTreeMap<String,String>);
-type ProfileRows=Arc<Vec<(i64,Value,StoredProfile,String)>>;
+type ProfileRows=Arc<Vec<(i64,Value,StoredProfile<Arc<super::Profile>>,String)>>;
 #[derive(Clone,PartialEq,Eq)]
 struct Stamp(Vec<u64>);
 
@@ -113,26 +113,67 @@ pub(super) fn store_digest(key:String,_assets:&Path,value:&DigestValue){
     let mut cache=DIGESTS.lock().unwrap();if cache.len()>8192{cache.clear();}cache.insert(key,value.clone());
 }
 type RowKey=(usize,String);
-static ROWS:LazyLock<Mutex<HashMap<RowKey,(u64,i64,ProfileRows)>>> = LazyLock::new(||Mutex::new(HashMap::new()));
+#[derive(Default)]
+struct RowCache {
+    evidence:Option<(u64,i64,Arc<crate::practice_matching::EvidenceRows>)>,
+    generation:u64,
+    snapshot:Option<(u64,i64,ProfileRows)>,
+}
+static ROWS:LazyLock<Mutex<HashMap<RowKey,RowCache>>> = LazyLock::new(||Mutex::new(HashMap::new()));
 fn row_key(db:&Connection)->Result<RowKey,CoreError>{
     let path:String=db.query_row("SELECT file FROM pragma_database_list WHERE name='main'",[],|r|r.get(0))?;
     // Only an identity key; no access through the raw handle.
     Ok((unsafe{db.handle()} as usize,path))
 }
-pub(super) fn clear(db:&Connection)->Result<(),CoreError>{ROWS.lock().unwrap().remove(&row_key(db)?);Ok(())}
+pub(super) fn clear(db:&Connection)->Result<(),CoreError>{
+    let k=row_key(db)?;
+    ROWS.lock().unwrap().remove(&k);
+    Ok(())
+}
+
+// Each connection owns its generation. SQLite update hooks also see writes
+// inside transactions, so a rollback may cost a miss but cannot publish stale rows.
+pub(super) fn track(db:&Connection)->Result<(),CoreError>{
+    let key=row_key(db)?;
+    clear(db)?;
+    db.update_hook(Some(move |_:rusqlite::hooks::Action, _: &str, table:&str, _:i64| {
+        if matches!(table,"question_documents"|"question_geometry"|"practice_materials"|"questions"|"retrieval_profiles"|"recommendation_edges"|"recommendation_edge_bindings"|"recommendation_feedback"|"solution_drafts") {
+            if let Some(entry)=ROWS.lock().unwrap().get_mut(&key){
+                entry.generation=entry.generation.wrapping_add(1);
+            }
+        }
+    }));
+    Ok(())
+}
+use crate::practice_matching::EvidenceRows;
+pub(crate) fn evidence(db:&Connection,load:impl FnOnce()->Result<EvidenceRows,CoreError>)->Result<Arc<EvidenceRows>,CoreError>{
+    if unsafe{rusqlite::ffi::sqlite3_txn_state(db.handle(),c"main".as_ptr())}==2 {return load().map(Arc::new);}
+    let key=row_key(db)?;
+    let version:i64=db.query_row("PRAGMA data_version",[],|r|r.get(0))?;
+    if let Some(entry)=ROWS.lock().unwrap().get(&key)
+        && let Some((generation,v,rows))=&entry.evidence
+        && *generation==entry.generation && *v==version {return Ok(rows.clone());}
+    let rows=Arc::new(load()?);
+    if let Some(entry)=ROWS.lock().unwrap().get_mut(&key){
+        entry.evidence=Some((entry.generation,version,rows.clone()));
+    }
+    Ok(rows)
+}
 pub(super) fn profile_rows(db:&Connection)->Result<ProfileRows,CoreError>{
     let key=row_key(db)?;
     let writing=unsafe{rusqlite::ffi::sqlite3_txn_state(db.handle(),c"main".as_ptr())}==2;
-    if writing {ROWS.lock().unwrap().remove(&key);}
-    let changes=db.total_changes();let version:i64=db.query_row("PRAGMA data_version",[],|r|r.get(0))?;
-    if let Some((c,v,rows))=ROWS.lock().unwrap().get(&key){if *c==changes && *v==version{return Ok(rows.clone());}}
+    let version:i64=db.query_row("PRAGMA data_version",[],|r|r.get(0))?;
+    if !writing && let Some(entry)=ROWS.lock().unwrap().get(&key)
+        && let Some((generation,v,rows))=&entry.snapshot
+        && *generation==entry.generation && *v==version {return Ok(rows.clone());}
     // Only source markup is needed for binding; do not repeatedly decode catalog,
     // answer and duplicated authored-layout payloads on a cold recommendation.
     let mut query=db.prepare("SELECT q.id,json_object('pages',json_extract(q.payload,'$.pages'),'stem_html',json_extract(q.payload,'$.stem_html')),p.payload FROM questions q JOIN retrieval_profiles p ON p.id=q.source_key")?;
     let mut rows=vec![];
     for row in query.query_map([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))?{
         let (id,q,p)=row?;
-        let q:Value=serde_json::from_str(&q)?;
+        let mut q:Value=serde_json::from_str(&q)?;
+        crate::hydrate_stem_html(&mut q);
         let basis=super::source_basis(&q);
         let mut stored:StoredProfile=serde_json::from_str(&p)?;
         // This cache is only a read projection for matching. Full drafts, facts
@@ -143,7 +184,31 @@ pub(super) fn profile_rows(db:&Connection)->Result<ProfileRows,CoreError>{
         for part in &mut stored.profile.parts {for route in &mut part.routes {
             route.support_steps.clear();route.checks.clear();route.facts.clear();route.action_evidence.clear();
         }}
-        rows.push((id,q,stored,basis));
+        let StoredProfile{profile,state,source_basis,canonical_digest}=stored;
+        rows.push((id,q,StoredProfile{profile:Arc::new(profile),state,source_basis,canonical_digest},basis));
     }
-    let rows=Arc::new(rows);let mut cache=ROWS.lock().unwrap();if cache.len()>16{cache.clear();}if !writing {cache.insert(key,(changes,version,rows.clone()));}Ok(rows)
+    let rows=Arc::new(rows);
+    if !writing {
+        let mut cache=ROWS.lock().unwrap();
+        if cache.len()>16 {cache.clear();}
+        let entry=cache.entry(key).or_default();
+        entry.snapshot=Some((entry.generation,version,rows.clone()));
+    }
+    Ok(rows)
+}
+
+#[test]
+fn jobs_do_not_invalidate_profiles_but_question_changes_do(){
+    let root=tempfile::tempdir().unwrap();
+    let ws=crate::Workspace::open(crate::WorkspaceConfig::new(root.path().join("workspace")).unwrap()).unwrap();
+    let first=profile_rows(&ws.connection().unwrap()).unwrap();
+    let task=ws.task_create("export",serde_json::json!({})).unwrap();
+    ws.task_update(task["task_id"].as_str().unwrap(),"running","test",1,true,None).unwrap();
+    let mut db=ws.connection().unwrap();
+    assert!(Arc::ptr_eq(&first,&profile_rows(&db).unwrap()));
+    let tx=db.transaction().unwrap();
+    tx.execute("INSERT INTO questions(source_key,payload) VALUES('test','{}')",[]).unwrap();
+    assert!(!Arc::ptr_eq(&first,&profile_rows(&tx).unwrap()));
+    tx.rollback().unwrap();
+    assert!(!Arc::ptr_eq(&first,&profile_rows(&db).unwrap()));
 }

@@ -9,9 +9,9 @@ const original = {
 };
 const question = {id:3,revision:1,stem_html:'<p>题目</p>',knowledge:[],methods:[]};
 
-async function fixture(t) {
+async function fixture(t, sourceScore) {
   const baskets = new Map([[7,structuredClone(original)]]);
-  let currentQuestion = {...question};
+  let currentQuestion = sourceScore === undefined ? {...question} : {...question, score:sourceScore};
   const writes = [];
   const dispatched = new EventEmitter();
   let gate;
@@ -63,6 +63,8 @@ test('renaming, moving and removing repeated questions retain per-row scores and
     await page.getByRole('button',{name:'保存题篮'}).and(page.locator(':enabled')).waitFor();
     return writes.at(-1).patch.items.map(({score,answer_space}) => [score,answer_space]);
   };
+  assert.equal(await page.getByLabel('第1题分值').inputValue(), '');
+  assert.equal(await page.getByLabel('第2题分值').inputValue(), '');
   await page.getByLabel('试卷名称').fill('仅改名');
   assert.deepEqual(await save(), [[2,1],[5,4]]);
   await page.getByLabel('第1题分值').fill('9');
@@ -71,7 +73,7 @@ test('renaming, moving and removing repeated questions retain per-row scores and
   await page.getByRole('button',{name:'移除题目'}).first().click();
   assert.deepEqual(await save(), [[9,1]]);
   assert.equal(writes.at(-1).patch.complete_items,true);
-  assert.deepEqual(writes.at(-1).patch.items,[{question_id:3,score:9,answer_space:1,hint:'第一处'}]);
+  assert.deepEqual(writes.at(-1).patch.items,[{question_id:3,score:9,score_source:'manual',answer_space:1,hint:'第一处'}]);
 
   await page.getByRole('button',{name:'移除题目'}).click();
   assert.deepEqual(await save(), []);
@@ -81,6 +83,15 @@ test('renaming, moving and removing repeated questions retain per-row scores and
   await page.getByText('题篮还是空的',{exact:true}).waitFor();
   assert.equal(await page.getByLabel('试卷名称').inputValue(), '仅改名');
   assert.equal(await page.getByRole('button',{name:'生成并下载'}).isDisabled(), true);
+});
+
+test('verified source score replaces ambiguous older basket defaults on screen', async t => {
+  const {page} = await fixture(t, 3);
+  await openBasket(page);
+  await page.getByLabel('第1题分值').and(page.locator('[readonly]')).waitFor();
+  assert.equal(await page.getByLabel('第1题分值').inputValue(), '3');
+  assert.equal(await page.getByLabel('第2题分值').inputValue(), '3');
+  assert.match(await page.locator('.basket-toolbar .inline-stats').innerText(), /总分\s*6\s*分/);
 });
 
 test('save as targets the new copy and retains changes typed before its reply', async t => {

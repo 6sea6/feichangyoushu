@@ -35,3 +35,23 @@ fn vector_export_outlines_labels_and_rejects_external_or_executable_svg(){
         assert!(svg_to_vector(input.as_bytes(),&[]).is_err());
     }
 }
+
+#[test]
+fn svg_print_fallback_has_resolution_independent_of_viewport_without_changing_source() {
+    use math_bank_render::svg_to_print_png;
+    for (width,height) in [(40,30),(178,106),(800,400),(2047,2047),(4096,2048)] {
+        let svg=format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 80 60\"><path d=\"M5 55L40 5L75 55Z\" fill=\"none\" stroke=\"black\"/></svg>").into_bytes();
+        let original=svg.clone();
+        let png=svg_to_print_png(&svg,&[]).unwrap();
+        let image=image::load_from_memory(&png).unwrap();
+        assert!((2048..=4096).contains(&image.width().max(image.height())));
+        assert_eq!(image.width()*height,image.height()*width);
+        assert_eq!(svg,original);
+        // General-purpose previews retain their intrinsic-size contract.
+        let preview=image::load_from_memory(&svg_to_png(&svg,&[]).unwrap()).unwrap();
+        assert_eq!((preview.width(),preview.height()),(width,height));
+    }
+    for svg in ["<svg width='9000' height='10'/>","<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><image href='https://invalid/x'/></svg>"] {
+        assert!(svg_to_print_png(svg.as_bytes(),&[]).is_err());
+    }
+}

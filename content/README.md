@@ -48,3 +48,119 @@ content_digest v1 保留有序正文、分问、选项、数学结构及题图 S
 `retrieval validate --sidecar <绝对路径> --data-dir <隔离冻结副本>` 可在不迁移、不写 WAL/SHM 的只读快照上执行完整源题检查；单独 validate 仅检查 sidecar 本身。程序检查不是教师审核，未知数学表达式不猜测正确性。绘图答案可使用既有安全 SVG 标签生成独立示意图，不能修改受管批准题图。
 新增语义阅读接口 `retrieval::semantic_text` / 导出 `source_semantic_text` 保留 MathML 根式、分数、幂、下标、坐标及旧式 fraction/sup/sub；原文不变。草稿检查数学括号配对，源绑定选项校验扫描完整结论句，另对原点距离、三边判直角等可确定数值关系核验源题；derived facts/支撑步骤的明确最终选项须与正文一致，仍不声称通用自动证明。
 有效未过期的 needs_review/abstained 条目作为审核隔离状态阻断推荐与反查候选，不再退化为“缺骨架”本地回退。goal 新增 definition（定义填空）、recall_properties（性质知识填空）；主模型参考绑定条件、任务与实际路线，不能只靠共享泛定理。未标注条件的差异说明不推断原题没有该条件。
+
+### 教师答案排版
+
+填写答案时可用 `<div class="answer-key">` 放最终答案，用 `<div class="answer-solution">` 放推导。递等式可逐行写成 `<p class="calc-step">`，有序步骤使用 `<ol><li>`。独立公式使用 `<math display="block">`，方程组用左括号紧接 `<mtable>`。作图使用内联静态 SVG 或已批准的素材路径。答案和草稿导入时会检查可导出为 Word 公式的 MathML 子集。
+
+教师在目录或题篮导出 Word、PDF 时可选题下详析、卷尾速查表或卷尾详析。速查表优先取明确的简答，难以判定的旧答案及待审核 AI 草稿按整题附在卷尾。课堂教师版按题进入答案页。正文优先采用 35px，密集时采用 30px，超出安全区的解析按步骤分为续页；各页均可板书并返回原题。学生版只导出题面。
+
+跨课时验收可用 `retrieval preview --data-dir <隔离工作区> --ids <题号列表> --basket-id <该副本中的题篮编号> --output <空目录>`。此参数使用题篮的导出设置和本次题号组成临时草案，不保存题篮修改。教师版加 `--teacher`，可选 `--answer-layout inline_full`、`end_compact` 或 `end_full`。省略题篮编号则沿用目录导出。
+
+## 教材体例与八类答案范本
+
+正式答案与 AI 草稿使用同一书写格式。内容填写仍按导入、人工审阅流程提交。使用检索包时，草稿保存在独立字段，通过审核采纳后才写入正式答案。
+
+- 选择、填空把最终字母或结果写入 `.answer-key`，推导放入 `.answer-solution`。解答题直接从“解：”“证明：”或“作法：”开始。展示层提供参考答案标题及待审标记，正文省去重复前缀。
+- 小问使用全角（1）（2），其下再用①②。多步证明将 ∵ 和 ∴ 分别写入独立段落。全等判定用三行条件与左侧单大括号，依据写为（SAS）、（AAS）等。方程组、不等式组亦用可伸缩左括号与 `<mtable columnalign="left">`。递等式续行用 `<p class="calc-step">`。评分点可用 `<span class="score-point">`，题目既有分值与评分依据须分别保留。
+- 每个变量或点名独占一个 `<mi>`。在线段 AB 中分别写 A、B。角、垂直、三角形、全等、相似和平行符号分别用正体 `<mo>∠</mo>`、⊥、△、≌、∽、∥。用 `<mtext>Rt</mtext>` 或显式正体书写函数和单位。度数用 °、负号与减号用 −、点撇号用 ′、数学解答句末用实心句点 `.`。用 mfrac、msup、msub 保留分数、幂与下标。
+- 需要图的作法写明构造与所求结论，并附真实、离线可渲染的受管图或安全静态 SVG。填写结果中的资产引用须已存在。草稿中的制包核对意见另存审核说明。
+- `retrieval validate` 返回的 `style_warnings` 按题列出类别、提示和次数，`style_warning_counts` 汇总各类发生次数。新制包以两项均为空为目标。旧包照常兼容；XML、安全标签、OMML 可转换性、题源一致性仍须通过硬校验。
+
+### 选择
+
+已知三角形内两角为 58°、62°，第三角的正确选项为 C。逐项判断时每个选项单独一段。
+
+```html
+<div class="answer-key"><p>C</p></div>
+<div class="answer-solution">
+  <p>解：第三角为 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mn>180</mn><mo>°</mo><mo>−</mo><mn>58</mn><mo>°</mo><mo>−</mo><mn>62</mn><mo>°</mo><mo>=</mo><mn>60</mn><mo>°</mo></mrow></math>.</p>
+  <p>故选 C.</p>
+</div>
+```
+
+### 填空
+
+一个内角为 80° 的等腰三角形，分顶角与底角两种情形。多空按题干顺序用全角分号隔开。
+
+```html
+<div class="answer-key"><p><math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mn>50</mn><mo>°</mo></mrow></math> 或 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mn>80</mn><mo>°</mo></mrow></math></p></div>
+<div class="answer-solution"><p>解：若 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mn>80</mn><mo>°</mo></mrow></math> 为顶角，则底角为 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mfrac><mrow><mn>180</mn><mo>°</mo><mo>−</mo><mn>80</mn><mo>°</mo></mrow><mrow><mn>2</mn></mrow></mfrac><mo>=</mo><mn>50</mn><mo>°</mo></mrow></math>；</p>
+<p>若 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mn>80</mn><mo>°</mo></mrow></math> 为底角，则另一底角也是 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mn>80</mn><mo>°</mo></mrow></math>，顶角为 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mn>20</mn><mo>°</mo></mrow></math>.</p>
+<p>两种情况都符合题意.</p></div>
+```
+
+### 计算、因式分解与化简求值
+
+先提公因式，再用完全平方公式。每次等价变形另起一行。
+
+```html
+<div class="answer-solution">
+  <p>解：原式 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mo>=</mo><mi>x</mi><mo>(</mo><msup><mi>x</mi><mn>2</mn></msup><mo>−</mo><mn>2</mn><mi>x</mi><mi>y</mi><mo>+</mo><msup><mi>y</mi><mn>2</mn></msup><mo>)</mo></mrow></math></p>
+  <p class="calc-step"><math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mo>=</mo><mi>x</mi><msup><mrow><mo>(</mo><mi>x</mi><mo>−</mo><mi>y</mi><mo>)</mo></mrow><mn>2</mn></msup></mrow></math>.</p>
+</div>
+```
+
+### 方程、方程组与不等式组
+
+分式方程验原分母并回代。不等式组应取各解集的交集。方程组或不等式组用左括号与 mtable 分行。
+
+```html
+<div class="answer-solution">
+  <p>解：解方程 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mfrac><mrow><mn>1</mn></mrow><mrow><mi>x</mi><mo>−</mo><mn>1</mn></mrow></mfrac><mo>=</mo><mn>2</mn></mrow></math>，两边同乘 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>x</mi><mo>−</mo><mn>1</mn></mrow></math>，得 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mn>1</mn><mo>=</mo><mn>2</mn><mo>(</mo><mi>x</mi><mo>−</mo><mn>1</mn><mo>)</mo></mrow></math>.</p>
+  <p>整理，得 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>x</mi><mo>=</mo><mfrac><mrow><mn>3</mn></mrow><mrow><mn>2</mn></mrow></mfrac></mrow></math>.</p>
+  <p>检验：代入得 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>x</mi><mo>−</mo><mn>1</mn><mo>=</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mn>2</mn></mrow></mfrac><mo>≠</mo><mn>0</mn></mrow></math>，原方程两边均为 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mn>2</mn></mrow></math>. 故原方程的解为 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>x</mi><mo>=</mo><mfrac><mrow><mn>3</mn></mrow><mrow><mn>2</mn></mrow></mfrac></mrow></math>.</p>
+</div>
+```
+
+### 几何证明与推理计算
+
+在两三角形中，列出可核对的三组对应条件，写出判定与所需结论。
+
+```html
+<div class="answer-solution">
+  <p>证明：∵ <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>A</mi><mi>B</mi><mo>=</mo><mi>D</mi><mi>E</mi></mrow></math>，<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mo>∠</mo><mi>B</mi><mo>=</mo><mo>∠</mo><mi>E</mi></mrow></math>，<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>B</mi><mi>C</mi><mo>=</mo><mi>E</mi><mi>F</mi></mrow></math>.</p>
+  <p>在 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mo>△</mo><mi>A</mi><mi>B</mi><mi>C</mi></mrow></math> 与 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mo>△</mo><mi>D</mi><mi>E</mi><mi>F</mi></mrow></math> 中，</p>
+  <math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mo stretchy="true" fence="true" form="prefix">{</mo><mtable columnalign="left"><mtr><mtd><mrow><mi>A</mi><mi>B</mi><mo>=</mo><mi>D</mi><mi>E</mi></mrow></mtd></mtr><mtr><mtd><mrow><mo>∠</mo><mi>B</mi><mo>=</mo><mo>∠</mo><mi>E</mi></mrow></mtd></mtr><mtr><mtd><mrow><mi>B</mi><mi>C</mi><mo>=</mo><mi>E</mi><mi>F</mi></mrow></mtd></mtr></mtable></mrow></math>
+  <p>∴ <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mo>△</mo><mi>A</mi><mi>B</mi><mi>C</mi><mo>≌</mo><mo>△</mo><mi>D</mi><mi>E</mi><mi>F</mi></mrow></math>（SAS）.</p>
+  <p>∴ <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>A</mi><mi>C</mi><mo>=</mo><mi>D</mi><mi>F</mi></mrow></math>.</p>
+</div>
+```
+
+### 尺规或网格作图
+
+示例在线段两端用相同半径画弧，连接上下两交点，作出线段的垂直平分线。辅助痕迹保留在随答案交付的图中。
+
+```html
+<div class="answer-solution">
+  <p>作法：分别以 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>A</mi></mrow></math>、<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>B</mi></mrow></math> 为圆心，以大于 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mfrac><mrow><mn>1</mn></mrow><mrow><mn>2</mn></mrow></mfrac><mi>A</mi><mi>B</mi></mrow></math> 的同一长度为半径画弧，设两组弧在直线上下的交点为 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>P</mi></mrow></math>、<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>Q</mi></mrow></math>.</p>
+  <p>连接 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>P</mi><mi>Q</mi></mrow></math>，直线 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>P</mi><mi>Q</mi></mrow></math> 即为所求.</p>
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 110" width="140" height="110"><path d="M40 55 H100 M70 4 V106" fill="none" stroke="black"/><path d="M62 18 A44 44 0 0 1 78 33 M62 92 A44 44 0 0 0 78 77 M78 18 A44 44 0 0 0 62 33 M78 92 A44 44 0 0 1 62 77" fill="none" stroke="black"/><circle cx="40" cy="55" r="2"/><circle cx="100" cy="55" r="2"/></svg>
+</div>
+```
+
+### 实际应用
+
+长方形长比宽多 2 m，面积为 24 m²。写清单位、舍根原因与作答。
+
+```html
+<div class="answer-solution">
+  <p>解：设宽为 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>x</mi></mrow></math> 米，则长为 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mo>(</mo><mi>x</mi><mo>+</mo><mn>2</mn><mo>)</mo></mrow></math> 米.</p>
+  <p>由面积得 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>x</mi><mo>(</mo><mi>x</mi><mo>+</mo><mn>2</mn><mo>)</mo><mo>=</mo><mn>24</mn></mrow></math>，整理得 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mo>(</mo><mi>x</mi><mo>−</mo><mn>4</mn><mo>)</mo><mo>(</mo><mi>x</mi><mo>+</mo><mn>6</mn><mo>)</mo><mo>=</mo><mn>0</mn></mrow></math>.</p>
+  <p>解得 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><msub><mi>x</mi><mn>1</mn></msub><mo>=</mo><mn>4</mn></mrow></math>，<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><msub><mi>x</mi><mn>2</mn></msub><mo>=</mo><mo>−</mo><mn>6</mn></mrow></math>.</p>
+  <p>检验：宽须为正，舍去 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mo>−</mo><mn>6</mn></mrow></math>. 当宽为 4 米时，长为 6 米，面积为 24 平方米，符合题意.</p>
+  <p>答：这个长方形的宽为 4 米，长为 6 米.</p>
+</div>
+```
+
+### 函数、统计与概率
+
+直线过 (0,1)、(2,5)，用待定系数法求解析式。统计题写清样本与指标；概率题用列表或树状图列举等可能结果，写出有利数与总数之比。
+
+```html
+<div class="answer-solution">
+  <p>解：设直线的解析式为 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>y</mi><mo>=</mo><mi>k</mi><mi>x</mi><mo>+</mo><mi>b</mi></mrow></math>. 代入所给两点，得</p>
+  <math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mo stretchy="true" fence="true" form="prefix">{</mo><mtable columnalign="left"><mtr><mtd><mrow><mi>b</mi><mo>=</mo><mn>1</mn></mrow></mtd></mtr><mtr><mtd><mrow><mn>2</mn><mi>k</mi><mo>+</mo><mi>b</mi><mo>=</mo><mn>5</mn></mrow></mtd></mtr></mtable></mrow></math>
+  <p>解得 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>k</mi><mo>=</mo><mn>2</mn></mrow></math>，<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>b</mi><mo>=</mo><mn>1</mn></mrow></math>. 故解析式为 <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>y</mi><mo>=</mo><mn>2</mn><mi>x</mi><mo>+</mo><mn>1</mn></mrow></math>（<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>x</mi></mrow></math> 为任意实数）.</p>
+</div>
+```

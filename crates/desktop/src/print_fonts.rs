@@ -167,6 +167,7 @@ struct SharedFontAssets {
     primary: Vec<Face>,
     fallback: Vec<(Face, Arc<FontFace>)>,
     base_fonts: ExportFonts,
+    svg_key:[u8;32],
     svg_fonts: Arc<[Vec<u8>]>,
     circled_ok: bool,
     locale_zh_cn: Arc<[u16]>,
@@ -249,6 +250,7 @@ fn load_shared_assets(directory: &Path) -> Result<Arc<SharedFontAssets>, CoreErr
         primary,
         fallback,
         base_fonts,
+        svg_key:crate::export_service::font_set_key(&svg_fonts_vec),
         svg_fonts: Arc::from(svg_fonts_vec),
         circled_ok,
         locale_zh_cn: Arc::from(wide("zh-CN")),
@@ -293,6 +295,7 @@ impl PrintFonts {
         Some(hex::encode(hash.finalize()))
     }
 
+    pub fn svg_key(&self)->[u8;32]{self.shared.svg_key}
     pub fn svg_fonts_shared(&self) -> Arc<[Vec<u8>]> {
         self.shared.svg_fonts.clone()
     }
@@ -315,6 +318,8 @@ impl PrintFonts {
 
     pub fn check_text(&mut self, text: &str, math: bool) -> Result<(), CoreError> {
         for character in text.chars().filter(|character| !character.is_whitespace()) {
+            let relation = math_bank_render::relation_glyph(character);
+            let character = relation.unwrap_or(character);
             if self.fonts.glyph_fallbacks.contains_key(&character) {
                 continue;
             }
@@ -335,7 +340,7 @@ impl PrintFonts {
                 self.fonts.glyph_fallbacks.insert(character, data.clone());
                 continue;
             }
-            let index = if character == '∥' {
+            let index = if relation.is_some() {
                 0
             } else if math {
                 2
@@ -351,7 +356,7 @@ impl PrintFonts {
                 self.covered_primary[index].insert(character);
                 continue;
             }
-            let order = if character == '∥' {
+            let order = if relation.is_some() {
                 [0, 1, 2]
             } else if math {
                 [2, 1, 0]
@@ -418,7 +423,7 @@ impl PrintFonts {
                 return face;
             }
         }
-        &self.primary[if character == '∥' || circled_number(character) {
+        &self.primary[if math_bank_render::relation_glyph(character).is_some() {
             0
         } else if math {
             2
@@ -519,6 +524,9 @@ impl PrintFonts {
         if !font.is_finite() || font <= 0. {
             return None;
         }
+        let relation = math_bank_render::relation_glyph(ch);
+        let ch = relation.unwrap_or(ch);
+        let italic = italic && relation.is_none();
         let face = self.selected(ch, math);
         let key: CharKey = (
             face.family,
@@ -573,16 +581,19 @@ impl PrintFonts {
                 return self.char_box(only, font, math, baseline, bold, italic);
             }
         }
-        let mut runs = Vec::<(&Face, String)>::new();
+        let mut runs = Vec::<(&Face, bool, String)>::new();
         for character in text.chars() {
+            let relation = math_bank_render::relation_glyph(character);
+            let character = relation.unwrap_or(character);
+            let italic = italic && relation.is_none();
             let face = self.selected(character, math);
-            if let Some((_, run_text)) = runs
+            if let Some((_, _, run_text)) = runs
                 .last_mut()
-                .filter(|(previous, _)| previous.family == face.family && previous.is_private == face.is_private)
+                .filter(|(previous, previous_italic, _)| previous.family == face.family && previous.is_private == face.is_private && *previous_italic == italic)
             {
                 run_text.push(character);
             } else {
-                runs.push((face, character.to_string()));
+                runs.push((face, italic, character.to_string()));
             }
         }
         let mut width = 0.;
@@ -592,7 +603,7 @@ impl PrintFonts {
             .measure_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        for (face, run_text) in runs {
+        for (face, italic, run_text) in runs {
             let key: RunKey = (
                 face.family,
                 face.is_private,
@@ -723,7 +734,7 @@ impl PrintFonts {
                 // option look narrow enough for a column which cannot hold it.
                 let spacing = if *role == math_bank_render::MathTokenKind::Operator {
                     match text.as_str() {
-                        "=" | "<" | ">" | "≤" | "≥" | "≠" | "≌" | "∥" | "⊥" => 10. / 18.,
+                        "=" | "<" | ">" | "≤" | "≥" | "≠" | "≌" | "≅" | "∥" | "⊥" => 10. / 18.,
                         "+" | "−" | "-" | "×" | "÷" | "·" | "±" => 8. / 18.,
                         _ => 0.,
                     }
@@ -904,6 +915,20 @@ mod tests {
         assert!(bold > regular, "The bold face must not reuse the regular measurement");
         assert!((fonts.styled_text_width("ABCD", 21., false, true).unwrap() / italic - 2.).abs() < 1e-6);
         assert_eq!(fonts.styled_text_width("ABCD", f64::NAN, false, true), None);
+    }
+    #[test]
+    fn congruence_measurement_uses_the_canonical_upright_chinese_glyph() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts");
+        let mut fonts = super::PrintFonts::new(&root).unwrap();
+        let alias = math_bank_core::export_tree::parse("<math><mi>x</mi><mo>≅</mo><mi>y</mi></math>");
+        let canonical = math_bank_core::export_tree::parse("<math><mi>x</mi><mo>≌</mo><mi>y</mi></math>");
+        for math in [false, true] {
+            fonts.check_text("≅≌", math).unwrap();
+            assert_eq!(fonts.selected('≌', math).family, fonts.primary[0].family);
+        }
+        assert_eq!(fonts.char_width('≅', 10.5, false, true), fonts.char_width('≌', 10.5, false, false));
+        assert_eq!(fonts.styled_text_width("x≅y", 10.5, false, true), fonts.styled_text_width("x≌y", 10.5, false, true));
+        assert_eq!(fonts.math_size(alias.children[0].element().unwrap(), 10.5), fonts.math_size(canonical.children[0].element().unwrap(), 10.5));
     }
     #[test]
     fn circled_number_family_uses_one_face_for_prose_and_math_in_any_order() {

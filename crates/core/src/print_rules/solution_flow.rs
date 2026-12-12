@@ -17,7 +17,9 @@ pub(super) fn arrange(source: &mut Node, question: &Value, number: usize, metric
     // A table and its diagram share a stage, but need not force all following
     // questions into a narrow text column. Keep the table at its reading point.
     let tables = source.children.iter().enumerate().filter_map(|(i,c)| c.element().filter(|n| n.tag=="table").map(|n|(i,n))).collect::<Vec<_>>();
-    if !force_bottom && figures.len()==1 && tables.len()==1 {
+    // An answer uses its measured drawing size throughout. The question-only
+    // table/chart candidate may enlarge an automatic chart to the table height.
+    if number > 0 && !force_bottom && figures.len()==1 && tables.len()==1 {
         let (index, table) = tables[0];
         if let Some(widths) = super::super::table_layout::widths(table, area.width_mm) {
             let table_width = widths.iter().sum::<f64>()+1.;

@@ -52,6 +52,21 @@ mod tests{
     use base64::{Engine,engine::general_purpose::STANDARD};
     use kuchikiki::traits::TendrilSink;
     #[test]
+    fn classroom_congruence_preserves_the_source_and_upright_math_tokens() {
+        let source = "<p><i>A≅B</i>，C≌D，E≈F <math><mrow><mi>x</mi><mo mathvariant=\"italic\">≅</mo><mi>y</mi></mrow></math></p>";
+        let document: ClassroomDocument = serde_json::from_value(serde_json::json!({
+            "title":"test","filename":"test.html","generator_revision":"test","course_id":"qa","teacher":false,
+            "questions":[{"id":"renamed","label":"1","path":[],"source":{"id":"qa","title":"test"},"pages":[{"id":"intro","html":source}]}]
+        })).unwrap();
+        let pages = canonical_classroom_pages(&document, &mut |_| panic!("unexpected image")).unwrap();
+        let html = pages[0]["pages"][0]["html"].as_str().unwrap();
+        assert_eq!(html.matches("class=\"congruent-symbol\"").count(), 3);
+        assert!(html.contains("E≈F") && !html.contains('≅'));
+        let dom = kuchikiki::parse_html().one(html).document_node;
+        assert_eq!(dom.select_first("mo.congruent-symbol[mathvariant=normal]").unwrap().text_contents(), "≌");
+        assert_eq!(document.questions[0].pages[0].html, source);
+    }
+    #[test]
     fn materialization_keeps_option_and_independent_instances_of_the_same_asset_distinct(){
         let mut document:ClassroomDocument=serde_json::from_value(serde_json::json!({"title":"用途保存","filename":"test.html","generator_revision":"test","course_id":"qa","teacher":false,"questions":[{"id":"renamed","label":"1","path":[],"source":{"id":"qa","title":"合成"},"pages":[{"id":"intro","html":"<p>两图引言.</p><div class=\"figure-group option-figure\"><img src=\"/assets/shared.png\"><div class=\"figure-caption\">图1</div></div>"},{"id":"next","html":"<p>后续独立图.</p><div class=\"figure-group\"><img src=\"/assets/shared.png\"></div>"}]}]})).unwrap();
         let before=serde_json::to_value(&document).unwrap();
@@ -142,6 +157,20 @@ mod tests{
                 if scoped&&actual["pages"][&id]["kind"]!="question"{continue;}
                 let mut prior=case["pages"][&id].as_str().unwrap().replace('。',".");
                 if scoped {prior=prior.replace(&format!("data-jump=\"{}\"",case["course"]["pages"][&id]["parent"].as_str().unwrap()),&format!("data-jump=\"{}\"",actual["pages"][&id]["parent"].as_str().unwrap()));}
+                if id.ends_with("-answer") {
+                    let actual_page=kuchikiki::parse_html().one(content.clone()).document_node;
+                    let old_page=kuchikiki::parse_html().one(prior.clone()).document_node;
+                    let scroller=actual_page.select_first(".answer-slide[data-question-id][data-group-id] .qtext").unwrap();
+                    assert_eq!(scroller.text_contents(),old_page.select_first(".qtext").unwrap().text_contents());
+                    assert_eq!(actual_page.select_first(".slide-title").unwrap().text_contents(),old_page.select_first(".slide-title").unwrap().text_contents().replace("参考答案","【参考答案】"));
+                    let back=actual_page.select_first("button[data-jump]").unwrap();
+                    assert_eq!(back.text_contents(),"返回原题");
+                    let destination=back.attributes.borrow().get("data-jump").unwrap().to_string();
+                    assert_eq!(actual["pages"][&destination]["kind"],"question");
+                    assert_ne!(destination,id);
+                    assert!(actual_page.select_first(".lesson-label").is_ok());
+                    continue;
+                }
                 assert_eq!(normalized_layout(&content,case["name"]=="original_geometry",&manual),normalized_layout(&prior,case["name"]=="original_geometry",&manual),"{} / {id}",case["name"]);}
             assert_eq!(parsed.select("#packed-pages > script").unwrap().count(),actual["pages"].as_object().unwrap().len());
             for asset in parsed.select("#packed-assets > script").unwrap(){let id=asset.attributes.borrow().get("id").unwrap().strip_prefix("packed-asset-").unwrap().to_owned();assert_eq!(asset.text_contents(),case["encoded"][id]);}

@@ -4,6 +4,10 @@ use crate::{
     export_tree::{Node, Tree},
 };
 use serde_json::{Value, json};
+
+pub const MAX_SHARED_PICTURES: usize = 4;
+/// Four picture owners may straddle an intervening plain short question.
+pub const MAX_SHARED_SPAN: usize = MAX_SHARED_PICTURES + 1;
 #[derive(Clone)]
 struct Candidate {
     index: usize,
@@ -92,12 +96,12 @@ fn flush(pending: &mut Vec<Candidate>, questions: &mut [Value],offset:usize, wid
     let mut best = vec![((0usize, 0usize, 0usize), n); n + 1];
     for start in (0..n).rev() {
         let mut options = vec![];
-        for end in start + 1..=(start + 4).min(n) {
+        for end in start + 1..=(start + MAX_SHARED_PICTURES).min(n) {
             let count = end - start;
             let span = pending[end - 1].index - pending[start].index + 1;
             let widths=pending[start..end].iter().map(|item|item.width).collect::<Vec<_>>();
             let units=pending[start..end].iter().map(|item|figure_horizontal_units(&item.figure)).collect::<Vec<_>>();
-            if span > 4 || spread_figure_columns_mm(&widths,&units,width).is_none() {
+            if span > MAX_SHARED_SPAN || spread_figure_columns_mm(&widths,&units,width).is_none() {
                 break;
             }
             let cost = best[end].0;
@@ -172,7 +176,7 @@ fn flush(pending: &mut Vec<Candidate>, questions: &mut [Value],offset:usize, wid
     }
     pending.clear();
 }
-/// Shared row planning uses at most four nearby export positions. The DP keeps
+/// Shared row planning uses at most four nearby pictures. The DP keeps
 /// only a cost and next boundary, avoiding quadratic copies of complete tails.
 pub fn arrange_figure_rows(questions: &mut [Value], teacher: bool) -> Result<(), CoreError> {
     arrange_figure_rows_at(questions,teacher,0,super::FigureArea::default(), &[])

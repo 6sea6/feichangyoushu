@@ -1,4 +1,5 @@
 use crate::{Block, ExportDocument, ExportFonts, Inline, QuestionKind, Result, TextStyle};
+use crate::layout_spec::{SECTION_AFTER_PT, SECTION_BEFORE_PT};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::BTreeMap;
 
@@ -34,7 +35,9 @@ pub fn print_html_with_vectors(document:&ExportDocument,fonts:&ExportFonts,vecto
 h1 {{ font-size:{}pt; text-align:center; margin:0 0 5mm; }} p {{ margin:0 0 2mm; orphans:2; widows:2; }}
 .question > .heading + p:has(+ table) {{ break-after:avoid; }}
 .question p:has(+figure),.question p:has(+.table-layout),.question p:has(+.table-data-row) {{ break-after:avoid; }}
+.paper-section {{ font-size:inherit; margin:{SECTION_BEFORE_PT}pt 0 {SECTION_AFTER_PT}pt; break-after:avoid; }}
 .figure-batch {{ break-inside:auto; }}
+.question-body-keep,.question[data-keep-body] {{ break-inside:avoid; }}
 .figure-batch-same-page {{ break-inside:avoid; overflow:clip; }}
 .question.trim-figure-tail>.table-figures:last-child,.question.trim-figure-tail>.table-figures:last-child .figure-caption {{ margin-bottom:0; }}
 .print-table.table-figures {{ margin-left:auto; margin-right:0; }} .table-figures figure {{ text-align:center; }} .figure-caption {{ text-align:center; font-size:{}pt; }} figure:has(+ .figure-caption) {{ break-after:avoid; }}
@@ -43,13 +46,13 @@ mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"] {{ text-align:-webkit
 .question.flow-short>p:first-child {{ break-after:auto; orphans:2; }}
 .question.picture-choice-panel {{ break-inside:avoid; }}
 .question p:has(+.table-picture-options) {{ break-inside:avoid; break-after:avoid; }}
-.question.flow-short>p>.fill-stop {{ white-space:nowrap; }}
-.question.flow-short>p>.fill-stop>.fill-stop-mark {{ margin-inline-end:-.5mm; }}
+.question.flow-short>p>.fill-stop,.question.flow-short>.question-body-keep>p>.fill-stop {{ white-space:nowrap; }}
+.question.flow-short>p>.fill-stop>.fill-stop-mark,.question.flow-short>.question-body-keep>p>.fill-stop>.fill-stop-mark {{ margin-inline-end:-.5mm; }}
 /* Empty answer blanks sit on the baseline. A full em of empty inline-block
    height adds the font descent again when ordinary text uses single spacing. */
 .question.tight-print-body p:not(.figure-caption) {{ line-height:{}; --answer-blank-height:0px; }}
-.display-math {{ margin:2mm 0; }} figure {{ margin:1mm 0 2mm; text-align:right; break-inside:avoid; }} img {{ max-width:{body_width_mm}mm; height:auto; }}
-.variable {{ font-style:italic; }} .unit {{ font-style:normal; }} .page-break {{ break-before:page; }} .answer-line {{ height:{}mm; break-inside:avoid; }}"#,
+.display-math {{ margin:2mm 0; text-align:center; }} figure {{ margin:1mm 0 2mm; text-align:right; break-inside:avoid; }} img {{ max-width:{body_width_mm}mm; height:auto; }}
+.variable {{ font-style:italic; }} .unit {{ font-style:normal; }} .page-break {{ break-before:page; }} .answer-line {{ height:var(--working-line-height,{}mm); break-inside:avoid; }}"#,
         escape(&document.generator_revision),
         escape(&document.title),
         spec.body_font_pt,
@@ -108,9 +111,7 @@ mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"] {{ text-align:-webkit
         "body{{font-family:'{}','{}',serif;}}math{{font-family:'{}',math;}}",
         fonts.latin.family, fonts.chinese.family, fonts.math.family,
     ));
-    font_css.push_str(&fonts.glyph_css());
     font_css.push_str(&format!(".answer-right>.answer-fence{{font-family:'{}',serif;font-size:{}pt;font-weight:normal;font-style:normal;}}",fonts.latin.family,spec.body_font_pt));
-    font_css.push_str(&format!(".parallel-symbol{{font-family:'{}',serif!important;font-style:normal!important;}}",fonts.chinese.family));
     html.push_str(&format!("<style>{font_css}</style>"));
     // Table containers do not earn another picture/paragraph gap. Their cells
     // already emit the shared model's leading and caption spacing; nested frame
@@ -133,19 +134,45 @@ mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"] {{ text-align:-webkit
         if question.starts_new_page() {
             html.push_str("<div class=\"page-break\"></div>");
         }
+        if let Some(heading) = &question.section_heading {
+            html.push_str(&format!("<h2 class=\"paper-section\">{}</h2>", escape(heading)));
+        }
         let next = document.questions.get(end);
         html.push_str(&format!("<section class=\"question{}{}{}{}{}{}{}{}\">",if question.kind==QuestionKind::Solution{""}else{" flow-short"},if question.compact_spacing||question.spacing_reduction>0{" compact-print"}else{""},if next.is_some_and(|next|next.compact_spacing||next.spacing_reduction>0){" before-compact-print"}else{""},if crate::short_flow::joins_after_flow(document,end){" flow-tail-join"}else{""},if question.trim_figure_tail{" trim-figure-tail"}else{""},if question.keep_short_intro{" keep-short-intro"}else{""},if question.tight_line_spacing{" tight-print-body"}else{""},if crate::model::picture_choice_panel(&body){" picture-choice-panel"}else{""}));
         let max_red = spec.max_spacing_reduction_pct;
         let reduction=question.spacing_reduction.max(if question.compact_spacing{max_red}else{0});
         let next=next.map_or(0,|q|q.spacing_reduction.max(if q.compact_spacing{max_red}else{0}));
-        if reduction>0||next>0{
+        let mut style = String::new();
+        if reduction>0||next>0 {
             let k=1.-f64::from(reduction)/100.;let lead=8.*k;let next_lead=8.*(1.-f64::from(next)/100.);
-            let at=html.rfind('>').unwrap();html.insert_str(at,&format!(" style=\"--tail-leading:{lead}pt;--tail-next-leading:{next_lead}pt;--tail-paragraph:{}mm;--tail-before:{k}mm;--tail-gap:{k}mm;--tail-after:{}mm\"",2.*k,2.*k));
+            style=format!("--tail-leading:{lead}pt;--tail-next-leading:{next_lead}pt;--tail-paragraph:{}mm;--tail-before:{k}mm;--tail-gap:{k}mm;--tail-after:{}mm",2.*k,2.*k);
         }
-        blocks(&mut html, &body,vectors,spec.body_font_pt)?;
+        if question.extra_leading_pt > 0 {
+            style.push_str(&format!(";padding-top:{}pt", question.extra_leading_pt));
+        }
+        if question.extra_working_line_percent > 0 {
+            let height = question.working_line_height(spec.answer_line_height_mm);
+            style.push_str(&format!(";--working-line-height:{height}mm"));
+        }
+        if !style.is_empty() {
+            let at=html.rfind('>').unwrap(); html.insert_str(at,&format!(" style=\"{style}\""));
+        }
+        let (reading, working) = crate::model::split_working_tail(&body);
+        let outside_body = !working.is_empty() || document.teacher && question.answer.as_ref().is_some_and(|a| a.reviewed);
+        let wrap_body = question.keep_question_body && outside_body;
+        if question.keep_question_body && !outside_body {
+            let end = html.rfind('>').unwrap();
+            html.insert_str(end, " data-keep-body");
+        }
+        if wrap_body {
+            html.push_str("<div class=\"question-body-keep\">");
+        }
+        blocks(&mut html, reading,vectors,spec.body_font_pt)?;
+        if wrap_body { html.push_str("</div>"); }
+        blocks(&mut html, working,vectors,spec.body_font_pt)?;
         if document.teacher {
             if let Some(answer) = question.answer.as_ref().filter(|answer| answer.reviewed) {
-                html.push_str("<p class=\"heading\">参考答案</p>");
+                html.push_str(&format!("<p class=\"heading\"><strong>{}</strong></p>",if answer.pending {math_bank_core::retrieval::NOTE} else {"【参考答案】"}));
                 blocks(&mut html, &answer.blocks,vectors,spec.body_font_pt)?;
             }
         }
@@ -154,6 +181,13 @@ mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"] {{ text-align:-webkit
             html.push_str("</div>");
         }
     }
+    if document.teacher && !document.answer_appendix.is_empty() {
+        html.push_str("<section class=\"page-break\"><h2>参考答案</h2>");
+        blocks(&mut html,&document.answer_appendix,vectors,spec.body_font_pt)?;
+        html.push_str("</section>");
+    }
+    let glyph_css = fonts.glyph_css(crate::fonts::contains_number_label(&html));
+    html.push_str(&format!("<style>{glyph_css}</style>"));
     html.push_str(r#"<script>window.__MATH_BANK_PRINT_READY__=false;window.__MATH_BANK_PRINT_ERROR__=null;(async()=>{try{await Promise.all(Array.from(document.fonts,face=>face.load()));await document.fonts.ready;window.__MATH_BANK_PRINT_FONTS__=Array.from(document.fonts,face=>({family:face.family,status:face.status}));await Promise.all(Array.from(document.images,image=>image.decode()));await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
 // Decide from the natural inline footprint, then let paged layout anchor the
 // field itself. Screen pixel offsets can drift when print reflows MathML.
@@ -189,6 +223,11 @@ fn blocks_in_figure_row(html:&mut String,content:&[Block],row_height:Option<f64>
                 let minimum=if content.is_empty(){format!("min-height:{}mm;",height_mm+gap_before_mm)}else{String::new()};
                 html.push_str(&format!("<div class=\"flow-box\" style=\"{minimum}padding-top:{gap_before_mm}mm\">"));
                 blocks(html,content,vectors,body_font_pt)?;html.push_str("</div>");
+            }
+            Block::AnswerHeading { content } => {
+                html.push_str("<p class=\"heading\" style=\"margin:8pt 0 2.25pt;break-after:avoid;page-break-after:avoid\">");
+                inlines(html,content,body_font_pt)?;
+                html.push_str("</p>");
             }
             Block::Paragraph { content }|Block::Caption{content} => {
                 html.push_str(if matches!(block,Block::Caption{..}){"<p class=\"figure-caption\">"}else if crate::solution_intro::section_heading(content){"<p class=\"heading\">"}else{"<p>"});
@@ -237,7 +276,7 @@ fn escape(value: &str) -> String {
 }
 fn inline_text(value:&str)->String{
     let mut html=String::new();for c in value.chars(){
-        if c=='∥'{html.push_str("<span class=\"parallel-symbol\">∥</span>");}
+        if let Some(glyph)=crate::relation_glyph(c){html.push_str(&format!("<span class=\"{}\">{glyph}</span>",crate::fonts::relation_class(glyph)));}
         else if ('①'..='⑳').contains(&c){html.push_str(&format!("<span style=\"font-style:normal\">{c}</span>"));}
         else{html.push_str(&escape(&c.to_string()));}
     }html

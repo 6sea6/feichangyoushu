@@ -1,4 +1,5 @@
 pub mod archive;
+pub mod asset_maintenance;
 pub mod backup;
 pub mod backup_restore;
 pub mod backup_previews;
@@ -44,6 +45,8 @@ pub mod geometry_evidence;
 pub mod taxonomy_workflow;
 mod recommendations;
 pub mod strict_json;
+mod stem;
+pub use stem::{hydrate_stem_html,compact_stem_html,reconstruct_stem_html};
 mod workspace;
 pub mod workspace_seed;
 
@@ -51,3 +54,5 @@ pub use projection::{QuestionFilter, QuestionPage};
 pub use workspace::{CoreError, QuestionPatch, ReadOnlySnapshot, Workspace, WorkspaceConfig};
 
 pub const SEARCH_UNICODE_VERSION: &str = casefold_data::CASEFOLD_UNICODE_VERSION;
+
+pub mod svg_safety;

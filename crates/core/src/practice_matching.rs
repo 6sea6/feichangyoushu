@@ -85,6 +85,7 @@ pub(crate) fn original_scopes(question: &Value) -> Vec<String> {
     scopes
 }
 
+pub(crate) struct EvidenceRows(HashMap<i64,Doc>,HashMap<i64,crate::geometry_evidence::Profile>);
 struct Doc {
     length: f64,
     reprint: Option<String>,
@@ -261,7 +262,7 @@ impl Tier {
 }
 
 impl Evidence {
-    fn tier(&self, query: &QueryWords) -> Option<Tier> {
+    fn lexical_or_structure(&self, query: &QueryWords) -> (bool, bool, f64) {
         let mass = query.mass.max(f64::EPSILON);
         let coverage = self.matched_idf / mass;
         let word_coverage = self.informative_idf / query.informative_mass.max(f64::EPSILON);
@@ -273,6 +274,10 @@ impl Evidence {
         let structure = self.distinctive_shape
             && ((self.informative_terms >= 2 && word_coverage >= 0.22)
                 || (query.informative_terms <= 2 && self.shape_bonus >= 3.));
+        (lexical, structure, coverage)
+    }
+    fn tier(&self, query: &QueryWords) -> Option<Tier> {
+        let (lexical, structure, coverage) = self.lexical_or_structure(query);
         if !self.subtopics.is_empty()
             && (!self.strong.is_empty()
                 || (self.rare_subtopic && ((lexical && coverage >= 0.35) || structure)))
@@ -355,35 +360,39 @@ pub(crate) fn rank_with_context(db: &Connection, id:i64, limit:usize, inspect:&[
     if context.quarantined.contains(&id) {
         return Ok(Ranking {items:vec![],total:0,pairs:HashMap::new()});
     }
-    let mut query = db.prepare_cached(
-        "SELECT d.question_id,d.token_count,d.reprint,m.question_id IS NOT NULL
-        FROM question_documents d LEFT JOIN practice_materials m ON m.question_id=d.question_id",
-    )?;
-    let docs = query
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                Doc {
-                    length: r.get(1)?,
-                    reprint: r.get(2)?,
-                    material: r.get(3)?,
-                },
-            ))
-        })?
-        .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+    let evidence=crate::retrieval::cache::evidence(db,||{
+        let mut query = db.prepare_cached(
+            "SELECT d.question_id,d.token_count,d.reprint,m.question_id IS NOT NULL
+            FROM question_documents d LEFT JOIN practice_materials m ON m.question_id=d.question_id",
+        )?;
+        let docs = query
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    Doc {
+                        length: r.get(1)?,
+                        reprint: r.get(2)?,
+                        material: r.get(3)?,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+
+        let mut profile_query=db.prepare("SELECT question_id,payload FROM question_geometry")?;
+        let mut profiles=HashMap::new();
+        for row in profile_query.query_map([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))? {let (i,p)=row?;profiles.insert(i,serde_json::from_str::<crate::geometry_evidence::Profile>(&p)?);}
+        Ok(EvidenceRows(docs,profiles))
+    })?;
+    let EvidenceRows(docs,profiles)=&*evidence;
     let original = docs.get(&id).ok_or(CoreError::NotFound(id))?;
-    let mut profile_query=db.prepare("SELECT question_id,payload FROM question_geometry")?;
-    let mut profiles=HashMap::new();
-    for row in profile_query.query_map([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))? {let (i,p)=row?;profiles.insert(i,serde_json::from_str::<crate::geometry_evidence::Profile>(&p)?);}
     let enrichment=&context.profiles;
     let feedback=&context.feedback;
     let geometry = enrichment.get(&id).map(|p|crate::retrieval::domain(p)=="geometry").unwrap_or(profiles[&id].geometry);
     let decisions:HashMap<_,_> = profiles.keys().map(|&other| (other, {
         if context.quarantined.contains(&other) {
             crate::geometry_evidence::Decision {eligible:false,conflict:true,reason:"题目检索描述待复核，暂停推荐".into(),original_scope:"整题".into(),candidate_scope:"整题".into(),match_kind:"insufficient".into()}
-        } else if let Some(d)=feedback.get(&other){ d.clone() } else {
-        let local=crate::geometry_evidence::compare(&profiles[&id],&profiles[&other]);
-        crate::retrieval::supported_decision(enrichment.get(&id),enrichment.get(&other),local,&profiles[&id],&profiles[&other])
+        } else if let Some(d)=feedback.get(&other).or_else(||context.edges.get(&other)){ d.clone() } else {
+        context.fallback(id,other,&profiles[&id],&profiles[&other])
         }
     })).collect();
     let decision=|other:i64|decisions[&other].clone();
@@ -398,9 +407,18 @@ pub(crate) fn rank_with_context(db: &Connection, id:i64, limit:usize, inspect:&[
     tags(db, id, docs.len() as f64, &mut hits)?;
     let query_words = lexical(db, id, &docs, avg, &mut hits)?;
     formulas(db, id, docs.len() as f64, &mut hits)?;
-    let semantic_pair=|other:i64|enrichment.get(&id).zip(enrichment.get(&other)).is_some_and(|(a,b)|crate::retrieval::compare(a,b).is_some());
-    for &other in profiles.keys(){if (geometry||semantic_pair(other)||feedback.get(&other).is_some_and(|d|d.eligible))&&decision(other).eligible{hits.entry(other).or_default();}}
-    let tier=|other:i64,e:&Evidence|if (geometry||semantic_pair(other)||feedback.get(&other).is_some_and(|d|d.eligible))&&decision(other).eligible{Some(Tier::Focused)}else{e.tier(&query_words)};
+    let semantic_pair=|other:i64|context.semantic_pair(id,other,false,true).is_some();
+    for &other in profiles.keys(){if (geometry||semantic_pair(other)||feedback.get(&other).is_some_and(|d|d.eligible)||context.edges.get(&other).is_some_and(|d|d.eligible))&&decision(other).eligible{hits.entry(other).or_default();}}
+    let v2_source = enrichment.get(&id).is_some_and(|p| p.semantic_version == 2);
+    let tier=|other:i64,e:&Evidence|if (geometry||semantic_pair(other)||feedback.get(&other).is_some_and(|d|d.eligible)||context.edges.get(&other).is_some_and(|d|d.eligible))&&decision(other).eligible{Some(Tier::Focused)}else{
+        let t = e.tier(&query_words);
+        if v2_source && t == Some(Tier::Topic) && decision(other).match_kind == "text_reference" {
+            let (lexical, structure, _) = e.lexical_or_structure(&query_words);
+            if lexical || structure { Some(Tier::Text) } else { None }
+        } else {
+            t
+        }
+    };
     let is_reprint =
         |other: i64| original.reprint.is_some() && docs[&other].reprint == original.reprint;
     let mut pairs = HashMap::new();
@@ -421,7 +439,10 @@ pub(crate) fn rank_with_context(db: &Connection, id:i64, limit:usize, inspect:&[
         }
     }
     ranked.sort_unstable_by(|a, b| {
-        a.0.cmp(&b.0)
+        {
+                let priority=|id| if feedback.contains_key(&id){0}else if context.equivalent_edges.contains(&id){1}else if context.edges.contains_key(&id){2}else{3};
+                priority(a.2).cmp(&priority(b.2))
+            }.then(a.0.cmp(&b.0))
             .then_with(|| b.1.total_cmp(&a.1))
             .then(a.2.cmp(&b.2))
     });

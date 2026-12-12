@@ -105,11 +105,11 @@ function ContentReviewRow({
       <div className="content-answer-comparison">
         <div>
           <h4>当前答案</h4>
-          <Preview title={`题${q.id}当前答案`} html={q.before.answer_html} height={200} />
+          <Preview title={`题${q.id}当前答案`} html={q.before.answer_html} answer />
         </div>
         <div>
           <h4>填写后答案 {q.answer_changed && <span className="tag amber-tag">已改动</span>}</h4>
-          <Preview title={`题${q.id}填写后答案`} html={q.after.answer_html} height={200} />
+          <Preview title={`题${q.id}填写后答案`} html={q.after.answer_html} answer />
         </div>
       </div>
       <details>

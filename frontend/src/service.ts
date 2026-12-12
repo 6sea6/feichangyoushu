@@ -267,7 +267,7 @@ const definitions = {
   backup_restore_apply: command<PreviewId, RestoredWorkspace>('write', {session: true, validate: checkToken, success: replaceWorkspace}),
   backup_restore_cancel: command<PreviewId, void>('write', {validate: checkToken}),
   export_start: command<{request: ExportRequest}, ExportDownloadResult | null>('file', {
-    validate: checkExport, success: result => { if (result) announceExports(savedExportFiles(result)); }, failure: announcePartialExports,
+    session: true, validate: checkExport, success: result => { if (result) announceExports(savedExportFiles(result)); }, failure: announcePartialExports,
   }),
   export_open: command<{outputId: string}, void>('file', {validate: ({outputId}) => checkUuid(outputId)}),
   tasks_list: noArgs<DesktopTask[]>('read'),

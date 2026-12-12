@@ -15,11 +15,21 @@ use crate::CoreError;
 use crate::course_validation::{search_text, validate_print_layout};
 
 pub(crate) const SAFE_TAGS: &str = "section div p span h1 h2 h3 h4 h5 h6 br hr img ul ol li table caption thead tbody tr td th b strong i em sub sup svg g path line polyline polygon circle ellipse rect text defs marker math mi mn mo mrow mfrac msup msub msqrt mroot msubsup munderover munder mover mtable mtr mtd annotation semantics mtext mfenced menclose mspace mpadded mphantom mmultiscripts mstyle none mprescripts";
-pub(crate) const SAFE_ATTRIBUTES: &str = "id class title alt width height viewbox d x y x1 y1 x2 y2 cx cy r rx ry points fill stroke stroke-width transform xmlns display mathvariant encoding colspan rowspan data-latex data-math-role data-transcription-status notation columnalign rowalign lspace rspace stretchy fence separator accent accentunder linethickness open close separators mathsize scriptlevel displaystyle columnspacing rowspacing data-figure-id data-print-role data-print-complexity data-print-panel-rows data-print-panel-columns data-blank-width-mm data-blank-width-em";
+pub(crate) const SAFE_ATTRIBUTES: &str = "id class title alt width height viewbox d x y x1 y1 x2 y2 cx cy r rx ry points fill stroke stroke-width stroke-dasharray stroke-linecap stroke-linejoin opacity text-anchor dominant-baseline font-size font-family font-style font-weight transform xmlns form display mathvariant encoding colspan rowspan data-latex data-math-role data-transcription-status notation columnalign rowalign lspace rspace stretchy fence separator accent accentunder linethickness open close separators mathsize scriptlevel displaystyle columnspacing rowspacing data-figure-id data-print-role data-print-complexity data-print-width-mm data-print-panel-rows data-print-panel-columns data-blank-width-mm data-blank-width-em";
 const MAXIMUM_ASSET_BYTES: u64 = 64 * 1024 * 1024;
 
 pub trait EditedAssetValidator {
     fn validate(&self, bytes: &[u8], extension: &str) -> Result<(), CoreError>;
+    /// Normalize newly pasted inline assets before SHA-256 addressing.
+    /// Defaults to validating and preserving the input bytes untouched.
+    fn normalize_inline(
+        &self,
+        bytes: Vec<u8>,
+        extension: &'static str,
+    ) -> Result<(Vec<u8>, &'static str), CoreError> {
+        self.validate(&bytes, extension)?;
+        Ok((bytes, extension))
+    }
 }
 
 pub struct RenderedFormulas {pub html:String,pub warnings:Vec<String>,pub sources:Vec<String>}
@@ -44,7 +54,7 @@ pub(crate) fn prepare_inline_assets(changes:&Map<String,Value>,validator:&dyn Ed
             let engine=GeneralPurpose::new(&alphabet::STANDARD,GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true));
             let bytes=engine.decode(encoded).map_err(|_|invalid("内嵌图片base64无效"))?;
             let extension=if bytes.starts_with(b"\x89PNG"){"png"}else if bytes.starts_with(b"\xff\xd8"){"jpg"}else if bytes.starts_with(b"RIFF")&&bytes.get(8..12)==Some(b"WEBP"){"webp"}else if bytes.starts_with(b"GIF"){"gif"}else if bytes.iter().take(1000).copied().collect::<Vec<_>>().windows(4).any(|window|window.eq_ignore_ascii_case(b"<svg")){"svg"}else{return Err(invalid("仅允许PNG/JPEG/WEBP/GIF/SVG内嵌图片"));};
-            validator.validate(&bytes,extension)?;
+            let (bytes, extension) = validator.normalize_inline(bytes, extension)?;
             let name=format!("assets/{}.{}",hex::encode(Sha256::digest(&bytes)),extension);
             attributes.insert("src",format!("/{name}"));
             assets.entry(name).or_insert(bytes);
@@ -146,9 +156,7 @@ pub(crate) fn repaginate_classroom(record: &mut Value, split: &Map<String, Value
         crate::course_validation::validate_print_layout(plan, &pages)?;
     }
     record["pages"] = crate::course_merge::compatibility_pages(&pages)?;
-    record["stem_html"] = record["pages"].as_array().unwrap().iter()
-        .map(|page| format!("<div class=\"source-page\">{}</div>", page["html"].as_str().unwrap()))
-        .collect::<String>().into();
+    record["stem_html"] = crate::reconstruct_stem_html(&record["pages"]).unwrap_or_default().into();
     record["course_layout"] = pages.into();
     validate_edited_question_content(record, assets)
 }
@@ -354,44 +362,14 @@ fn reject_link(path: &Path) -> Result<(), CoreError> {
     Ok(())
 }
 
+fn validate_svg_xml(source:&str)->Result<(),CoreError>{
+    crate::svg_safety::validate(source,false).map(|_|()).map_err(invalid)
+}
+
 fn validate_image_bytes(bytes: &[u8], extension: &str) -> Result<(), CoreError> {
     if extension == "svg" {
         let source = std::str::from_utf8(bytes).map_err(|_| invalid("SVG素材不是UTF-8"))?;
-        let lower = source.to_ascii_lowercase();
-        if lower.contains("<!doctype") || lower.contains("<!entity") {
-            return Err(invalid("SVG素材不能包含DOCTYPE或ENTITY"));
-        }
-        let document = parse(source)?;
-        let mut has_svg = false;
-        for node in document.descendants() {
-            let Some(element) = node.as_element() else {
-                continue;
-            };
-            let name = element.name.local.as_ref();
-            has_svg |= name == "svg";
-            if matches!(
-                name,
-                "script" | "foreignObject" | "iframe" | "object" | "embed" | "style"
-            ) {
-                return Err(invalid("SVG素材包含执行内容"));
-            }
-            for (name, value) in &element.attributes.borrow().map {
-                let key = name.local.as_ref().to_ascii_lowercase();
-                let value = value.value.trim().to_ascii_lowercase();
-                if key.starts_with("on")
-                    || (["href", "src"].contains(&key.as_str()) && !value.starts_with('#'))
-                    || value.contains("expression")
-                    || value.contains("@import")
-                    || (value.contains("url(") && !value.starts_with("url(#"))
-                {
-                    return Err(invalid("SVG素材包含执行内容或外部引用"));
-                }
-            }
-        }
-        if !has_svg {
-            return Err(invalid("SVG素材缺少svg根元素"));
-        }
-        return Ok(());
+        return validate_svg_xml(source);
     }
     let valid_signature = match extension {
         "png" => {
@@ -725,6 +703,7 @@ fn normalize_edit(existing:&Value,changes:&Map<String,Value>,assets:&Path,render
         if let Some(value) = changes.get(field) {
             let source=if field=="stem_html" {crate::answer_slots::normalize_html(text(value,field)?).html}else{text(value,field)?.to_owned()};
             let rendered=edit_html(&source,renderer)?;
+            if field == "answer_html" { crate::content_exchange::validate_answer_formulas(&rendered.html)?; }
             formula_metadata(&mut record,&rendered)?;
             record[field]=rendered.html.into();
         }
@@ -770,20 +749,11 @@ fn normalize_edit(existing:&Value,changes:&Map<String,Value>,assets:&Path,render
         if !changes.contains_key("stem_html") {
             formula_metadata(&mut record, &page_formulas)?;
         }
-        record["stem_html"] = normalized
-            .iter()
-            .map(|page| {
-                format!(
-                    "<div class=\"source-page\">{}</div>",
-                    page["html"].as_str().unwrap()
-                )
-            })
-            .collect::<String>()
-            .into();
+        record["pages"] = normalized.into();
+        record["stem_html"] = crate::reconstruct_stem_html(&record["pages"]).unwrap_or_default().into();
         if edits_multipage_stem && changes["stem_html"] != record["stem_html"] {
             return Err(invalid("题干与所提交的分页内容不一致，请逐页修改并保存"));
         }
-        record["pages"] = normalized.into();
     } else if changes.contains_key("stem_html") && record["stem_html"] != original_stem {
         record["pages"] = json!([{"id":record["source_key"],"html":record["stem_html"]}]);
     }

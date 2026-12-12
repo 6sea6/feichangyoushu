@@ -42,7 +42,7 @@ pub(crate) fn run(
             i += 1;
             continue;
         }
-        if !["--sidecar", "--data-dir", "--output", "--ids", "--request"]
+        if !["--sidecar", "--data-dir", "--output", "--ids", "--request", "--top-k", "--answer-layout", "--basket-id"]
             .contains(&args[i].as_str())
             || i + 1 >= args.len()
             || values
@@ -54,12 +54,15 @@ pub(crate) fn run(
         i += 2;
     }
     let allowed = match command.as_str() {
-        "validate" => vec!["--sidecar","--data-dir"],
+        "validate" | "edges-validate" => vec!["--sidecar","--data-dir"],
+        "edges-import" => vec!["--sidecar","--data-dir"],
+        "edges-export" => vec!["--data-dir","--output"],
+        "candidates" => vec!["--data-dir","--output","--ids","--top-k"],
         "import" => vec!["--sidecar", "--data-dir"],
         "export" => vec!["--data-dir", "--ids", "--output"],
         "inspect" | "inspect-snapshot" => vec!["--data-dir", "--ids"],
         "review" => vec!["--data-dir", "--request"],
-        "preview" => vec!["--data-dir", "--ids", "--output"],
+        "preview" => vec!["--data-dir", "--ids", "--output", "--answer-layout", "--basket-id"],
         _ => return Err(invalid("未知retrieval子命令").into()),
     };
     if values.keys().any(|k| !allowed.contains(&k.as_str())) || teacher && command != "preview" {
@@ -87,7 +90,7 @@ pub(crate) fn run(
         let result=if values.contains_key("--data-dir") {
             let reader=ReadOnlySnapshot::open(WorkspaceConfig::new(path("--data-dir")?)?)?;
             reader.retrieval_validate_source(&s)?
-        }else{json!({"valid":true,"entries":s.entries.len(),"source_checked":false,"teacher_reviewed":false})};
+        }else{retrieval::validation_summary(&s)};
         println!("{result}");
         return Ok(());
     }
@@ -99,6 +102,31 @@ pub(crate) fn run(
             .map(|s| s.parse().map_err(invalid))
             .collect()
     };
+    if ["candidates","edges-validate","edges-export","edges-import"].contains(&command.as_str()) {
+        let edge_file=||->Result<retrieval::edges::EdgeFile,CoreError>{
+            retrieval::edges::parse(&std::fs::read(path("--sidecar")?)?)
+        };
+        if command=="edges-import" {
+            let s=edge_file()?;let w=Workspace::open(WorkspaceConfig::new(path("--data-dir")?)?)?;
+            let preview=w.retrieval_edges_preview(&s)?;
+            println!("{}",w.retrieval_edges_apply(&s,preview["token"].as_str().unwrap())?);
+        } else if command=="edges-validate" && !values.contains_key("--data-dir") {
+            let s=edge_file()?;println!("{}",json!({"valid":true,"entries":s.entries.len(),"source_checked":false}));
+        } else {
+            let config=WorkspaceConfig::new(path("--data-dir")?)?;
+            let reader=ReadOnlySnapshot::open(config.clone())?;
+            let out=match command.as_str(){
+                "edges-validate"=>{let s=edge_file()?;reader.retrieval_edges_preview(&s)?;json!({"valid":true,"entries":s.entries.len(),"source_checked":true})},
+                "edges-export"=>reader.retrieval_edges_export()?,
+                _=>reader.retrieval_candidates(&if values.contains_key("--ids"){ids()?}else{vec![]},
+                    values.get("--top-k").map(|s|s.parse::<usize>().map_err(invalid)).transpose()?.unwrap_or(12))?,
+            };
+            if values.contains_key("--output"){
+                math_bank_core::output::write_atomic(&config,&path("--output")?,&serde_json::to_vec_pretty(&out)?,false)?;
+                println!("{}",json!({"ok":true,"output":path("--output")?}));
+            }else{println!("{out}");}
+        }return Ok(());
+    }
     if command=="inspect-snapshot" {
         let reader=ReadOnlySnapshot::open(WorkspaceConfig::new(path("--data-dir")?)?)?;
         let out=ids()?.into_iter().map(|id|Ok(json!({"retrieval":reader.retrieval_question(id)?,"recommendations":reader.recommendations_list(id,12)?})))
@@ -136,9 +164,17 @@ pub(crate) fn run(
             w.solution_review(&r)?
         }
         "preview" => {
+            let answer_settings = values.get("--answer-layout").map(|layout| json!({"answer_layout":layout}));
             let output = path("--output")?;
             std::fs::create_dir_all(&output)?;
             let ids = ids()?;
+            let source = match values.get("--basket-id") {
+                Some(id) => ExportSource::Basket {
+                    basket_id: id.parse().map_err(|_| invalid("题篮编号无效"))?,
+                    draft: Some(json!({"items":ids.iter().map(|id|json!({"question_id":id})).collect::<Vec<_>>(), "complete_items":true})),
+                },
+                None => ExportSource::Catalog { question_ids: ids },
+            };
             let cache = tempfile::tempdir()?;
             let service = Arc::new(crate::export_service::ExportService::new(
                 resources,
@@ -159,9 +195,7 @@ pub(crate) fn run(
                                 [ExportFormat::Docx, ExportFormat::Pdf, ExportFormat::Html]
                             {
                                 let input = w.export_input(&ExportRequest {
-                                    source: ExportSource::Catalog {
-                                        question_ids: ids.clone(),
-                                    },
+                                    source: source.clone(),
                                     format: format.clone(),
                                     teacher,
                                     title: Some(
@@ -172,7 +206,7 @@ pub(crate) fn run(
                                         }
                                         .into(),
                                     ),
-                                    settings: None,
+                                    settings: answer_settings.clone(),
                                 })?;
                                 let dest = if input.download_files().len() > 1 {
                                     output.clone()

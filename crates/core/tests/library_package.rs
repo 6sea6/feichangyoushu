@@ -91,6 +91,9 @@ fn original_pdf() -> Vec<u8> {
     bytes
 }
 fn fixture(path: &Path, course: &str, with_original: bool) {
+    fixture_with_path(path, course, with_original, None)
+}
+fn fixture_with_path(path: &Path, course: &str, with_original: bool, catalog_path: Option<Value>) {
     let svg=b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><path d=\"M0 0L10 10\"/></svg>";
     let file = format!("assets/{}.svg", hex::encode(Sha256::digest(svg)));
     let pdf = original_pdf();
@@ -102,8 +105,12 @@ fn fixture(path: &Path, course: &str, with_original: bool) {
             "print_layout":{"figures":[{"id":"f","role":"diagram","width_mm":30}]}}],
         "assets":[{"id":"asset","file":file,"approved_revision":1}],"originals":[]});
     if with_original {
+        manifest["questions"][0]["score"] = json!(6.5);
         manifest["originals"] =
             json!([{"id":"pdf","title":"原始资料","file":original,"lesson_ids":["lesson"]}]);
+    }
+    if let Some(path) = catalog_path {
+        manifest["course"]["catalog"] = json!({"source":{"id":course,"title":course},"paths":{"section":path}});
     }
     let mut zip = zip::ZipWriter::new(File::create(path).unwrap());
     let options = zip::write::SimpleFileOptions::default();
@@ -117,6 +124,61 @@ fn fixture(path: &Path, course: &str, with_original: bool) {
         zip.write_all(&pdf).unwrap();
     }
     zip.finish().unwrap();
+}
+
+#[test]
+fn historical_and_explicit_terms_round_trip_with_baskets_and_repeat_lesson_ids() {
+    use math_bank_core::{backup_restore::ValidatedBackup, export_input::{ExportFormat, ExportRequest, ExportSource}};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let bank = workspace(&root.join("bank"));
+    std::fs::create_dir(root.join("cache")).unwrap();
+    let imports = CourseImports::new(root.join("cache")).unwrap();
+    let legacy = json!([
+        {"id":"math-weekend-and-lesson-practice-20261012:weekend-homework","kind":"course","title":"周末作业"},
+        {"id":"chapter","kind":"chapter","title":"章"},{"id":"lesson","kind":"lesson","title":"周测"},
+        {"id":"section","kind":"section","title":"解答题"}
+    ]);
+    let mut future = legacy.clone();
+    future.as_array_mut().unwrap().insert(0, json!({"id":"future","kind":"term","title":"下一学期"}));
+    let mut unrelated = legacy.clone();
+    unrelated[0]["id"] = json!("independent-category");
+    let mut ids = Vec::new();
+    for (course, path) in [("old", &legacy), ("new", &future), ("unrelated", &unrelated)] {
+        let file = root.join(format!("{course}.zip"));
+        fixture_with_path(&file, course, false, Some(path.clone()));
+        let id = import(&imports, &bank, &file)["question_ids"][0].as_i64().unwrap();
+        ids.push(id);
+        assert_eq!(&bank.question_get(id).unwrap()["catalog_path"], path);
+    }
+    let tree = bank.catalog_ui_get().unwrap();
+    let roots = tree["sources"].as_array().unwrap();
+    assert_eq!(roots.len(), 3);
+    for (id, title) in ids.iter().zip(["2026～2027八上","下一学期","周末作业"]) {
+        assert!(roots.iter().any(|n| n["title"] == title && n["question_ids"] == json!([id])));
+    }
+    let select = ExportRequest { source: ExportSource::Catalog { question_ids: ids[..2].to_vec() },
+        format: ExportFormat::Docx, teacher: false, settings: None, title: None };
+    let output = bank.export_input(&select).unwrap();
+    assert_eq!(output.download_files().len(), 2);
+    let basket = bank.basket_create(&json!({"name":"跨学期组卷","question_ids":ids})).unwrap();
+    let saved_basket = basket["id"].as_i64().unwrap();
+    let basket_input = bank.export_input(&ExportRequest { source: ExportSource::Basket { basket_id: saved_basket, draft: None }, ..select }).unwrap();
+    assert_eq!(basket_input.download_files().len(), 1);
+    let archive = root.join("library.zip");
+    bank.library_export(&archive, &Validator, || false).unwrap();
+    let copied = workspace(&root.join("library-copy"));
+    import(&imports, &copied, &archive);
+    let copied_tree = copied.catalog_ui_get().unwrap();
+    let titles = |value: &Value| value["sources"].as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap().to_owned()).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(titles(&tree), titles(&copied_tree));
+    let backup = root.join("backup.zip");
+    bank.backup_create(&backup, || false).unwrap();
+    let valid = ValidatedBackup::open(&mut AbsoluteFile::open(backup).unwrap(), root, &Validator, || false).unwrap();
+    let restored = workspace(&root.join("restored"));
+    restored.backup_restore(&valid, || false).unwrap();
+    assert_eq!(restored.catalog_ui_get().unwrap(), tree);
+    assert_eq!(restored.basket_get(saved_basket).unwrap()["question_ids"], json!(ids));
 }
 
 #[test]
@@ -156,6 +218,14 @@ fn all_courses_edits_assets_originals_and_uncatalogued_questions_round_trip_with
             .iter()
             .all(|q| q.get("title").is_none())
     );
+    let scores = checked.manifest()["questions"].as_array().unwrap().iter()
+        .filter_map(|q| q.get("score")).collect::<Vec<_>>();
+    assert_eq!(scores, vec![&json!(6.5)]);
+    for invalid in [json!("5"), json!(true), json!(-0.5), json!(1001)] {
+        let mut bad = checked.manifest().clone();
+        bad["questions"][0]["score"] = invalid;
+        assert!(math_bank_core::course_validation::validate_manifest_structure(&bad).is_err());
+    }
     let mut bad = checked.manifest().clone();
     bad["questions"][0]["current_content"]["title"] = "禁止恢复标题".into();
     assert!(math_bank_core::course_validation::validate_manifest_structure(&bad).is_err());
@@ -169,6 +239,9 @@ fn all_courses_edits_assets_originals_and_uncatalogued_questions_round_trip_with
     let target = workspace(&root.join("target"));
     let saved = import(&imports, &target, &root.join("全部题库.zip"));
     assert_eq!(saved["new"], 3);
+    let saved_scores: Vec<_> = saved["question_ids"].as_array().unwrap().iter().map(|id|
+        target.question_get(id.as_i64().unwrap()).unwrap()).filter_map(|q| q["score"].as_f64()).collect();
+    assert_eq!(saved_scores, [6.5]);
     let questions = target
         .questions_list(&QuestionFilter::default())
         .unwrap()

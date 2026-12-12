@@ -21,6 +21,19 @@ import { Tags, Button, Field, difficultyName, ListInput } from "../../shared/ui"
 import { Preview } from "../../components/Preview";
 import { downloadTemplate } from "../content/downloadTemplate";
 
+function mathBlock(rows: string[]) {
+  return '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mo stretchy="true" fence="true" form="prefix">{</mo><mtable columnalign="left">' +
+    rows.map(row => '<mtr><mtd><mrow>' + row + '</mrow></mtd></mtr>').join('') + '</mtable></mrow></math>';
+}
+
+const answerTemplates = [
+  ['简答+详析分层','<div class="answer-key"><p></p></div><div class="answer-solution"><p>解：</p></div>'],
+  ['三行全等左大括号',mathBlock(['<mi>A</mi><mi>B</mi><mo>=</mo><mi>D</mi><mi>E</mi>', '<mo>∠</mo><mi>B</mi><mo>=</mo><mo>∠</mo><mi>E</mi>', '<mi>B</mi><mi>C</mi><mo>=</mo><mi>E</mi><mi>F</mi>'])],
+  ['二元方程组',mathBlock(['<mi>x</mi><mo>+</mo><mi>y</mi><mo>=</mo><mn>3</mn>','<mi>x</mi><mo>−</mo><mi>y</mi><mo>=</mo><mn>1</mn>'])],
+  ['∵/∴ 推理阶梯','<p>∵ </p><p>∴ </p>'],
+  ['分式方程检验块','<p>检验：当 </p><p>所以原方程的解为 </p>'],
+] as const;
+
 export function QuestionEditor({
   question,
   selected,
@@ -44,6 +57,8 @@ export function QuestionEditor({
   const creating = baseline.id === 0;
   const [draft, setDraft] = useState<Question>(question);
   const draftRef = useRef(draft);
+  const answerInput = useRef<HTMLTextAreaElement>(null);
+  const usedAnswerCaret = useRef(false);
   draftRef.current = draft;
   const baselineRef = useRef(baseline);
   baselineRef.current = baseline;
@@ -177,7 +192,7 @@ export function QuestionEditor({
           {draft.answer_html && (
             <details>
               <summary>展开参考答案</summary>
-              <Preview html={draft.answer_html} height={200} title="答案预览" />
+              <Preview html={draft.answer_html} answer title="答案预览" />
             </details>
           )}
           {!creating && !draft.answer_html?.trim() && !dirty && <TeacherAnswerPreview id={draft.id}/> }
@@ -291,15 +306,28 @@ export function QuestionEditor({
       {!creating && tab === "answer" && <SolutionDraftPanel question={baseline} disabled={dirty||operation.saving} onSaved={q=>{setBaseline(q);setDraft(q);onSaved(q);}}/>}
       {tab === "answer" && (
         <div className="stack">
+          <div role="group" aria-label="插入答案模板" style={{display:"flex",flexWrap:"wrap",gap:6}}>
+            {answerTemplates.map(([label, html]) => <Button key={label} onClick={() => {
+              const input = answerInput.current;
+              if (!input) return;
+              const start = usedAnswerCaret.current ? input.selectionStart : input.value.length;
+              const end = usedAnswerCaret.current ? input.selectionEnd : start;
+              flushSync(() => update("answer_html", input.value.slice(0,start) + html + input.value.slice(end)));
+              input.focus();
+              input.setSelectionRange(start + html.length,start + html.length);
+            }}>{label}</Button>)}
+          </div>
           <Field label="参考答案 HTML">
             <textarea
               rows={8}
               className="code-input"
               value={draft.answer_html || ""}
+              ref={answerInput}
+              onFocus={() => { usedAnswerCaret.current = true; }}
               onChange={(e) => update("answer_html", e.target.value)}
             />
           </Field>
-          <Preview html={draft.answer_html} height={170} title="答案编辑预览" />
+          <Preview html={draft.answer_html} answer title="答案编辑预览" />
           <Field label="LaTeX 源码" hint="保存公式源码，便于后续排版与校对。">
             <textarea
               rows={5}

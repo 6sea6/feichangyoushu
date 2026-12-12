@@ -244,9 +244,10 @@ impl ValidatedBackup {
             while let Some(row) = rows.next()? {
                 cancel(&mut is_cancelled)?;
                 let payload: String = row.get(0)?;
-                let record =
+                let mut record =
                     strict_json::parse(payload.as_bytes(), summary.limits.maximum_payload_bytes)?;
                 if frozen {
+                    crate::stem::hydrate_snapshot(&mut record);
                     for question in record
                         .get("questions")
                         .and_then(Value::as_array)
@@ -256,6 +257,7 @@ impl ValidatedBackup {
                         validate_question(question, &package.join("assets"))?;
                     }
                 } else {
+                    crate::hydrate_stem_html(&mut record);
                     validate_question(&record, &package.join("assets"))?;
                 }
             }

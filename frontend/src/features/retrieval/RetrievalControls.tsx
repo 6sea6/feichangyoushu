@@ -23,8 +23,8 @@ export function SolutionDraftPanel({question,onSaved,disabled=false}:{question:Q
  return <section className="answer-preview" aria-label="AI解析审核"><h4>AI 参考解析</h4>{disabled&&<p>请先保存或撤销当前题目修改，再审核解析。</p>}{error&&<p role="alert">{error}</p>}{info?.draft&&<>
  <p>{({pending:'待教师审核',blocked:'校验未通过，暂不展示',stale:'正文或题图已变化，草稿已过期',rejected:'教师已隐藏',adopted:'已采纳为正式答案'} as Record<string,string>)[info.draft.state]}</p>
  {pending&&<><p>教师版仅在没有正式答案时显示此解析，并附带【AI参考解析（待教师审核）】；学生版不显示答案。</p>
- {!question.answer_html?.trim()&&<Preview html={info.teacher_answer_html||''} height={240} title="教师版待审解析预览"/>}
- <details><summary>编辑后审核采纳</summary><textarea aria-label="AI解析HTML" rows={8} value={html} onChange={e=>setHtml(e.target.value)}/><Preview html={html} height={200} title="编辑后的解析"/></details>
+ {!question.answer_html?.trim()&&<Preview html={info.teacher_answer_html||''} answer title="教师版待审解析预览"/>}
+ <details><summary>编辑后审核采纳</summary><textarea aria-label="AI解析HTML" rows={8} value={html} onChange={e=>setHtml(e.target.value)}/><Preview html={html} answer title="编辑后的解析"/></details>
  <Button disabled={disabled||busy||!!question.answer_html?.trim()||!html.trim()} onClick={()=>void review('adopt')}>审核采纳（去掉 AI 备注）</Button><Button disabled={disabled||busy} onClick={()=>void review('reject')}>拒绝并隐藏</Button>
  </>}</>}</section>;
 }
@@ -47,5 +47,5 @@ export function TeacherAnswerPreview({id}:{id:number}){
  const [open,setOpen]=useState(false),[html,setHtml]=useState<string|null>(null),[error,setError]=useState(''),[refresh,setRefresh]=useState(0);
  useEffect(()=>onQuestionsChanged(c=>{if(!c.ids||c.ids.includes(id))setRefresh(n=>n+1);}),[id]);
  useEffect(()=>{if(!open)return;let live=true;setHtml(null);commands.retrieval_question({id}).then(r=>{if(live)setHtml(r.teacher_answer_html||'');},e=>{if(live)setError(e.message);});return()=>{live=false;};},[id,open,refresh]);
- return <details onToggle={e=>setOpen(e.currentTarget.open)}><summary>展开教师参考解析</summary>{error&&<p role="alert">{error}</p>}{html&&<Preview html={html} height={240} title="教师参考解析预览"/>}{html===''&&<p>暂无可展示解析，过期或待复核草稿不展示。</p>}</details>;
+ return <details onToggle={e=>setOpen(e.currentTarget.open)}><summary>展开教师参考解析</summary>{error&&<p role="alert">{error}</p>}{html&&<Preview html={html} answer title="教师参考解析预览"/>}{html===''&&<p>暂无可展示解析，过期或待复核草稿不展示。</p>}</details>;
 }

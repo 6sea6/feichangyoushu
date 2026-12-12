@@ -4,7 +4,7 @@ export type CatalogNode = {
   id: string;
   title?: string;
   number?: string | number;
-  kind: 'course' | 'chapter' | 'lesson' | 'source' | 'topic' | 'section' | 'question';
+  kind: 'term' | 'course' | 'chapter' | 'lesson' | 'source' | 'topic' | 'section' | 'question';
   question_ids: number[];
   children: CatalogNode[];
   question_id?: number;
@@ -103,7 +103,7 @@ const CatalogBranch = memo(function Branch({node, rows, expanded, toggle, activa
   const subscribe = useCallback((listen: () => void) => rows.subscribe(node.id, listen), [rows, node.id]);
   const read = useCallback(() => rows.read(node.id), [rows, node.id]);
   const {pickedCount, inBasket, active} = useSyncExternalStore(subscribe, read);
-  const [isOpen, setOpen] = useState(() => expanded.get(node.id) ?? node.kind === 'course');
+  const [isOpen, setOpen] = useState(() => expanded.get(node.id) ?? (node.kind === 'term' || node.kind === 'course'));
   const children = node.children.length === 1 && node.children[0].kind === 'source'
     ? node.children[0].children : node.children;
   const row = <>

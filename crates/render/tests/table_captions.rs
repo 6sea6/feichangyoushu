@@ -36,7 +36,9 @@ fn native_captions_keep_header_semantics_and_white_tables_in_both_writers() {
 #[test]
 fn legacy_tables_and_positional_text_are_not_renumbered_by_exporters() {
     let source="<p>单表如下表，单图如右图；点A在点B右侧.</p><table><tr><th>x</th><th>y</th></tr><tr><td>1</td><td>2</td></tr></table>";
-    let (doc,_)=document(source,7);let html=print_html(&doc).unwrap();assert!(!html.contains("<caption"));assert!(html.contains("单表如下表，单图如右图；点A在点B右侧."));
+    let (doc,_)=document(source,7);let html=print_html(&doc).unwrap();assert!(!html.contains("<caption"));
+    // The choice-stem print rule removes only the terminal period.
+    assert!(html.contains("单表如下表，单图如右图；点A在点B右侧</span>"));
     let old=json!({"role":"data","columns_mm":[15.],"rows":[[{"content":[],"column_span":1,"row_span":1,"header":false}]]});
     let table:Table=serde_json::from_value(old.clone()).unwrap();assert_eq!(table.role,TableRole::Data);assert!(table.caption.is_none());assert_eq!(serde_json::to_value(table).unwrap(),old);
 }
@@ -51,7 +53,7 @@ fn table_caption_retains_inline_math_and_is_scoped_to_its_own_table() {
     let (doc,_)=document("<p>材料.</p><table><caption>表<math><mn>1</mn></math></caption><tr><td>甲</td><td>乙</td></tr></table><p>后续材料.</p>",9);
     let table=doc.questions[0].blocks.iter().find_map(|b|if let Block::Table{value}=b{Some(value)}else{None}).unwrap();
     assert!(table.caption.as_ref().unwrap().iter().any(|inline|matches!(inline,Inline::Formula{..})));
-    let xml=xml(&doc);let after=xml.find("后续材料.").unwrap();assert!(!xml[xml[..after].rfind("<w:p>").unwrap()..after].contains("<w:keepNext"));
+    let xml=xml(&doc);let after=xml.find("后续材料").unwrap();assert!(!xml[xml[..after].rfind("<w:p>").unwrap()..after].contains("<w:keepNext"));
     let begin=xml.find("<w:tbl>").unwrap();let end=xml.find("</w:tbl>").unwrap();assert_eq!(xml[begin..end].matches("<w:keepNext").count(),2,"Both cells of the last row stay with the caption");
 }
 

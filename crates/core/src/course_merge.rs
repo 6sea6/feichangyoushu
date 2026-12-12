@@ -7,9 +7,10 @@ use crate::CoreError;
 use crate::compat_json::{self, PythonJsonStyle};
 use crate::course_validation::{search_text, validate_manifest_structure};
 
-pub const FIELDS: [&str; 12] = [
+pub const FIELDS: [&str; 13] = [
     "number",
     "question_type",
+    "score",
     "stem_html",
     "pages",
     "course_layout",
@@ -65,10 +66,15 @@ pub fn baseline(value: &Value) -> Result<String, CoreError> {
     compat_json::digest(value, PythonJsonStyle::CourseCompact).map_err(invalid)
 }
 
+// An omitted optional score makes no claim about an existing local/original mark.
+fn supplied_fields(question: &Value) -> impl Iterator<Item = &'static str> + '_ {
+    FIELDS.into_iter().filter(move |field| *field != "score" || question["score"].is_number())
+}
+
 pub fn field_hashes(question: &Value) -> Result<Value, CoreError> {
     object(question, "题目")?;
     let mut result = Map::new();
-    for field in FIELDS {
+    for field in supplied_fields(question) {
         result.insert(field.to_owned(), Value::String(baseline(&question[field])?));
     }
     Ok(Value::Object(result))
@@ -255,17 +261,7 @@ pub(crate) fn records_from_validated(manifest: &Value, created_at: &str) -> Resu
                     let original_pages=compatibility_pages_with_ids(source["pages"].as_array().unwrap(),manifest["version"]==3)?;
                     let pages = source.get("current_content").and_then(|content|content.get("pages")).cloned()
                         .unwrap_or_else(||original_pages.clone());
-                    let stem = pages
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|page| {
-                            format!(
-                                "<div class=\"source-page\">{}</div>",
-                                page["html"].as_str().unwrap()
-                            )
-                        })
-                        .collect::<String>();
+                    let stem = crate::reconstruct_stem_html(&pages).unwrap_or_default();
                     let source_hash = baseline(source)?;
                     let section_title = section["title"].as_str().unwrap();
                     let default_type = if QUESTION_TYPES.contains(&section_title) {
@@ -310,6 +306,7 @@ pub(crate) fn records_from_validated(manifest: &Value, created_at: &str) -> Resu
                         "classroom_layout":source.get("classroom_layout").or_else(||course.get("classroom")).cloned().unwrap_or(Value::Null),
                         "package_incoming_hash":source_hash,
                     });
+                    if let Some(score) = source.get("score") { question["score"] = score.clone(); }
                     if manifest["version"]==3 {question["content_version"]=3.into();}
                     if source.get("source_key").is_some() {question["package_source_key"]=format!("course:{course_id}:{question_id}").into();}
                     if let Some(content)=source.get("current_content") {
@@ -337,8 +334,8 @@ pub(crate) fn records_from_validated(manifest: &Value, created_at: &str) -> Resu
                         question["answer_html"]=crate::question_edit::sanitize_edit_html(question["answer_html"].as_str().unwrap())?.into();
                     }
                     if let Some(pages)=crate::prose::normalized_pages(&question) {
-                        question["stem_html"]=pages.iter().map(|p|format!("<div class=\"source-page\">{}</div>",p["html"].as_str().unwrap())).collect::<String>().into();
                         question["pages"]=pages.into();
+                        question["stem_html"]=crate::reconstruct_stem_html(&question["pages"]).unwrap_or_default().into();
                     }
                     crate::answer_slots::normalize_body(&mut question);
                     crate::choice_text::repair_record(&mut question);
@@ -455,8 +452,7 @@ pub(crate) fn python_equal(left: &Value, right: &Value) -> bool {
 }
 
 pub fn different_fields(existing: &Value, incoming: &Value) -> Vec<String> {
-    FIELDS
-        .into_iter()
+    supplied_fields(incoming)
         .filter(|field| !python_equal(&existing[*field], &incoming[*field]))
         .map(str::to_owned)
         .collect()
@@ -508,29 +504,33 @@ pub fn classify(existing: Option<&Value>, incoming: &Value) -> Result<ChangeKind
     let prior = previous_baseline(existing)?;
     let local = field_hashes(existing)?;
     let fresh = field_hashes(incoming)?;
-    let overlaps = FIELDS.iter().any(|field| {
-        prior.get(*field).is_some()
-            && local[*field] != prior[*field]
-            && fresh[*field] != prior[*field]
-            && local[*field] != fresh[*field]
+    if prior.get("score").is_none() && existing["score"].is_number() && incoming["score"].is_number()
+        && !python_equal(&existing["score"], &incoming["score"]) {
+        return Ok(ChangeKind::Conflict);
+    }
+    let overlaps = supplied_fields(incoming).any(|field| {
+        prior.get(field).is_some()
+            && local[field] != prior[field]
+            && fresh[field] != prior[field]
+            && local[field] != fresh[field]
     });
     let pending_diff = pending_fields(existing)?
         .iter()
-        .any(|field| !python_equal(&existing[field], &incoming[field]));
+        .any(|field| (field != "score" || incoming["score"].is_number()) && !python_equal(&existing[field], &incoming[field]));
     if (prior.as_object().unwrap().is_empty() && !different_fields(existing, incoming).is_empty())
         || pending_diff
     {
         return Ok(ChangeKind::Conflict);
     }
-    let semantic_content_unchanged = FIELDS.iter().all(|field| {
-        fresh[*field] == *prior.get(*field).unwrap_or(&local[*field])
+    let semantic_content_unchanged = supplied_fields(incoming).all(|field| {
+        fresh[field] == *prior.get(field).unwrap_or(&local[field])
     });
     if incoming["package_incoming_hash"] == existing["package_incoming_hash"] || semantic_content_unchanged {
         let missing_type = prior.get("question_type").is_none()
             && !truthy(&existing["question_type"])
             && incoming["question_type"] != "待判断";
         return Ok(
-            if missing_type
+            if missing_type || existing["score"].is_null() && incoming["score"].is_number()
                 || ["catalog_path", "catalog_source", "classroom_layout"]
                     .iter()
                     .any(|field| !python_equal(&incoming[*field], &existing[*field]))
@@ -621,7 +621,10 @@ pub fn merge(
         question["answer_reviewed"] = json!(false);
         question["body_edited"] = incoming.get("body_edited").cloned().unwrap_or(json!(false));
     }
-    for field in FIELDS {
+    for field in supplied_fields(incoming) {
+        if field == "score" && keep && prior.get(field).is_none() && existing[field].is_number() {
+            continue;
+        }
         if BODY.contains(&field) || ANSWER.contains(&field) {
             continue;
         }
@@ -659,8 +662,7 @@ pub fn merge(
         question[field] = incoming[field].clone();
     }
     if keep {
-        let incoming_fields: Map<_, _> = FIELDS
-            .into_iter()
+        let incoming_fields: Map<_, _> = supplied_fields(incoming)
             .map(|field| (field.to_owned(), incoming[field].clone()))
             .collect();
         question["package_pending"] = json!({
@@ -672,6 +674,11 @@ pub fn merge(
         question.as_object_mut().unwrap().remove("package_pending");
     }
     question["package_baseline"] = incoming["package_baseline"].clone();
+    if incoming.get("score").is_none() {
+        if let Some(old_hash) = prior.get("score") {
+            question["package_baseline"]["score"] = old_hash.clone();
+        }
+    }
     question["package_incoming_hash"] = incoming["package_incoming_hash"].clone();
     question["revision"] = increment_revision(existing.get("revision"))?;
     question["updated_at"] = json!(updated_at);
@@ -1031,6 +1038,27 @@ mod tests {
         let merged = merge(Some(&adopted), &body, ChangeKind::Updated, false, "body").unwrap();
         assert_eq!(merged["answer_html"], incoming["answer_html"]);
         assert_eq!(merged["answer_reviewed"], false);
+    }
+
+    #[test]
+    fn optional_score_preserves_local_backfill_and_omitted_revisions() {
+        let mut doc = fixture()["document"].clone();
+        let mut local = with_identity(initial());
+        local["score"] = json!(8.5);
+        doc["questions"][0]["score"] = json!(7);
+        let upstream = records(&doc, "later").unwrap().remove(0);
+        assert_eq!(classify(Some(&local), &upstream).unwrap(), ChangeKind::Conflict);
+        let kept = merge(Some(&local), &upstream, ChangeKind::Conflict, false, "keep").unwrap();
+        assert_eq!(kept["score"], 8.5);
+        let adopted = merge(Some(&kept), &upstream, ChangeKind::Conflict, true, "adopt").unwrap();
+        assert_eq!(adopted["score"], 7);
+        doc["questions"][0].as_object_mut().unwrap().remove("score");
+        doc["questions"][0]["difficulty"] = json!(1);
+        let omitted = records(&doc, "later").unwrap().remove(0);
+        let kind = classify(Some(&adopted), &omitted).unwrap();
+        let carried = merge(Some(&adopted), &omitted, kind, false, "update").unwrap();
+        assert_eq!(carried["score"], 7);
+        assert_eq!(carried["package_baseline"]["score"], adopted["package_baseline"]["score"]);
     }
 
     #[test]

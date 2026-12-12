@@ -131,6 +131,57 @@ fn selected(report: &serde_json::Value) -> Vec<(&str, usize, usize)> {
         })
         .collect()
 }
+
+#[test]
+fn a_plain_short_question_between_four_picture_owners_does_not_split_the_row() {
+    let mut source = fixture(&[19., 25., 21., 23.], &[2, 3, 2, 3], 0.);
+    source.layout_spec.figure_row_gap_mm = 5.;
+    let source_widths = [42., 44., 40., 43.];
+    for (q, width) in source.questions.iter_mut().zip(source_widths) {
+        let Some(Block::Table { value }) = q.blocks.iter_mut().find(|b| matches!(b, Block::Table { .. })) else {panic!()};
+        let Block::Figure { value: image } = &mut value.rows[0][2].content[0] else {panic!()};
+        image.width_mm = width;
+        value.columns_mm = vec![175. - width - 3., 3., width];
+    }
+    let mut plain = source.questions[0].clone();
+    plain.blocks = vec![p("One plain question".into())];
+    source.questions.insert(2, plain);
+    for q in &mut source.questions {
+        q.tail_policy = math_bank_render::TailPolicy::AutoFigures;
+        q.figure_group_start = false;
+        q.figure_group_end = false;
+    }
+    for picture in &mut source.auto_figures {
+        if picture.question >= 2 { picture.question += 1; }
+    }
+    for office in [true, false] {
+        let mut doc = source.clone();
+        let report = math_bank_render::fit_print_pages_for_output(&mut doc, &Metrics(true), office);
+        assert!(selected(&report).contains(&("shared-row", 1, 5)), "{report}");
+        assert!(doc.questions[0].keep_figure_group);
+        let Some(Block::Table { value }) = doc.questions[4].blocks.last() else { panic!("missing row") };
+        assert_eq!(value.rows[0].len(), 7);
+        let pictures = value.rows[0].iter().enumerate().filter_map(|(col,cell)| {
+            cell.content.iter().find_map(|b| if let Block::Figure {value: image} = b {
+                assert!(image.width_mm <= value.columns_mm[col] + 1e-6);
+                Some(image.width_mm)
+            } else { None })
+        }).collect::<Vec<_>>();
+        assert_eq!(pictures.len(), 4);
+        assert!((value.columns_mm.iter().sum::<f64>() - doc.layout_spec.body_width_mm()).abs() < 1e-6);
+        for (width, source_width) in pictures.iter().zip(source_widths) {
+            assert!(*width < source_width);
+            assert!(*width >= source_width * f64::from(doc.layout_spec.auto_picture_scale_range.0) / 100.);
+        }
+        for budget in ["conservative", "natural"] {
+            let score = &report["figure_layout"];
+            assert!(score["selected"]["pages"][budget].as_u64() <= score["baseline"]["pages"][budget].as_u64());
+        }
+    }
+    source.questions[2].flow_context = "different section".into();
+    let report = fit_print_pages(&mut source, &Metrics(true));
+    assert!(!selected(&report).contains(&("shared-row", 1, 5)));
+}
 #[test]
 fn a_measured_shared_row_keeps_its_same_page_contract_in_the_output(){
     for office in [false,true] {

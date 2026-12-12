@@ -14,7 +14,7 @@ serde_json = { version = "=1.0.149", features = ["preserve_order", "float_roundt
 ryu = "=1.0.23"
 sha2 = "=0.10.9"
 hex = "=0.4.3"
-rusqlite = { version = "=0.34.0", features = ["bundled", "backup"] }
+rusqlite = { version = "=0.34.0", features = ["bundled", "backup", "hooks"] }
 thiserror = "=2.0.18"
 uuid = { version = "=1.23.1", features = ["v4", "serde"] }
 tempfile = "=3.27.0"

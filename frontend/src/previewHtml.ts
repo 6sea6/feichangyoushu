@@ -9,7 +9,7 @@ const tags = ('section div p span h1 h2 h3 h4 h5 h6 br hr img figure figcaption 
   'annotation semantics mtext mfenced menclose mspace mpadded mphantom mmultiscripts mstyle none mprescripts').split(' ');
 const attributes = ('id class style title alt src width height depth viewBox d x y x1 y1 x2 y2 cx cy r rx ry points ' +
   'fill stroke stroke-width stroke-dasharray stroke-linecap stroke-linejoin transform xmlns display mathvariant ' +
-  'encoding colspan rowspan notation columnalign rowalign lspace rspace stretchy fence separator accent accentunder ' +
+  'encoding colspan rowspan notation columnalign rowalign lspace rspace form stretchy fence separator accent accentunder ' +
   'linethickness open close separators mathsize scriptlevel displaystyle columnspacing rowspacing ' +
   'marker-start marker-mid marker-end markerWidth markerHeight refX refY orient text-anchor').split(' ');
 const imageSource = /^(?:\/assets\/[a-f0-9]{64}\.(?:png|webp|svg|jpg|gif)|data:image\/(?:png|jpeg|gif|webp|svg\+xml);base64,[a-z0-9+/=\s]+)$/i;

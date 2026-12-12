@@ -3,8 +3,41 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::collections::BTreeMap;
 
+/// Relations printed with upright Chinese textbook glyphs.
+pub fn relation_glyph(character: char) -> Option<char> {
+    match character {
+        '∥' => Some('∥'),
+        '≅' | '≌' => Some('≌'),
+        _ => None,
+    }
+}
+
+pub(crate) fn relation_class(glyph: char) -> &'static str {
+    if glyph == '∥' { "parallel-symbol" } else { "congruent-symbol" }
+}
+
+pub(crate) fn relation_parts(text: &str) -> impl Iterator<Item = (&str, Option<char>)> {
+    let mut remainder = Some(text);
+    std::iter::from_fn(move || {
+        let text = remainder.take()?;
+        let (length, glyph) = match text.char_indices().find(|(_, c)| relation_glyph(*c).is_some()) {
+            Some((0, c)) => (c.len_utf8(), relation_glyph(c)),
+            Some((index, _)) => (index, None),
+            None => (text.len(), None),
+        };
+        let (part, rest) = text.split_at(length);
+        if !rest.is_empty() { remainder = Some(rest); }
+        Some((part, glyph))
+    })
+}
+
 pub(crate) fn upright_text_symbol(text:&str)->bool{
-    !text.is_empty()&&text.chars().all(|c|c=='∥'||('①'..='⑳').contains(&c))
+    !text.is_empty()&&text.chars().all(|c|relation_glyph(c).is_some()||matches!(c,'△'|'∠'|'⊥'|'⟂'|'∵'|'∴')||('①'..='⑳').contains(&c))
+}
+
+pub(crate) fn contains_number_label(text: &str) -> bool {
+    static LABEL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    LABEL.get_or_init(|| regex::Regex::new("[①-⑳]").unwrap()).is_match(text)
 }
 
 struct FontAsset {
@@ -188,15 +221,20 @@ impl ExportFonts {
         faces
     }
 
-    pub(crate) fn glyph_css(&self)->String{
+    pub(crate) fn glyph_css(&self, number_labels: bool)->String{
         use base64::{Engine,engine::general_purpose::STANDARD};
         let mut groups:BTreeMap<&str,(&FontFace,Vec<char>)>=BTreeMap::new();
         for(character,face)in &self.glyph_fallbacks{groups.entry(face.family).or_insert_with(||(face,vec![])).1.push(*character);}
-        let mut css=String::new();for(_, (face,characters))in groups{if let Some(bytes)=&face.data{let mime=if bytes.starts_with(b"OTTO"){"font/otf"}else{"font/ttf"};css.push_str(&format!("@font-face{{font-family:'MathBankGlyphFallback';src:url(data:{mime};base64,{});unicode-range:{};font-display:block;}}",STANDARD.encode(bytes),characters.iter().map(|character|format!("U+{:X}",*character as u32)).collect::<Vec<_>>().join(",")));}}
+        let mut css=format!(".parallel-symbol,.congruent-symbol,#deck :is(.parallel-symbol,.congruent-symbol){{font-family:'{}',serif!important;font-style:normal!important;}}", self.chinese.family);
+        if groups.is_empty() && !number_labels { return css; }
+        for(_, (face,characters))in groups{if let Some(bytes)=&face.data{let mime=if bytes.starts_with(b"OTTO"){"font/otf"}else{"font/ttf"};css.push_str(&format!("@font-face{{font-family:'MathBankGlyphFallback';src:url(data:{mime};base64,{});unicode-range:{};font-display:block;}}",STANDARD.encode(bytes),characters.iter().map(|character|format!("U+{:X}",*character as u32)).collect::<Vec<_>>().join(",")));}}
         // The same circled-number family is selected for prose and MathML.
         // Use a unicode face alias so native MathML retains editable tokens.
-        let source=if let Some(bytes)=&self.chinese.data{let mime=if bytes.starts_with(b"OTTO"){"font/otf"}else{"font/ttf"};format!("url(data:{mime};base64,{})",STANDARD.encode(bytes))}else{format!("local('{}')",self.chinese.family)};
-        css.push_str(&format!("@font-face{{font-family:'MathBankNumberLabels';src:{source};unicode-range:U+2460-2473;font-display:block;}}body{{font-family:'MathBankGlyphFallback','MathBankNumberLabels','{}','{}',serif;}}math{{font-family:'MathBankGlyphFallback','MathBankNumberLabels','{}',math;}}",self.latin.family,self.chinese.family,self.math.family));css
+        if number_labels {
+            let source=if let Some(bytes)=&self.chinese.data{let mime=if bytes.starts_with(b"OTTO"){"font/otf"}else{"font/ttf"};format!("url(data:{mime};base64,{})",STANDARD.encode(bytes))}else{format!("local('{}')",self.chinese.family)};
+            css.push_str(&format!("@font-face{{font-family:'MathBankNumberLabels';src:{source};unicode-range:U+2460-2473;font-display:block;}}"));
+        }
+        css.push_str(&format!("body{{font-family:'MathBankGlyphFallback','MathBankNumberLabels','{}','{}',serif;}}math{{font-family:'MathBankGlyphFallback','MathBankNumberLabels','{}',math;}}",self.latin.family,self.chinese.family,self.math.family));css
     }
 
     pub fn validate(&self) -> Result<()> {

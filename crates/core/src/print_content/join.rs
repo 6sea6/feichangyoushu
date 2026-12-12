@@ -42,7 +42,7 @@ fn figures(current:&mut Node,seen:&mut HashSet<(String,String)>){
 }
 // Only reuse an explicit, unambiguous caption already present in this question.
 // Asset equality never invents numbering or merges distinct labelled diagrams.
-fn caption_aliases(pages:&[Value])->HashMap<String,String>{
+fn caption_aliases(pages:&[Value],homepage:&Node)->HashMap<String,String>{
     fn collect(n:&Node,labels:&mut HashMap<String,BTreeSet<String>>){
         if n.has_class("figure-group") && !n.has_class("anchored-figure") && n.attr("data-print-repeat")!=Some("true") {
             if let (Some(image),Some(caption))=(find(n,&|n|n.tag=="img"),find(n,&|n|n.has_class("figure-caption"))) {
@@ -53,7 +53,8 @@ fn caption_aliases(pages:&[Value])->HashMap<String,String>{
         for child in n.children.iter().filter_map(Tree::element){collect(child,labels);}
     }
     let mut labels=HashMap::new();
-    for p in pages{collect(&crate::export_tree::parse(p["html"].as_str().unwrap_or("")),&mut labels);}
+    collect(homepage,&mut labels);
+    for p in &pages[1..]{collect(&crate::export_tree::parse(p["html"].as_str().unwrap_or("")),&mut labels);}
     labels.into_iter().filter_map(|(src,labels)|(labels.len()==1).then(||(src,labels.into_iter().next().unwrap()))).collect()
 }
 fn resolve_captions(n:&mut Node,aliases:&HashMap<String,String>){
@@ -113,18 +114,21 @@ pub fn join_print_pages(pages:&[Value])->Result<Vec<Value>,CoreError>{
         }
         for child in node.children.iter().filter_map(Tree::element){anchored(child,seen);}
     }
-    for page in pages{let html=page["html"].as_str().unwrap();if html.contains("anchored-figure"){anchored(&crate::export_tree::parse(html),&mut figure_keys);}}
-    let aliases=caption_aliases(pages);
+    let homepage=crate::export_tree::parse(pages[0]["html"].as_str().unwrap());
+    if pages[0]["html"].as_str().unwrap().contains("anchored-figure"){anchored(&homepage,&mut figure_keys);}
+    for page in &pages[1..]{let html=page["html"].as_str().unwrap();if html.contains("anchored-figure"){anchored(&crate::export_tree::parse(html),&mut figure_keys);}}
+    let aliases=caption_aliases(pages,&homepage);
     let mut leads=HashSet::new();let mut previous_images=HashSet::new();let mut contexts=HashSet::new();let mut combined=vec![];
-    let score=first_score(pages[0]["html"].as_str().unwrap());
-    let mut first=crate::export_tree::parse(pages[0]["html"].as_str().unwrap());
+    let score=first_score(&homepage);
+    let mut first=homepage.clone();
+    let mut homepage=Some(homepage);
     strip_repeated_score(&mut first,score.as_deref());
     let initial=find(&first,&|n|n.tag=="p").map(|p|p.children.iter().map(Tree::serialize).collect::<String>()).unwrap_or_default();
     static JOIN_PATTERNS:std::sync::OnceLock<(Regex,Regex)>=std::sync::OnceLock::new();
     let (task,continuation)=JOIN_PATTERNS.get_or_init(||(Regex::new(r"^\s*(?:[（(]\s*\d+\s*[）)]|[①②③④⑤⑥⑦⑧⑨⑩])").unwrap(),Regex::new(r"^在(?:上一页的条件下|本题给定的条件下)[，：:]?").unwrap()));
     for (index,page) in pages.iter().enumerate(){
         let html=page["html"].as_str().unwrap();
-        let mut root=crate::export_tree::parse(html);
+        let mut root=homepage.take().unwrap_or_else(||crate::export_tree::parse(html));
         resolve_captions(&mut root,&aliases);
         if index>0 {strip_repeated_score(&mut root,score.as_deref());}
         root.children=std::mem::take(&mut root.children).into_iter().flat_map(|child|context(child,&mut contexts,&initial,index>0)).collect();
@@ -157,8 +161,8 @@ fn leading_key(p:&Node,score:Option<&str>)->String{
 }
 
 fn score_pattern()->&'static Regex { static SCORE:std::sync::OnceLock<Regex>=std::sync::OnceLock::new();SCORE.get_or_init(||Regex::new(r"^\s*[（(](?:本题满分|本小题(?:满分)?)\s*\d+(?:\.\d+)?\s*分[）)]\s*").unwrap()) }
-fn first_score(html:&str)->Option<String>{
-    let root=crate::export_tree::parse(html);let p=root.children.iter().find(|c|!matches!(c,Tree::Text(t)if t.trim().is_empty()))?.element().filter(|n|n.tag=="p")?;
+fn first_score(root:&Node)->Option<String>{
+    let p=root.children.iter().find(|c|!matches!(c,Tree::Text(t)if t.trim().is_empty()))?.element().filter(|n|n.tag=="p")?;
     score_pattern().find(&p.text()).map(|m|m.as_str().chars().filter(|c|!whitespace(*c)).map(|c|match c{'（'=>'(', '）'=>')', _=>c}).collect())
 }
 fn strip_repeated_score(root:&mut Node,score:Option<&str>){

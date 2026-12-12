@@ -35,7 +35,8 @@ pub(crate) fn recover_solutions(
         {
             continue;
         }
-        if !page_fit::page_tail::separated_question(document, owner, metrics).unwrap_or(false) {
+        let Some((separated, deferred)) = page_fit::page_tail::picture_boundary(document, owner, metrics) else { continue };
+        if !separated && !deferred {
             continue;
         }
         let Some(p) = SingleFigureAnatomy::parse(q)
@@ -95,6 +96,12 @@ pub(crate) fn recover_solutions(
         }) {
             continue;
         }
+        if !separated && !(0..2).any(|mode| pictures[mode].iter().zip(&before_pictures[mode]).any(|(a, b)| a < b)) {
+            continue;
+        }
+        if !separated && !page_fit::page_tail::balanced_solution_reflow(document, &candidate, metrics) {
+            continue;
+        }
         *document = candidate;
         adjustments.push(json!({
             "question": owner + 1,
@@ -151,6 +158,31 @@ fn split_body(
     }
     result.blocks = head;
     Some(result)
+}
+
+/// Page-boundary alternatives keep the original diagram and writing count.
+pub(crate) fn page_side_candidates(
+    document: &ExportDocument, owner: usize, metrics: &(impl PrintMetrics + ?Sized),
+) -> Vec<ExportDocument> {
+    let question = &document.questions[owner];
+    if !document.auto_solutions.iter().any(|s| s.question == owner) || document.teacher
+        || question.tail_policy == crate::TailPolicy::Protected || question.starts_new_page()
+        || question.figure_group_start || question.figure_group_end
+    { return Vec::new(); }
+    let (reading, working) = crate::model::split_working_tail(question.body_blocks());
+    let mut body = question.clone();
+    body.blocks = reading.to_vec();
+    let Some(parts) = SingleFigureAnatomy::parse(&body) else {return Vec::new();};
+    let old = if matches!(body.blocks.last(), Some(Block::Table {value}) if value.role == TableRole::Layout) {
+        body.blocks.len() - 1
+    } else { parts.text.len() };
+    (0..old).rev().filter_map(|split| {
+        let mut revised = split_body(&body, &parts, split, &document.layout_spec, metrics)?;
+        revised.blocks.extend_from_slice(working);
+        let mut candidate = document.clone();
+        candidate.questions[owner] = revised;
+        Some(candidate)
+    }).collect()
 }
 
 pub(crate) fn relax_solutions(

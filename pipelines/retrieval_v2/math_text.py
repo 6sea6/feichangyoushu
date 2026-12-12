@@ -1,0 +1,143 @@
+"""Convert HTML + Presentation MathML into compact, formula-preserving readable text for LLM prompts."""
+from __future__ import annotations
+
+import re
+import xml.etree.ElementTree as ET
+from html import unescape
+from html.parser import HTMLParser
+
+SVG_RE = re.compile(r"<svg\b[^>]*>.*?</svg\s*>", re.I | re.S)
+MATH_RE = re.compile(r"<math\b[^>]*>.*?</math\s*>", re.I | re.S)
+VOID_TAGS = {"img", "br", "hr", "input", "meta", "link", "source", "wbr"}
+BLOCK_TAGS = {"p", "div", "section", "article", "li", "tr", "h1", "h2", "h3", "h4", "blockquote", "br"}
+HTML_TAGS = VOID_TAGS | BLOCK_TAGS | set(
+    "span table td th tbody thead tfoot ul ol sub sup b i u strong em small "
+    "header footer h5 h6 figure figcaption pre code a script style".split()
+)
+# Consume whole recognized tags so a comparison in a quoted attribute stays intact.
+HTML_OR_LT_RE = re.compile(
+    r"<!--.*?-->|</?(?:" + "|".join(sorted(HTML_TAGS)) + r")(?=[\s/>])"
+    r"""(?:[^<>"']|"[^"]*"|'[^']*')*>|<""",
+    re.I | re.S,
+)
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1].lower()
+
+
+def _group_script(text: str) -> str:
+    if len(text) > 1 and not (text.startswith("(") and text.endswith(")")):
+        return f"({text})"
+    return text
+
+
+def _render_node(el: ET.Element) -> str:
+    tag = _local(el.tag)
+    children = list(el)
+    if tag in ("mi", "mn", "mo", "mtext", "ms"):
+        return (el.text or "").strip()
+    if tag == "mspace":
+        return " "
+    if tag == "mfrac" and len(children) >= 2:
+        num, den = _render_node(children[0]), _render_node(children[1])
+        return f"({num})/({den})"
+    if tag == "msqrt":
+        inner = "".join(_render_node(c) for c in children)
+        return f"√({inner})"
+    if tag == "mroot" and len(children) >= 2:
+        rad, idx = _render_node(children[0]), _render_node(children[1])
+        if idx == "3":
+            return f"∛({rad})"
+        if idx == "4":
+            return f"∜({rad})"
+        return f"root[{idx}]({rad})"
+    if tag == "msup" and len(children) >= 2:
+        base, sup = _render_node(children[0]), _render_node(children[1])
+        if len(base) > 1 and not base.startswith("("):
+            base = f"({base})"
+        return f"{base}^{_group_script(sup)}"
+    if tag == "msub" and len(children) >= 2:
+        base, sub = _render_node(children[0]), _render_node(children[1])
+        return f"{base}_{_group_script(sub)}"
+    if tag == "msubsup" and len(children) >= 3:
+        base, sub, sup = map(_render_node, children[:3])
+        return f"{base}_{_group_script(sub)}^{_group_script(sup)}"
+    if tag == "mfenced":
+        separators = re.sub(r"[ \t\r\n]", "", el.get("separators", ","))
+        pieces = []
+        for index, child in enumerate(children):
+            if index and separators:
+                separator = separators[min(index - 1, len(separators) - 1)]
+                pieces.append(f"{separator} ")
+            pieces.append(_render_node(child))
+        return el.get("open", "(") + "".join(pieces) + el.get("close", ")")
+    if tag == "mtable":
+        rows = [" ".join(_render_node(td) for td in tr) for tr in children]
+        return " { " + " ; ".join(r for r in rows if r.strip()) + " } "
+    if tag in ("mrow", "math", "mstyle", "mpadded", "mphantom", "mtd", "mtr", "menclose"):
+        return "".join(_render_node(c) for c in children)
+    parts = [el.text or ""]
+    for c in children:
+        parts.append(_render_node(c))
+        parts.append(c.tail or "")
+    return "".join(parts)
+
+
+def mathml_to_text(math_html: str) -> str:
+    try:
+        # Remove default/unknown entities safely before XML parse
+        cleaned = re.sub(r"&(?!amp;|lt;|gt;|quot;|apos;|#)", " ", math_html)
+        root = ET.fromstring(cleaned)
+        return re.sub(r"\s+", " ", _render_node(root)).strip()
+    except Exception:
+        return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", "", math_html))).strip()
+
+
+class _TextExtractor(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.out: list[str] = []
+        self.skip = 0
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        t = tag.lower()
+        if t in ("script", "style"):
+            self.skip += 1
+        elif self.skip == 0:
+            amap = dict(attrs)
+            if t == "span" and "blank" in (amap.get("class") or ""):
+                self.out.append(" ____ ")
+            elif t in BLOCK_TAGS:
+                self.out.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() in ("script", "style") and self.skip > 0:
+            self.skip -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self.skip == 0:
+            self.out.append(data)
+
+
+def html_to_readable(html: str) -> str:
+    if not html:
+        return ""
+    s = SVG_RE.sub(" [配图] ", html)
+    slots: list[str] = []
+
+    def _stash(m: re.Match) -> str:
+        idx = len(slots)
+        slots.append(mathml_to_text(m.group(0)))
+        return f" @@MATHSLOT{idx}@@ "
+
+    s = MATH_RE.sub(_stash, s)
+    s = HTML_OR_LT_RE.sub(lambda m: "&lt;" if m.group() == "<" else m.group(), s)
+    p = _TextExtractor()
+    p.feed(s)
+    p.close()
+    text = unescape("".join(p.out))
+    for idx, expr in enumerate(slots):
+        text = text.replace(f"@@MATHSLOT{idx}@@", expr)
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in text.splitlines()]
+    return "\n".join(ln for ln in lines if ln)

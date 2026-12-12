@@ -47,7 +47,7 @@ pub(crate) fn insert_question(db: &Connection, record: &Value) -> Result<i64, Co
     let live: i64 = db.query_row("SELECT COALESCE(MAX(id),0) FROM questions", [], |r| r.get(0))?;
     let id = high.max(live).checked_add(1).ok_or_else(|| CoreError::InvalidInput("题号已用尽".into()))?;
     db.execute("INSERT INTO questions(id,source_key,payload) VALUES (?,?,?)",
-        params![id, record["source_key"].as_str(), serde_json::to_string(record)?])?;
+        params![id, record["source_key"].as_str(), crate::stem::encode(record)?])?;
     db.execute("UPDATE settings SET payload=? WHERE key=?", params![id.to_string(), QUESTION_SEQUENCE])?;
     Ok(id)
 }
@@ -179,16 +179,22 @@ impl WorkspaceConfig {
 }
 
 pub struct Workspace {
-    config: WorkspaceConfig,
+    pub(crate) config: WorkspaceConfig,
     pub(crate) backup_validator: Option<std::sync::Arc<dyn crate::backup_restore::BackupBinaryValidator>>,
     connection: Mutex<Connection>,
-    session: std::sync::RwLock<String>,
+    pub(crate) session: std::sync::RwLock<String>,
     _workspace_lock: std::fs::File,
     _directories: Mutex<Vec<crate::archive::DirectoryGuard>>,
     _database_file: Mutex<Option<std::fs::File>>,
     unavailable: AtomicBool,
     pub(crate) catalog_cache: Mutex<Option<(i64, Value)>>,
     pub(crate) ui_catalog_cache: Mutex<Option<(i64, Value)>>,
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self){
+        if let Ok(db)=self.connection.get_mut(){let _=crate::retrieval::clear_read_cache(db);}
+    }
 }
 
 /// Audit-only reader of an offline, checkpointed copy. No migration, recovery,
@@ -213,11 +219,8 @@ impl ReadOnlySnapshot {
         // The Windows source handle denies writes/deletes for this reader's life.
         // Never use immutable=1 to ignore an active WAL or unfinished journal.
         if has_journal()? { return Err(unavailable()); }
-        let name=config.database_path().to_string_lossy().replace('\\',"/");
-        let escaped=name.bytes().map(|b|if b.is_ascii_alphanumeric() || b"/:._-".contains(&b) {
-            (b as char).to_string()
-        }else{format!("%{b:02X}")}).collect::<String>();
-        let connection=Connection::open_with_flags(format!("file:{escaped}?mode=ro&immutable=1"),
+        let uri=crate::backup_validation::immutable_uri(&config.database_path()).map_err(|e|CoreError::InvalidInput(e.to_string()))?;
+        let connection=Connection::open_with_flags(uri,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
         connection.pragma_update(None,"query_only","ON")?;
         connection.pragma_update(None,"trusted_schema","OFF")?;
@@ -235,11 +238,21 @@ impl ReadOnlySnapshot {
         };
         Ok(Self{workspace,_source:source})
     }
+    pub fn space_report(&self)->Result<Value,CoreError>{self.workspace.space_report()}
+    pub fn gc_preview(&self)->Result<Value,CoreError>{self.workspace.gc_assets(false)}
+    pub fn prune_preview(&self,keep:usize)->Result<Value,CoreError>{self.workspace.prune_recovery(keep,true)}
+    pub fn optimize_preview(&self,normalizer:&dyn crate::asset_maintenance::AssetMigrationNormalizer)->Result<Value,CoreError>{
+        self.workspace.optimize_assets(normalizer,true)
+    }
     pub fn recommendations_list(&self,id:i64,limit:i64)->Result<Value,CoreError>{
         self.workspace.recommendations_list(id,limit)
     }
     pub fn retrieval_question(&self,id:i64)->Result<Value,CoreError>{self.workspace.retrieval_question(id)}
     pub fn retrieval_validate_source(&self,s:&crate::retrieval::Sidecar)->Result<Value,CoreError>{self.workspace.retrieval_validate_source(s)}
+    pub fn retrieval_candidates(&self,ids:&[i64],top_k:usize)->Result<Value,CoreError>{self.workspace.retrieval_candidates(ids,top_k)}
+    pub fn retrieval_edges_preview(&self,s:&crate::retrieval::edges::EdgeFile)->Result<Value,CoreError>{self.workspace.retrieval_edges_preview(s)}
+    pub fn retrieval_edges_export(&self)->Result<Value,CoreError>{self.workspace.retrieval_edges_export()}
+
     pub fn taxonomy_reverse_lookup(&self,request:&crate::taxonomy_workflow::LookupRequest)->Result<Value,CoreError>{
         self.workspace.taxonomy_reverse_lookup(request)
     }
@@ -290,6 +303,7 @@ pub(crate) fn decode_record(identity: i64, content: &str) -> Result<Value, CoreE
 
 pub(crate) fn decode_question(identity: i64, content: &str) -> Result<Value, CoreError> {
     let mut question = decode_record(identity, content)?;
+    crate::hydrate_stem_html(&mut question);
     if question.get("revision").is_none() {
         question["revision"] = 1.into();
     }
@@ -462,6 +476,7 @@ impl Workspace {
         )?;
         transaction.commit()?;
         crate::course_publication::recover(config.root(), &connection)?;
+        crate::retrieval::track_read_cache(&connection)?;
         Ok(connection)
     }
 
@@ -539,6 +554,7 @@ impl Workspace {
         let mut catalog_cache=self.catalog_cache.lock().map_err(|_|CoreError::LockUnavailable)?;
         let mut ui_catalog_cache=self.ui_catalog_cache.lock().map_err(|_|CoreError::LockUnavailable)?;
         connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
+        crate::retrieval::clear_read_cache(&connection)?;
         let old=std::mem::replace(&mut *connection,placeholder);
         if let Err((old,error))=old.close() { *connection=old;return Err(error.into()); }
         database_file.take();
@@ -569,6 +585,27 @@ impl Workspace {
         result["previous_backup"]=previous_backup;
         result["workspace_session"]=session.clone().into();
         Ok(result)
+    }
+
+    /// Explicit offline check. SQLite integrity_check also verifies index entries.
+    pub fn check_projection_integrity(&self)->Result<Value,CoreError>{
+        let mut db=self.connection()?;
+        let tx=db.transaction()?;
+        let status:String=tx.query_row("PRAGMA integrity_check",[],|r|r.get(0))?;
+        if status!="ok"{return Err(CoreError::InvalidInput(status));}
+        let mut counts=serde_json::json!({});
+        for table in ["questions","question_index","question_catalog","question_documents","question_geometry","question_postings","question_tags","question_formulas","question_formula_roles","question_methods","question_knowledge","question_curriculum","practice_materials"] {
+            let count:i64=tx.query_row(&format!("SELECT count(*) FROM {table}"),[],|r|r.get(0))?;
+            counts[table]=count.into();
+            if matches!(table,"question_index"|"question_catalog"|"question_documents"|"question_geometry") &&
+                (counts[table]!=counts["questions"] || tx.query_row(&format!("SELECT EXISTS(SELECT id FROM questions EXCEPT SELECT question_id FROM {table})"),[],|r|r.get::<_,bool>(0))?) {
+                return Err(CoreError::InvalidInput(format!("投影缺失 {table}")));
+            }
+        }
+        for index in ["term_postings","tag_postings","question_reprints","formula_shapes","formula_reprints","curriculum_questions"]{
+            tx.query_row("SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?",[index],|_|Ok(()))?;
+        }
+        Ok(counts)
     }
 
     pub(crate) fn connection(&self) -> Result<MutexGuard<'_, Connection>, CoreError> {
@@ -677,6 +714,7 @@ impl Workspace {
 
     pub fn question_insert(&self, mut record: Value) -> Result<Value, CoreError> {
         crate::question_record::strip_title(&mut record);
+        crate::hydrate_stem_html(&mut record);
         let original_stem=record["stem_html"].clone();
         crate::answer_slots::normalize_body(&mut record);
         crate::choice_text::repair_record(&mut record);
@@ -813,7 +851,8 @@ impl Workspace {
                     "必须提供正整数版本且批次题号不能重复".into(),
                 ));
             }
-            let mut record = crate::learning::question_record(&transaction, patch.id)?;
+            let record = crate::learning::question_record(&transaction, patch.id)?;
+            let previous=&record;
             let actual = record["revision"].as_i64().filter(|revision| *revision > 0)
                 .ok_or_else(|| CoreError::InvalidInput("现有revision无效或超出支持范围，拒绝覆盖".into()))?;
             if actual != patch.expected_revision {
@@ -832,7 +871,7 @@ impl Workspace {
                 changes
             } else {patch.changes.clone()};
             let review=if preserve_review { Some(["reviewed","answer_reviewed","transcription_status","transcription"].map(|key|(key,record.get(key).cloned()))) } else { None };
-            record=if let Some(normalize)=maintenance {
+            let mut record=if let Some(normalize)=maintenance {
                 let mut cleaned=record.clone();
                 match normalize {
                     Maintenance::Pages(f) => f(&mut cleaned,&changes)?,
@@ -871,9 +910,9 @@ impl Workspace {
             record.as_object_mut().unwrap().remove("id");
             transaction.execute(
                 "UPDATE questions SET payload=? WHERE id=?",
-                params![serde_json::to_string(&record)?, patch.id],
+                params![crate::stem::encode(&record)?, patch.id],
             )?;
-            if projection::project_question_tracking_catalog(&transaction, patch.id, &record)? {
+            if projection::project_edit(&transaction,patch.id,&record,Some(previous))? {
                 any_catalog_changed = true;
             }
             record["id"] = patch.id.into();

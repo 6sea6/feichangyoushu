@@ -59,6 +59,16 @@ function scene(count,lines,id,manual=false){
  // Save a real exported page with an original, a copy and a legacy missing copy.
  const original=await browser.newContext({viewport:{width:1366,height:768},acceptDownloads:true}),p=await original.newPage();
  await p.goto(pathToFileURL(path.resolve(process.argv[4])).href);await p.waitForFunction(()=>!!window.courseware);
+ const clock=p.locator('#clockBtn');
+ assert.equal(await clock.getAttribute('aria-pressed'),'false');
+ const initialWidth=(await clock.boundingBox()).width;
+ await clock.click();
+ const first=await clock.textContent();
+ assert.match(first,/^\d{2}:\d{2}:\d{2}$/);
+ await p.waitForFunction(first=>document.querySelector('#clockBtn').textContent!==first,first);
+ assert.equal((await clock.boundingBox()).width,initialWidth);
+ await p.reload();await p.waitForFunction(()=>!!window.courseware);
+ assert.equal(await clock.getAttribute('aria-pressed'),'true');
  const chosen=await p.evaluate(async()=>{for(const[id,m]of Object.entries(courseware.data.pages)){if(m.kind!=='question')continue;courseware.goTo(id);await courseware.inspectLayout();if(document.querySelector('.slide.active .figure-group'))return id;}});
  const g=p.locator('.slide.active .figure-group').first();await g.click();await g.locator('[data-act="copy"]').click();
  const before=await p.locator('.slide.active .figure-group').count();assert.ok(before>=2);
@@ -68,6 +78,8 @@ function scene(count,lines,id,manual=false){
  const fresh=await browser.newContext({viewport:{width:1366,height:768}}),reopened=await fresh.newPage();
  await reopened.goto(pathToFileURL(saved).href+'#page='+encodeURIComponent(chosen));await reopened.waitForFunction(()=>!!window.courseware);await reopened.evaluate(()=>courseware.inspectLayout());
  const restored=await reopened.evaluate(()=>({images:[...document.querySelectorAll('.slide.active .figure-group img')].map(i=>i.complete&&i.naturalWidth>0),missing:!!document.querySelector('[data-figure-id="missing-legacy-copy"]')}));
+ assert.equal(await reopened.locator('#clockBtn').getAttribute('aria-pressed'),'true');
+ await reopened.locator('#clockBtn').click();assert.equal(await reopened.locator('#clockBtn').textContent(),'时钟');
  assert.equal(restored.images.length,before);assert.ok(restored.images.every(Boolean));assert.equal(restored.missing,false);
  await fresh.close();await original.close();await browser.close();assert.deepEqual(errors,[]);
  const resolved=fs.realpathSync(dir),tempRoot=fs.realpathSync(require('node:os').tmpdir());

@@ -1,3 +1,4 @@
+import { normalizeAnswerTypography } from "../answerTypography.js";
 import { autoPreviewCss, iframePreviewCss } from "../previewStyles";
 import {
   mountPreview,
@@ -29,11 +30,13 @@ function getAutoPreviewSheet(): CSSStyleSheet | null {
 function ShadowAutoPreview({
   html,
   title,
+  answer = false,
   flushTop = false,
   flushBottom = false,
 }: {
   html: PreparedPreview;
   title: string;
+  answer?: boolean;
   flushTop?: boolean;
   flushBottom?: boolean;
 }) {
@@ -73,13 +76,15 @@ function ShadowAutoPreview({
       }
     }
     const body = bodyRef.current!;
-    body.className = cx("preview-body", flushTop && "flush-top", flushBottom && "flush-bottom");
-    if (lastHtmlRef.current !== html) {
+    body.className = cx("preview-body", answer && "answer-body", flushTop && "flush-top", flushBottom && "flush-bottom");
+    if (lastHtmlRef.current !== html || body.dataset.answer !== String(answer)) {
       mountPreview(body, html);
+      if (answer) normalizeAnswerTypography(body);
+      body.dataset.answer = String(answer);
       lastHtmlRef.current = html;
     }
     return observePreviewLayout(host, shadow);
-  }, [html, flushTop, flushBottom]);
+  }, [html, answer, flushTop, flushBottom]);
   return (
     <div className="preview-container">
       <div
@@ -100,6 +105,7 @@ export function Preview({
   height = 140,
   title = "题目预览",
   autoHeight = false,
+  answer = false,
   flushTop = false,
   flushBottom = false,
 }: {
@@ -109,6 +115,7 @@ export function Preview({
   height?: number;
   title?: string;
   autoHeight?: boolean;
+  answer?: boolean;
   flushTop?: boolean;
   flushBottom?: boolean;
 }) {
@@ -119,9 +126,10 @@ export function Preview({
         : preparePreview(html, assetPreviewId),
     [question, html, assetPreviewId],
   );
-  if (autoHeight) {
+  if (autoHeight || answer) {
     return (
       <ShadowAutoPreview
+        answer={answer}
         html={displayedHtml}
         title={title}
         flushTop={flushTop}

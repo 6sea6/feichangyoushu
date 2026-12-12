@@ -18,6 +18,7 @@ test-install = []
 development = ["test-install"]
 
 [dependencies]
+tokio = { version = "1", features = ["sync","rt"] }
 math-bank-core = { path = "../core" }
 math-bank-render = { path = "../render" }
 serde.workspace = true

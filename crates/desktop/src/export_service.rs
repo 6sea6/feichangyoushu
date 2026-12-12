@@ -38,10 +38,86 @@ fn failed(error: impl std::fmt::Display) -> CommandError {
     }
 }
 
-#[derive(Default)]
+const CONVERTED_PNG_BUDGET_BYTES: usize = 128 * 1024 * 1024;
+const CONVERTED_VECTOR_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+const VERIFIED_ASSET_CAP: usize = 4096;
+
+struct ByteBudgetCache<K, V> {
+    map: HashMap<K, (V, usize, u64)>,
+    total_bytes: usize,
+    max_bytes: usize,
+    hits:u64, misses:u64, evictions:u64,
+    clock: u64,
+}
+
+impl<K: Eq + std::hash::Hash + Clone, V: Clone> ByteBudgetCache<K, V> {
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            map: HashMap::new(),
+            total_bytes: 0,
+            max_bytes,
+            hits:0,misses:0,evictions:0,clock: 0,
+        }
+    }
+    fn get(&mut self, key: &K) -> Option<V> {
+        self.clock = self.clock.wrapping_add(1);
+        let tick = self.clock;
+        let Some(entry)=self.map.get_mut(key) else {self.misses+=1;return None;};
+        self.hits+=1;
+        entry.2 = tick;
+        Some(entry.0.clone())
+    }
+    fn insert(&mut self, key: K, value: V, bytes: usize) {
+        if bytes > self.max_bytes {
+            return;
+        }
+        if let Some((_, old_bytes, _)) = self.map.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(old_bytes);
+        }
+        while self.total_bytes.checked_add(bytes).is_none_or(|n|n>self.max_bytes) {
+            let Some(oldest) = self
+                .map
+                .iter()
+                .min_by_key(|(_, (_, _, tick))| *tick)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some((_, removed_bytes, _)) = self.map.remove(&oldest) {
+                self.evictions+=1;
+                self.total_bytes = self.total_bytes.saturating_sub(removed_bytes);
+            }
+        }
+        self.clock = self.clock.wrapping_add(1);
+        self.total_bytes += bytes;
+        self.map.insert(key, (value, bytes, self.clock));
+    }
+}
+
 struct ConvertedAssetCache {
-    pngs: Mutex<HashMap<[u8; 32], math_bank_render::PngBytes>>,
-    vectors: Mutex<HashMap<[u8; 32], Vec<u8>>>,
+    pngs: Mutex<ByteBudgetCache<([u8; 32], [u8; 32]), math_bank_render::PngBytes>>,
+    vectors: Mutex<ByteBudgetCache<([u8; 32], [u8; 32]), Vec<u8>>>,
+    verified_assets: Mutex<HashMap<([u8;32],String,u32),math_bank_render::ValidatedCourseAsset>>,
+}
+
+impl Default for ConvertedAssetCache {
+    fn default() -> Self {
+        Self {
+            pngs: Mutex::new(ByteBudgetCache::new(CONVERTED_PNG_BUDGET_BYTES)),
+            vectors: Mutex::new(ByteBudgetCache::new(CONVERTED_VECTOR_BUDGET_BYTES)),
+            verified_assets: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+pub(crate) fn font_set_key(fonts: &[Vec<u8>]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update((fonts.len() as u64).to_le_bytes());
+    for font in fonts {
+        hasher.update((font.len() as u64).to_le_bytes());
+        hasher.update(font);
+    }
+    hasher.finalize().into()
 }
 
 struct Asset {
@@ -55,6 +131,7 @@ struct Asset {
 }
 struct Assets<'a> {
     root: PathBuf,
+    font_key:[u8;32],
     fonts: Arc<[Vec<u8>]>,
     cache: RefCell<HashMap<String, Rc<Asset>>>,
     converted: Option<&'a ConvertedAssetCache>,
@@ -66,14 +143,15 @@ impl Assets<'_> {
             let png=asset.png.borrow();let Some(png)=png.as_ref() else{continue};
             let key=png.sha256_hex();
             if ambiguous.contains(&key){continue;}
-            let svg = if let Some(shared) = self.converted.and_then(|c| c.vectors.lock().ok().and_then(|m| m.get(&asset.raw_sha256).cloned())) {
+            let svg_key = (asset.raw_sha256, self.font_key);
+            let svg = if let Some(shared) = self.converted.and_then(|c| c.vectors.lock().ok().and_then(|mut m| m.get(&svg_key))) {
                 shared
             } else {
                 let rendered = math_bank_render::svg_to_vector(&asset.bytes,&self.fonts).map_err(invalid)?;
                 if let Some(conv) = self.converted {
                     if let Ok(mut guard) = conv.vectors.lock() {
-                        if guard.len() >= 512 { guard.clear(); }
-                        guard.insert(asset.raw_sha256, rendered.clone());
+                        let len = rendered.len();
+                        guard.insert(svg_key, rendered.clone(), len);
                     }
                 }
                 rendered
@@ -87,7 +165,16 @@ impl Assets<'_> {
             if asset.kind==CourseAssetKind::Png{vectors.remove(&hex::encode(asset.raw_sha256));}
             else if let Some(png)=asset.png.borrow().as_ref(){vectors.remove(&png.sha256_hex());}
         }
+        self.verify_vectors(&vectors)?;
         Ok(vectors)
+    }
+    fn verify_vectors(&self,vectors:&std::collections::BTreeMap<String,Vec<u8>>)->Result<(),CoreError>{
+        for asset in self.cache.borrow().values().filter(|a|a.kind==CourseAssetKind::Svg){
+            if let Some(png)=asset.png.borrow().as_ref() && !vectors.contains_key(&png.sha256_hex()){
+                return Err(invalid("PDF矢量占位图映射缺失或冲突"));
+            }
+        }
+        Ok(())
     }
     fn read(&self, source: &str) -> Result<Rc<Asset>, CoreError> {
         if let Some(asset) = self.cache.borrow().get(source) {
@@ -151,9 +238,21 @@ impl Assets<'_> {
                 .map_err(invalid)?;
             (crate::course_files::asset_bytes(file)?, name)
         };
-        let validation =
-            math_bank_render::validate_workspace_asset(&bytes, &format!("assets/{name}"))
-                .map_err(invalid)?;
+        let raw_sha256: [u8; 32] = Sha256::digest(&bytes).into();
+        let is_managed = !source.starts_with("data:");
+        // Cache only after full validation. Exact filename includes format and path binding.
+        const VALIDATOR_VERSION:u32=1;
+        let key=(raw_sha256,name.clone(),VALIDATOR_VERSION);
+        let cache=self.converted.filter(|_|is_managed);
+        let cached=cache.and_then(|c|c.verified_assets.lock().ok()?.get(&key).cloned());
+        let validation=if let Some(hit)=cached {hit} else {
+            let checked=math_bank_render::validate_workspace_asset_export(&bytes,&format!("assets/{name}"),true).map_err(invalid)?;
+            if let Some(c)=cache && let Ok(mut guard)=c.verified_assets.lock(){
+                if guard.len()>=VERIFIED_ASSET_CAP {guard.clear();}
+                guard.insert(key,checked.clone());
+            }
+            checked
+        };
         let mime = match validation.kind {
             CourseAssetKind::Png => "image/png",
             CourseAssetKind::Webp => "image/webp",
@@ -170,7 +269,6 @@ impl Assets<'_> {
         if total + bytes.len() > 512 * 1024 * 1024 {
             return Err(invalid("本次导出素材超过缓存预算"));
         }
-        let raw_sha256: [u8; 32] = Sha256::digest(&bytes).into();
         let asset = Rc::new(Asset {
             bytes: Arc::from(bytes),
             raw_sha256,
@@ -183,10 +281,113 @@ impl Assets<'_> {
         self.cache.borrow_mut().insert(source.into(), asset.clone());
         Ok(asset)
     }
+    fn pdf_figure_shared(&self, source: &str) -> Result<math_bank_render::PngBytes, CoreError> {
+        let asset = self.read(source)?;
+        if asset.kind != CourseAssetKind::Svg {
+            return self.png_shared(source);
+        }
+        if let Some(bytes) = asset.png.borrow().as_ref() {
+            return Ok(bytes.clone());
+        }
+        let raw_bytes = math_bank_render::svg_pdf_placeholder_png(
+            asset.width,
+            asset.height,
+            &asset.raw_sha256,
+        )
+        .map_err(invalid)?;
+        let sha: [u8; 32] = Sha256::digest(&raw_bytes).into();
+        let shared = math_bank_render::PngBytes::from_verified_arc_with_sha256(
+            Arc::from(raw_bytes),
+            sha,
+        );
+        *asset.png.borrow_mut() = Some(shared.clone());
+        Ok(shared)
+    }
+    // Only immutable input bytes cross threads. Publish cache entries in digest order.
+    fn prepare_svgs(&self, cancelled: &(impl Fn() -> bool + Sync)) -> Result<(), CoreError> {
+        let mut groups = std::collections::BTreeMap::new();
+        for asset in self.cache.borrow().values() {
+            if asset.kind == CourseAssetKind::Svg && asset.png.borrow().is_none() {
+                groups
+                    .entry((asset.raw_sha256, self.font_key))
+                    .or_insert_with(Vec::new)
+                    .push(asset.clone());
+            }
+        }
+        let mut pending = Vec::new();
+        for (key, assets) in groups {
+            if cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+            if let Some(hit) = self.converted.and_then(|c| c.pngs.lock().ok()?.get(&key)) {
+                for asset in assets {
+                    *asset.png.borrow_mut() = Some(hit.clone());
+                }
+            } else {
+                pending.push((key, assets));
+            }
+        }
+        let inputs: Vec<_> = pending.iter().map(|(_, a)| a[0].bytes.clone()).collect();
+        let fonts = &self.fonts;
+        let convert = |index: usize| {
+            let raw = math_bank_render::svg_to_print_png(&inputs[index], fonts).map_err(invalid)?;
+            if cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+            let sha = Sha256::digest(&raw).into();
+            let size = raw.len();
+            Ok((
+                index,
+                math_bank_render::PngBytes::from_verified_arc_with_sha256(raw.into(), sha),
+                size,
+            ))
+        };
+        let mut results = match inputs.len() {
+            0 => return Ok(()),
+            1 => vec![convert(0)?],
+            _ => {
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let worker = || {
+                    let mut done = Vec::new();
+                    loop {
+                        if cancelled() {
+                            return Err(CoreError::Cancelled);
+                        }
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= inputs.len() {
+                            return Ok(done);
+                        }
+                        done.push(convert(i)?);
+                    }
+                };
+                std::thread::scope(|scope| {
+                    let other = scope.spawn(&worker);
+                    let mut done = worker()?;
+                    done.extend(other.join().map_err(|_| invalid("SVG 转换线程异常"))??);
+                    Ok::<_, CoreError>(done)
+                })?
+            }
+        };
+        results.sort_unstable_by_key(|r| r.0);
+        for (i, png, size) in results {
+            if cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+            let (key, assets) = &pending[i];
+            if let Some(mut cache) = self.converted.and_then(|c| c.pngs.lock().ok()) {
+                cache.insert(*key, png.clone(), size);
+            }
+            for asset in assets {
+                *asset.png.borrow_mut() = Some(png.clone());
+            }
+        }
+        Ok(())
+    }
+
     fn png_shared(&self, source: &str) -> Result<math_bank_render::PngBytes, CoreError> {
         let asset = self.read(source)?;
         if asset.kind == CourseAssetKind::Png {
-            return Ok(math_bank_render::PngBytes::from_arc_with_sha256(
+            return Ok(math_bank_render::PngBytes::from_verified_arc_with_sha256(
                 asset.bytes.clone(),
                 asset.raw_sha256,
             ));
@@ -194,12 +395,23 @@ impl Assets<'_> {
         if let Some(bytes) = asset.png.borrow().as_ref() {
             return Ok(bytes.clone());
         }
-        if let Some(shared) = self.converted.and_then(|c| c.pngs.lock().ok().and_then(|m| m.get(&asset.raw_sha256).cloned())) {
+        let cache_key = (
+            asset.raw_sha256,
+            if asset.kind == CourseAssetKind::Svg {
+                self.font_key
+            } else {
+                [0u8; 32]
+            },
+        );
+        if let Some(shared) = self
+            .converted
+            .and_then(|c| c.pngs.lock().ok().and_then(|mut m| m.get(&cache_key)))
+        {
             *asset.png.borrow_mut() = Some(shared.clone());
             return Ok(shared);
         }
         let raw_bytes = if asset.kind == CourseAssetKind::Svg {
-            math_bank_render::svg_to_png(&asset.bytes, &self.fonts).map_err(invalid)?
+            math_bank_render::svg_to_print_png(&asset.bytes, &self.fonts).map_err(invalid)?
         } else {
             use image::{ImageDecoder, ImageEncoder};
             let mut decoder = image::ImageReader::new(Cursor::new(asset.bytes.as_ref()))
@@ -226,11 +438,15 @@ impl Assets<'_> {
                 .map_err(invalid)?;
             bytes
         };
-        let shared = math_bank_render::PngBytes::from(raw_bytes);
+        let sha: [u8; 32] = Sha256::digest(&raw_bytes).into();
+        let len = raw_bytes.len();
+        let shared = math_bank_render::PngBytes::from_verified_arc_with_sha256(
+            Arc::from(raw_bytes),
+            sha,
+        );
         if let Some(conv) = self.converted {
             if let Ok(mut guard) = conv.pngs.lock() {
-                if guard.len() >= 512 { guard.clear(); }
-                guard.insert(asset.raw_sha256, shared.clone());
+                guard.insert(cache_key, shared.clone(), len);
             }
         }
         *asset.png.borrow_mut() = Some(shared.clone());
@@ -290,30 +506,126 @@ pub(crate) struct ExportService {
     resources: PathBuf,
     cache: PathBuf,
     webview: PathBuf,
-    pages: Mutex<HashMap<String, Vec<u8>>>,
+    pages: Mutex<HashMap<String, Arc<[u8]>>>,
     pdf_lock: Mutex<()>,
     pdfium: std::sync::OnceLock<math_bank_render::PdfiumWorker>,
     layout_engine: math_bank_render::LayoutEngine,
     converted_assets: ConvertedAssetCache,
     outputs: Mutex<Vec<OutputFile>>,
-    viewers: Mutex<HashMap<String, (String, Vec<u8>)>>,
+    viewers: Mutex<HashMap<String, (String, Arc<[u8]>)>>,
 }
 
 #[cfg(test)]
 mod restore_print_tests {
     use super::*;
     #[test]
+    fn missing_vector_fails(){
+        let assets=Assets{root:PathBuf::new(),font_key:[0;32],fonts:Arc::from(Vec::new()),cache:RefCell::new(HashMap::new()),converted:None};
+        let asset=Asset{bytes:Arc::from(Vec::new()),raw_sha256:[1;32],mime:"image/svg+xml",width:10,height:10,kind:CourseAssetKind::Svg,png:RefCell::new(None)};
+        assets.cache.borrow_mut().insert("fixture".into(),Rc::new(asset));
+        assets.pdf_figure_shared("fixture").unwrap();
+        assert!(assets.verify_vectors(&Default::default()).is_err());
+    }
+    #[test]
+    fn svg_cache_invalidates_for_text_and_paths(){
+        let fonts=PrintFonts::new(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts")).unwrap();
+        let shared=fonts.svg_fonts_shared();
+        let cache=ConvertedAssetCache::default();
+        for key in [fonts.svg_key(),fonts.svg_key(),[42;32]] {
+            let assets=Assets{root:PathBuf::new(),font_key:key,fonts:shared.clone(),cache:RefCell::new(HashMap::new()),converted:Some(&cache)};
+            for body in [r#"<path d="M1 1L20 20" stroke="black"/>"#,r#"<text x="2" y="20">x</text>"#]{
+                let bytes=format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{body}</svg>"#).into_bytes();
+                let asset=Asset{raw_sha256:Sha256::digest(&bytes).into(),bytes:bytes.into(),mime:"image/svg+xml",width:40,height:40,kind:CourseAssetKind::Svg,png:RefCell::new(None)};
+                assets.cache.borrow_mut().insert(body.into(),Rc::new(asset));
+                assets.png_shared(body).unwrap();
+            }
+        }
+        let cache=cache.pngs.lock().unwrap();
+        assert_eq!((cache.hits,cache.misses),(2,4));
+    }
+    #[test]
+    fn parallel_svg_bytes_and_cancel() {
+        let cache = ConvertedAssetCache::default();
+        let assets = Assets {
+            root: PathBuf::new(),
+            font_key: [0; 32],
+            fonts: Arc::from(Vec::new()),
+            cache: RefCell::new(HashMap::new()),
+            converted: Some(&cache),
+        };
+        for (i, color) in ["red", "blue", "red", "green"].iter().enumerate() {
+            let bytes=format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="10" fill="{color}"/></svg>"#).into_bytes();
+            assets.cache.borrow_mut().insert(
+                i.to_string(),
+                Rc::new(Asset {
+                    raw_sha256: Sha256::digest(&bytes).into(),
+                    bytes: bytes.into(),
+                    mime: "image/svg+xml",
+                    width: 40,
+                    height: 40,
+                    kind: CourseAssetKind::Svg,
+                    png: RefCell::new(None),
+                }),
+            );
+        }
+        assets.prepare_svgs(&|| false).unwrap();
+        for asset in assets.cache.borrow().values() {
+            let serial = math_bank_render::svg_to_print_png(&asset.bytes, &[]).unwrap();
+            assert_eq!(asset.png.borrow().as_ref().unwrap().to_vec(), serial);
+            asset.png.replace(None);
+        }
+        assets.prepare_svgs(&|| false).unwrap();
+        let stats = cache.pngs.lock().unwrap();
+        assert_eq!((stats.hits, stats.misses), (3, 3));
+        drop(stats);
+        let cold = Assets {
+            converted: None,
+            ..assets
+        };
+        for a in cold.cache.borrow().values() {
+            a.png.replace(None);
+        }
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        assert!(matches!(
+            cold.prepare_svgs(&|| calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 5),
+            Err(CoreError::Cancelled)
+        ));
+        assert!(
+            cold.cache
+                .borrow()
+                .values()
+                .all(|a| a.png.borrow().is_none())
+        );
+    }
+
+    #[test]
+    fn conversion_key_and_budget(){
+        let mut fonts=vec![vec![1;256]];
+        let first=font_set_key(&fonts);
+        fonts[0][128]=2;
+        assert_ne!(first,font_set_key(&fonts));
+        let mut c=ByteBudgetCache::new(10);
+        c.insert(1,1,5);c.insert(2,2,5);c.insert(1,1,4);
+        assert_eq!(c.get(&2),Some(2));
+        c.insert(3,3,5);
+        assert_eq!(c.get(&1),None);
+        assert_eq!((c.total_bytes,c.hits,c.misses,c.evictions),(10,1,1,1));
+    }
+    #[test]
     fn page_fit_native_fonts_reach_both_outputs(){
         use math_bank_render::{Block,Inline,Table,TableCell,TableRole,TextStyle};
         let fonts=PrintFonts::new(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts")).unwrap();
         let temporary=tempfile::tempdir().unwrap();
-        let assets=Assets{root:temporary.path().to_path_buf(),fonts:Arc::from(Vec::new()),cache:RefCell::new(HashMap::new()),converted:None};
+        let assets=Assets{root:temporary.path().to_path_buf(),font_key:[0;32],fonts:Arc::from(Vec::new()),cache:RefCell::new(HashMap::new()),converted:None};
         let metrics=math_bank_core::print_rules::CachedMetrics::new(Metrics{assets:&assets,fonts:&fonts},256,65536);
         let mut outputs=std::collections::BTreeSet::new();
-        for step in 640..=900{
+        // With the current native font metrics, spacing recovery is below
+        // 159.5 mm. The former 160..225 mm sweep only exercised scaling.
+        // Keep two physical fixtures, with an explicit expectation per path.
+        for (expected,height) in [("spacing",157.),("scaled",160.)]{
             let mut doc=math_bank_render::prototype_document();doc.questions.truncate(1);doc.teacher=false;doc.title="Independent print test".into();
             let mut image=doc.questions[0].blocks.iter().find_map(|block|if let Block::Figure{value}=block{Some(value.clone())}else{None}).unwrap();
-            image.width_mm=20.;image.height_mm=f64::from(step)/4.;
+            image.width_mm=20.;image.height_mm=height;
             doc.questions[0].answer=None;doc.questions[0].answer_lines=0;
             let mut last=doc.questions[0].clone();last.stable_id="other-independent-identity".into();
             let paragraph=|text:&str|Block::Paragraph{content:vec![Inline::Text{text:text.into(),style:TextStyle::Normal}]};
@@ -325,19 +637,100 @@ mod restore_print_tests {
             last.blocks=vec![Block::Table{value:Table{role:TableRole::Figures,caption:None,columns_mm:vec![87.5,87.5],rows:vec![vec![cell(34.),cell(13.)]]}}];
             doc.questions[0].blocks=vec![Block::Figure{value:image}];doc.questions.extend([first,middle,extra,last]);
             for q in &mut doc.questions{q.tail_policy=math_bank_render::TailPolicy::AutoFigures;}
+            let original=doc.clone();
             let report=math_bank_render::fit_print_pages(&mut doc,&metrics);
-            let Some(adjustment)=report["whole_page_tail"]["adjustments"].as_array().and_then(|items|items.first())else{continue;};
+            let adjustment=report["whole_page_tail"]["adjustments"].as_array().and_then(|items|items.first()).expect("fixture must recover an overflowing picture row");
             let name=if adjustment["picture_scale_percent"]==100{"spacing"}else{"scaled"};
-            if !outputs.insert(name){continue;}
+            assert_eq!(name,expected,"{report}");
+            assert!(outputs.insert(name));
+            assert!(adjustment["spacing_reduction_percent"].as_u64().unwrap()>0);
+            assert_eq!(report["whole_page_tail"]["baseline_pages"],json!([2,1]));
+            assert_eq!(adjustment["answer_tail_after_page"],json!([1,1]));
+            assert!(report["whole_page_tail"]["trials"].as_array().unwrap().iter().any(|t|t["accepted"]==true && t["picture_scale_percent"]==adjustment["picture_scale_percent"]));
+            // Verify committed geometry, not just the report's label. The
+            // prefix picture stays fixed and only the overflowing row may scale.
+            assert_eq!(doc.questions[0].blocks,original.questions[0].blocks);
+            let row_sizes=|d:&math_bank_render::ExportDocument|{
+                let Block::Table{value}=&d.questions[4].blocks[0] else{panic!("picture row")};
+                value.rows[0].iter().map(|cell|{let Block::Figure{value}=&cell.content[0] else{panic!("picture")};(value.width_mm,value.height_mm,value.png.clone())}).collect::<Vec<_>>()
+            };
+            for (before,after) in row_sizes(&original).iter().zip(row_sizes(&doc)){
+                assert_eq!(before.2,after.2);
+                let ratio=adjustment["picture_scale_percent"].as_f64().unwrap()/100.;
+                assert!((after.0-before.0*ratio).abs()<1e-6);
+                assert!((after.1-before.1*ratio).abs()<1e-6);
+            }
             if let Some(root)=std::env::var_os("MATH_BANK_PAGE_FIT_NATIVE_OUTPUTS"){
                 let root=std::path::PathBuf::from(root);assert!(root.is_absolute());std::fs::create_dir_all(&root).unwrap();
                 std::fs::write(root.join(format!("{name}.docx")),math_bank_render::docx_bytes_with_fonts(&doc,&fonts.fonts).unwrap()).unwrap();
                 std::fs::write(root.join(format!("{name}.html")),math_bank_render::print_html_with_fonts(&doc,&fonts.fonts).unwrap()).unwrap();
                 std::fs::write(root.join(format!("{name}-report.json")),serde_json::to_vec_pretty(&report).unwrap()).unwrap();
             }
-            if outputs.len()==2{break;}
         }
         assert_eq!(outputs.len(),2);
+    }
+    #[test]
+    fn mixed_vector_raster_options_keep_physical_sizes_and_inputs() {
+        use math_bank_render::Block;
+        fn pictures(blocks: &[Block], sizes: &mut Vec<(f64, f64)>) {
+            for block in blocks {
+                match block {
+                    Block::Figure { value } => sizes.push((value.width_mm, value.height_mm)),
+                    Block::Table { value } => for cell in value.rows.iter().flatten() {
+                        pictures(&cell.content, sizes);
+                    },
+                    _ => {},
+                }
+            }
+        }
+        let fonts = PrintFonts::new(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts")).unwrap();
+        let temporary = tempfile::tempdir().unwrap();
+        let mut observed = vec![];
+        for (identity, dimensions) in [
+            (17, [(40,30),(1200,900),(80,40),(120,240)]),
+            (9821, [(400,300),(120,90),(800,400),(600,1200)]),
+        ] {
+            let mut originals = vec![];
+            let mut html = String::from("<p>Compare the four diagrams.</p><div class=\"graphic-options\">");
+            for (index,(w,h)) in dimensions.into_iter().enumerate() {
+                let (bytes,extension) = if index % 2 == 0 {
+                    (format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 80 60\"><path d=\"M5 55L40 5L75 55Z\" fill=\"none\" stroke=\"black\"/></svg>").into_bytes(),"svg")
+                } else {
+                    let raster=image::RgbImage::from_fn(w,h,|x,y|if x<w/20 || y<h/20 {image::Rgb([0,0,0])}else{image::Rgb([255,255,255])});
+                    let mut png=Cursor::new(vec![]);
+                    image::DynamicImage::ImageRgb8(raster).write_to(&mut png,image::ImageFormat::Png).unwrap();
+                    (png.into_inner(),"png")
+                };
+                let name=format!("{}.{}",hex::encode(Sha256::digest(&bytes)),extension);
+                let path=temporary.path().join(&name);
+                std::fs::write(&path,&bytes).unwrap();
+                originals.push((path,bytes));
+                html.push_str(&format!("<div class=\"figure-group option-figure\" data-figure-id=\"figure-{identity}-{index}\"><img src=\"/assets/{name}\" alt=\"approved diagram\"><div class=\"figure-caption\">{}</div></div>",char::from(b'A'+index as u8)));
+            }
+            html.push_str("</div>");
+            let source=json!({"id":identity,"source_key":format!("independent:{identity}"),"number":identity,"question_type":"选择题","chapter":format!("source-{identity}"),"lesson":"Arbitrary source","body_edited":true,"stem_html":html,"pages":[{"id":format!("page-{identity}"),"html":html}],"answer_html":""});
+            let before=source.clone();
+            let assets=Assets{root:temporary.path().into(),font_key:fonts.svg_key(),fonts:fonts.svg_fonts_shared(),cache:RefCell::new(HashMap::new()),converted:None};
+            let metrics=Metrics{assets:&assets,fonts:&fonts};
+            for format in [ExportFormat::Docx,ExportFormat::Pdf] {
+                let input=ExportInput{request:ExportRequest{source:math_bank_core::export_input::ExportSource::Catalog{question_ids:vec![identity]},format,teacher:false,title:None,settings:None},title:"Mixed images".into(),filename:"test".into(),settings:json!({}),questions:vec![source.clone()]};
+                let prepared=math_bank_core::print_content::prepare_print_questions(&input.questions,&input.settings,&metrics,&mut |src|assets.read(src).map(|a|a.bytes.to_vec())).unwrap();
+                let mut doc=ExportDocument::from_prepared_shared_with_spec_and_progress(&input,&prepared.questions,"test",math_bank_render::PrintLayoutSpec::standard_a4(),&mut |src|assets.png_shared(src).map_err(|e|math_bank_render::RenderError::Invalid(e.to_string())),&mut |_,_|{}).unwrap();
+                math_bank_render::fit_print_pages(&mut doc,&metrics);
+                let mut sizes=vec![];
+                pictures(&doc.questions[0].blocks,&mut sizes);
+                assert_eq!(sizes.len(),4);
+                for ((width,height),(w,h)) in sizes.iter().zip(dimensions) {
+                    assert!((width.max(*height)-28.9).abs()<1e-5,"{sizes:?}");
+                    assert!((width/height-f64::from(w)/f64::from(h)).abs()<1e-6);
+                }
+                observed.push(sizes);
+                assert_eq!(input.questions,vec![before.clone()]);
+            }
+            assert_eq!(source,before);
+            for (path,bytes) in originals { assert_eq!(std::fs::read(path).unwrap(),bytes); }
+        }
+        assert!(observed.windows(2).all(|pair|pair[0]==pair[1]));
     }
     #[test]
     #[ignore="requires an explicit read-only QA input snapshot"]
@@ -348,7 +741,7 @@ mod restore_print_tests {
         let asset_root=std::path::PathBuf::from(std::env::var_os("MATH_BANK_PRINT_QA_ASSETS").expect("read-only assets"));
         let mut fonts=PrintFonts::new(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts")).unwrap();
         for q in &questions{fonts.check_html(q["stem_html"].as_str().unwrap_or("")).unwrap();}
-        let assets=Assets{root:asset_root,fonts:fonts.svg_fonts_shared(),cache:RefCell::new(HashMap::new()),converted:None};
+        let assets=Assets{root:asset_root,font_key:fonts.svg_key(),fonts:fonts.svg_fonts_shared(),cache:RefCell::new(HashMap::new()),converted:None};
         let metrics=Metrics{assets:&assets,fonts:&fonts};
         let settings=json!({"space_mode":"auto","answer_space":3});
         let mut prepared=math_bank_core::print_content::prepare_print_questions(&questions,&settings,&metrics,&mut|source|assets.read(source).map(|a|a.bytes.to_vec())).unwrap();
@@ -380,7 +773,7 @@ mod restore_print_tests {
             let settings=resolved.as_ref().map(|i|i.settings.clone()).unwrap_or_else(||json!({"space_mode":"auto","answer_space":3}));
             let mut fonts=PrintFonts::new(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts")).unwrap();
             for q in &questions {fonts.check_html(q["stem_html"].as_str().unwrap_or("")).unwrap();}
-            let assets=Assets{root:root.join("assets"),fonts:fonts.svg_fonts_shared(),cache:RefCell::new(HashMap::new()),converted:None};
+            let assets=Assets{root:root.join("assets"),font_key:fonts.svg_key(),fonts:fonts.svg_fonts_shared(),cache:RefCell::new(HashMap::new()),converted:None};
             let metrics=Metrics{assets:&assets,fonts:&fonts};
             let mut prepared=math_bank_core::print_content::prepare_print_questions(&questions,&settings,&metrics,&mut|source|assets.read(source).map(|a|a.bytes.to_vec())).unwrap();
             math_bank_core::print_rules::short_figure_rows::defer_auto_figure_rows(&mut prepared.questions,&questions,false).unwrap();
@@ -451,8 +844,10 @@ mod restore_print_tests {
     #[ignore="explicit independent export requests; hidden native rendering only"]
     fn inspect_workspace_export_requests(){
         let root=PathBuf::from(std::env::var_os("MATH_BANK_EXPORT_QA_ROOT").expect("explicit QA directory"));
-        let approved=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../qa").canonicalize().unwrap();
-        assert!(root.is_absolute()&&root.canonicalize().unwrap().starts_with(approved));
+        let project=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let approved=["qa",".build/verify-exam-fixes",".build/verify-exam-fixes-r2"].map(|dir|project.join(dir).canonicalize());
+        let directory=root.canonicalize().unwrap();
+        assert!(root.is_absolute() && approved.iter().flatten().any(|base|directory.starts_with(base)));
         let cases:Vec<Value>=serde_json::from_slice(&std::fs::read(root.join("requests.json")).unwrap()).unwrap();
         let resources=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
         let service=Arc::new(ExportService::new(&resources,&root.join("service-cache"),&root.join("service-webview")).unwrap());
@@ -477,7 +872,7 @@ mod restore_print_tests {
                             }
                             let request:ExportRequest=serde_json::from_value(request_value).map_err(invalid)?;
                             let input=workspace.export_input(&request)?;
-                            let target=if input.download_files().len()>1{let path=output.join(name);std::fs::create_dir(&path)?;path}else{output.join(format!("{name}.{}",input.request.format.extension()))};
+                            let target=if input.is_multi_file_download(){let path=output.join(name);std::fs::create_dir(&path)?;path}else{output.join(format!("{name}.{}",input.request.format.extension()))};
                             if case["track_progress"]==true{
                                 use tauri::Listener;
                                 let events=Arc::new(Mutex::new(vec![]));let captured=events.clone();
@@ -515,7 +910,7 @@ struct OutputFile {
 impl ExportService {
     pub fn export_library(&self,workspace:&Workspace,target:&Path,validator:&dyn math_bank_core::course_package::CourseBinaryValidator,mut cancel:impl FnMut()->bool)->Result<Value,CoreError>{
         let fonts=PrintFonts::new(&self.resources.join("fonts"))?;
-        let assets=Assets{root:workspace.config().assets_path(),fonts:fonts.svg_fonts_shared(),cache:RefCell::new(HashMap::new()),converted:Some(&self.converted_assets)};
+        let assets=Assets{root:workspace.config().assets_path(),font_key:fonts.svg_key(),fonts:fonts.svg_fonts_shared(),cache:RefCell::new(HashMap::new()),converted:Some(&self.converted_assets)};
         workspace.library_export_with_pages(target,validator,&mut cancel,&mut|question|{
             if question["content_version"]==3 && question["body_edited"]!=true {
                 if let Some(pages)=question["course_layout"].as_array().filter(|p|!p.is_empty()) {
@@ -576,31 +971,32 @@ impl ExportService {
         self.export_inner(app,config,input,target,replace,task,None)
     }
     /// `target` is a folder for a multi-lesson printed download, otherwise a file.
+    #[cfg(test)]
     pub(crate) fn export_downloads(&self,app:&tauri::AppHandle,config:&WorkspaceConfig,input:&ExportInput,target:&Path,replace:bool,task:Option<&crate::tasks::Task>)->Result<Value,CoreError>{
         self.export_downloads_with_diagnostics(app,config,input,target,replace,task,None)
     }
     pub(crate) fn export_downloads_with_diagnostics(&self,app:&tauri::AppHandle,config:&WorkspaceConfig,input:&ExportInput,target:&Path,replace:bool,task:Option<&crate::tasks::Task>,diagnostics:Option<&Path>)->Result<Value,CoreError>{
-        let files=input.download_files();
+        self.export_batch(app,config,input,target,replace,task,diagnostics,None)
+    }
+    fn export_batch(&self,app:&tauri::AppHandle,config:&WorkspaceConfig,input:&ExportInput,target:&Path,replace:bool,task:Option<&crate::tasks::Task>,diagnostics:Option<&Path>,session:Option<(&Workspace,&str)>)->Result<Value,CoreError>{
+        let groups;
+        let files=if input.is_multi_file_download(){groups=input.download_files();groups.as_slice()}else{std::slice::from_ref(input)};
         if files.len()>1&&!target.is_dir(){return Err(invalid("分别保存需要选择已有文件夹"));}
         let mut saved=vec![];let mut used=HashSet::new();
         for (index,file) in files.iter().enumerate(){
-            let result=(||{
+            publish_file(session,&mut saved,files.len(),||{
                 let path=if files.len()==1{target.to_path_buf()}else{download_target(target,&file.filename,replace,&mut used)};
                 if let Some(task)=task {task.export_file(index,files.len(),file.request.format.extension(),&path.file_name().unwrap().to_string_lossy());task.checkpoint()?;}
                 let directory=diagnostics.map(|root| if files.len()==1 { root.to_path_buf() } else { root.join((index+1).to_string()) });
                 match directory {
-                    Some(root) => self.export_inner(app,config,file,&path,replace,task,Some(&root)),
-                    None => self.export(app,config,file,&path,replace,task),
+                    Some(root)=>self.export_inner(app,config,file,&path,replace,task,Some(&root)),
+                    None=>self.export(app,config,file,&path,replace,task),
                 }
-            })();
-            match result {
-                Ok(report)=>{if let Some(task)=task{task.export_saved();}saved.push(report);},
-                Err(error) if saved.is_empty()=>return Err(error),
-                Err(error)=>return Err(CoreError::PartialExport{message:format!("已保存 {} / {} 个文件；其余导出未完成：{error}",saved.len(),files.len()),saved_files:saved}),
-            }
+            })?;
+            if let Some(task)=task{task.export_saved();}
         }
-        if files.len()==1{return Ok(saved.remove(0));}
-        Ok(json!({"files":saved,"questions":input.questions.len(),"source_revision":env!("MATH_BANK_BUILD_REVISION")}))
+        if files.len()==1{saved[0]["file_count"]=1.into();return Ok(saved.remove(0));}
+        Ok(json!({"file_count":files.len(),"files":saved,"questions":input.questions.len(),"source_revision":env!("MATH_BANK_BUILD_REVISION")}))
     }
     pub fn export_for_layout_review(&self,app:&tauri::AppHandle,config:&WorkspaceConfig,input:&ExportInput,target:&Path,replace:bool,diagnostics:&Path)->Result<Value,CoreError>{
         self.export_inner(app,config,input,target,replace,None,Some(diagnostics))
@@ -615,11 +1011,12 @@ impl ExportService {
         fonts.check_text(&input.title, false)?;
         let assets = Assets {
             root: config.assets_path(),
-            fonts: fonts.svg_fonts_shared(),
+            font_key:fonts.svg_key(),fonts: fonts.svg_fonts_shared(),
             cache: RefCell::new(HashMap::new()),
             converted: Some(&self.converted_assets),
         };
         let mut report = json!({});
+        let mut streamed=None;
         let bytes = if input.request.format == ExportFormat::Html {
             let document = ClassroomDocument::from_input(
                 input,
@@ -651,6 +1048,7 @@ impl ExportService {
             .map_err(invalid)?
             .into_bytes()
         } else {
+            let t_export_start = std::time::Instant::now();
             if math_bank_core::answer_slots::enabled(&input.settings)? {fonts.check_html("<p>▲</p>")?;}
             for (index,question) in input.questions.iter().enumerate() {
                 if let Some(task)=task{task.work("检查题目字体",5+(index*10/input.questions.len().max(1))as u8,Some((index,input.questions.len())));task.checkpoint()?;}
@@ -674,6 +1072,8 @@ impl ExportService {
                     }
                 }
             }
+            let t_fonts = t_export_start.elapsed();
+            let t_prepare_start = std::time::Instant::now();
             let metrics = CachedMetrics::new(
                 Metrics {
                     assets: &assets,
@@ -683,12 +1083,14 @@ impl ExportService {
                 2 * 1024 * 1024,
             );
             let layout_spec = math_bank_render::PrintLayoutSpec::from_export_settings(&input.settings).map_err(invalid)?;
-            let mut prepared = math_bank_core::print_content::prepare_print_questions_in(
+            let inline_teacher = input.request.teacher && !matches!(input.settings["answer_layout"].as_str(),Some("end_full"|"end_compact"));
+            let mut prepared = math_bank_core::print_content::prepare_print_questions_for_edition(
                 &input.questions,
                 &input.settings,
                 &metrics,
                 &mut |source| assets.read(source).map(|asset| asset.bytes.to_vec()),
                 layout_spec.figure_area(),
+                inline_teacher,
                 || task.is_some_and(|task| task.cancelled()),
                 &mut |done,total|if let Some(task)=task{task.work("整理打印题目",15+(done*10/total.max(1))as u8,Some((done,total)));},
             )?;
@@ -706,12 +1108,13 @@ impl ExportService {
                     8192,
                     2 * 1024 * 1024,
                 );
-                prepared = math_bank_core::print_content::prepare_print_questions_in(
+                prepared = math_bank_core::print_content::prepare_print_questions_for_edition(
                     &input.questions,
                     &input.settings,
                     &metrics,
                     &mut |source| assets.read(source).map(|asset| asset.bytes.to_vec()),
                     layout_spec.figure_area(),
+                    inline_teacher,
                     ||task.is_some_and(|task|task.cancelled()),
                     &mut |done,total|if let Some(task)=task{task.work("复核题目字体",25+(done*5/total.max(1))as u8,Some((done,total)));},
                 )?;
@@ -723,42 +1126,77 @@ impl ExportService {
                 input.request.teacher,
                 layout_spec.figure_area(),
             )?;
-            let mut document = ExportDocument::from_prepared_shared_with_spec_and_progress(
+            let t_prepare = t_prepare_start.elapsed();
+            let t_doc_start = std::time::Instant::now();
+            let is_pdf_output = input.request.format == ExportFormat::Pdf;
+            let metrics=CachedMetrics::new(Metrics{assets:&assets,fonts:&fonts},8192,2*1024*1024);
+            let cancelled=||task.is_some_and(|t|t.cancelled());
+            if !is_pdf_output { assets.prepare_svgs(&cancelled)?; }
+            let render_error=|error|if cancelled(){CoreError::Cancelled}else{invalid(error)};
+            let mut document = ExportDocument::from_prepared_cancellable(
                 input,
                 &prepared.questions,
                 env!("MATH_BANK_BUILD_REVISION"),
                 layout_spec,
                 &mut |source| {
-                    assets
-                        .png_shared(source)
-                        .map_err(|error| math_bank_render::RenderError::Invalid(error.to_string()))
+                    let loaded = if is_pdf_output {
+                        assets.pdf_figure_shared(source)
+                    } else {
+                        assets.png_shared(source)
+                    };
+                    loaded.map_err(|error| math_bank_render::RenderError::Invalid(error.to_string()))
                 },
+                Some(&metrics),
                 &mut |done,total|if let Some(task)=task{task.work("生成图文内容",30+(done*5/total.max(1))as u8,Some((done,total)));},
+                &cancelled,
             )
-            .map_err(invalid)?;
-            let metrics=CachedMetrics::new(Metrics{assets:&assets,fonts:&fonts},8192,2*1024*1024);
+            .map_err(render_error)?;
+            let t_doc = t_doc_start.elapsed();
+            let t_layout_start = std::time::Instant::now();
             let font_signature=fonts.layout_signature();
             let word_layout = input.request.format == ExportFormat::Docx;
             let level = if diagnostics.is_some() { math_bank_render::LayoutReportLevel::Detailed } else { math_bank_render::LayoutReportLevel::Summary };
-            report["page_fit"]=self.layout_engine.layout_with_report(&mut document,&metrics,font_signature.as_deref(),word_layout,level,&mut |p|if let Some(task)=task{task.work(p.stage,35+p.percent/2,Some((p.done,p.total)));}).map_err(invalid)?;
+            report["page_fit"]=self.layout_engine.layout_cancellable(&mut document,&metrics,font_signature.as_deref(),word_layout,level,&mut |p|if let Some(task)=task{task.work(p.stage,35+p.percent/2,Some((p.done,p.total)));},&cancelled).map_err(render_error)?;
+            let t_layout = t_layout_start.elapsed();
             if let Some(directory)=diagnostics{
                 std::fs::create_dir_all(directory)?;
                 let structure=document.questions.iter().map(|q|json!({"id":q.stable_id,"kind":q.kind,"answer_lines":q.answer_lines,"group_start":q.figure_group_start,"group_end":q.figure_group_end,"keep_group":q.keep_figure_group,"tail_policy":q.tail_policy,"spacing_reduction":q.spacing_reduction,"tight_line_spacing":q.tight_line_spacing,"compact_spacing":q.compact_spacing,"keep_short_intro":q.keep_short_intro})).collect::<Vec<_>>();
                 std::fs::write(directory.join("question-layout.json"),serde_json::to_vec_pretty(&structure)?)?;
             }
             if let Some(task)=task{task.checkpoint()?;}
-            if input.request.format == ExportFormat::Docx {
+            let t_output_start = std::time::Instant::now();
+            let rendered_bytes = if input.request.format == ExportFormat::Docx {
                 if let Some(directory)=diagnostics{std::fs::write(directory.join("print.html"),math_bank_render::print_html_with_fonts(&document,&fonts.fonts).map_err(invalid)?)?;}
                 if let Some(task)=task{task.stage("写入Word文档",88);}
-                math_bank_render::docx_bytes_with_fonts(&document, &fonts.fonts).map_err(invalid)?
+                streamed=Some(math_bank_core::output::write_atomic_stream(config,target,replace,|file|{
+                    use std::io::Seek;
+                    math_bank_render::stream_docx(&document,&fonts.fonts,&mut *file).map_err(invalid)?;
+                    file.rewind()?;
+                    let mut digest=Sha256::new();
+                    std::io::copy(file,&mut digest)?;
+                    if let Some(task)=task {task.saving()?;}
+                    Ok(hex::encode(digest.finalize()))
+                })?);
+                Vec::new()
             } else {
                 let vectors=assets.pdf_vectors()?;
                 report["pdf_quality"]=json!({"profile":"high-fidelity","vector_assets":vectors.len(),"svg_text":"outlined","raster_images":"original-pixels-lossless-PNG","downsample":false,"whole_page_rasterization":false});
                 let html = math_bank_render::print_html_with_vectors(&document, &fonts.fonts,&vectors)
                     .map_err(invalid)?;
                 if let Some(directory)=diagnostics{std::fs::write(directory.join("print.html"),&html)?;}
-                self.pdf(app, html.into_bytes(), task)?
-            }
+                self.pdf(app, html.into_bytes(), task,&mut report)?
+            };
+            let t_output = t_output_start.elapsed();
+            report["timing_ms"] = json!({
+                "fonts_ms": t_fonts.as_millis() as u64,
+                "prepare_ms": t_prepare.as_millis() as u64,
+                "document_ms": t_doc.as_millis() as u64,
+                "layout_ms": t_layout.as_millis() as u64,
+                "output_ms": t_output.as_millis() as u64,
+                "total_ms": t_export_start.elapsed().as_millis() as u64,
+                "unique_assets": assets.cache.borrow().len(),
+            });
+            rendered_bytes
         };
         // Layout inspection is opt-in; ordinary exports follow the AI-reviewed layout.
         if input.request.format==ExportFormat::Html && let Some(directory)=diagnostics {
@@ -777,11 +1215,15 @@ impl ExportService {
             report["layout"]=json!({"passed":checked["passed"],"rules_revision":checked["rules_revision"],"pages_checked":checked["pages"].as_array().unwrap().len()});
             report["layout"]["report"]=report_path.to_string_lossy().as_ref().into();
         }
-        if let Some(task) = task {
-            task.checkpoint()?;
-            task.saving();
+        let publish=std::time::Instant::now();
+        let (length,sha256)=if let Some(output)=streamed{output}else{
+            if let Some(task)=task {task.saving()?;}
+            (math_bank_core::output::write_atomic(config,target,&bytes,replace)?,hex::encode(Sha256::digest(&bytes)))
+        };
+        if report["pdf_ms"].is_object(){report["pdf_ms"]["publish"]=publish.elapsed().as_millis().into();}
+        if let (Ok(p),Ok(v))=(self.converted_assets.pngs.lock(),self.converted_assets.vectors.lock()){
+            report["conversion_cache_lifetime"]=json!({"hits":p.hits+v.hits,"misses":p.misses+v.misses,"evictions":p.evictions+v.evictions,"bytes":p.total_bytes+v.total_bytes});
         }
-        let length = math_bank_core::output::write_atomic(config, target, &bytes, replace)?;
         report["saved_path"] = target.to_string_lossy().as_ref().into();
         report["filename"] = target
             .file_name()
@@ -797,7 +1239,7 @@ impl ExportService {
             id: uuid::Uuid::new_v4().simple().to_string(),
             path: target.into(),
             format: input.request.format.clone(),
-            sha256: hex::encode(Sha256::digest(&bytes)),
+            sha256,
         };
         report["output_id"] = output.id.clone().into();
         let mut outputs = self
@@ -824,7 +1266,7 @@ impl ExportService {
         if let Some(task)=task{task.stage("检查课堂布局",65);}
         let _serial = self.acquire_pdf_lock(task)?;
         let token=uuid::Uuid::new_v4().simple().to_string();
-        self.pages.lock().map_err(|_|CoreError::LockUnavailable)?.insert(token.clone(),html);
+        self.pages.lock().map_err(|_|CoreError::LockUnavailable)?.insert(token.clone(),html.into());
         struct Guard<'a>{service:&'a ExportService,token:String,window:Option<tauri::WebviewWindow>}
         impl Drop for Guard<'_>{fn drop(&mut self){if let Some(window)=&self.window{let _=window.close();}if let Ok(mut pages)=self.service.pages.lock(){pages.remove(&self.token);}}}
         let mut guard=Guard{service:self,token:token.clone(),window:None};
@@ -846,19 +1288,23 @@ impl ExportService {
         app: &tauri::AppHandle,
         html: Vec<u8>,
         task: Option<&crate::tasks::Task>,
+        report:&mut Value,
     ) -> Result<Vec<u8>, CoreError> {
         if let Some(task) = task {
             task.stage("等待PDF渲染", 86);
         }
+        let queued=std::time::Instant::now();
         let _serial = self.acquire_pdf_lock(task)?;
+        let building=std::time::Instant::now();
         let temporary = tempfile::Builder::new()
             .prefix("export-")
             .tempdir_in(&self.cache)?;
+        let temporary=Arc::new(temporary);
         let token = uuid::Uuid::new_v4().simple().to_string();
         self.pages
             .lock()
             .map_err(|_| CoreError::LockUnavailable)?
-            .insert(token.clone(), html);
+            .insert(token.clone(), html.into());
         struct PageGuard<'a> {
             service: &'a ExportService,
             token: String,
@@ -909,16 +1355,24 @@ impl ExportService {
         if let Some(task) = task {
             task.stage("渲染及校验PDF", 90);
         }
+        struct WindowGuard(tauri::WebviewWindow);
+        impl Drop for WindowGuard {fn drop(&mut self){let _=self.0.close();}}
+        let guard=WindowGuard(window.clone());
+        let built=building.elapsed();
         let pdfium = self.pdfium()?;
         let result = crate::pdf::print(&window, temporary.path().into(), pdfium, || {
             task.is_some_and(|task| task.cancelled())
-        })
+        },Some(temporary.clone()))
         .map_err(invalid);
-        let _ = window.close();
+        drop(guard);
         if let Some(task) = task {
             task.checkpoint()?;
         }
-        result?;
+        let mut validation=result?;
+        report["pdf_ms"]=validation["timing_ms"].take();
+        report["pdf_pages"]=validation["pages"].take();
+        report["pdf_ms"]["queue"]=(building-queued).as_millis().into();
+        report["pdf_ms"]["window"]=built.as_millis().into();
         std::fs::read(temporary.path().join("prototype.pdf")).map_err(Into::into)
     }
 }
@@ -977,7 +1431,7 @@ pub(crate) async fn export_open(
             .viewers
             .lock()
             .map_err(|_| CoreError::LockUnavailable)?
-            .insert(output.id.clone(), (mime.into(), bytes));
+            .insert(output.id.clone(), (mime.into(), bytes.into()));
         let handle = app.clone();
         let failed_service = service.clone();
         let id = output.id;
@@ -1044,7 +1498,7 @@ pub(crate) fn result_response(
     } else {
         None
     };
-    let (status, mime, bytes) = result.map(|(mime, bytes)| (200, mime, bytes)).unwrap_or((
+    let (status, mime, bytes) = result.map(|(mime, bytes)| (200, mime, bytes.to_vec())).unwrap_or((
         404,
         "text/plain".into(),
         vec![],
@@ -1082,7 +1536,7 @@ pub(crate) fn print_response(
     } else {
         None
     };
-    tauri::http::Response::builder().status(if bytes.is_some(){200}else{404}).header("Content-Type","text/html; charset=utf-8").header("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'").body(bytes.unwrap_or_default()).unwrap()
+    tauri::http::Response::builder().status(if bytes.is_some(){200}else{404}).header("Content-Type","text/html; charset=utf-8").header("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'").body(bytes.unwrap_or_default().to_vec()).unwrap()
 }
 #[tauri::command]
 pub(crate) async fn export_start(
@@ -1092,6 +1546,7 @@ pub(crate) async fn export_start(
     service: tauri::State<'_, Arc<ExportService>>,
     tasks: tauri::State<'_, Arc<crate::tasks::Tasks>>,
     request: ExportRequest,
+    workspace_session: Option<String>,
 ) -> Result<Option<Value>, CommandError> {
     require_main(&window)?;
     let owner = window.hwnd().map_err(failed)?.0 as usize;
@@ -1100,29 +1555,51 @@ pub(crate) async fn export_start(
     let tasks = tasks.inner().clone();
     let request_record = serde_json::to_value(&request).map_err(failed)?;
     let selected = tauri::async_runtime::spawn_blocking(move || {
-        let input = workspace.export_input(&request)?;
+        let session=match workspace_session { Some(value)=>value,None=>workspace.workspace_session()? };
+        let start=std::time::Instant::now();
+        let input = workspace.in_session(&session,|ws|ws.export_input(&request))?;
+        let input_ms=start.elapsed().as_millis();
         let Some(target) = file_dialogs::select(
             owner,
-            if input.download_files().len()>1 {FileDialog::ExportFolder}else{FileDialog::ExportSave(input.filename.clone(), request.format.clone())},
+            if input.is_multi_file_download() {FileDialog::ExportFolder}else{FileDialog::ExportSave(input.filename.clone(), request.format.clone())},
         )?
         else {
             return Ok::<_, CoreError>(None);
         };
-        Ok(Some((workspace, input, target)))
+        workspace.in_session(&session, |_|Ok(()))?;
+        Ok(Some((workspace, input, target, session,input_ms)))
     })
     .await
     .map_err(failed)?
     .map_err(CommandError::from)?;
-    let Some((workspace, input, target)) = selected else {
+    let Some((workspace, input, target, session,input_ms)) = selected else {
         return Ok(None);
     };
+    let queued=std::time::Instant::now();
     tasks
         .run("export", request_record, move |task| {
-            let replace=input.download_files().len()==1;
-            service.export_downloads(&app, workspace.config(), &input, &target, replace, Some(&task))
+            let replace=!input.is_multi_file_download();
+            workspace.in_session(&session, |_|Ok(()))?;
+            let queue_ms=queued.elapsed().as_millis();
+            let mut result=service.export_batch(&app, workspace.config(), &input, &target, replace, Some(&task), None, Some((&workspace,&session)))?;
+            result["queue_ms"]=queue_ms.into();
+            result["input_ms"]=input_ms.into();
+            Ok(result)
         })
         .await
         .map(Some)
+}
+
+fn publish_file(session:Option<(&Workspace,&str)>,saved:&mut Vec<Value>,total:usize,render:impl FnOnce()->Result<Value,CoreError>)->Result<(),CoreError>{
+    let result=match session {
+        Some((ws,expected))=>ws.in_session(expected, |_|render()),
+        None=>render(),
+    };
+    match result {
+        Ok(report)=>{saved.push(report);Ok(())},
+        Err(error) if saved.is_empty()=>Err(error),
+        Err(error)=>Err(CoreError::PartialExport{message:format!("已保存 {} / {} 个文件；其余导出未完成：{error}",saved.len(),total),saved_files:std::mem::take(saved)}),
+    }
 }
 
 fn download_target(directory:&Path,filename:&str,replace:bool,used:&mut HashSet<PathBuf>)->PathBuf{
@@ -1140,6 +1617,26 @@ fn download_target(directory:&Path,filename:&str,replace:bool,used:&mut HashSet<
 #[cfg(test)]
 mod batch_download_tests {
     use super::*;
+    #[test]
+    fn restore_between_files_rejects_stale_publication(){
+        use math_bank_core::{archive::AbsoluteFile,backup_restore::ValidatedBackup};
+        let dir=tempfile::tempdir().unwrap();
+        let root=dir.path();
+        let validator=Arc::new(crate::course_files::NativeCourseValidator::new(root).unwrap());
+        let ws=Workspace::open(WorkspaceConfig::new(root.join("workspace")).unwrap()).unwrap().with_backup_validator(validator.clone());
+        let session=ws.workspace_session().unwrap();
+        let backup=root.join("backup.zip");
+        ws.backup_create(&backup,||false).unwrap();
+        let mut input=AbsoluteFile::open(&backup).unwrap();
+        let checked=ValidatedBackup::open(&mut input,root,validator.as_ref(),||false).unwrap();
+        let mut saved=vec![];
+        let guard=Some((&ws,session.as_str()));
+        publish_file(guard,&mut saved,2,||Ok(json!({"saved_path":"first"}))).unwrap();
+        ws.backup_restore(&checked,||false).unwrap();
+        assert!(matches!(publish_file(guard,&mut vec![],1,||panic!("stale dialog")),Err(CoreError::WorkspaceSessionChanged)));
+        let error=publish_file(guard,&mut saved,2,||panic!("stale batch")).unwrap_err();
+        assert!(matches!(error,CoreError::PartialExport{saved_files,..} if saved_files==vec![json!({"saved_path":"first"})]));
+    }
     #[test]
     fn batch_download_names_do_not_overwrite_or_merge_same_titles(){
         let dir=tempfile::tempdir().unwrap();std::fs::write(dir.path().join("试卷.docx"),b"existing").unwrap();

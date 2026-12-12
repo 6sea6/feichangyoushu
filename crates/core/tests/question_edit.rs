@@ -405,3 +405,36 @@ fn workspace_edits_check_revisions_and_update_projection_atomically() {
     );
     assert_eq!(updated["future"], first["future"]);
 }
+
+#[test]
+fn svg_validation_accepts_flat_self_closing_siblings_and_rejects_deep_or_active_xml() {
+    let dir = tempfile::tempdir().unwrap();
+    let assets = dir.path().join("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    let flat_svg = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g>{}</g></svg>",
+        "<path d=\"M0 0L1 1\"/>".repeat(150)
+    );
+    let flat_name = format!("{}.svg", hex::encode(Sha256::digest(flat_svg.as_bytes())));
+    std::fs::write(assets.join(&flat_name), flat_svg.as_bytes()).unwrap();
+    let record = json!({"stem_html": format!("<p>平铺图</p><img src=\"/assets/{flat_name}\">")});
+    math_bank_core::question_edit::validate_edited_question_content(&record, &assets).unwrap();
+
+    for bad_svg in [
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\">{}{}</svg>",
+            "<g>".repeat(128),
+            "</g>".repeat(128)
+        ),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>".into(),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><use href=\"https://evil.invalid/a.svg\"/></svg>".into(),
+    ] {
+        let name = format!("{}.svg", hex::encode(Sha256::digest(bad_svg.as_bytes())));
+        std::fs::write(assets.join(&name), bad_svg.as_bytes()).unwrap();
+        let bad_record = json!({"stem_html": format!("<img src=\"/assets/{name}\">")});
+        assert!(
+            math_bank_core::question_edit::validate_edited_question_content(&bad_record, &assets).is_err(),
+            "should reject bad SVG: {bad_svg}"
+        );
+    }
+}

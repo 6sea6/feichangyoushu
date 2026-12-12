@@ -129,6 +129,30 @@ impl ExportDocument {
         assets:&mut PngAssets<'_>,
         progress:&mut dyn FnMut(usize,usize),
     )->Result<Self>{
+        Self::from_prepared_with_measurements(input, questions, revision, layout_spec, assets, None, progress)
+    }
+
+    pub fn from_prepared_with_measurements(
+        input:&ExportInput,
+        questions:&[Value],
+        revision:&str,
+        layout_spec:crate::PrintLayoutSpec,
+        assets:&mut PngAssets<'_>,
+        metrics: Option<&dyn math_bank_core::print_rules::PrintMetrics>,
+        progress:&mut dyn FnMut(usize,usize),
+    )->Result<Self>{
+        Self::from_prepared_cancellable(input,questions,revision,layout_spec,assets,metrics,progress,&||false)
+    }
+    pub fn from_prepared_cancellable(
+        input:&ExportInput,
+        questions:&[Value],
+        revision:&str,
+        layout_spec:crate::PrintLayoutSpec,
+        assets:&mut PngAssets<'_>,
+        metrics: Option<&dyn math_bank_core::print_rules::PrintMetrics>,
+        progress:&mut dyn FnMut(usize,usize),
+        cancelled:&dyn Fn()->bool,
+    )->Result<Self>{
         if questions.is_empty() || questions.len() != input.questions.len() {
             return Err(invalid("打印整理不能增删所选题目"));
         }
@@ -145,7 +169,10 @@ impl ExportDocument {
             Ok(shared)
         };
         let mut result = vec![];
+        let mut appendix = crate::answer::Appendix::default();
+        let layout = input.settings["answer_layout"].as_str().unwrap_or("inline_full");
         for (index, (question, source)) in questions.iter().zip(&input.questions).enumerate() {
+            if cancelled(){return Err(invalid("已取消"));}
             progress(index,questions.len());
             if question.get("id") != source.get("id")
                 || question.get("source_key") != source.get("source_key")
@@ -201,16 +228,22 @@ impl ExportDocument {
                     .and_then(Value::as_str)
                     .filter(|html| !html.trim().is_empty())
                 {
-                    Some(html) => Some(ReviewedAnswer {
-                        reviewed: true,
-                        blocks: markup(html, &kind, body_width, Default::default(), &mut pooled_assets).map_err(context)?,
-                    }),
+                    Some(html) => {
+                        let mut view=crate::answer::Answer::parse(html);
+                        crate::answer_figures::prepare(&mut view.root, layout_spec.figure_area(), metrics, &mut pooled_assets).map_err(context)?;
+                        if matches!(layout,"end_full"|"end_compact") {
+                            appendix.push(index+1,&kind,view,layout=="end_compact");
+                            None
+                        } else {
+                            Some(ReviewedAnswer{reviewed:true,pending:view.pending,blocks:markup(&view.root.serialize(),&kind,body_width,Default::default(),&mut pooled_assets).map_err(context)?})
+                        }
+                    }
                     None => None,
                 }
             } else {
                 None
             };
-            let score = match question.get("score").filter(|value| !value.is_null()) {
+            let score = match math_bank_core::export_input::question_number_score(question) {
                 Some(value) => Some(
                     value
                         .as_f64()
@@ -248,6 +281,7 @@ impl ExportDocument {
                     _ => QuestionKind::Solution,
                 },
                 score,
+                section_heading: source["_print_section_heading"].as_str().map(str::to_owned),
                 number_embedded:question["_print_number_embedded"]==true,
                 blocks: body,
                 answer_lines: lines,
@@ -258,8 +292,11 @@ impl ExportDocument {
                 trim_figure_tail: false,
                 compact_spacing: false,
                 spacing_reduction: 0,
+                extra_leading_pt: 0,
+                extra_working_line_percent: 0,
                 tight_line_spacing: false,
                 keep_short_intro: false,
+                keep_question_body: false,
                 tail_policy: tail_policy(source,input.request.teacher,lines),
                 allow_neighbour_flow: !input.request.teacher && ["选择题","填空题"].contains(&kind.as_str())
                     && question["pages"].as_array().is_some_and(|pages|pages.len()==1)
@@ -276,6 +313,7 @@ impl ExportDocument {
             generator_revision: revision.into(),
             teacher: input.request.teacher,
             questions: result,
+            answer_appendix: markup(&appendix.html(),"解答题",body_width,Default::default(),&mut pooled_assets)?,
             short_flows: vec![],
             auto_figures: questions.iter().enumerate().filter_map(|(i,q)|q["_print_auto_figure_units"].as_u64().map(|units|crate::AutoFigure{question:i,horizontal_units:units as usize})).collect(),
             auto_solutions: questions.iter().zip(&input.questions).enumerate().filter_map(|(i,(q,source))|{
@@ -335,7 +373,18 @@ fn children(
 ) -> Result<Vec<Block>> {
     let mut output = vec![];
     let mut inline = vec![];
-    for child in source {
+    for (index, child) in source.iter().enumerate() {
+        if let Some(n) = child.element().filter(|n| n.tag == "math" && n.attr("display") == Some("block")) {
+            let next = source[index+1..].iter().find(|t| !matches!(t,Tree::Text(s) if s.trim().is_empty()));
+            let starts_block = |n: &Node| math_bank_core::export_tree::BLOCK_TAGS.contains(&n.tag.as_str())
+                || matches!(n.tag.as_str(),"table"|"ol"|"ul"|"svg") || n.tag=="math" && n.attr("display")==Some("block");
+            if inline.iter().all(|i| matches!(i,Inline::StyledText{text,..} if text.trim().is_empty()))
+                && next.is_none_or(|t| t.element().is_some_and(starts_block)) {
+                inline.clear();
+                output.push(Block::Formula { value: crate::parse_mathml(&n.serialize())? });
+                continue;
+            }
+        }
         visit(
             child,
             kind,
@@ -394,6 +443,23 @@ fn visit(
     {
         formatting.italic = false;
     }
+    if node.has_class("answer-table-gap") {
+        flush(inline,output);
+        output.push(Block::FlowBox{content:vec![],height_mm:3.,gap_before_mm:0.});
+        return Ok(());
+    }
+    if node.has_class("appendix-heading") {
+        flush(inline,output);
+        for item in children(&node.children,kind,width,formatting,assets)? {
+            match item {
+                Block::Paragraph{content} => output.push(Block::AnswerHeading{content}),
+                other => output.push(other),
+            }
+        }
+        return Ok(());
+    }
+    if node.has_class("answer-key") { formatting.bold = true; }
+    if node.has_class("score-point") { formatting.size_pt = Some(9.); }
     if node.has_class("figure-caption") {
         formatting.size_pt = Some(9.);
         flush(inline, output);
@@ -449,6 +515,28 @@ fn visit(
     }
     if node.has_class("figure-anchor") {
         return Err(invalid("题图插入标记尚未解析，请核对所属页的图形实例"));
+    }
+    if node.tag == "svg" {
+        let image = crate::answer_figures::as_image(node)?;
+        return visit(&image.into(), kind, width, formatting, assets, inline, output);
+    }
+    if matches!(node.tag.as_str(),"ol"|"ul") {
+        flush(inline,output);
+        for (i,item) in node.children.iter().filter_map(Tree::element).filter(|n|n.tag=="li").enumerate() {
+            let mut body = children(&item.children,kind,width,formatting,assets)?;
+            let marker = Inline::StyledText {text: if node.tag=="ol" {format!("{}. ",i+1)} else {"• ".into()},formatting};
+            if let Some(Block::Paragraph{content}) = body.first_mut() { content.insert(0,marker); }
+            else { body.insert(0,Block::Paragraph{content:vec![marker]}); }
+            output.extend(body);
+        }
+        return Ok(());
+    }
+    if node.has_class("calc-step") {
+        flush(inline,output);
+        let mut body=children(&node.children,kind,width,formatting,assets)?;
+        if let Some(Block::Paragraph{content})=body.first_mut() { content.insert(0,Inline::StyledText{text:"　　".into(), formatting}); }
+        output.extend(body);
+        return Ok(());
     }
     if node.tag == "img" {
         flush(inline, output);

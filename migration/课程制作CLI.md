@@ -9,7 +9,7 @@
 `course preview` 默认不显示答题占位▲；加 `--answer-placeholder` 后，Word/PDF使用与目录、题篮相同的居中占位规则，HTML仍不添加。此开关不改写题目或已有数据包。
 
 ```powershell
-$courseApp = 'D:\实验\1\dev-runtime\feichang-math.exe'
+$courseApp = 'D:\Lab\1\dev-runtime\feichang-math.exe'
 & $courseApp course build --manifest 'E:\制作\manifest.json' --assets 'E:\制作\assets.json' --output 'E:\交付\课程.zip' --revision 1 --require-figure-complexity --require-panel-grid
 & $courseApp course validate 'E:\交付\课程.zip'
 & $courseApp course import 'E:\交付\课程.zip' --data-dir 'E:\验收\独立题库'
@@ -22,9 +22,9 @@ $courseApp = 'D:\实验\1\dev-runtime\feichang-math.exe'
 
 旧命令 `python -m backend.course_package ...` 现在只转发新 EXE；可用 `MATH_BANK_DESKTOP_EXE` 指定绝对 EXE 路径。它不再调用 Python 导出器，也不用于证明最终程序依赖 Python。旧排版实现已删除。模块级 export_package_preview 同样转发 Rust；原始题目列表的 Python export_questions 已停用。历史静态回归样本继续由 Rust 测试读取。
 
-构建复用批准记录的当前候选，核对批准版本和选用字节；PNG/WEBP/SVG 保留原字节，静态 JPEG/GIF 转为 PNG 并核对尺寸、RGBA、ICC，动画拒绝。三格式预览与目录、题篮调用同一导出服务。数学题句号统一使用英文 `.`，只修改导出文本副本。
+构建复用批准记录的当前候选，核对批准版本和选用字节；PNG/WEBP/SVG 保留原字节（SVG 须通过 `crates/core/src/svg_safety.rs` 安全校验），静态 JPEG/GIF 转为 PNG 并核对尺寸、RGBA、ICC，动画拒绝。三格式预览与目录、题篮调用同一导出服务。数学题句号统一使用英文 `.`，只修改导出文本副本。
 
-当前实测样本为 `qa/rust-migration/personal-12`：Rust 构建、校验、独立导入 12 题、三格式预览已执行。最终安装、WPS 编辑及课堂保存重开状态以滚动进度记录为准，不能把 CLI 成功当作这些项目已通过。
+CLI 构建或校验通过不能替代真实 WPS 实排、原生 PDF 逐页检查或离线 HTML 交互验收；完整架构验收记录见 [docs/README.md](../docs/README.md)。
 
 正文空位正规化生成的 `data-blank-width-mm`、`data-blank-width-em` 与编辑入口采用同一校验白名单，构建、校验和导入保留已确认的填空线宽度；不需删除空位或缩短填空线来通过校验。
 
@@ -45,3 +45,24 @@ $courseApp = 'D:\实验\1\dev-runtime\feichang-math.exe'
 单题课堂拆页使用 `revise_question` 维护工具的 `classroom-pagination` 操作。补丁指定题目 ID、稳定来源键、预期版本，以及原页 ID、新页 ID、段落边界的 UTF-8 字节偏移和续页图形实例 ID。服务从现有语义页生成两页并复用原素材，保留原稿和审核信息。先在独立副本验证目录及题篮导出的实际图文布局，并核对打印正文与题图数量。
 
 人工确认的题型纠错可使用 `math-bank-core` 的 `revise_question_types` example：依次传入工作区、复核JSON、新备份、新报告的绝对路径。JSON是数组，每项包含 `id`、`source_key`、`expected_revision`、`question_type` 和非空 `reason`。工具通过现有编辑服务追加人工题型复核备注，保留历史分类证据，不直接改SQL或按题干关键词批量猜测；整批校验身份和版本后原子保存，保护正文、素材、课堂位置及审核状态，重复执行跳过已生效分类。先在独立副本确认有效题型、正常导出和内容守恒，再应用到已授权记录。
+
+## 同 EXE 配套的 `retrieval` 与 `workspace` CLI
+
+同一 `feichang-math.exe` 同时提供 Retrieval V2 / 推荐边与工作区维护子命令（离线只读命令遵循 **P1-A** 门禁：零写入，且拒绝存在未清理 WAL/SHM/journal 伴生文件）：
+
+```powershell
+$exe = 'D:\Lab\1\dev-runtime\feichang-math.exe'
+
+# Retrieval V2 与推荐边（完整规范见 create-math-data-package Skill）
+& $exe retrieval inspect-snapshot --data-dir <绝对隔离工作区>
+& $exe retrieval validate --sidecar <绝对retrieval_v2.json> --data-dir <绝对隔离工作区>
+& $exe retrieval import --sidecar <绝对retrieval_v2.json> --data-dir <绝对隔离工作区>
+& $exe retrieval edges-validate --sidecar <绝对edges.json> --data-dir <绝对隔离工作区>
+& $exe retrieval edges-import --sidecar <绝对edges.json> --data-dir <绝对隔离工作区>
+
+# 离线空间巡检与维护 dry-run（写入操作须显式 --apply 且仅在已备份隔离副本或明确授权后执行）
+& $exe workspace space-report --data-dir <绝对隔离工作区>
+& $exe workspace gc-assets --dry-run --data-dir <绝对隔离工作区>
+& $exe workspace prune-recovery --dry-run --keep 3 --data-dir <绝对隔离工作区>
+& $exe workspace compact-db --dry-run --data-dir <绝对隔离工作区>
+```

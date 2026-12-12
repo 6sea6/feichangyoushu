@@ -1,5 +1,74 @@
 //! Opt-in diagnostic against an isolated snapshot, never the user's workspace.
 #[test]
+#[ignore = "requires isolated compact-db before and after backups"]
+fn verify_compact_backups() {
+    use math_bank_core::{
+        Workspace, WorkspaceConfig, archive::AbsoluteFile, backup_restore::ValidatedBackup,
+    };
+    let root = std::path::PathBuf::from(std::env::var_os("MATH_BANK_COMPACT_QA").unwrap());
+    assert!(root.is_absolute());
+    let resources = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium");
+    let validator =
+        std::sync::Arc::new(crate::course_files::NativeCourseValidator::new(&resources).unwrap());
+    let cache = tempfile::tempdir_in(&root).unwrap();
+    let db = rusqlite::Connection::open_with_flags(
+        root.join("base/bank.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let mut query = db
+        .prepare("SELECT id,payload FROM questions ORDER BY id")
+        .unwrap();
+    let mut baseline = vec![];
+    for name in ["old", "new"] {
+        let checked = ValidatedBackup::open(
+            &mut AbsoluteFile::open(root.join(format!("{name}.zip"))).unwrap(),
+            cache.path(),
+            validator.as_ref(),
+            || false,
+        )
+        .unwrap();
+        let ws = Workspace::open(WorkspaceConfig::new(cache.path().join(name)).unwrap())
+            .unwrap()
+            .with_backup_validator(validator.clone());
+        ws.backup_restore(&checked, || false).unwrap();
+        let mut count = 0;
+        let mut recommendations = vec![];
+        let mut states = [0, 0];
+        for row in query
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .unwrap()
+        {
+            let (id, payload) = row.unwrap();
+            let mut expected: serde_json::Value = serde_json::from_str(&payload).unwrap();
+            expected["id"] = id.into();
+            assert_eq!(ws.question_get(id).unwrap(), expected);
+            let info = ws.retrieval_question(id).unwrap();
+            for (i, key) in ["profile", "draft"].iter().enumerate() {
+                if info[*key].is_object() {
+                    states[i] += 1;
+                    assert_ne!(info[*key]["state"], "stale");
+                }
+            }
+            if count % 200 == 0 {
+                recommendations.push(ws.recommendations_list(id, 12).unwrap());
+            }
+            count += 1;
+        }
+        println!(
+            "{name}: {count} records {states:?}, {} recommendations",
+            recommendations.len()
+        );
+        assert_eq!(count, 2160);
+        if name == "old" {
+            baseline = recommendations;
+        } else {
+            assert_eq!(baseline, recommendations);
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires an explicit isolated snapshot and package"]
 fn preview_exported_package_with_persisted_progress(){
     use math_bank_core::{Workspace,WorkspaceConfig,archive::AbsoluteFile,course_import::CourseImports};

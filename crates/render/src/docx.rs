@@ -1,5 +1,5 @@
 use crate::{
-    Block, ExportDocument, Inline, QuestionKind, RenderError, Result, TextStyle,
+    Block, ExportDocument, Inline, RenderError, Result, TextStyle,
     fonts::ExportFonts, xml::Xml,
 };
 use sha2::{Digest, Sha256};
@@ -22,10 +22,10 @@ pub fn write_docx_with_fonts(
     path: &Path,
     fonts: &ExportFonts,
 ) -> Result<()> {
-    let bytes = docx_bytes_with_fonts(document, fonts)?;
+
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    temporary.write_all(&bytes)?;
+    stream_docx(document,fonts,temporary.as_file_mut())?;
     temporary.as_file().sync_all()?;
     temporary.persist(path).map_err(|error| error.error)?;
     Ok(())
@@ -36,6 +36,9 @@ pub fn docx_bytes(document: &ExportDocument) -> Result<Vec<u8>> {
 }
 
 pub fn docx_bytes_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> Result<Vec<u8>> {
+    Ok(stream_docx(document,fonts,Cursor::new(Vec::new()))?.into_inner())
+}
+pub fn stream_docx<W:Write+std::io::Seek>(document:&ExportDocument,fonts:&ExportFonts,writer:W)->Result<W>{
     document.validate()?;
     fonts.validate()?;
     let spec = &document.layout_spec;
@@ -80,45 +83,85 @@ pub fn docx_bytes_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> 
     let numbered_bodies=crate::short_flow::groups(document);
     let mut previous_table=false;
     let mut keep_group=false;
+    let mut wrapped_group=false;
     for (index, end, body) in &numbered_bodies {
         let question=&document.questions[*index];
         if question.figure_group_start{keep_group=question.keep_figure_group;}
         xml.leading_gap_mm=crate::short_flow::joins_after_flow(document,*index).then_some(0.);
         xml.compact_spacing=question.compact_spacing||question.spacing_reduction>0;
         xml.spacing_reduction=question.spacing_reduction.max(if question.compact_spacing{spec.max_spacing_reduction_pct}else{0});
+        if question.extra_leading_pt > 0 {
+            xml.leading_gap_mm = Some((crate::page_fit::Spacing::reduced(xml.spacing_reduction, true).leading_pt
+                + f64::from(question.extra_leading_pt)) * 25.4 / 72.);
+        }
+        xml.answer_line_height_mm = question.working_line_height(spec.answer_line_height_mm);
         xml.tight_line_spacing=question.tight_line_spacing;
         xml.keep_short_intro=question.keep_short_intro;
         if question.starts_new_page() {
             blocks(&mut xml, &[Block::PageBreak], &mut figures)?;
             previous_table=false;
         }
-        if previous_table && body.first().is_some_and(crate::box_contract::emits_docx_table){table_separator(&mut xml)?;}
-        xml.keep_with_next = keep_group;
-        xml.end_figure_group = document.questions[end-1].figure_group_end;
+        if let Some(heading) = &question.section_heading {
+            // The heading's after-spacing supplies the entire gap to the first item.
+            xml.leading_gap_mm = Some(0.);
+            paragraph(&mut xml, heading, Some("PaperSection"))?;
+            previous_table = false;
+        }
+        let (reading, working) = crate::model::split_working_tail(body);
+        let group_start = question.figure_group_start && keep_group && question.keep_question_body;
+        let plain = !crate::box_contract::needs_question_row(reading);
+        let local_row = question.keep_question_body && !keep_group && !plain;
+        let start_row = group_start || local_row;
+        if previous_table && (start_row || reading.first().is_some_and(crate::box_contract::emits_docx_table)){table_separator(&mut xml)?;}
+        if start_row {
+            start_question_row(&mut xml)?;
+            wrapped_group |= group_start;
+        }
+        let end_group = document.questions[end-1].figure_group_end;
+        let keep_plain = question.keep_question_body && plain && !keep_group;
+        xml.keep_with_next = keep_plain || keep_group && !wrapped_group;
+        xml.keep_body_lines = keep_plain;
+        xml.end_figure_group = keep_plain || end_group;
         let saved_figure_after=xml.figure_after_mm;
         if question.trim_figure_tail{xml.figure_after_mm=Some(0.);}
-        blocks_with_leading(&mut xml, body, &mut figures, true,None,false)?;
+        blocks_with_leading(&mut xml, reading, &mut figures, true,None,false)?;
         xml.figure_after_mm=saved_figure_after;
         xml.keep_with_next = false;
+        xml.keep_body_lines = false;
         xml.end_figure_group = false;
-        previous_table=crate::box_contract::ends_in_docx_table(body);
+        previous_table=crate::box_contract::ends_in_docx_table(reading);
+        if local_row || wrapped_group && end_group {
+            if previous_table { table_separator(&mut xml)?; }
+            xml.end("w:tc")?;
+            xml.end("w:tr")?;
+            xml.end("w:tbl")?;
+            previous_table = true;
+            wrapped_group = false;
+        }
+        if !working.is_empty() {
+            if previous_table { table_separator(&mut xml)?; }
+            blocks(&mut xml, working, &mut figures)?;
+            previous_table = false;
+        }
         if document.questions[end-1].figure_group_end{keep_group=false;}
         if document.teacher {
             if let Some(answer) = question.answer.as_ref().filter(|answer| answer.reviewed) {
-                paragraph(&mut xml, "参考答案", Some("QuestionHeading"))?;
+                paragraph(&mut xml, if answer.pending {math_bank_core::retrieval::NOTE} else {"【参考答案】"}, Some("QuestionHeading"))?;
                 blocks(&mut xml, &answer.blocks, &mut figures)?;
                 previous_table=crate::box_contract::ends_in_docx_table(&answer.blocks);
             }
         }
     }
-    if let Some(last)=document.questions.last(){
-        let tail=if document.teacher{last.answer.as_ref().filter(|answer|answer.reviewed).map(|answer|answer.blocks.as_slice()).unwrap_or(&last.blocks)}else{numbered_bodies.last().map(|(_,_,body)|body.as_slice()).unwrap_or(&last.blocks)};
-        let answer_space=!document.teacher&&last.kind==QuestionKind::Solution&&last.answer_lines>0;
-        if !answer_space&&crate::box_contract::ends_in_docx_table(tail){
+    if document.teacher && !document.answer_appendix.is_empty() {
+        blocks(&mut xml, &[Block::PageBreak], &mut figures)?;
+        paragraph(&mut xml,"参考答案",Some("PaperSection"))?;
+        blocks(&mut xml,&document.answer_appendix,&mut figures)?;
+        previous_table=crate::box_contract::ends_in_docx_table(&document.answer_appendix);
+    }
+    if previous_table {
             // Word requires a final paragraph after a table. An implicit Normal
             // paragraph can move the last image row or create an empty page.
             empty_picture_spacer(&mut xml,false)?;
-        }
     }
     xml.start("w:sectPr", &[])?;
     xml.empty(
@@ -144,7 +187,7 @@ pub fn docx_bytes_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> 
     xml.end("w:sectPr")?;
     xml.end("w:body")?;
     xml.end("w:document")?;
-    let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
+    let mut archive = ZipWriter::new(writer);
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     for (name, bytes) in [
@@ -180,7 +223,7 @@ pub fn docx_bytes_with_fonts(document: &ExportDocument, fonts: &ExportFonts) -> 
         archive.start_file(format!("word/media/image{}.png", index + 1), stored)?;
         archive.write_all(&figure.png)?;
     }
-    Ok(archive.finish()?.into_inner())
+    Ok(archive.finish()?)
 }
 
 fn blocks<'a>(
@@ -189,6 +232,34 @@ fn blocks<'a>(
     figures: &mut Vec<&'a crate::Figure>,
 ) -> Result<()> {
     blocks_with_leading(xml, content, figures, false,None,false)
+}
+
+/// A single full-width, zero-inset Word row binds heterogeneous blocks (including
+/// nested tables). Paragraph-only questions retain their natural document flow.
+fn start_question_row(xml: &mut Xml) -> Result<()> {
+    let width = mm_twips(xml.content_width_mm);
+    xml.start("w:tbl", &[])?;
+    xml.start("w:tblPr", &[])?;
+    xml.empty("w:tblW", &[("w:w", &width), ("w:type", "dxa")])?;
+    xml.empty("w:tblLayout", &[("w:type", "fixed")])?;
+    xml.start("w:tblCellMar", &[])?;
+    for edge in ["w:top", "w:left", "w:bottom", "w:right"] {
+        xml.empty(edge, &[("w:w", "0"), ("w:type", "dxa")])?;
+    }
+    xml.end("w:tblCellMar")?;
+    xml.end("w:tblPr")?;
+    xml.start("w:tblGrid", &[])?;
+    xml.empty("w:gridCol", &[("w:w", &width)])?;
+    xml.end("w:tblGrid")?;
+    xml.start("w:tr", &[])?;
+    xml.start("w:trPr", &[])?;
+    xml.empty("w:cantSplit", &[])?;
+    xml.end("w:trPr")?;
+    xml.start("w:tc", &[])?;
+    xml.start("w:tcPr", &[])?;
+    xml.empty("w:tcW", &[("w:w", &width), ("w:type", "dxa")])?;
+    xml.end("w:tcPr")?;
+    Ok(())
 }
 fn blocks_with_leading<'a>(
     xml: &mut Xml,
@@ -227,7 +298,8 @@ fn blocks_with_leading<'a>(
             && matches!(content.get(index+1),Some(Block::Paragraph{..}|Block::Formula{..}|Block::Table{..}));
         let picture_choice_intro = matches!(block, Block::Paragraph { .. })
             && (picture_choice_panel || matches!(content.get(index+1), Some(Block::Table { value }) if value.is_picture_options()));
-        let keep_next = xml.keep_with_next || tail || section_keep
+        let answer_heading = matches!(block, Block::AnswerHeading { .. });
+        let keep_next = answer_heading || xml.keep_with_next || tail || section_keep
             || opening_keep || picture_choice_intro
             // A free picture row is atomic on its own. Linking the preceding
             // subtask to the whole row pushes otherwise fitting text away.
@@ -247,12 +319,12 @@ fn blocks_with_leading<'a>(
                 blocks_with_leading(xml,content,figures,false,None,tail)?;
                 xml.flow_geometry=previous;
             }
-            Block::Paragraph { content } | Block::Caption { content } => {
+            Block::Paragraph { content } | Block::AnswerHeading { content } | Block::Caption { content } => {
                 xml.start("w:p", &[])?;
                 let leading=keep_leading&&index==0;
                 let tight=xml.tight_line_spacing&&matches!(block,Block::Paragraph{..})&&xml.flow_geometry.is_none()&&!xml.data_cell;
                 let right_answer=content.last().and_then(|i|if let Inline::AnswerSlot{right_align,..}=i{right_align.filter(|p|!p.follows_text())}else{None});
-                if tight || right_answer.is_some() || xml.flow_geometry.is_some() || keep_next || matches!(block, Block::Caption { .. }) || leading || before_figure || xml.compact_spacing || xml.data_cell {
+                if xml.keep_body_lines || tight || right_answer.is_some() || xml.flow_geometry.is_some() || keep_next || matches!(block, Block::Caption { .. }) || leading || before_figure || xml.compact_spacing || xml.data_cell {
                     xml.start("w:pPr", &[])?;
                     if tight { xml.empty("w:pStyle", &[("w:val", "TightPrintBody")])?; }
                     if let Some(position)=right_answer{
@@ -263,9 +335,11 @@ fn blocks_with_leading<'a>(
                     if keep_next && !xml.atomic_cell {
                         xml.empty("w:keepNext", &[])?;
                     }
-                    if picture_choice_intro && !xml.atomic_cell { xml.empty("w:keepLines", &[])?; }
+                    if (xml.keep_body_lines || picture_choice_intro) && !xml.atomic_cell { xml.empty("w:keepLines", &[])?; }
                     if leading{xml.empty("w:widowControl",&[])?;}
-                    if let Some((_,gap))=xml.flow_geometry {
+                    if answer_heading {
+                        xml.empty("w:spacing",&[("w:before","160"),("w:after","45")])?;
+                    } else if let Some((_,gap))=xml.flow_geometry {
                         // The box stores total measured height, not per-line leading.
                         xml.empty("w:spacing",&[("w:before",&mm_twips(gap)),("w:after","0"),("w:line","288"),("w:lineRule","auto")])?;
                     } else if xml.data_cell {
@@ -286,15 +360,16 @@ fn blocks_with_leading<'a>(
             }
             Block::Formula { value } => {
                 xml.start("w:p", &[])?;
-                if keep_next || xml.compact_spacing {
+                if xml.keep_body_lines || keep_next || xml.compact_spacing {
                     xml.start("w:pPr", &[])?;
                     if keep_next && !xml.atomic_cell{xml.empty("w:keepNext", &[])?;}
+                    if xml.keep_body_lines { xml.empty("w:keepLines", &[])?; }
                     if xml.compact_spacing{xml.empty("w:spacing",&[("w:before","0"),("w:after",&mm_twips(crate::page_fit::Spacing::reduced(xml.spacing_reduction,false).after_pt*25.4/72.))])?;}
                     xml.end("w:pPr")?;
                 }
                 xml.start("m:oMathPara", &[])?;
                 xml.start("m:oMathParaPr", &[])?;
-                xml.empty("m:jc", &[("m:val", "left")])?;
+                xml.empty("m:jc", &[("m:val", "center")])?;
                 xml.end("m:oMathParaPr")?;
                 xml.start("m:oMath", &[])?;
                 value.write_omml(xml)?;
@@ -482,7 +557,13 @@ fn table<'table>(
                     xml.data_cell=value.role==crate::TableRole::Data;
                     xml.content_width_mm=(width-2.*padding).max(1.);
                     let cell_leading=first_column&&(leading&&matches!(value.role,crate::TableRole::Layout|crate::TableRole::ShortFlow) || value.role==crate::TableRole::QuestionStack&&(leading||row_index>0));
+                    // Later rows in this stack start separate questions with their normal spacing.
+                    let outer_leading = xml.leading_gap_mm;
+                    if value.role == crate::TableRole::QuestionStack && row_index > 0 {
+                        xml.leading_gap_mm = None;
+                    }
                     blocks_with_leading(xml, &cell.content, figures,cell_leading,row_height,row_tail&&value.role==crate::TableRole::Layout)?;
+                    xml.leading_gap_mm = outer_leading;
                     xml.atomic_cell=inherited_atomic;
                     xml.data_cell=inherited_data_cell;
                     xml.content_width_mm=inherited_width;
@@ -643,7 +724,7 @@ fn can_coalesce_text(a: &str, b: &str, formatting: crate::TextFormatting) -> boo
     if !formatting.italic {
         return true;
     }
-    let is_upright = |c: char| c == '∥' || ('①'..='⑳').contains(&c);
+    let is_upright = |c: char| crate::relation_glyph(c).is_some() || ('①'..='⑳').contains(&c);
     (a.chars().all(is_upright) && b.chars().all(is_upright))
         || (!a.chars().any(is_upright) && !b.chars().any(is_upright))
 }
@@ -1103,6 +1184,7 @@ fn styles(fonts: &ExportFonts, spec: &crate::PrintLayoutSpec) -> Result<Vec<u8>>
         ("TightPrintBody", body_sz.as_str()),
         ("Title", title_sz.as_str()),
         ("QuestionHeading", body_sz.as_str()),
+        ("PaperSection", body_sz.as_str()),
         ("Footer", footer_sz.as_str()),
     ] {
         xml.start("w:style", &[("w:type", "paragraph"), ("w:styleId", name)])?;
@@ -1118,27 +1200,21 @@ fn styles(fonts: &ExportFonts, spec: &crate::PrintLayoutSpec) -> Result<Vec<u8>>
             xml.empty("w:autoSpaceDE", &[("w:val", "0")])?;
             xml.empty("w:autoSpaceDN", &[("w:val", "0")])?;
         }
-        xml.empty(
-            "w:spacing",
-            &[
-                (
-                    "w:after",
-                    if name == "Footer" {
-                        "0"
-                    } else if name == "Title" {
-                        "283"
-                    } else {
-                        "60"
-                    },
-                ),
-                ("w:line", if name == "TightPrintBody" { &tight_line } else { &normal_line }),
-                ("w:lineRule", "auto"),
-            ],
-        )?;
+        let section_before = (crate::layout_spec::SECTION_BEFORE_PT * 20).to_string();
+        let section_after = (crate::layout_spec::SECTION_AFTER_PT * 20).to_string();
+        let mut spacing = vec![
+            ("w:after", match name { "Footer" => "0", "Title" => "283", "PaperSection" => &section_after, _ => "60" }),
+            ("w:line", if name == "TightPrintBody" { &tight_line } else { &normal_line }),
+            ("w:lineRule", "auto"),
+        ];
+        if name == "PaperSection" {
+            spacing.push(("w:before", &section_before));
+        }
+        xml.empty("w:spacing", &spacing)?;
         if name == "Title" {
             xml.empty("w:jc", &[("w:val", "center")])?;
         }
-        if matches!(name, "Title" | "QuestionHeading") {
+        if matches!(name, "Title" | "QuestionHeading" | "PaperSection") {
             xml.empty("w:keepNext", &[])?;
         }
         xml.end("w:pPr")?;
@@ -1154,7 +1230,7 @@ fn styles(fonts: &ExportFonts, spec: &crate::PrintLayoutSpec) -> Result<Vec<u8>>
         xml.empty("w:color", &[("w:val", "000000")])?;
         xml.empty("w:sz", &[("w:val", size)])?;
         xml.empty("w:szCs", &[("w:val", size)])?;
-        if name == "Title" {
+        if matches!(name, "Title" | "PaperSection" | "QuestionHeading") {
             xml.empty("w:b", &[])?;
         }
         xml.end("w:rPr")?;
@@ -1250,7 +1326,7 @@ struct EmbeddedFont<'a> {
 type CachedOdttfKey = (&'static str, usize, [u8; 32]);
 
 fn write_precompressed_odttf(
-    archive: &mut ZipWriter<Cursor<Vec<u8>>>,
+    archive: &mut ZipWriter<impl Write+std::io::Seek>,
     font: &EmbeddedFont<'_>,
     options: SimpleFileOptions,
 ) -> Result<()> {
@@ -1385,6 +1461,25 @@ fn font_relationships(embedded: &[EmbeddedFont<'_>]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::obfuscate_prefix;
+
+    #[test]
+    fn stream_matches_memory_members(){
+        let doc=crate::prototype_document();
+        let bytes=super::docx_bytes(&doc).unwrap();
+        let mut memory=zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let file=tempfile::tempfile().unwrap();
+        let mut disk=zip::ZipArchive::new(super::stream_docx(&doc,&crate::ExportFonts::default(),file).unwrap()).unwrap();
+        assert_eq!(memory.len(),disk.len());
+        for i in 0..memory.len(){
+            use std::io::Read;
+            let mut member=memory.by_index(i).unwrap();
+            let mut other=disk.by_name(member.name()).unwrap();
+            let (mut a,mut b)=(Vec::new(),Vec::new());
+            member.read_to_end(&mut a).unwrap();
+            other.read_to_end(&mut b).unwrap();
+            assert_eq!(a,b,"{}",member.name());
+        }
+    }
 
     #[test]
     fn font_obfuscation_reverses_the_guid_bytes_in_the_ecma_example() {

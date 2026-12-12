@@ -303,6 +303,10 @@ pub(crate) fn project_question_tracking_catalog(
     identity: i64,
     record: &Value,
 ) -> Result<bool, CoreError> {
+    project_edit(connection,identity,record,None)
+}
+
+pub(crate) fn project_edit(connection:&Connection,identity:i64,record:&Value,previous:Option<&Value>)->Result<bool,CoreError>{
     if crate::curriculum::exists(connection,"retrieval_profiles")? { crate::retrieval::refresh_question(connection,record)?; }
     let mut catalog = crate::course_catalog::navigation_record(record);
     catalog["id"] = identity.into();
@@ -316,8 +320,7 @@ pub(crate) fn project_question_tracking_catalog(
         .optional()?;
     let catalog_changed = existing_catalog.as_deref() != Some(encoded_catalog.as_str());
     if catalog_changed {
-        connection.execute(
-            "INSERT INTO question_catalog(question_id,payload) VALUES (?,?) ON CONFLICT(question_id) DO UPDATE SET payload=excluded.payload",
+        connection.prepare_cached("INSERT INTO question_catalog(question_id,payload) VALUES (?,?) ON CONFLICT(question_id) DO UPDATE SET payload=excluded.payload")?.execute(
             params![identity, encoded_catalog],
         )?;
     }
@@ -333,12 +336,11 @@ pub(crate) fn project_question_tracking_catalog(
         text_field(record, "notes"),
         tags.join(" ")
     ));
-    connection.execute(
-        "INSERT INTO question_index(question_id,category,chapter,lesson,section,question_type,difficulty,source_order,search_text) \
+    connection.prepare_cached("INSERT INTO question_index(question_id,category,chapter,lesson,section,question_type,difficulty,source_order,search_text) \
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) \
          ON CONFLICT(question_id) DO UPDATE SET category=excluded.category,chapter=excluded.chapter,\
          lesson=excluded.lesson,section=excluded.section,question_type=excluded.question_type,\
-         difficulty=excluded.difficulty,source_order=excluded.source_order,search_text=excluded.search_text",
+         difficulty=excluded.difficulty,source_order=excluded.source_order,search_text=excluded.search_text")?.execute(
         params![
             identity,
             text_field(record, "group"),
@@ -355,21 +357,25 @@ pub(crate) fn project_question_tracking_catalog(
         ("knowledge", "question_knowledge"),
         ("methods", "question_methods"),
     ] {
-        connection.execute(
-            &format!("DELETE FROM {table} WHERE question_id=?"),
+        connection.prepare_cached(&format!("DELETE FROM {table} WHERE question_id=?"))?.execute(
             [identity],
         )?;
         if let Some(values) = record.get(field).and_then(Value::as_array) {
             for value in values.iter().filter_map(Value::as_str) {
-                connection.execute(
-                    &format!("INSERT OR IGNORE INTO {table}(question_id,value) VALUES (?,?)"),
+                connection.prepare_cached(&format!("INSERT OR IGNORE INTO {table}(question_id,value) VALUES (?,?)"))?.execute(
                     params![identity, value],
                 )?;
             }
         }
     }
     refresh_tags(connection, Some(identity))?;
-    document::project(connection, identity, record)?;
+    // Exact equality of every other field is stronger than comparing a body hash.
+    let unchanged=previous.and_then(Value::as_object).zip(record.as_object()).is_some_and(|(old,new)|{
+        old.keys().chain(new.keys()).all(|k|matches!(k.as_str(),"id"|"revision"|"updated_at"|"reviewed"|"answer_reviewed"|"notes"|"difficulty") || old.get(k)==new.get(k))
+    });
+    if !unchanged || !connection.prepare_cached("SELECT EXISTS(SELECT 1 FROM question_documents JOIN question_geometry USING(question_id) WHERE question_id=?)")?.query_row([identity],|r|r.get::<_,bool>(0))? {
+        document::project(connection, identity, record)?;
+    }
     crate::curriculum::project(connection, identity, record)?;
     Ok(catalog_changed)
 }
@@ -537,11 +543,16 @@ fn list_internal(
         params_from_iter(arguments.iter()),
         |row| row.get(0),
     )?;
+    let offset = page.saturating_sub(1).saturating_mul(page_size);
+    if offset >= total {
+        return Ok(QuestionPage { items: Vec::new(), total, page, page_size });
+    }
     arguments.push(page_size.into());
-    arguments.push(page.saturating_sub(1).saturating_mul(page_size).into());
+    arguments.push(offset.into());
     let mut statement = connection.prepare(&format!(
-        "SELECT q.id,q.payload FROM question_index p JOIN questions q ON q.id=p.question_id \
-         WHERE {condition} ORDER BY p.question_id DESC LIMIT ? OFFSET ?"
+        "SELECT q.id,q.payload FROM (SELECT p.question_id FROM question_index p
+         WHERE {condition} ORDER BY p.question_id DESC LIMIT ? OFFSET ?) p
+         JOIN questions q ON q.id=p.question_id ORDER BY p.question_id DESC"
     ))?;
     let mut rows = statement.query(params_from_iter(arguments.iter()))?;
     let mut items = Vec::new();
@@ -567,6 +578,37 @@ mod tests {
     use crate::casefold_data::{CASEFOLD_MAPPING, CASEFOLD_UNICODE_VERSION};
     use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn edit_matches_full_rebuild(){
+        use serde_json::json;
+        let dir=tempfile::tempdir().unwrap();
+        let w=crate::Workspace::open(crate::WorkspaceConfig::new(dir.path().join("bank")).unwrap()).unwrap();
+        let q=w.question_insert(json!({"source_key":"test:edit","stem_html":"<p>计算平方</p>"})).unwrap();
+        let id=q["id"].as_i64().unwrap();
+        let mut db=w.connection().unwrap();
+        let tx=db.transaction().unwrap();
+        tx.execute_batch("CREATE TEMP TABLE touched(id); CREATE TEMP TRIGGER touch AFTER UPDATE ON question_documents BEGIN INSERT INTO touched VALUES(new.question_id); END;").unwrap();
+        for body in [false,true] {
+            let old=crate::learning::question_record(&tx,id).unwrap();
+            let mut next=old.clone();
+            next.as_object_mut().unwrap().remove("id");
+            if body {next["stem_html"]=json!("<p>求值<math><mi>x</mi></math><img src='/assets/a.png'></p>");}
+            else {next["notes"]=json!("复核");next["difficulty"]=json!(3);}
+            tx.execute("UPDATE questions SET payload=? WHERE id=?",rusqlite::params![next.to_string(),id]).unwrap();
+            super::project_edit(&tx,id,&next,Some(&old)).unwrap();
+            assert_eq!(tx.query_row("SELECT count(*) FROM touched",[],|r|r.get::<_,i64>(0)).unwrap(),i64::from(body));
+            let tables=["question_catalog","question_index","question_geometry","question_documents","question_postings","question_formulas","question_formula_roles","practice_materials","question_knowledge","question_methods","question_tags","question_curriculum"];
+            for table in tables {tx.execute_batch(&format!("CREATE TEMP TABLE before_{table} AS SELECT * FROM {table}")).unwrap();}
+            super::rebuild(&tx).unwrap();
+            for table in tables {
+                for (a,b) in [("before_",""),("","before_")] {
+                    assert!(!tx.query_row(&format!("SELECT EXISTS(SELECT * FROM {a}{table} EXCEPT SELECT * FROM {b}{table})"),[],|r|r.get::<_,bool>(0)).unwrap(),"{table}");
+                }
+                tx.execute_batch(&format!("DROP TABLE before_{table}")).unwrap();
+            }
+        }
+    }
 
     #[test]
     fn every_unicode_scalar_matches_the_locked_python_unicode15_baseline() {

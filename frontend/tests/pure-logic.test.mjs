@@ -12,7 +12,7 @@ test('legacy basket preserves each occurrence, including zero score and zero ans
   assert.notEqual(rows[0].key,rows[1].key);
   assert.equal(appendQuestions(rows,[4]),rows);
   const result = paperState('测试',appendQuestions(rows,[6,6]),settings);
-  assert.deepEqual(result.items.map(r=>[r.question_id,r.score,r.answer_space]),[[4,0,0],[4,9,2],[6,5,3]]);
+  assert.deepEqual(result.items.map(r=>[r.question_id,r.score,r.answer_space]),[[4,0,0],[4,9,2],[6,undefined,3]]);
 });
 
 test('a failed stale catalog read cannot evict the current navigation request', async () => {

@@ -9,6 +9,7 @@ use crate::{
     },
 };
 use math_bank_core::print_rules::PrintMetrics;
+use math_bank_core::print_rules::short_figure_rows::{MAX_SHARED_PICTURES, MAX_SHARED_SPAN};
 use std::collections::HashMap;
 
 pub(crate) struct SharedRowRule;
@@ -29,7 +30,7 @@ impl QuestionLayoutRule for SharedRowRule {
         }
         let n = ctx.doc.questions.len();
         let mut owners = vec![anchor];
-        for end in anchor + 2..=(anchor + 4).min(n) {
+        for end in anchor + 2..=(anchor + MAX_SHARED_SPAN).min(n) {
             let j = end - 1;
             if ctx.blocked[j]
                 || !same_context(ctx.doc, anchor, j)
@@ -38,6 +39,7 @@ impl QuestionLayoutRule for SharedRowRule {
                 break;
             }
             if ctx.anatomy.single.contains_key(&j) {
+                if owners.len() == MAX_SHARED_PICTURES { break; }
                 owners.push(j);
             } else if !plain_neighbour(&ctx.doc.questions[j]) {
                 break;
@@ -57,7 +59,7 @@ impl QuestionLayoutRule for SharedRowRule {
 
         // Compose a local band with a proposed following shared row.
         let mut owners = Vec::new();
-        for end in anchor + 2..=(anchor + 5).min(n) {
+        for end in anchor + 2..=(anchor + 1 + MAX_SHARED_SPAN).min(n) {
             let j = end - 1;
             if ctx.blocked[j]
                 || !same_context(ctx.doc, anchor, j)
@@ -66,6 +68,7 @@ impl QuestionLayoutRule for SharedRowRule {
                 break;
             }
             if ctx.anatomy.single.contains_key(&j) {
+                if owners.len() == MAX_SHARED_PICTURES { break; }
                 owners.push(j);
             } else if !plain_neighbour(&ctx.doc.questions[j]) {
                 break;
@@ -167,8 +170,17 @@ pub(crate) fn apply_shared_row(
         .iter()
         .map(|i| anatomy.units.get(i).copied())
         .collect::<Option<Vec<_>>>()?;
+    // Keep all automatic diagrams inside their allocated cells. Try the
+    // largest permitted whole-percent scale only when their native widths
+    // plus the three (or fewer) gutters exceed the text column.
+    let picture_width = body_width - row_gap * (owners.len() - 1) as f64;
+    let scale = ((100. * picture_width / widths.iter().sum::<f64>()) + 1e-8).floor().min(100.) as u8;
+    if scale < doc.layout_spec.auto_picture_scale_range.0 || (scale < 100 && owners.len() < MAX_SHARED_PICTURES) {
+        return None;
+    }
+    let widths = widths.iter().map(|w| w * f64::from(scale) / 100.).collect::<Vec<_>>();
     let columns =
-        math_bank_core::print_rules::figure_size::spread_figure_columns_mm(&widths, &units, body_width)?;
+        math_bank_core::print_rules::figure_size::spread_figure_columns_with_gap_mm(&widths, &units, body_width, row_gap)?;
     let mut row = Vec::new();
     let mut grid = Vec::new();
     for (offset, q) in result.iter_mut().enumerate() {
@@ -184,7 +196,7 @@ pub(crate) fn apply_shared_row(
             row.push(cell(vec![]));
         }
         grid.push(columns[i]);
-        row.push(cell(p.picture.clone()));
+        row.push(cell(p.scaled(scale).picture));
     }
     result[0].figure_group_start = true;
     result[0].keep_figure_group = true;
@@ -207,7 +219,7 @@ pub(crate) fn page_row_candidate(
     end: usize,
     metrics: &(impl PrintMetrics + ?Sized),
 ) -> Option<(ExportDocument, u8)> {
-    if !(2..=4).contains(&(end - first)) || document.teacher {
+    if !(2..=MAX_SHARED_SPAN).contains(&(end - first)) || document.teacher {
         return None;
     }
     let (mut start, mut stop) = (first, end);
@@ -277,7 +289,7 @@ pub(crate) fn page_row_candidate(
         }
         candidate.questions[i] = restored;
     }
-    if owners.len() < 2
+    if !(2..=MAX_SHARED_PICTURES).contains(&owners.len())
         || owners.first().copied() != Some(first)
         || owners.last().copied() != Some(end - 1)
     {

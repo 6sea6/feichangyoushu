@@ -71,7 +71,7 @@ fn share_column(table:&mut crate::Table,metrics:&(impl PrintMetrics + ?Sized)){
 }
 fn slots(body:&mut [Block],f:&mut impl FnMut(&mut Option<AnswerAlignment>)){
     for block in body{match block{
-        Block::Paragraph{content}|Block::Caption{content}=>for inline in content{if let Inline::AnswerSlot{right_align,..}=inline{f(right_align);}},
+        Block::Paragraph{content}|Block::AnswerHeading{content}|Block::Caption{content}=>for inline in content{if let Inline::AnswerSlot{right_align,..}=inline{f(right_align);}},
         Block::FlowBox{content,..}=>slots(content,f),
         Block::Table{value}=>for cell in value.rows.iter_mut().flatten(){slots(&mut cell.content,f);},
         _=>{},

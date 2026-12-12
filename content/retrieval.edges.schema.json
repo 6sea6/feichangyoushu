@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "entries"
+  ],
+  "properties": {
+    "format": {
+      "const": "math-bank-edges"
+    },
+    "version": {
+      "const": 1
+    },
+    "entries": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_key",
+          "source_scope",
+          "target_key",
+          "target_scope",
+          "reason_zh",
+          "judged_at",
+          "provenance",
+          "tier",
+          "diff_zh",
+          "source_digest",
+          "source_asset_hashes",
+          "target_digest",
+          "target_asset_hashes"
+        ],
+        "properties": {
+          "source_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "source_scope": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "target_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "target_scope": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "reason_zh": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "judged_at": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "provenance": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "tier": {
+            "enum": [
+              "equivalent",
+              "variant",
+              "related",
+              "reject"
+            ]
+          },
+          "diff_zh": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "source_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "source_asset_hashes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "target_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "target_asset_hashes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

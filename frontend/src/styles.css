@@ -13,3 +13,11 @@
 @import "./styles/import-review.css";
 @import "./styles/desktop.css";
 @import "./styles/confirmations.css";
+
+/* Use the same complete circled-number family as classroom and print. */
+@font-face {
+  font-family: "STIX Two Math";
+  src: local("STIX Two Math"), url("../../crates/desktop/resources/fonts/stix-two-math/STIXTwoMath-Regular.otf") format("opentype");
+  unicode-range: U+2460-2473;
+  font-display: swap;
+}

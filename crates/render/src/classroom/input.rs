@@ -122,7 +122,7 @@ impl ClassroomDocument {
                 })
                 .unwrap_or_else(|| (index + 1).to_string());
             let path: Vec<NavigationNode> =
-                serde_json::from_value(catalog.navigation_path(question).map_err(invalid)?)
+                serde_json::from_value(Value::Array(catalog.display_navigation_path(question).map_err(invalid)?))
                     .map_err(invalid)?;
             let source =
                 serde_json::from_value(catalog.navigation_source(question).map_err(invalid)?)

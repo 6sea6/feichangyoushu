@@ -4,6 +4,7 @@ use crate::{CoreError, Workspace};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashSet,HashMap};
+mod exam;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -56,25 +57,30 @@ pub struct ExportInput {
     pub questions: Vec<Value>,
 }
 
+/// Effective item mark beside the number. Uniform sections state it in their title.
+pub fn question_number_score(question: &Value) -> Option<&Value> {
+    question.get("score").filter(|score| !score.is_null() && question["_print_score_in_heading"] != true)
+}
+
 impl ExportInput {
     /// Catalog HTML is one classroom; printed downloads are one file per
     /// logical lesson. A composed basket always remains one paper.
+    pub fn is_multi_file_download(&self)->bool {
+        if self.request.format==ExportFormat::Html || !matches!(self.request.source,ExportSource::Catalog{..}) {return false;}
+        let mut keys=self.questions.iter().map(exam::lesson_key);
+        keys.next().is_some_and(|first|keys.any(|key|key!=first))
+    }
     pub fn download_files(&self)->Vec<Self> {
         if self.request.format==ExportFormat::Html || !matches!(self.request.source,ExportSource::Catalog{..}) {return vec![self.clone()];}
         let mut groups:Vec<Vec<Value>>=vec![];let mut positions=HashMap::new();
         for q in &self.questions {
-            let path=q["catalog_path"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-            let lesson=path.iter().position(|n|n["kind"]=="lesson");
-            let key=if let Some(index)=lesson {
-                json!(path[..=index].iter().map(|n|json!([n["kind"],n["id"]])).collect::<Vec<_>>()).to_string()
-            }else if q["source_lesson"].as_str().is_some_and(|s|!s.is_empty()) {
-                json!([q["course_id"],q["source_chapter"],q["source_lesson"]]).to_string()
-            }else {json!(path.iter().filter(|n|n["kind"]!="section"&&n["kind"]!="topic").map(|n|json!([n["kind"],n["id"]])).collect::<Vec<_>>()).to_string()};
+            let key=exam::lesson_key(q);
             let index=*positions.entry(key).or_insert_with(||{groups.push(vec![]);groups.len()-1});
             groups[index].push(q.clone());
         }
         if groups.len()<2{return vec![self.clone()];}
-        groups.into_iter().map(|questions|{
+        groups.into_iter().map(|mut questions|{
+            if questions[0]["_print_complete_exam"] == true { exam::group_questions(&mut questions); }
             let title=questions[0]["catalog_path"].as_array().and_then(|p|p.iter().find(|n|n["kind"]=="lesson")).and_then(|n|n["title"].as_str()).filter(|s|!s.trim().is_empty()).map(str::to_owned).unwrap_or_else(||catalog_title(&questions));
             let mut request=self.request.clone();request.source=ExportSource::Catalog{question_ids:questions.iter().filter_map(|q|q["id"].as_i64()).collect()};request.title=Some(title.clone());
             Self{filename:format!("{}.{}",download_stem(&title),request.format.extension()),request,title,settings:self.settings.clone(),questions}
@@ -102,11 +108,15 @@ impl Workspace {
                 }
                 let mut seen = HashSet::new();
                 let mut questions = Vec::new();
-                for identity in question_ids {
-                    positive(*identity)?;
-                    if seen.insert(*identity) {
-                        let mut question = learning::question_record(&transaction, *identity)?;
-                        question["_print_source_answer_space"] = question["answer_space"].clone();
+                let mut query=transaction.prepare_cached("SELECT id,payload FROM questions WHERE id IN (SELECT value FROM json_each(?))")?;
+                for chunk in question_ids.chunks(256) {
+                    let mut rows=query.query_map([serde_json::to_string(chunk)?],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<HashMap<_,_>>>()?;
+                    for &identity in chunk {
+                        positive(identity)?;
+                        if !seen.insert(identity) {continue;}
+                        let payload=rows.remove(&identity).ok_or(CoreError::NotFound(identity))?;
+                        let mut question=crate::workspace::decode_question(identity,&payload)?;
+                        question["_print_source_answer_space"]=question["answer_space"].clone();
                         questions.push(question);
                     }
                 }
@@ -129,12 +139,26 @@ impl Workspace {
         // Source selection supplies content and item overrides only. Defaults and
         // explicit request overrides have identical meaning at every entry point.
         normalize_export_settings(&mut settings, request.settings.as_ref())?;
+        let print = request.format != ExportFormat::Html;
+        let catalog = matches!(request.source, ExportSource::Catalog { .. });
+        let complete = if print && catalog {
+            exam::complete_lessons(&transaction, &questions)?
+        } else { HashSet::new() };
         for question in &mut questions {
             crate::retrieval::prepare_export(&transaction, question, &self.config().assets_path(), request.teacher)?;
-            if question.get("score").is_none_or(Value::is_null) {
-                if let Some(score) = settings.get("default_score") {
-                    question["score"] = score.clone();
+            let complete_exam = !complete.is_empty() && complete.contains(&exam::lesson_key(question));
+            if let Some(row) = question.as_object_mut() {
+                row.remove("_print_section_heading");
+                row.remove("_print_score_in_heading");
+                row.remove("_print_complete_exam");
+                if print && catalog && !complete_exam {
+                    row.remove("score");
                 }
+            }
+            if print && !catalog {
+                question["score"] = question["_print_source_score"].take();
+            } else if complete_exam {
+                question["_print_complete_exam"] = true.into();
             }
             if settings["space_mode"] == "manual" {
                 if question.get("answer_space").is_none_or(Value::is_null) {
@@ -155,6 +179,9 @@ impl Workspace {
             .take(200)
             .collect::<String>();
         let filename = format!("{}.{}", download_stem(&title), request.format.extension());
+        if print && (!catalog || complete.len() == 1 && questions.iter().all(|q| q["_print_complete_exam"] == true)) {
+            exam::group_questions(&mut questions);
+        }
         transaction.commit()?;
         Ok(ExportInput {
             request: request.clone(),
@@ -172,6 +199,11 @@ fn normalize_export_settings(settings: &mut Value, overrides: Option<&Value>) ->
     if let Some(overrides) = overrides {
         object.extend(overrides.as_object().ok_or_else(invalid)?.clone());
     }
+    if let Some(layout) = object.get("answer_layout") {
+        if !matches!(layout.as_str(),Some("inline_full"|"end_full"|"end_compact")) {
+            return Err(CoreError::InvalidInput("答案排布无效".into()));
+        }
+    }
     let mode = object.entry("space_mode").or_insert_with(|| json!("auto"));
     if mode != "auto" && mode != "manual" {
         return Err(CoreError::InvalidInput("答题空间模式无效".into()));
@@ -188,10 +220,7 @@ fn catalog_title(questions: &[Value]) -> String {
     let paths = questions
         .iter()
         .map(|question| {
-            question["catalog_path"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or(&[])
+            crate::course_catalog::display_path(question["catalog_path"].as_array().cloned().unwrap_or_default())
         })
         .collect::<Vec<_>>();
     let length = paths.iter().map(|path| path.len()).min().unwrap_or(0);
@@ -208,7 +237,7 @@ fn catalog_title(questions: &[Value]) -> String {
         common.push(first);
     }
     if let Some(title) = common.iter().rev().find_map(|entry| {
-        if ["topic", "lesson", "chapter", "course"].contains(&entry["kind"].as_str().unwrap_or(""))
+        if ["topic", "lesson", "chapter", "course", "term"].contains(&entry["kind"].as_str().unwrap_or(""))
         {
             entry["title"].as_str().filter(|title| !title.is_empty())
         } else {

@@ -179,6 +179,7 @@ fn legacy_tables_and_unknown_payload_fields_survive_rebuild_and_base_backup() {
             "jobs",
             "mistakes",
             "questions",
+            "recommendation_edges",
             "recommendation_feedback",
             "retrieval_profiles",
             "settings",

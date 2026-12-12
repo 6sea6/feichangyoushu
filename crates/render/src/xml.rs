@@ -16,6 +16,7 @@ pub(crate) struct Xml {
     pub math_font: &'static str,
     pub fit_identifier:u32,
     pub keep_with_next:bool,
+    pub keep_body_lines:bool,
     pub end_figure_group:bool,
     pub compact_spacing:bool,
     pub spacing_reduction:u8,
@@ -46,7 +47,7 @@ impl Xml {
             latin_font: "Times New Roman",
             math_font: "Cambria Math",
             fit_identifier:0,
-            keep_with_next:false,end_figure_group:false,compact_spacing:false,spacing_reduction:0,tight_line_spacing:false,keep_short_intro:false,data_cell:false,
+            keep_with_next:false,keep_body_lines:false,end_figure_group:false,compact_spacing:false,spacing_reduction:0,tight_line_spacing:false,keep_short_intro:false,data_cell:false,
             content_width_mm:175.,
             body_font_pt:10.5,
             caption_font_pt:9.0,
@@ -77,7 +78,26 @@ impl Xml {
         Ok(value)
     }
 
-    pub fn font_runs(&self,text:&str)->Vec<(String,Option<&'static str>)>{let mut runs:Vec<(String,Option<&'static str>)>=vec![];for character in text.chars(){let family=if character=='∥'{Some(self.chinese_font)}else{self.glyph_fallbacks.get(&character).copied().or_else(||('①'..='⑳').contains(&character).then_some(self.chinese_font))};if let Some((text,_))=runs.last_mut().filter(|(_,previous)|*previous==family){text.push(character);}else{runs.push((character.to_string(),family));}}runs}
+    pub fn font_runs(&self, text: &str) -> Vec<(String, Option<&'static str>)> {
+        let mut runs: Vec<(String, Option<&'static str>)> = Vec::new();
+        let mut previous_relation = false;
+        for character in text.chars() {
+            let relation = crate::relation_glyph(character);
+            let family = if relation.is_some() {
+                Some(self.chinese_font)
+            } else {
+                self.glyph_fallbacks.get(&character).copied()
+                    .or_else(|| ('①'..='⑳').contains(&character).then_some(self.chinese_font))
+            };
+            if let Some((run, _)) = runs.last_mut().filter(|(_, previous)| !previous_relation && relation.is_none() && *previous == family) {
+                run.push(character);
+            } else {
+                runs.push((relation.unwrap_or(character).to_string(), family));
+            }
+            previous_relation = relation.is_some();
+        }
+        runs
+    }
 
     pub fn start(&mut self, name: &str, attributes: &[(&str, &str)]) -> io::Result<()> {
         let mut element = BytesStart::new(name);

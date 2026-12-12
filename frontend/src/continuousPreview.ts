@@ -1,5 +1,6 @@
 import {sanitizePreviewBody} from './previewHtml';
 import {displayAssetSource, previewAssetBase} from './displayAssets';
+import {fourOptionLongEdgePx} from './previewStyles';
 export {continuousPreviewCss} from './previewStyles';
 
 type FigureHint = {id: string; role?: string; complexity?: string; panel_grid?: {rows: number; columns: number}};
@@ -19,9 +20,9 @@ function markFigureSizes(body: HTMLElement, question: PreviewQuestion, assetBase
   const hints = question.print_layout?.figures || [];
   const kind = question.preview_question_type || question.question_type;
   const references = screenReferences[kind === '选择题' || kind === '填空题' ? 'short' : 'solution'];
-  body.querySelectorAll<HTMLElement>('.figure-group img, .figure-group > svg').forEach(image => {
+  body.querySelectorAll<HTMLElement>(':is(.figure-group,.option-figure) img, :is(.figure-group,.option-figure) > svg').forEach(image => {
     if (image.closest('.source-panel')) return;
-    const group = image.closest('.figure-group')!;
+    const group = image.closest('.figure-group,.option-figure')!;
     const id = image.getAttribute('data-figure-id') || group.getAttribute('data-figure-id');
     const matches = (page?.figures || []).filter(f => displayAssetSource(f.src, assetBase) === image.getAttribute('src') && (!id || f.id === id));
     // An edited or ambiguous reference must never borrow another picture's hint.
@@ -67,8 +68,9 @@ function planFigureSizes(question: HTMLElement) {
     const shortSide = !option && ['composite', 'flowchart'].includes(image.dataset.previewRole || '');
     const unit = hasPanels ? Math.max(width / columns, height / rows)
       : shortSide ? Math.min(width, height) : Math.max(width, height);
-    const scale = reference / unit;
-    const group = image.closest<HTMLElement>('.figure-group');
+    const edge = image.closest('.four-figure-options') ? Math.min(reference, fourOptionLongEdgePx) : reference;
+    const scale = edge / unit;
+    const group = image.closest<HTMLElement>('.figure-group,.option-figure');
     if (!group) return [];
     return [{image, group, width: width * scale, height: height * scale, widthLimit: 340 * columns, heightLimit: 340 * rows}];
   });
@@ -620,6 +622,7 @@ export function preparePreview(input?: PreparedPreview | string, previewId?: str
   if (input && typeof input === 'object' && preparedBodies.has(input)) return input;
   const source = typeof input === 'string' && input || '<p style="color:#87968e">暂无内容</p>';
   const body = sanitizePreviewBody(source, previewAssetBase(previewId));
+  groupFigureOptions(body, true);
   if (body.querySelector('mtable')) alignMathSystemLabels(body);
   return preparedBody(body);
 }
@@ -631,6 +634,39 @@ export function previewMarkup(preview: PreparedPreview): string {
 export function mountPreview(target: HTMLElement, preview: PreparedPreview): void {
   const body = preparedBodies.get(preview);
   target.replaceChildren(...Array.from(body?.childNodes ?? [], node => target.ownerDocument.importNode(node, true)));
+}
+
+// Legacy slides store consecutive option figures beside the text. Newer markup
+// may already wrap them. Keep the labels with their pictures in both previews.
+function groupFigureOptions(body: HTMLElement, fourOnly = false) {
+  for (const first of body.querySelectorAll('.option-figure')) {
+    if (first.closest('.source-panel') || first.previousElementSibling?.matches('.option-figure')) continue;
+    const cells: Element[] = [];
+    for (let cell: Element | null = first; cell?.matches('.option-figure'); cell = cell.nextElementSibling) cells.push(cell);
+    const four = cells.length === 4 && cells.every(cell => cell.querySelectorAll('img,svg').length === 1);
+    if (fourOnly && !four) continue;
+    let row = first.parentElement!;
+    if (!row.matches('.options,.graphic-options,.continuous-options') || row.children.length !== cells.length) {
+      row = document.createElement('div');
+      first.before(row);
+      row.append(...cells);
+    }
+    row.classList.add('continuous-options');
+    if (!four) continue;
+    row.classList.add('four-figure-options');
+    row.style.removeProperty('grid-template-columns');
+    for (const cell of cells) {
+      const image = cell.querySelector<HTMLElement>('img,svg')!;
+      const bounds = image instanceof SVGSVGElement ? image.viewBox.baseVal : undefined;
+      const width = bounds?.width || Number(image.getAttribute('width'));
+      const height = bounds?.height || Number(image.getAttribute('height'));
+      if (width > 0 && height > 0) {
+        const fraction = width / Math.max(width, height);
+        // Also works before image decode and in a script-free comparison iframe.
+        image.style.setProperty('--preview-option-width', `min(${fraction * 100}%, ${fraction * fourOptionLongEdgePx}px)`);
+      }
+    }
+  }
 }
 
 export function prepareContinuousQuestion(question: PreviewQuestion, previewId?: string): PreparedPreview {
@@ -698,32 +734,23 @@ export function prepareContinuousQuestion(question: PreviewQuestion, previewId?:
       const group = document.createElement('div'); group.className = 'continuous-text-options';
       first.before(group); group.append(...options);
     });
+    // Discard slide coordinates before moving any rail out of the source body.
+    // Otherwise its old inline width can reserve space beside the fitted image.
+    body.querySelectorAll<HTMLElement>('*').forEach(el => {
+      if (el.closest('math,svg') || el.matches('math,svg')) return;
+      ['height','min-height','max-height','top','left','right','bottom','position','transform','padding-top','padding-bottom','margin-top','margin-bottom','width'].forEach(prop => el.style.removeProperty(prop));
+      if (!el.getAttribute('style')) el.removeAttribute('style');
+    });
+    groupFigureOptions(body);
     body.querySelectorAll('.figure-group').forEach(group => {
       const imgs = Array.from(group.querySelectorAll('img,svg')).filter(image => !image.parentElement?.closest('svg'));
       // Extract independent figures only; source-page screenshots remain with their transcription.
-      if (group.matches('.option-figure') || group.closest('.source-panel') || !imgs.length) return;
+      if (group.closest('.option-figure,.source-panel') || !imgs.length) return;
       const caption = Array.from(group.querySelectorAll('.figure-caption,figcaption')).map(signature).join('');
       const keys = imgs.map(img => `${img.tagName.toLowerCase() === 'svg' ? signature(img) : img.getAttribute('src') || ''}\u0000${caption}`);
       if (keys.every(key => images.has(key))) { group.remove(); return; }
       if (keys.some(key => images.has(key))) return; // Preserve mixed/new image groups intact.
       keys.forEach(key => images.add(key)); figures.append(group);
-    });
-    // Option diagrams belong to their answers, in source order, rather than the figure rail.
-    body.querySelectorAll('.option-figure').forEach(first => {
-      if (first.closest('.continuous-options')) return;
-      const options = document.createElement('div'); options.className = 'continuous-options';
-      first.before(options);
-      let option: Element | null = first;
-      while (option?.matches('.option-figure')) {
-        const next: Element | null = option.nextElementSibling;
-        options.append(option);
-        option = next;
-      }
-    });
-    body.querySelectorAll<HTMLElement>('*').forEach(el => {
-      if (el.closest('math,svg') || el.matches('math,svg')) return;
-      ['height','min-height','max-height','top','left','right','bottom','position','transform','padding-top','padding-bottom','margin-top','margin-bottom','width'].forEach(prop => el.style.removeProperty(prop));
-      if (!el.getAttribute('style')) el.removeAttribute('style');
     });
     const summary = body.firstElementChild;
     if (summary?.matches('.continuation-summary') && previousSummary?.isEqualNode(summary)) summary.remove();

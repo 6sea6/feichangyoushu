@@ -255,3 +255,8 @@ mod tests {
         ));
     }
 }
+
+/// Word uses a single zero-inset row to keep heterogeneous reading blocks together.
+pub(crate) fn needs_question_row(reading: &[Block]) -> bool {
+    reading.iter().any(|block| !matches!(block, Block::Paragraph { .. } | Block::Formula { .. } | Block::Caption { .. }))
+}

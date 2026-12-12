@@ -178,19 +178,10 @@ fn caption_asset_reuse_across_continuations_is_updated_without_accepting_same_pa
     let mut continuation = pages[0].clone();
     continuation["id"] = "other-continuation".into();
     pages.push(continuation);
-    let stem = pages
-        .iter()
-        .map(|p| {
-            format!(
-                "<div class=\"source-page\">{}</div>",
-                p["html"].as_str().unwrap()
-            )
-        })
-        .collect::<String>();
     w.question_update_preserving_review(
         patch.id,
         1,
-        json!({"pages":pages,"stem_html":stem})
+        json!({"pages":pages})
             .as_object()
             .unwrap()
             .clone(),
@@ -229,19 +220,10 @@ fn caption_asset_reuse_across_continuations_is_updated_without_accepting_same_pa
     let mut pages = after["pages"].as_array().unwrap().clone();
     let body = pages[0]["html"].as_str().unwrap().repeat(2);
     pages[0]["html"] = body.into();
-    let stem = pages
-        .iter()
-        .map(|p| {
-            format!(
-                "<div class=\"source-page\">{}</div>",
-                p["html"].as_str().unwrap()
-            )
-        })
-        .collect::<String>();
     w.question_update_preserving_review(
         patch.id,
         3,
-        json!({"pages":pages,"stem_html":stem})
+        json!({"pages":pages})
             .as_object()
             .unwrap()
             .clone(),

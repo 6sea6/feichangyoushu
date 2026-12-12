@@ -1,477 +1,2697 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Offline retrieval enrichment v1",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "format",
-    "version",
-    "entries"
-  ],
-  "properties": {
-    "format": {
-      "const": "math-bank-retrieval"
-    },
-    "version": {
-      "const": 1
-    },
-    "entries": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "source_key",
-          "expected_revision",
-          "profile_revision",
-          "content_digest",
-          "asset_hashes",
-          "answer_digest",
-          "status",
-          "curriculum_nodes",
-          "entities",
-          "facts",
-          "parts",
-          "anchors",
-          "reasons",
-          "provenance",
-          "solution_draft",
-          "binding_mode"
-        ],
-        "properties": {
-          "source_key": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2000
-          },
-          "expected_revision": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "profile_revision": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "content_digest": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$"
-          },
-          "asset_hashes": {
+  "title": "Offline retrieval enrichment v1 and lean v2",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "version",
+        "entries"
+      ],
+      "properties": {
+        "format": {
+          "const": "math-bank-retrieval"
+        },
+        "version": {
+          "const": 1
+        },
+        "entries": {
+          "type": "array",
+          "items": {
             "type": "object",
-            "propertyNames": {
-              "pattern": "^/assets/[A-Za-z0-9._-]+$"
-            },
-            "additionalProperties": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
-            }
-          },
-          "answer_digest": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "usable",
-              "needs_review",
-              "abstained"
-            ]
-          },
-          "curriculum_nodes": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 2000
-            },
-            "maxItems": 500
-          },
-          "entities": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "id",
-                "kind",
-                "label"
-              ],
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 2000
+            "additionalProperties": false,
+            "required": [
+              "source_key",
+              "expected_revision",
+              "profile_revision",
+              "content_digest",
+              "asset_hashes",
+              "answer_digest",
+              "status",
+              "curriculum_nodes",
+              "entities",
+              "facts",
+              "parts",
+              "anchors",
+              "reasons",
+              "provenance",
+              "solution_draft",
+              "binding_mode"
+            ],
+            "properties": {
+              "source_key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "expected_revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "profile_revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "content_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "asset_hashes": {
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^/assets/[A-Za-z0-9._-]+$"
                 },
-                "kind": {
+                "additionalProperties": {
                   "type": "string",
-                  "enum": [
-                    "point",
-                    "line",
-                    "segment",
-                    "angle",
-                    "shape",
-                    "variable",
-                    "expression",
-                    "object"
-                  ]
-                },
-                "label": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 2000
+                  "pattern": "^[0-9a-f]{64}$"
                 }
-              }
-            },
-            "maxItems": 300
-          },
-          "facts": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "id",
-                "origin",
-                "relation",
-                "entities",
-                "statement",
-                "support"
-              ],
-              "properties": {
-                "id": {
+              },
+              "answer_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "usable",
+                  "needs_review",
+                  "abstained"
+                ]
+              },
+              "curriculum_nodes": {
+                "type": "array",
+                "items": {
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 2000
                 },
-                "origin": {
-                  "type": "string",
-                  "enum": [
-                    "stem",
-                    "diagram",
-                    "derived"
-                  ]
+                "maxItems": 500
+              },
+              "entities": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "kind",
+                    "label"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "point",
+                        "line",
+                        "segment",
+                        "angle",
+                        "shape",
+                        "variable",
+                        "expression",
+                        "object"
+                      ]
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    }
+                  }
                 },
-                "relation": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 2000
-                },
-                "entities": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 2000
-                  },
-                  "maxItems": 300
-                },
-                "statement": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 2000
-                },
-                "support": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 2000
-                  },
-                  "maxItems": 500
-                }
-              }
-            },
-            "maxItems": 500
-          },
-          "parts": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "scope",
-                "goal",
-                "conditions",
-                "routes"
-              ],
-              "properties": {
-                "scope": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 2000
-                },
-                "goal": {
-                  "enum": [
-                    "min_path",
-                    "min_perimeter",
-                    "min_area",
-                    "max",
-                    "prove",
-                    "construct",
-                    "coordinate",
-                    "perimeter",
-                    "area",
-                    "angle",
-                    "length",
-                    "recognize",
-                    "calculate",
-                    "factor",
-                    "parameter",
-                    "domain",
-                    "model",
-                    "unknown",
-                    "definition",
-                    "recall_properties"
-                  ]
-                },
-                "conditions": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 2000
-                  },
-                  "maxItems": 100
-                },
-                "routes": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "id",
-                      "core_actions",
-                      "theorems",
-                      "support_steps",
-                      "facts",
-                      "checks",
-                      "status"
-                    ],
-                    "properties": {
-                      "id": {
+                "maxItems": 300
+              },
+              "facts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "origin",
+                    "relation",
+                    "entities",
+                    "statement",
+                    "support"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "origin": {
+                      "type": "string",
+                      "enum": [
+                        "stem",
+                        "diagram",
+                        "derived"
+                      ]
+                    },
+                    "relation": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "entities": {
+                      "type": "array",
+                      "items": {
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 2000
                       },
-                      "core_actions": {
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 2000
-                        },
-                        "maxItems": 20,
-                        "minItems": 1
-                      },
-                      "theorems": {
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 2000
-                        },
-                        "maxItems": 30
-                      },
-                      "support_steps": {
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 2000
-                        },
-                        "maxItems": 500
-                      },
-                      "facts": {
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 2000
-                        },
-                        "maxItems": 500
-                      },
-                      "checks": {
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 2000
-                        },
-                        "maxItems": 500
-                      },
-                      "status": {
+                      "maxItems": 300
+                    },
+                    "statement": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "support": {
+                      "type": "array",
+                      "items": {
                         "type": "string",
-                        "enum": [
-                          "checked",
-                          "uncertain"
-                        ]
+                        "minLength": 1,
+                        "maxLength": 2000
                       },
-                      "action_evidence": {
+                      "maxItems": 500
+                    }
+                  }
+                },
+                "maxItems": 500
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "scope",
+                    "goal",
+                    "conditions",
+                    "routes"
+                  ],
+                  "properties": {
+                    "scope": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "goal": {
+                      "enum": [
+                        "min_path",
+                        "min_perimeter",
+                        "min_area",
+                        "max",
+                        "prove",
+                        "construct",
+                        "coordinate",
+                        "perimeter",
+                        "area",
+                        "angle",
+                        "length",
+                        "recognize",
+                        "calculate",
+                        "factor",
+                        "parameter",
+                        "domain",
+                        "model",
+                        "unknown",
+                        "definition",
+                        "recall_properties"
+                      ]
+                    },
+                    "conditions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "maxItems": 100
+                    },
+                    "routes": {
+                      "type": "array",
+                      "items": {
                         "type": "object",
-                        "additionalProperties": {
-                          "type": "array",
-                          "minItems": 1,
-                          "items": {
+                        "additionalProperties": false,
+                        "required": [
+                          "id",
+                          "core_actions",
+                          "theorems",
+                          "support_steps",
+                          "facts",
+                          "checks",
+                          "status"
+                        ],
+                        "properties": {
+                          "id": {
                             "type": "string",
-                            "minLength": 4,
+                            "minLength": 1,
                             "maxLength": 2000
+                          },
+                          "core_actions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "maxItems": 20,
+                            "minItems": 1
+                          },
+                          "theorems": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "maxItems": 30
+                          },
+                          "support_steps": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "maxItems": 500
+                          },
+                          "facts": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "maxItems": 500
+                          },
+                          "checks": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "maxItems": 500
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "checked",
+                              "uncertain"
+                            ]
+                          },
+                          "action_evidence": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "array",
+                              "minItems": 1,
+                              "items": {
+                                "type": "string",
+                                "minLength": 4,
+                                "maxLength": 2000
+                              }
+                            },
+                            "description": "Canonical action code to verbatim excerpts within this part of solution_draft; not a teacher approval."
                           }
-                        },
-                        "description": "Canonical action code to verbatim excerpts within this part of solution_draft; not a teacher approval."
+                        }
+                      },
+                      "maxItems": 20
+                    },
+                    "variants": {
+                      "type": "array",
+                      "maxItems": 100,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string"
                       }
                     }
-                  },
-                  "maxItems": 20
-                },
-                "variants": {
-                  "type": "array",
-                  "maxItems": 100,
-                  "uniqueItems": true,
-                  "items": {
-                    "type": "string"
                   }
-                }
-              }
-            },
-            "maxItems": 50
-          },
-          "anchors": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "id",
-                "scope",
-                "relation"
-              ],
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "enum": [
-                    "A01",
-                    "A02",
-                    "A03",
-                    "A04",
-                    "A05",
-                    "A06",
-                    "A07",
-                    "A08",
-                    "A09",
-                    "A10",
-                    "A11",
-                    "A12",
-                    "A13",
-                    "A14"
-                  ]
                 },
-                "scope": {
+                "maxItems": 50
+              },
+              "anchors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "scope",
+                    "relation"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "enum": [
+                        "A01",
+                        "A02",
+                        "A03",
+                        "A04",
+                        "A05",
+                        "A06",
+                        "A07",
+                        "A08",
+                        "A09",
+                        "A10",
+                        "A11",
+                        "A12",
+                        "A13",
+                        "A14"
+                      ]
+                    },
+                    "scope": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "relation": {
+                      "type": "string",
+                      "enum": [
+                        "exact_variant",
+                        "component_of",
+                        "related"
+                      ]
+                    }
+                  }
+                },
+                "maxItems": 500
+              },
+              "reasons": {
+                "type": "array",
+                "items": {
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 2000
                 },
-                "relation": {
-                  "type": "string",
-                  "enum": [
-                    "exact_variant",
-                    "component_of",
-                    "related"
-                  ]
-                }
+                "maxItems": 500
+              },
+              "provenance": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "solution_draft": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "html",
+                      "origin",
+                      "verification"
+                    ],
+                    "properties": {
+                      "html": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000000
+                      },
+                      "origin": {
+                        "type": "string",
+                        "enum": [
+                          "blind_solve",
+                          "source_solution",
+                          "no_reference_solve"
+                        ]
+                      },
+                      "verification": {
+                        "type": "string",
+                        "enum": [
+                          "reference_agrees",
+                          "self_checked",
+                          "source_extracted",
+                          "conflict",
+                          "uncertain"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "binding_mode": {
+                "type": "string",
+                "enum": [
+                  "revision",
+                  "content"
+                ]
+              },
+              "semantic_version": {
+                "type": "integer",
+                "enum": [
+                  0,
+                  1
+                ],
+                "default": 0
+              },
+              "domain": {
+                "type": "string",
+                "enum": [
+                  "unknown",
+                  "geometry",
+                  "algebra"
+                ],
+                "default": "unknown"
+              },
+              "quality_version": {
+                "type": "integer",
+                "enum": [
+                  0,
+                  1
+                ],
+                "default": 0,
+                "description": "1 requires per-action literal evidence in the corresponding draft part; source-bound import additionally checks all pages and numerical choice results."
               }
             },
-            "maxItems": 500
-          },
-          "reasons": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 2000
-            },
-            "maxItems": 500
-          },
-          "provenance": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2000
-          },
-          "solution_draft": {
-            "anyOf": [
+            "allOf": [
               {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "html",
-                  "origin",
-                  "verification"
-                ],
-                "properties": {
-                  "html": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 1000000
-                  },
-                  "origin": {
-                    "type": "string",
-                    "enum": [
-                      "blind_solve",
-                      "source_solution",
-                      "no_reference_solve"
-                    ]
-                  },
-                  "verification": {
-                    "type": "string",
-                    "enum": [
-                      "reference_agrees",
-                      "self_checked",
-                      "source_extracted",
-                      "conflict",
-                      "uncertain"
-                    ]
+                "if": {
+                  "required": [
+                    "semantic_version"
+                  ],
+                  "properties": {
+                    "semantic_version": {
+                      "const": 1
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "domain"
+                  ],
+                  "properties": {
+                    "domain": {
+                      "enum": [
+                        "geometry",
+                        "algebra"
+                      ]
+                    },
+                    "parts": {
+                      "items": {
+                        "properties": {
+                          "conditions": {
+                            "items": {
+                              "enum": [
+                                "one_line",
+                                "单直线约束",
+                                "一个直线边界",
+                                "one_boundary",
+                                "same_side",
+                                "两定点同侧",
+                                "同侧两定点",
+                                "opposite_side",
+                                "两定点异侧",
+                                "ordered_rays",
+                                "两射线依次访问",
+                                "parallel_boundaries",
+                                "平行边界",
+                                "perpendicular_bridge",
+                                "桥垂直两岸",
+                                "same_endpoint",
+                                "起终点相同",
+                                "distinct_endpoints",
+                                "起终点不同",
+                                "two_altitudes",
+                                "两条高",
+                                "extension_equal",
+                                "三处向外延长等长",
+                                "equilateral_pair",
+                                "两组等边关系",
+                                "collinear_interior",
+                                "内点共线",
+                                "perpendicular_to_legs",
+                                "到两腰的垂线",
+                                "common_hypotenuse",
+                                "共斜边",
+                                "congruent_triangles",
+                                "全等三角形",
+                                "axis_y",
+                                "关于y轴",
+                                "axis_x",
+                                "关于x轴",
+                                "axis_origin",
+                                "关于原点",
+                                "line_y_neg_x",
+                                "关于y=-x",
+                                "marked_correspondence",
+                                "对应边标记",
+                                "known_correspondence",
+                                "已知对应边",
+                                "base_midpoint",
+                                "底边中点",
+                                "right_triangle",
+                                "直角三角形",
+                                "isosceles_triangle",
+                                "等腰三角形",
+                                "equilateral_triangle",
+                                "等边三角形",
+                                "equal_legs",
+                                "等长直角边",
+                                "side_adjacent_angles",
+                                "给定一边及相邻角",
+                                "perpendicular_bisector",
+                                "边的垂直平分线",
+                                "area_side_ratio",
+                                "面积比等于相邻边比",
+                                "proposition_truth",
+                                "命题真假",
+                                "quadratic_trinomial",
+                                "二次三项式",
+                                "reciprocal_terms",
+                                "互为倒数的两项",
+                                "simplify_evaluate",
+                                "先化简再求值",
+                                "polynomial_product",
+                                "多项式乘法",
+                                "polynomial_factor",
+                                "多项式化积",
+                                "known_powers",
+                                "已知同底数幂",
+                                "known_linear_combination",
+                                "已知线性组合",
+                                "zero_exponent",
+                                "指数为零",
+                                "integer_exponents",
+                                "整数指数运算",
+                                "horizontal_step_one",
+                                "横邻差1",
+                                "week_step_seven",
+                                "跨周差7",
+                                "given_altitude",
+                                "已知高",
+                                "midline",
+                                "三角形中位线",
+                                "parallelogram",
+                                "平行四边形",
+                                "coordinate_background",
+                                "坐标表示",
+                                "triangle_criterion",
+                                "三角形全等判定辨析",
+                                "equal_hypotenuse",
+                                "两直角三角形斜边相等",
+                                "equal_acute_angle",
+                                "两直角三角形对应锐角相等",
+                                "bisector_given",
+                                "已知角平分线",
+                                "fraction_product",
+                                "分式乘法",
+                                "fraction_division",
+                                "分式除法",
+                                "unspecified_hypotenuse",
+                                "未指定斜边的两边",
+                                "两边未指明斜边",
+                                "orthogonal_components",
+                                "已知横纵分量",
+                                "格点或坐标距离",
+                                "three_sides",
+                                "已知三条边长",
+                                "fold",
+                                "折叠保距条件",
+                                "翻折条件",
+                                "rectangle_diagonal_fold",
+                                "矩形沿对角线折叠",
+                                "opposite_vertices_fold",
+                                "矩形对角顶点重合",
+                                "cuboid_surface",
+                                "长方体表面",
+                                "cylinder_surface",
+                                "圆柱侧面",
+                                "two_faces_only",
+                                "限定经过两个侧面",
+                                "opposite_vertices",
+                                "立体相对顶点",
+                                "half_circumference",
+                                "上下底面对径位置",
+                                "diagonals_bisect",
+                                "对角线互相平分",
+                                "symmetric_diagonal_points",
+                                "对角线上等距取点",
+                                "one_diagonal_bisected",
+                                "一条对角线被平分",
+                                "parallel_equal_pair",
+                                "一组对边平行且相等",
+                                "triangle_two_midpoints",
+                                "三角形两边中点",
+                                "triangle_three_midpoints",
+                                "三角形三边中点",
+                                "known_three_vertices",
+                                "已知相邻顺序的三个顶点坐标",
+                                "triangle_median",
+                                "三角形中线",
+                                "supplementary_equal_pairs",
+                                "两组等边及互补夹角",
+                                "half_angle_cut",
+                                "等邻边与半角截补构造",
+                                "paired_right_isosceles",
+                                "共顶点两组等腰直角关系",
+                                "unknown_apex_angle",
+                                "给定角未指顶角底角",
+                                "moving_axis",
+                                "动点决定反射轴",
+                                "parallel_auxiliaries",
+                                "辅助线平行",
+                                "平行辅助线",
+                                "altitude_projection",
+                                "三边已知作高分段",
+                                "angle_30",
+                                "含30度锐角",
+                                "angle_60",
+                                "含60度夹角",
+                                "area_tiling",
+                                "面积拼接不变量",
+                                "axis_count",
+                                "对称轴条数",
+                                "axis_figure",
+                                "单图形轴对称",
+                                "broken_tree",
+                                "折断长度与残高相加",
+                                "common_altitude",
+                                "共用垂直高度",
+                                "common_triangle",
+                                "公共三角形面积",
+                                "consecutive_product",
+                                "相邻整数乘积",
+                                "corner_shortcut",
+                                "拐角折线与直线比较",
+                                "equal_distances",
+                                "到两定点等距",
+                                "equal_height",
+                                "同底线等高",
+                                "equal_segments",
+                                "给定线段相等",
+                                "extension_point",
+                                "边的外延点",
+                                "exterior_right_isosceles",
+                                "外作等腰直角三角形",
+                                "exterior_squares",
+                                "各边外作正方形",
+                                "given_baseline",
+                                "给定固定基线",
+                                "fixed_leg",
+                                "全等变式保留直角边",
+                                "fixed_total_length",
+                                "斜边与直角边总长固定",
+                                "four_congruent_tiles",
+                                "四个全等直角三角形拼图",
+                                "fraction_scaling",
+                                "分式变量同比缩放",
+                                "grid_reflection",
+                                "格点反射枚举",
+                                "height_difference",
+                                "高度差与水平距离",
+                                "hypotenuse_leg_difference",
+                                "斜边与直角边差已知",
+                                "inequality_integer",
+                                "不等式与整数约束",
+                                "integer_quantity",
+                                "数量为非负整数",
+                                "known_hypotenuse_leg",
+                                "已知斜边和一直角边",
+                                "known_product",
+                                "已知两量乘积",
+                                "line_through_center",
+                                "直线经过对角线交点",
+                                "linear_budget",
+                                "线性费用上限",
+                                "parallel_equal_spacing",
+                                "等间距平行线",
+                                "perpendicular_to_base",
+                                "给定底边垂线",
+                                "perpendicular_to_line",
+                                "三垂线到同一直线",
+                                "positive_sides",
+                                "三角形边长为正",
+                                "positive_solution",
+                                "方程解为正",
+                                "quadrilateral",
+                                "一般四边形",
+                                "rational_equation",
+                                "分式方程",
+                                "rectangle",
+                                "矩形",
+                                "reflected_both",
+                                "分别关于两轴反射",
+                                "reflection_definition",
+                                "轴对称定义",
+                                "right_isosceles",
+                                "等腰直角三角形",
+                                "semicircle_on_leg",
+                                "直角边为半圆直径",
+                                "sliding_ladder",
+                                "定长梯杆滑动",
+                                "small_decimal",
+                                "小数科学记数",
+                                "square",
+                                "正方形",
+                                "square_difference",
+                                "和差平方恒等式",
+                                "sum_difference",
+                                "两量和差已知",
+                                "symmetry_completion",
+                                "补条件成轴对称",
+                                "two_adjacent_sides",
+                                "相邻边长已知",
+                                "two_bisectors",
+                                "两个内角的平分线",
+                                "two_figures_reflection",
+                                "两图形反射对应",
+                                "two_hypotenuses",
+                                "两条斜边已知",
+                                "two_legs",
+                                "两直角边已知",
+                                "two_parallelograms",
+                                "两个平行四边形",
+                                "two_right_triangles",
+                                "两个直角三角形",
+                                "two_sides",
+                                "两条边长已知",
+                                "two_squares",
+                                "两个正方形",
+                                "unit_price",
+                                "单价数量关系",
+                                "equidistant_sides",
+                                "到三边的距离相等",
+                                "内点到三边等距",
+                                "内心等距"
+                              ]
+                            }
+                          },
+                          "variants": {
+                            "items": {
+                              "enum": [
+                                "fixed_base",
+                                "固定底边",
+                                "one_fixed_segment",
+                                "一次固定段",
+                                "单河造桥",
+                                "two_fixed_segments",
+                                "两次固定段",
+                                "双河造桥",
+                                "given_side_angle",
+                                "给定边与相邻角",
+                                "given_two_sides",
+                                "给定两边",
+                                "marked_correspondence",
+                                "图上边长标记确定对应",
+                                "named_correspondence",
+                                "文字给出对应顶点",
+                                "perimeter_reduction",
+                                "由周长差求线段",
+                                "isosceles_angle_source",
+                                "等腰底角提供锐角相等",
+                                "vertical_angle_source",
+                                "对顶角提供锐角相等",
+                                "double_equal_side",
+                                "两组等边转角",
+                                "triple_equal_side",
+                                "三组等边转角",
+                                "construction_output",
+                                "需要画出构造",
+                                "numeric_output",
+                                "需要计算数值",
+                                "isosceles_result",
+                                "另需判定等腰",
+                                "length_output",
+                                "求边长",
+                                "area_output",
+                                "求面积",
+                                "grid_input",
+                                "格点读出横纵距离",
+                                "coordinate_input",
+                                "坐标给出横纵距离",
+                                "property_to_test",
+                                "从性质转入判定",
+                                "supplementary_construction",
+                                "额外辅助线构造",
+                                "perimeter_output",
+                                "求周长"
+                              ]
+                            }
+                          },
+                          "routes": {
+                            "items": {
+                              "properties": {
+                                "core_actions": {
+                                  "items": {
+                                    "enum": [
+                                      "reflect_endpoint",
+                                      "反射一端",
+                                      "作对称点",
+                                      "作一端的对称点",
+                                      "reflect_both",
+                                      "反射两端",
+                                      "分别作两端的对称点",
+                                      "translate_fixed",
+                                      "平移消去固定段",
+                                      "平移消河宽",
+                                      "平移消去河宽",
+                                      "straighten_path",
+                                      "拉直路径",
+                                      "两点之间线段最短转化",
+                                      "axis_reflection",
+                                      "坐标轴反射",
+                                      "关于坐标轴作对称点",
+                                      "oblique_reflection",
+                                      "关于斜线反射",
+                                      "congruence_aas",
+                                      "AAS全等",
+                                      "用AAS证明全等",
+                                      "congruence_hl",
+                                      "HL全等",
+                                      "用HL证明全等",
+                                      "congruence_sas",
+                                      "SAS全等",
+                                      "congruence_asa",
+                                      "ASA全等",
+                                      "congruence_sss",
+                                      "SSS全等",
+                                      "corresponding_vertices",
+                                      "识别对应顶点",
+                                      "criterion_check",
+                                      "核对全等判定条件",
+                                      "perpendicular_complement",
+                                      "垂直转余角",
+                                      "construct_perpendiculars",
+                                      "作两边的垂线",
+                                      "common_hypotenuse",
+                                      "连接共同斜边",
+                                      "isosceles_axis",
+                                      "等腰三线合一",
+                                      "angle30",
+                                      "识别30度直角三角形",
+                                      "equal_sides_angles",
+                                      "等边对等角",
+                                      "angle_equation",
+                                      "角度方程",
+                                      "angle_chase",
+                                      "角度追踪",
+                                      "right_angle_chase",
+                                      "直角三角形角度追踪",
+                                      "exterior_angle_chase",
+                                      "外角追踪",
+                                      "bisect_angle",
+                                      "角平分",
+                                      "perpendicular_bisector",
+                                      "利用垂直平分线",
+                                      "area_to_distance",
+                                      "面积转等距",
+                                      "segment_subtract",
+                                      "线段相减",
+                                      "perimeter_substitute",
+                                      "周长线段替换",
+                                      "perimeter_eliminate",
+                                      "周长消元",
+                                      "extension_equal",
+                                      "延长段等长转化",
+                                      "counterexample",
+                                      "反例检验",
+                                      "converse",
+                                      "交换条件结论",
+                                      "factor_cross",
+                                      "十字相乘",
+                                      "factor_common",
+                                      "提公因式",
+                                      "factor_formula",
+                                      "公式分解",
+                                      "factor_definition",
+                                      "检验因式分解定义",
+                                      "expand_formula",
+                                      "乘法公式展开",
+                                      "整式乘法公式展开",
+                                      "平方差展开",
+                                      "combine_terms",
+                                      "合并同类项",
+                                      "expand_verify",
+                                      "展开核验",
+                                      "复乘核验",
+                                      "expand_eliminate",
+                                      "展开消元",
+                                      "perfect_square",
+                                      "完全平方",
+                                      "square_coefficients",
+                                      "完全平方配系数",
+                                      "square_identity",
+                                      "平方恒等式转化",
+                                      "substitute",
+                                      "代入求值",
+                                      "whole_substitution",
+                                      "整体代换",
+                                      "split_exponents",
+                                      "指数拆分",
+                                      "polynomial_divide",
+                                      "整式除法",
+                                      "calendar_model",
+                                      "日历关系代数化",
+                                      "base_nonzero",
+                                      "核对底数非零",
+                                      "exponent_check",
+                                      "核对指数运算",
+                                      "construct_altitude",
+                                      "作高",
+                                      "pythagoras",
+                                      "勾股定理计算",
+                                      "midline_substitute",
+                                      "中位线转化",
+                                      "parallelogram_coordinates",
+                                      "平行四边形坐标转化",
+                                      "fraction_multiply",
+                                      "分式相乘约分",
+                                      "fraction_reciprocal",
+                                      "除法转乘倒数",
+                                      "distance_to_area",
+                                      "等距转面积",
+                                      "construct_axis",
+                                      "连接顶点与底边中点",
+                                      "case_hypotenuse",
+                                      "分类确定斜边",
+                                      "斜边分类讨论",
+                                      "inverse_pythagoras",
+                                      "平方关系判直角",
+                                      "勾股逆定理判直角",
+                                      "distance_components",
+                                      "横纵分量求距离",
+                                      "网格直角边求距离",
+                                      "fold_isometry",
+                                      "折叠转等距",
+                                      "翻折保距",
+                                      "pythagorean_equation",
+                                      "勾股列方程",
+                                      "用勾股定理建立方程",
+                                      "unfold_surface",
+                                      "侧面展开拉直",
+                                      "展开表面求最短路",
+                                      "diagonal_bisection",
+                                      "对角线互相平分",
+                                      "利用对角线平分",
+                                      "parallelogram_test",
+                                      "判定平行四边形",
+                                      "平行四边形判定",
+                                      "midpoint_polygon",
+                                      "中点图形转化",
+                                      "连接中点转中位线",
+                                      "extend_median",
+                                      "倍长中线构造",
+                                      "延长中线一倍",
+                                      "triangle_inequality",
+                                      "三边关系定范围",
+                                      "三角形三边不等式",
+                                      "cut_extend",
+                                      "截长补短",
+                                      "延长线段补齐长度",
+                                      "rotate_congruence",
+                                      "绕公共顶点旋转全等",
+                                      "手拉手旋转全等",
+                                      "case_isosceles",
+                                      "顶角底角分类",
+                                      "等腰三角形分类讨论",
+                                      "isosceles_test",
+                                      "等边判等腰",
+                                      "判定等腰三角形",
+                                      "area_identity",
+                                      "面积等量建立恒等式",
+                                      "case_congruent_positions",
+                                      "分类全等顶点位置",
+                                      "composite_area",
+                                      "图形面积分割相加减",
+                                      "count_axes",
+                                      "逐轴核对对称性",
+                                      "definition_check",
+                                      "按定义逐项核对",
+                                      "enumerate_reflections",
+                                      "枚举格点反射",
+                                      "equal_height_area",
+                                      "同高面积转换",
+                                      "等高面积转化",
+                                      "fraction_cancel",
+                                      "分式因式约分",
+                                      "integer_filter",
+                                      "整数可行值筛选",
+                                      "parallel_bisector_isosceles",
+                                      "平行与角平分构成等腰",
+                                      "平行角平分造等腰",
+                                      "reflection_test",
+                                      "折叠重合判轴对称",
+                                      "scientific_notation",
+                                      "规范科学记数",
+                                      "segment_add",
+                                      "线段相加",
+                                      "solve_inequality",
+                                      "解不等式",
+                                      "solve_rational_equation",
+                                      "去分母解方程并验根",
+                                      "case_equal_sides",
+                                      "腰底边长分类",
+                                      "分类确定等腰三角形腰长"
+                                    ]
+                                  }
+                                },
+                                "theorems": {
+                                  "items": {
+                                    "enum": [
+                                      "reflection_isometry",
+                                      "轴对称保距",
+                                      "segment_shortest",
+                                      "两点之间线段最短",
+                                      "translation_isometry",
+                                      "平移保距",
+                                      "aas",
+                                      "AAS",
+                                      "asa",
+                                      "ASA",
+                                      "sas",
+                                      "SAS",
+                                      "sss",
+                                      "SSS",
+                                      "hl",
+                                      "HL",
+                                      "ssa_insufficient",
+                                      "SSA不充分",
+                                      "angle_sum",
+                                      "三角形内角和",
+                                      "exterior_angle",
+                                      "三角形外角",
+                                      "triangle_area",
+                                      "三角形面积",
+                                      "congruent_angles",
+                                      "全等三角形对应角相等",
+                                      "congruent_sides",
+                                      "全等三角形对应边相等",
+                                      "complement_equal",
+                                      "同角余角相等",
+                                      "perpendicular_bisector",
+                                      "垂直平分线性质",
+                                      "isosceles_angles",
+                                      "等腰三角形底角相等",
+                                      "isosceles_properties",
+                                      "等腰三角形性质",
+                                      "equilateral_axis",
+                                      "等边三角形三线合一",
+                                      "equilateral_test",
+                                      "等边三角形判定",
+                                      "equilateral_properties",
+                                      "等边三角形性质",
+                                      "segment_arithmetic",
+                                      "线段和差",
+                                      "bisector_test",
+                                      "角平分线判定",
+                                      "bisector_distance",
+                                      "角平分线性质",
+                                      "axis_coordinates",
+                                      "轴对称坐标变换",
+                                      "converse",
+                                      "逆命题",
+                                      "half_hypotenuse",
+                                      "30度所对边为斜边一半",
+                                      "angle30_converse",
+                                      "直角三角形30度角性质的逆命题",
+                                      "factor_trinomial",
+                                      "二次三项式因式分解",
+                                      "distributivity",
+                                      "分配律",
+                                      "same_base_product",
+                                      "同底数幂乘法",
+                                      "same_base_operations",
+                                      "同底数幂乘除",
+                                      "factor_definition",
+                                      "因式分解定义",
+                                      "polynomial_division",
+                                      "多项式除单项式",
+                                      "perfect_square",
+                                      "完全平方公式",
+                                      "power_of_power",
+                                      "幂的乘方",
+                                      "difference_squares",
+                                      "平方差公式",
+                                      "polynomial_product",
+                                      "整式乘法",
+                                      "integer_steps",
+                                      "整数数列步长",
+                                      "zero_power",
+                                      "零指数幂",
+                                      "pythagoras",
+                                      "勾股定理",
+                                      "midline",
+                                      "三角形中位线定理",
+                                      "parallelogram_properties",
+                                      "平行四边形性质",
+                                      "fraction_operations",
+                                      "分式乘除法",
+                                      "vertical_angles",
+                                      "对顶角相等",
+                                      "pythagoras_converse",
+                                      "勾股定理的逆定理",
+                                      "勾股逆定理",
+                                      "fold_isometry",
+                                      "折叠保距",
+                                      "翻折保距定理",
+                                      "parallelogram_diagonals",
+                                      "平行四边形对角线互相平分",
+                                      "parallelogram_test",
+                                      "平行四边形判定定理",
+                                      "midpoint_coordinates",
+                                      "中点坐标公式",
+                                      "triangle_inequality",
+                                      "三角形三边关系",
+                                      "rotation_isometry",
+                                      "旋转保距保角",
+                                      "isosceles_test",
+                                      "等边或等角判等腰",
+                                      "absolute_value",
+                                      "绝对值定义",
+                                      "circle_area",
+                                      "圆面积",
+                                      "equation_operations",
+                                      "等式基本性质",
+                                      "fraction_domain",
+                                      "分母与除式非零",
+                                      "inequality_operations",
+                                      "不等式基本性质",
+                                      "negative_power",
+                                      "负整数指数幂",
+                                      "parallel_angles",
+                                      "平行线角性质",
+                                      "parallelogram_area",
+                                      "平行四边形面积",
+                                      "perpendicular_bisector_definition",
+                                      "垂直平分线定义",
+                                      "perpendicular_bisector_test",
+                                      "等距点判垂直平分线",
+                                      "垂直平分线判定",
+                                      "rectangle_area",
+                                      "矩形面积",
+                                      "rectangle_properties",
+                                      "矩形性质",
+                                      "reflection_axis",
+                                      "反射轴垂直平分对应点连线",
+                                      "reflection_definition",
+                                      "轴对称定义",
+                                      "scientific_notation",
+                                      "科学记数法",
+                                      "square_properties",
+                                      "正方形性质",
+                                      "trapezoid_area",
+                                      "梯形面积"
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               },
               {
-                "type": "null"
+                "if": {
+                  "required": [
+                    "quality_version"
+                  ],
+                  "properties": {
+                    "quality_version": {
+                      "const": 1
+                    },
+                    "status": {
+                      "const": "usable"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "solution_draft"
+                  ],
+                  "properties": {
+                    "solution_draft": {
+                      "type": "object"
+                    },
+                    "parts": {
+                      "items": {
+                        "properties": {
+                          "routes": {
+                            "items": {
+                              "required": [
+                                "action_evidence"
+                              ],
+                              "properties": {
+                                "action_evidence": {
+                                  "minProperties": 1
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
               }
             ]
           },
-          "binding_mode": {
-            "type": "string",
-            "enum": [
-              "revision",
-              "content"
+          "maxItems": 10000,
+          "minItems": 1
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "version",
+        "entries"
+      ],
+      "properties": {
+        "format": {
+          "const": "math-bank-retrieval"
+        },
+        "version": {
+          "const": 2
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source_key",
+              "expected_revision",
+              "profile_revision",
+              "content_digest",
+              "asset_hashes",
+              "answer_digest",
+              "status",
+              "curriculum_nodes",
+              "parts",
+              "provenance",
+              "solution_draft",
+              "binding_mode",
+              "domain"
+            ],
+            "properties": {
+              "source_key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "expected_revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "profile_revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "content_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "asset_hashes": {
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^/assets/[A-Za-z0-9._-]+$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "answer_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "usable",
+                  "needs_review",
+                  "abstained"
+                ]
+              },
+              "curriculum_nodes": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                },
+                "maxItems": 500
+              },
+              "entities": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "kind",
+                    "label"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "point",
+                        "line",
+                        "segment",
+                        "angle",
+                        "shape",
+                        "variable",
+                        "expression",
+                        "object"
+                      ]
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    }
+                  }
+                },
+                "maxItems": 300
+              },
+              "facts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "origin",
+                    "relation",
+                    "entities",
+                    "statement",
+                    "support"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "origin": {
+                      "type": "string",
+                      "enum": [
+                        "stem",
+                        "diagram",
+                        "derived"
+                      ]
+                    },
+                    "relation": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "entities": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "maxItems": 300
+                    },
+                    "statement": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "support": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "maxItems": 500
+                    }
+                  }
+                },
+                "maxItems": 500
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "scope",
+                    "goal",
+                    "model_id",
+                    "solution_summary"
+                  ],
+                  "properties": {
+                    "scope": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "goal": {
+                      "enum": [
+                        "min_path",
+                        "min_perimeter",
+                        "min_area",
+                        "max",
+                        "prove",
+                        "construct",
+                        "coordinate",
+                        "perimeter",
+                        "area",
+                        "angle",
+                        "length",
+                        "recognize",
+                        "calculate",
+                        "factor",
+                        "parameter",
+                        "domain",
+                        "model",
+                        "unknown",
+                        "definition",
+                        "recall_properties",
+                        "find_length",
+                        "find_angle",
+                        "find_area",
+                        "find_coordinate",
+                        "find_perimeter",
+                        "judge_true_false",
+                        "factor_identity"
+                      ]
+                    },
+                    "conditions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "maxItems": 100
+                    },
+                    "routes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "id",
+                          "core_actions",
+                          "theorems",
+                          "support_steps",
+                          "facts",
+                          "checks",
+                          "status"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2000
+                          },
+                          "core_actions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "maxItems": 20,
+                            "minItems": 1
+                          },
+                          "theorems": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "maxItems": 30
+                          },
+                          "support_steps": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "maxItems": 500
+                          },
+                          "facts": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "maxItems": 500
+                          },
+                          "checks": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "maxItems": 500
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "checked",
+                              "uncertain"
+                            ]
+                          },
+                          "action_evidence": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "array",
+                              "minItems": 1,
+                              "items": {
+                                "type": "string",
+                                "minLength": 4,
+                                "maxLength": 2000
+                              }
+                            },
+                            "description": "Canonical action code to verbatim excerpts within this part of solution_draft; not a teacher approval."
+                          }
+                        }
+                      },
+                      "maxItems": 20
+                    },
+                    "variants": {
+                      "type": "array",
+                      "maxItems": 100,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "model_id": {
+                      "enum": [
+                        "coordinate_reflection",
+                        "reflection_shortest",
+                        "double_reflection_shortest",
+                        "translation_bridge",
+                        "surface_unfolding",
+                        "folding_pythagoras",
+                        "distance_pythagoras",
+                        "pythagoras_converse",
+                        "pythagoras_cases",
+                        "pythagoras_application",
+                        "altitude_pythagoras",
+                        "hl_congruence",
+                        "congruence_criteria",
+                        "congruence_correspondence",
+                        "aas_perpendiculars",
+                        "median_extension",
+                        "rotation_congruence",
+                        "cut_extend_congruence",
+                        "midpoint_aas",
+                        "perpendicular_bisector",
+                        "angle_bisector_distance",
+                        "angle_bisector_test",
+                        "isosceles_angles",
+                        "isosceles_cases",
+                        "isosceles_axis",
+                        "equilateral_properties",
+                        "isosceles_parallel",
+                        "parallelogram_diagonals",
+                        "parallelogram_properties",
+                        "parallelogram_test",
+                        "parallelogram_coordinates",
+                        "triangle_midline",
+                        "midpoint_quadrilateral",
+                        "rectangle_properties",
+                        "rhombus_properties",
+                        "square_properties",
+                        "symmetry_concepts",
+                        "symmetry_construction",
+                        "paper_folding_holes",
+                        "triangle_inequality",
+                        "angle_chasing",
+                        "area_transformation",
+                        "geometry_statements",
+                        "polynomial_operations",
+                        "multiplication_identity",
+                        "area_identity",
+                        "factorization",
+                        "factorization_concepts",
+                        "factorization_common_factor",
+                        "factorization_diff_squares",
+                        "factorization_perfect_square",
+                        "factorization_multi_step",
+                        "fraction_operations",
+                        "radical_operations",
+                        "linear_equations",
+                        "rational_equations",
+                        "function_graph",
+                        "algebra_parameters",
+                        "folding_angle",
+                        "perpendicular_bisector_test",
+                        "triangle_congruence",
+                        "geometry_concepts",
+                        "composite_unassigned"
+                      ]
+                    },
+                    "secondary_models": {
+                      "type": "array",
+                      "maxItems": 2,
+                      "uniqueItems": true,
+                      "items": {
+                        "enum": [
+                          "coordinate_reflection",
+                          "reflection_shortest",
+                          "double_reflection_shortest",
+                          "translation_bridge",
+                          "surface_unfolding",
+                          "folding_pythagoras",
+                          "distance_pythagoras",
+                          "pythagoras_converse",
+                          "pythagoras_cases",
+                          "pythagoras_application",
+                          "altitude_pythagoras",
+                          "hl_congruence",
+                          "congruence_criteria",
+                          "congruence_correspondence",
+                          "aas_perpendiculars",
+                          "median_extension",
+                          "rotation_congruence",
+                          "cut_extend_congruence",
+                          "midpoint_aas",
+                          "perpendicular_bisector",
+                          "angle_bisector_distance",
+                          "angle_bisector_test",
+                          "isosceles_angles",
+                          "isosceles_cases",
+                          "isosceles_axis",
+                          "equilateral_properties",
+                          "isosceles_parallel",
+                          "parallelogram_diagonals",
+                          "parallelogram_properties",
+                          "parallelogram_test",
+                          "parallelogram_coordinates",
+                          "triangle_midline",
+                          "midpoint_quadrilateral",
+                          "rectangle_properties",
+                          "rhombus_properties",
+                          "square_properties",
+                          "symmetry_concepts",
+                          "symmetry_construction",
+                          "paper_folding_holes",
+                          "triangle_inequality",
+                          "angle_chasing",
+                          "area_transformation",
+                          "geometry_statements",
+                          "polynomial_operations",
+                          "multiplication_identity",
+                          "area_identity",
+                          "factorization",
+                          "factorization_concepts",
+                          "factorization_common_factor",
+                          "factorization_diff_squares",
+                          "factorization_perfect_square",
+                          "factorization_multi_step",
+                          "fraction_operations",
+                          "radical_operations",
+                          "linear_equations",
+                          "rational_equations",
+                          "function_graph",
+                          "algebra_parameters",
+                          "folding_angle",
+                          "perpendicular_bisector_test",
+                          "triangle_congruence",
+                          "geometry_concepts"
+                        ]
+                      }
+                    },
+                    "solution_summary": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400
+                    },
+                    "anchors": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^A(0[1-9]|1[0-4])$"
+                      }
+                    },
+                    "taxonomy_intents": {
+                      "type": "array",
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "perpendicular_property",
+                          "angle_property",
+                          "angle_test",
+                          "hl",
+                          "congruence_test",
+                          "isosceles_property",
+                          "parallelogram_property",
+                          "parallelogram_test"
+                        ]
+                      },
+                      "description": "Capabilities actually used by this part; explicit empty suppresses catalogue defaults; omitted uses conservative primary-model defaults."
+                    }
+                  }
+                },
+                "maxItems": 50
+              },
+              "anchors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "scope",
+                    "relation"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "enum": [
+                        "A01",
+                        "A02",
+                        "A03",
+                        "A04",
+                        "A05",
+                        "A06",
+                        "A07",
+                        "A08",
+                        "A09",
+                        "A10",
+                        "A11",
+                        "A12",
+                        "A13",
+                        "A14"
+                      ]
+                    },
+                    "scope": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "relation": {
+                      "type": "string",
+                      "enum": [
+                        "exact_variant",
+                        "component_of",
+                        "related"
+                      ]
+                    }
+                  }
+                },
+                "maxItems": 500
+              },
+              "reasons": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                },
+                "maxItems": 500
+              },
+              "provenance": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "solution_draft": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "html",
+                      "origin",
+                      "verification"
+                    ],
+                    "properties": {
+                      "html": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000000
+                      },
+                      "origin": {
+                        "type": "string",
+                        "enum": [
+                          "blind_solve",
+                          "source_solution",
+                          "no_reference_solve"
+                        ]
+                      },
+                      "verification": {
+                        "type": "string",
+                        "enum": [
+                          "reference_agrees",
+                          "self_checked",
+                          "source_extracted",
+                          "conflict",
+                          "uncertain"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "binding_mode": {
+                "type": "string",
+                "enum": [
+                  "revision",
+                  "content"
+                ]
+              },
+              "semantic_version": {
+                "const": 2
+              },
+              "domain": {
+                "type": "string",
+                "enum": [
+                  "unknown",
+                  "geometry",
+                  "algebra",
+                  "mixed"
+                ],
+                "default": "unknown"
+              },
+              "quality_version": {
+                "const": 1
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "semantic_version"
+                  ],
+                  "properties": {
+                    "semantic_version": {
+                      "const": 1
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "domain"
+                  ],
+                  "properties": {
+                    "domain": {
+                      "enum": [
+                        "geometry",
+                        "algebra"
+                      ]
+                    },
+                    "parts": {
+                      "items": {
+                        "properties": {
+                          "conditions": {
+                            "items": {
+                              "enum": [
+                                "one_line",
+                                "单直线约束",
+                                "一个直线边界",
+                                "one_boundary",
+                                "same_side",
+                                "两定点同侧",
+                                "同侧两定点",
+                                "opposite_side",
+                                "两定点异侧",
+                                "ordered_rays",
+                                "两射线依次访问",
+                                "parallel_boundaries",
+                                "平行边界",
+                                "perpendicular_bridge",
+                                "桥垂直两岸",
+                                "same_endpoint",
+                                "起终点相同",
+                                "distinct_endpoints",
+                                "起终点不同",
+                                "two_altitudes",
+                                "两条高",
+                                "extension_equal",
+                                "三处向外延长等长",
+                                "equilateral_pair",
+                                "两组等边关系",
+                                "collinear_interior",
+                                "内点共线",
+                                "perpendicular_to_legs",
+                                "到两腰的垂线",
+                                "common_hypotenuse",
+                                "共斜边",
+                                "congruent_triangles",
+                                "全等三角形",
+                                "axis_y",
+                                "关于y轴",
+                                "axis_x",
+                                "关于x轴",
+                                "axis_origin",
+                                "关于原点",
+                                "line_y_neg_x",
+                                "关于y=-x",
+                                "marked_correspondence",
+                                "对应边标记",
+                                "known_correspondence",
+                                "已知对应边",
+                                "base_midpoint",
+                                "底边中点",
+                                "right_triangle",
+                                "直角三角形",
+                                "isosceles_triangle",
+                                "等腰三角形",
+                                "equilateral_triangle",
+                                "等边三角形",
+                                "equal_legs",
+                                "等长直角边",
+                                "side_adjacent_angles",
+                                "给定一边及相邻角",
+                                "perpendicular_bisector",
+                                "边的垂直平分线",
+                                "area_side_ratio",
+                                "面积比等于相邻边比",
+                                "proposition_truth",
+                                "命题真假",
+                                "quadratic_trinomial",
+                                "二次三项式",
+                                "reciprocal_terms",
+                                "互为倒数的两项",
+                                "simplify_evaluate",
+                                "先化简再求值",
+                                "polynomial_product",
+                                "多项式乘法",
+                                "polynomial_factor",
+                                "多项式化积",
+                                "known_powers",
+                                "已知同底数幂",
+                                "known_linear_combination",
+                                "已知线性组合",
+                                "zero_exponent",
+                                "指数为零",
+                                "integer_exponents",
+                                "整数指数运算",
+                                "horizontal_step_one",
+                                "横邻差1",
+                                "week_step_seven",
+                                "跨周差7",
+                                "given_altitude",
+                                "已知高",
+                                "midline",
+                                "三角形中位线",
+                                "parallelogram",
+                                "平行四边形",
+                                "coordinate_background",
+                                "坐标表示",
+                                "triangle_criterion",
+                                "三角形全等判定辨析",
+                                "equal_hypotenuse",
+                                "两直角三角形斜边相等",
+                                "equal_acute_angle",
+                                "两直角三角形对应锐角相等",
+                                "bisector_given",
+                                "已知角平分线",
+                                "fraction_product",
+                                "分式乘法",
+                                "fraction_division",
+                                "分式除法",
+                                "unspecified_hypotenuse",
+                                "未指定斜边的两边",
+                                "两边未指明斜边",
+                                "orthogonal_components",
+                                "已知横纵分量",
+                                "格点或坐标距离",
+                                "three_sides",
+                                "已知三条边长",
+                                "fold",
+                                "折叠保距条件",
+                                "翻折条件",
+                                "rectangle_diagonal_fold",
+                                "矩形沿对角线折叠",
+                                "opposite_vertices_fold",
+                                "矩形对角顶点重合",
+                                "cuboid_surface",
+                                "长方体表面",
+                                "cylinder_surface",
+                                "圆柱侧面",
+                                "two_faces_only",
+                                "限定经过两个侧面",
+                                "opposite_vertices",
+                                "立体相对顶点",
+                                "half_circumference",
+                                "上下底面对径位置",
+                                "diagonals_bisect",
+                                "对角线互相平分",
+                                "symmetric_diagonal_points",
+                                "对角线上等距取点",
+                                "one_diagonal_bisected",
+                                "一条对角线被平分",
+                                "parallel_equal_pair",
+                                "一组对边平行且相等",
+                                "triangle_two_midpoints",
+                                "三角形两边中点",
+                                "triangle_three_midpoints",
+                                "三角形三边中点",
+                                "known_three_vertices",
+                                "已知相邻顺序的三个顶点坐标",
+                                "triangle_median",
+                                "三角形中线",
+                                "supplementary_equal_pairs",
+                                "两组等边及互补夹角",
+                                "half_angle_cut",
+                                "等邻边与半角截补构造",
+                                "paired_right_isosceles",
+                                "共顶点两组等腰直角关系",
+                                "unknown_apex_angle",
+                                "给定角未指顶角底角",
+                                "moving_axis",
+                                "动点决定反射轴",
+                                "parallel_auxiliaries",
+                                "辅助线平行",
+                                "平行辅助线",
+                                "altitude_projection",
+                                "三边已知作高分段",
+                                "angle_30",
+                                "含30度锐角",
+                                "angle_60",
+                                "含60度夹角",
+                                "area_tiling",
+                                "面积拼接不变量",
+                                "axis_count",
+                                "对称轴条数",
+                                "axis_figure",
+                                "单图形轴对称",
+                                "broken_tree",
+                                "折断长度与残高相加",
+                                "common_altitude",
+                                "共用垂直高度",
+                                "common_triangle",
+                                "公共三角形面积",
+                                "consecutive_product",
+                                "相邻整数乘积",
+                                "corner_shortcut",
+                                "拐角折线与直线比较",
+                                "equal_distances",
+                                "到两定点等距",
+                                "equal_height",
+                                "同底线等高",
+                                "equal_segments",
+                                "给定线段相等",
+                                "extension_point",
+                                "边的外延点",
+                                "exterior_right_isosceles",
+                                "外作等腰直角三角形",
+                                "exterior_squares",
+                                "各边外作正方形",
+                                "given_baseline",
+                                "给定固定基线",
+                                "fixed_leg",
+                                "全等变式保留直角边",
+                                "fixed_total_length",
+                                "斜边与直角边总长固定",
+                                "four_congruent_tiles",
+                                "四个全等直角三角形拼图",
+                                "fraction_scaling",
+                                "分式变量同比缩放",
+                                "grid_reflection",
+                                "格点反射枚举",
+                                "height_difference",
+                                "高度差与水平距离",
+                                "hypotenuse_leg_difference",
+                                "斜边与直角边差已知",
+                                "inequality_integer",
+                                "不等式与整数约束",
+                                "integer_quantity",
+                                "数量为非负整数",
+                                "known_hypotenuse_leg",
+                                "已知斜边和一直角边",
+                                "known_product",
+                                "已知两量乘积",
+                                "line_through_center",
+                                "直线经过对角线交点",
+                                "linear_budget",
+                                "线性费用上限",
+                                "parallel_equal_spacing",
+                                "等间距平行线",
+                                "perpendicular_to_base",
+                                "给定底边垂线",
+                                "perpendicular_to_line",
+                                "三垂线到同一直线",
+                                "positive_sides",
+                                "三角形边长为正",
+                                "positive_solution",
+                                "方程解为正",
+                                "quadrilateral",
+                                "一般四边形",
+                                "rational_equation",
+                                "分式方程",
+                                "rectangle",
+                                "矩形",
+                                "reflected_both",
+                                "分别关于两轴反射",
+                                "reflection_definition",
+                                "轴对称定义",
+                                "right_isosceles",
+                                "等腰直角三角形",
+                                "semicircle_on_leg",
+                                "直角边为半圆直径",
+                                "sliding_ladder",
+                                "定长梯杆滑动",
+                                "small_decimal",
+                                "小数科学记数",
+                                "square",
+                                "正方形",
+                                "square_difference",
+                                "和差平方恒等式",
+                                "sum_difference",
+                                "两量和差已知",
+                                "symmetry_completion",
+                                "补条件成轴对称",
+                                "two_adjacent_sides",
+                                "相邻边长已知",
+                                "two_bisectors",
+                                "两个内角的平分线",
+                                "two_figures_reflection",
+                                "两图形反射对应",
+                                "two_hypotenuses",
+                                "两条斜边已知",
+                                "two_legs",
+                                "两直角边已知",
+                                "two_parallelograms",
+                                "两个平行四边形",
+                                "two_right_triangles",
+                                "两个直角三角形",
+                                "two_sides",
+                                "两条边长已知",
+                                "two_squares",
+                                "两个正方形",
+                                "unit_price",
+                                "单价数量关系",
+                                "equidistant_sides",
+                                "到三边的距离相等",
+                                "内点到三边等距",
+                                "内心等距"
+                              ]
+                            }
+                          },
+                          "variants": {
+                            "items": {
+                              "enum": [
+                                "fixed_base",
+                                "固定底边",
+                                "one_fixed_segment",
+                                "一次固定段",
+                                "单河造桥",
+                                "two_fixed_segments",
+                                "两次固定段",
+                                "双河造桥",
+                                "given_side_angle",
+                                "给定边与相邻角",
+                                "given_two_sides",
+                                "给定两边",
+                                "marked_correspondence",
+                                "图上边长标记确定对应",
+                                "named_correspondence",
+                                "文字给出对应顶点",
+                                "perimeter_reduction",
+                                "由周长差求线段",
+                                "isosceles_angle_source",
+                                "等腰底角提供锐角相等",
+                                "vertical_angle_source",
+                                "对顶角提供锐角相等",
+                                "double_equal_side",
+                                "两组等边转角",
+                                "triple_equal_side",
+                                "三组等边转角",
+                                "construction_output",
+                                "需要画出构造",
+                                "numeric_output",
+                                "需要计算数值",
+                                "isosceles_result",
+                                "另需判定等腰",
+                                "length_output",
+                                "求边长",
+                                "area_output",
+                                "求面积",
+                                "grid_input",
+                                "格点读出横纵距离",
+                                "coordinate_input",
+                                "坐标给出横纵距离",
+                                "property_to_test",
+                                "从性质转入判定",
+                                "supplementary_construction",
+                                "额外辅助线构造",
+                                "perimeter_output",
+                                "求周长"
+                              ]
+                            }
+                          },
+                          "routes": {
+                            "items": {
+                              "properties": {
+                                "core_actions": {
+                                  "items": {
+                                    "enum": [
+                                      "reflect_endpoint",
+                                      "反射一端",
+                                      "作对称点",
+                                      "作一端的对称点",
+                                      "reflect_both",
+                                      "反射两端",
+                                      "分别作两端的对称点",
+                                      "translate_fixed",
+                                      "平移消去固定段",
+                                      "平移消河宽",
+                                      "平移消去河宽",
+                                      "straighten_path",
+                                      "拉直路径",
+                                      "两点之间线段最短转化",
+                                      "axis_reflection",
+                                      "坐标轴反射",
+                                      "关于坐标轴作对称点",
+                                      "oblique_reflection",
+                                      "关于斜线反射",
+                                      "congruence_aas",
+                                      "AAS全等",
+                                      "用AAS证明全等",
+                                      "congruence_hl",
+                                      "HL全等",
+                                      "用HL证明全等",
+                                      "congruence_sas",
+                                      "SAS全等",
+                                      "congruence_asa",
+                                      "ASA全等",
+                                      "congruence_sss",
+                                      "SSS全等",
+                                      "corresponding_vertices",
+                                      "识别对应顶点",
+                                      "criterion_check",
+                                      "核对全等判定条件",
+                                      "perpendicular_complement",
+                                      "垂直转余角",
+                                      "construct_perpendiculars",
+                                      "作两边的垂线",
+                                      "common_hypotenuse",
+                                      "连接共同斜边",
+                                      "isosceles_axis",
+                                      "等腰三线合一",
+                                      "angle30",
+                                      "识别30度直角三角形",
+                                      "equal_sides_angles",
+                                      "等边对等角",
+                                      "angle_equation",
+                                      "角度方程",
+                                      "angle_chase",
+                                      "角度追踪",
+                                      "right_angle_chase",
+                                      "直角三角形角度追踪",
+                                      "exterior_angle_chase",
+                                      "外角追踪",
+                                      "bisect_angle",
+                                      "角平分",
+                                      "perpendicular_bisector",
+                                      "利用垂直平分线",
+                                      "area_to_distance",
+                                      "面积转等距",
+                                      "segment_subtract",
+                                      "线段相减",
+                                      "perimeter_substitute",
+                                      "周长线段替换",
+                                      "perimeter_eliminate",
+                                      "周长消元",
+                                      "extension_equal",
+                                      "延长段等长转化",
+                                      "counterexample",
+                                      "反例检验",
+                                      "converse",
+                                      "交换条件结论",
+                                      "factor_cross",
+                                      "十字相乘",
+                                      "factor_common",
+                                      "提公因式",
+                                      "factor_formula",
+                                      "公式分解",
+                                      "factor_definition",
+                                      "检验因式分解定义",
+                                      "expand_formula",
+                                      "乘法公式展开",
+                                      "整式乘法公式展开",
+                                      "平方差展开",
+                                      "combine_terms",
+                                      "合并同类项",
+                                      "expand_verify",
+                                      "展开核验",
+                                      "复乘核验",
+                                      "expand_eliminate",
+                                      "展开消元",
+                                      "perfect_square",
+                                      "完全平方",
+                                      "square_coefficients",
+                                      "完全平方配系数",
+                                      "square_identity",
+                                      "平方恒等式转化",
+                                      "substitute",
+                                      "代入求值",
+                                      "whole_substitution",
+                                      "整体代换",
+                                      "split_exponents",
+                                      "指数拆分",
+                                      "polynomial_divide",
+                                      "整式除法",
+                                      "calendar_model",
+                                      "日历关系代数化",
+                                      "base_nonzero",
+                                      "核对底数非零",
+                                      "exponent_check",
+                                      "核对指数运算",
+                                      "construct_altitude",
+                                      "作高",
+                                      "pythagoras",
+                                      "勾股定理计算",
+                                      "midline_substitute",
+                                      "中位线转化",
+                                      "parallelogram_coordinates",
+                                      "平行四边形坐标转化",
+                                      "fraction_multiply",
+                                      "分式相乘约分",
+                                      "fraction_reciprocal",
+                                      "除法转乘倒数",
+                                      "distance_to_area",
+                                      "等距转面积",
+                                      "construct_axis",
+                                      "连接顶点与底边中点",
+                                      "case_hypotenuse",
+                                      "分类确定斜边",
+                                      "斜边分类讨论",
+                                      "inverse_pythagoras",
+                                      "平方关系判直角",
+                                      "勾股逆定理判直角",
+                                      "distance_components",
+                                      "横纵分量求距离",
+                                      "网格直角边求距离",
+                                      "fold_isometry",
+                                      "折叠转等距",
+                                      "翻折保距",
+                                      "pythagorean_equation",
+                                      "勾股列方程",
+                                      "用勾股定理建立方程",
+                                      "unfold_surface",
+                                      "侧面展开拉直",
+                                      "展开表面求最短路",
+                                      "diagonal_bisection",
+                                      "对角线互相平分",
+                                      "利用对角线平分",
+                                      "parallelogram_test",
+                                      "判定平行四边形",
+                                      "平行四边形判定",
+                                      "midpoint_polygon",
+                                      "中点图形转化",
+                                      "连接中点转中位线",
+                                      "extend_median",
+                                      "倍长中线构造",
+                                      "延长中线一倍",
+                                      "triangle_inequality",
+                                      "三边关系定范围",
+                                      "三角形三边不等式",
+                                      "cut_extend",
+                                      "截长补短",
+                                      "延长线段补齐长度",
+                                      "rotate_congruence",
+                                      "绕公共顶点旋转全等",
+                                      "手拉手旋转全等",
+                                      "case_isosceles",
+                                      "顶角底角分类",
+                                      "等腰三角形分类讨论",
+                                      "isosceles_test",
+                                      "等边判等腰",
+                                      "判定等腰三角形",
+                                      "area_identity",
+                                      "面积等量建立恒等式",
+                                      "case_congruent_positions",
+                                      "分类全等顶点位置",
+                                      "composite_area",
+                                      "图形面积分割相加减",
+                                      "count_axes",
+                                      "逐轴核对对称性",
+                                      "definition_check",
+                                      "按定义逐项核对",
+                                      "enumerate_reflections",
+                                      "枚举格点反射",
+                                      "equal_height_area",
+                                      "同高面积转换",
+                                      "等高面积转化",
+                                      "fraction_cancel",
+                                      "分式因式约分",
+                                      "integer_filter",
+                                      "整数可行值筛选",
+                                      "parallel_bisector_isosceles",
+                                      "平行与角平分构成等腰",
+                                      "平行角平分造等腰",
+                                      "reflection_test",
+                                      "折叠重合判轴对称",
+                                      "scientific_notation",
+                                      "规范科学记数",
+                                      "segment_add",
+                                      "线段相加",
+                                      "solve_inequality",
+                                      "解不等式",
+                                      "solve_rational_equation",
+                                      "去分母解方程并验根",
+                                      "case_equal_sides",
+                                      "腰底边长分类",
+                                      "分类确定等腰三角形腰长"
+                                    ]
+                                  }
+                                },
+                                "theorems": {
+                                  "items": {
+                                    "enum": [
+                                      "reflection_isometry",
+                                      "轴对称保距",
+                                      "segment_shortest",
+                                      "两点之间线段最短",
+                                      "translation_isometry",
+                                      "平移保距",
+                                      "aas",
+                                      "AAS",
+                                      "asa",
+                                      "ASA",
+                                      "sas",
+                                      "SAS",
+                                      "sss",
+                                      "SSS",
+                                      "hl",
+                                      "HL",
+                                      "ssa_insufficient",
+                                      "SSA不充分",
+                                      "angle_sum",
+                                      "三角形内角和",
+                                      "exterior_angle",
+                                      "三角形外角",
+                                      "triangle_area",
+                                      "三角形面积",
+                                      "congruent_angles",
+                                      "全等三角形对应角相等",
+                                      "congruent_sides",
+                                      "全等三角形对应边相等",
+                                      "complement_equal",
+                                      "同角余角相等",
+                                      "perpendicular_bisector",
+                                      "垂直平分线性质",
+                                      "isosceles_angles",
+                                      "等腰三角形底角相等",
+                                      "isosceles_properties",
+                                      "等腰三角形性质",
+                                      "equilateral_axis",
+                                      "等边三角形三线合一",
+                                      "equilateral_test",
+                                      "等边三角形判定",
+                                      "equilateral_properties",
+                                      "等边三角形性质",
+                                      "segment_arithmetic",
+                                      "线段和差",
+                                      "bisector_test",
+                                      "角平分线判定",
+                                      "bisector_distance",
+                                      "角平分线性质",
+                                      "axis_coordinates",
+                                      "轴对称坐标变换",
+                                      "converse",
+                                      "逆命题",
+                                      "half_hypotenuse",
+                                      "30度所对边为斜边一半",
+                                      "angle30_converse",
+                                      "直角三角形30度角性质的逆命题",
+                                      "factor_trinomial",
+                                      "二次三项式因式分解",
+                                      "distributivity",
+                                      "分配律",
+                                      "same_base_product",
+                                      "同底数幂乘法",
+                                      "same_base_operations",
+                                      "同底数幂乘除",
+                                      "factor_definition",
+                                      "因式分解定义",
+                                      "polynomial_division",
+                                      "多项式除单项式",
+                                      "perfect_square",
+                                      "完全平方公式",
+                                      "power_of_power",
+                                      "幂的乘方",
+                                      "difference_squares",
+                                      "平方差公式",
+                                      "polynomial_product",
+                                      "整式乘法",
+                                      "integer_steps",
+                                      "整数数列步长",
+                                      "zero_power",
+                                      "零指数幂",
+                                      "pythagoras",
+                                      "勾股定理",
+                                      "midline",
+                                      "三角形中位线定理",
+                                      "parallelogram_properties",
+                                      "平行四边形性质",
+                                      "fraction_operations",
+                                      "分式乘除法",
+                                      "vertical_angles",
+                                      "对顶角相等",
+                                      "pythagoras_converse",
+                                      "勾股定理的逆定理",
+                                      "勾股逆定理",
+                                      "fold_isometry",
+                                      "折叠保距",
+                                      "翻折保距定理",
+                                      "parallelogram_diagonals",
+                                      "平行四边形对角线互相平分",
+                                      "parallelogram_test",
+                                      "平行四边形判定定理",
+                                      "midpoint_coordinates",
+                                      "中点坐标公式",
+                                      "triangle_inequality",
+                                      "三角形三边关系",
+                                      "rotation_isometry",
+                                      "旋转保距保角",
+                                      "isosceles_test",
+                                      "等边或等角判等腰",
+                                      "absolute_value",
+                                      "绝对值定义",
+                                      "circle_area",
+                                      "圆面积",
+                                      "equation_operations",
+                                      "等式基本性质",
+                                      "fraction_domain",
+                                      "分母与除式非零",
+                                      "inequality_operations",
+                                      "不等式基本性质",
+                                      "negative_power",
+                                      "负整数指数幂",
+                                      "parallel_angles",
+                                      "平行线角性质",
+                                      "parallelogram_area",
+                                      "平行四边形面积",
+                                      "perpendicular_bisector_definition",
+                                      "垂直平分线定义",
+                                      "perpendicular_bisector_test",
+                                      "等距点判垂直平分线",
+                                      "垂直平分线判定",
+                                      "rectangle_area",
+                                      "矩形面积",
+                                      "rectangle_properties",
+                                      "矩形性质",
+                                      "reflection_axis",
+                                      "反射轴垂直平分对应点连线",
+                                      "reflection_definition",
+                                      "轴对称定义",
+                                      "scientific_notation",
+                                      "科学记数法",
+                                      "square_properties",
+                                      "正方形性质",
+                                      "trapezoid_area",
+                                      "梯形面积"
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "quality_version"
+                  ],
+                  "properties": {
+                    "quality_version": {
+                      "const": 1
+                    },
+                    "status": {
+                      "const": "usable"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "solution_draft"
+                  ],
+                  "properties": {
+                    "solution_draft": {
+                      "type": "object"
+                    },
+                    "parts": {
+                      "items": {
+                        "properties": {
+                          "routes": {
+                            "items": {
+                              "required": [
+                                "action_evidence"
+                              ],
+                              "properties": {
+                                "action_evidence": {
+                                  "minProperties": 1
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
             ]
           },
-          "semantic_version": {
-            "type": "integer",
-            "enum": [
-              0,
-              1
-            ],
-            "default": 0
-          },
-          "domain": {
-            "type": "string",
-            "enum": [
-              "unknown",
-              "geometry",
-              "algebra"
-            ],
-            "default": "unknown"
-          },
-          "quality_version": {
-            "type": "integer",
-            "enum": [
-              0,
-              1
-            ],
-            "default": 0,
-            "description": "1 requires per-action literal evidence in the corresponding draft part; source-bound import additionally checks all pages and numerical choice results."
-          }
-        },
+          "maxItems": 10000,
+          "minItems": 1
+        }
+      }
+    }
+  ],
+  "properties": {
+    "entries": {
+      "items": {
         "allOf": [
           {
             "if": {
@@ -1210,55 +3430,11 @@
                   }
                 }
               }
-            }
-          },
-          {
-            "if": {
-              "required": [
-                "quality_version"
-              ],
-              "properties": {
-                "quality_version": {
-                  "const": 1
-                },
-                "status": {
-                  "const": "usable"
-                }
-              }
             },
-            "then": {
-              "required": [
-                "solution_draft"
-              ],
-              "properties": {
-                "solution_draft": {
-                  "type": "object"
-                },
-                "parts": {
-                  "items": {
-                    "properties": {
-                      "routes": {
-                        "items": {
-                          "required": [
-                            "action_evidence"
-                          ],
-                          "properties": {
-                            "action_evidence": {
-                              "minProperties": 1
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
+            "description": "Stable v1 controlled-vocabulary path; applies only to semantic_version 1."
           }
         ]
-      },
-      "maxItems": 10000,
-      "minItems": 1
+      }
     }
   }
 }

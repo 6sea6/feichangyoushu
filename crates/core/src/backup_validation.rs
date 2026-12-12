@@ -120,7 +120,7 @@ pub struct BackupValidationSummary {
 
 type Result<T> = std::result::Result<T, BackupValidationError>;
 
-const TABLES: [&str; 13] = [
+const TABLES: [&str; 14] = [
     "questions",
     "baskets",
     "snapshots",
@@ -134,6 +134,7 @@ const TABLES: [&str; 13] = [
     "retrieval_profiles",
     "solution_drafts",
     "recommendation_feedback",
+    "recommendation_edges",
 ];
 
 struct Column {
@@ -196,7 +197,7 @@ fn expected_columns(table: &str) -> Vec<Column> {
             },
             payload,
         ],
-        "datasets" | "taxonomy_terms" | "curriculum_nodes" | "curriculum_bindings" | "retrieval_profiles" | "solution_drafts" | "recommendation_feedback" => vec![
+        "datasets" | "taxonomy_terms" | "curriculum_nodes" | "curriculum_bindings" | "retrieval_profiles" | "solution_drafts" | "recommendation_feedback" | "recommendation_edges" => vec![
             Column {
                 name: "id",
                 kind: "TEXT",
@@ -246,7 +247,7 @@ fn regular_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn immutable_uri(path: &Path) -> Result<String> {
+pub(crate) fn immutable_uri(path: &Path) -> Result<String> {
     let text = path
         .to_str()
         .ok_or(BackupValidationError::InvalidStage)?
@@ -263,7 +264,9 @@ fn immutable_uri(path: &Path) -> Result<String> {
     Ok(uri)
 }
 
-fn validate_schema(connection: &Connection) -> Result<(bool, Vec<String>)> {
+fn validate_schema(connection: &Connection, edges_version: u8) -> Result<(bool, Vec<String>)> {
+    use crate::retrieval::edges::COMPACT_SCHEMA;
+    let mut compact_objects = HashSet::new();
     let mut tables = HashSet::new();
     let unsupported_constraints =
         Regex::new(r"(?i)\b(?:CHECK|COLLATE|CONFLICT|DEFERRABLE|INITIALLY|STRICT|WITHOUT|MATCH)\b")
@@ -275,6 +278,27 @@ fn validate_schema(connection: &Connection) -> Result<(bool, Vec<String>)> {
         let name: String = row.get(1)?;
         let table: String = row.get(2)?;
         let sql: Option<String> = row.get(3)?;
+        if edges_version == 2 {
+            if let Some((_, expected_sql)) = COMPACT_SCHEMA.iter().find(|(key, _)| *key == name) {
+                let expected_type = if expected_sql.starts_with("CREATE TABLE") { "table" } else { "index" };
+                if kind != expected_type || !sql.as_deref().is_some_and(|actual| {
+                    actual.split_whitespace().eq(expected_sql.split_whitespace())
+                }) {
+                    return Err(BackupValidationError::Schema(name));
+                }
+                compact_objects.insert(name);
+                continue;
+            }
+            if kind == "index" && sql.is_none() && table.starts_with("recommendation_edge")
+                && name == format!("sqlite_autoindex_{table}_1")
+                && COMPACT_SCHEMA[..3].iter().any(|(expected, _)| *expected == table)
+            {
+                continue;
+            }
+            if table.starts_with("recommendation_edge") {
+                return Err(BackupValidationError::Schema(name));
+            }
+        }
         match kind.as_str() {
             "table" if TABLES.contains(&name.as_str()) => {
                 let sql = sql.ok_or_else(|| BackupValidationError::Schema(name.clone()))?;
@@ -296,6 +320,9 @@ fn validate_schema(connection: &Connection) -> Result<(bool, Vec<String>)> {
             "index" if TABLES.contains(&table.as_str()) => (),
             _ => return Err(BackupValidationError::Schema(format!("{kind}:{name}"))),
         }
+    }
+    if edges_version == 2 && compact_objects.len() != COMPACT_SCHEMA.len() {
+        return Err(BackupValidationError::Schema("紧凑静态边数据库对象缺失".into()));
     }
     if TABLES[..6].iter().any(|name| !tables.contains(*name)) {
         return Err(BackupValidationError::Schema("缺少必需基础表".into()));
@@ -363,7 +390,7 @@ fn validate_schema(connection: &Connection) -> Result<(bool, Vec<String>)> {
             "questions" => Some(("source_key", "u")),
             "mistakes" => Some(("question_id", "u")),
             "settings" => Some(("key", "pk")),
-            "datasets" | "taxonomy_terms" | "curriculum_nodes" | "curriculum_bindings" | "retrieval_profiles" | "solution_drafts" | "recommendation_feedback" => Some(("id", "pk")),
+            "datasets" | "taxonomy_terms" | "curriculum_nodes" | "curriculum_bindings" | "retrieval_profiles" | "solution_drafts" | "recommendation_feedback" | "recommendation_edges" => Some(("id", "pk")),
             _ => None,
         };
         let mut found_unique = false;
@@ -696,7 +723,14 @@ pub fn validate_staged_v1(
     )?;
     connection.pragma_update(None, "trusted_schema", false)?;
     connection.pragma_update(None, "query_only", true)?;
-    let (legacy_without_datasets, ordinary_indexes) = validate_schema(&connection)?;
+    let edge_schema = crate::retrieval::edges::schema_version(&connection)
+        .map_err(|e| BackupValidationError::Schema(e.to_string()))?;
+    if manifest.get("edges_version").is_some_and(|version| {
+        !matches!(version.as_u64(), Some(1 | 2)) || version.as_u64() != Some(u64::from(edge_schema))
+    }) || edge_schema == 2 && manifest.get("edges_version").is_none() {
+        return Err(BackupValidationError::Schema("静态边业务表缺失或版本无效".into()));
+    }
+    let (legacy_without_datasets, ordinary_indexes) = validate_schema(&connection, edge_schema)?;
     let has_taxonomy = crate::taxonomy::exists(&connection)?;
     let has_curriculum = crate::curriculum::exists(&connection,"curriculum_nodes").map_err(|e|BackupValidationError::Record(e.to_string()))?;
 
@@ -711,13 +745,13 @@ pub fn validate_staged_v1(
     if checked != ["ok"] {
         return Err(BackupValidationError::IntegrityCheck);
     }
-    crate::retrieval::validate_persisted(&connection).map_err(|e|BackupValidationError::Record(e.to_string()))?;
     let has_retrieval = crate::curriculum::exists(&connection,"retrieval_profiles").map_err(|e|BackupValidationError::Record(e.to_string()))?;
     if manifest.get("retrieval_version").is_some_and(|v|v.as_u64()!=Some(1)||!has_retrieval){return Err(BackupValidationError::Schema("检索描述业务表缺失或版本无效".into()));}
     let mut counts = BTreeMap::new();
     let mut total_records = 0u64;
-    for table in TABLES {
-        let count = if (table == "datasets" && legacy_without_datasets) || (table == "taxonomy_terms" && !has_taxonomy) || (table.starts_with("curriculum_") && !has_curriculum) || (crate::retrieval::TABLES.contains(&table) && !has_retrieval) {
+    let dictionaries = ["recommendation_edge_bindings", "recommendation_edge_provenances"];
+    for table in TABLES.into_iter().chain(dictionaries.into_iter().filter(|_| edge_schema == 2)) {
+        let count = if (table == "datasets" && legacy_without_datasets) || (table == "taxonomy_terms" && !has_taxonomy) || (table.starts_with("curriculum_") && !has_curriculum) || (crate::retrieval::TABLES.contains(&table) && !has_retrieval) || (table=="recommendation_edges" && !crate::curriculum::exists(&connection,table).map_err(|e|BackupValidationError::Record(e.to_string()))?) {
             0
         } else {
             connection.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
@@ -732,6 +766,8 @@ pub fn validate_staged_v1(
         }
         counts.insert(table.to_owned(), count);
     }
+    crate::retrieval::validate_persisted(&connection, limits.maximum_payload_bytes)
+        .map_err(|e| BackupValidationError::Record(e.to_string()))?;
     crate::curriculum::validate_persisted(&connection).map_err(|e|BackupValidationError::Record(e.to_string()))?;
     let mut warnings = Vec::new();
     if has_taxonomy {
@@ -760,7 +796,8 @@ pub fn validate_staged_v1(
         if source.as_deref().is_none_or(str::is_empty) {
             return Err(BackupValidationError::Record("题目来源列无效".into()));
         }
-        let value = payload(row, 2, limits)?;
+        let mut value = payload(row, 2, limits)?;
+        crate::hydrate_stem_html(&mut value);
         question(&value)?;
         if value
             .get("source_key")
@@ -802,7 +839,8 @@ pub fn validate_staged_v1(
             } else {
                 1
             };
-            let value = payload(row, payload_index, limits)?;
+            let mut value = payload(row, payload_index, limits)?;
+            if table == "snapshots" { crate::stem::hydrate_snapshot(&mut value); }
             if table == "settings" {
                 if row.get::<_, String>(0)? == crate::workspace::QUESTION_SEQUENCE
                     && value.as_i64().is_none_or(|n| n < 0)

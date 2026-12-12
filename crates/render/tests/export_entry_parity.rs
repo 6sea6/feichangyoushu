@@ -92,13 +92,15 @@ fn equivalent_catalog_and_basket_inputs_share_print_and_classroom_layout() {
     let workspace =
         Workspace::open(WorkspaceConfig::new(temp.path().join("independent")).unwrap()).unwrap();
     let figure = "<div class=\"figure-group\"><img src=\"/assets/test.png\"><div class=\"figure-caption\">图1</div></div>";
-    let bodies=[format!("<p>选择正确结论.</p>{figure}"),format!("<p>填写结果_____.</p>{figure}"),
+    let bodies=[format!("<p><span>（本题满分</span><b>5分）</b>选择正确结论.</p>{figure}"),format!("<p>（5分）填写结果_____.</p>{figure}"),
         format!("<p>{}</p>{figure}{figure}","根据条件分析图中关系，说明理由.".repeat(25)),
-        "<p>求 <math><mfrac><mi>x</mi><mn>2</mn></mfrac></math> 的值.</p><table><tr><td>数量</td><td>2</td></tr></table>".into()];
+        "<p>求 <math><mfrac><mi>x</mi><mn>2</mn></mfrac></math> 的值.</p><table><tr><td>数量</td><td>2</td></tr></table>".into(),
+        "<p><span>5.</span>（5分）本题满分5分，填写正确选项.</p>".into()];
     let mut ids = vec![];
     for (i, body) in bodies.iter().enumerate() {
         let q=workspace.question_insert(json!({"source_key":format!("arbitrary:{i}"),"number":(i+1).to_string(),
-            "question_type":if i==0{"选择题"}else if i==1{"填空题"}else{"解答题"},
+            "question_type":if i==0 || i==4{"选择题"}else if i==1{"填空题"}else{"解答题"},"body_edited":i==4,
+            "catalog_path":[{"kind":"lesson","id":"assessment","title":"阶段测试"}],
             "stem_html":body,"pages":[{"id":format!("p{i}"),"html":body}],"score":5,"answer_space":if i==3{2}else{0},
             "answer_html":"<p>已核验答案.</p>","answer_reviewed":true})).unwrap();
         ids.push(q["id"].as_i64().unwrap());
@@ -147,6 +149,16 @@ fn equivalent_catalog_and_basket_inputs_share_print_and_classroom_layout() {
                     assert_eq!(doc(&catalog), doc(&basket));
                 } else {
                     let layout = planned(&catalog);
+                    let questions = layout["questions"].as_array().unwrap();
+                    assert_eq!(questions[0]["section_heading"], "一、选择题（每题5分，共10分）");
+                    assert!(questions[1]["section_heading"].is_null());
+                    assert_eq!(questions[2]["section_heading"], "二、填空题（每题5分，共5分）");
+                    for q in &questions[..3] {
+                        assert!(q["score"].is_null());
+                        assert!(!q["blocks"].to_string().contains("5分"));
+                    }
+                    assert_eq!(questions[3]["section_heading"], "三、解答题（共10分）");
+                    assert!(questions[3..].iter().all(|q| q["score"].as_f64() == Some(5.)));
                     assert_eq!(layout, planned(&basket), "{mode} {teacher} {format:?}");
                     let mut renamed = catalog.clone();
                     for (i, q) in renamed.questions.iter_mut().enumerate() {

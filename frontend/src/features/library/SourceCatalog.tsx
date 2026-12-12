@@ -1,3 +1,5 @@
+import { AnswerLayoutSelect } from "../../shared/AnswerLayoutSelect";
+import type { AnswerLayout } from "../../shared/types";
 import { exportFile, savedExportFiles, type ExportFormat } from "../../service";
 import { CatalogCheck, CatalogTree, type CatalogNode } from "../../CatalogTree";
 import { useQuestionCards, type QuestionStore } from "../../shared/useQuestionCards";
@@ -48,6 +50,8 @@ export function SourceCatalog({
   const [error, setError] = useState("");
   const [catalogRetry, setCatalogRetry] = useState(0);
   const [exporting, setExporting] = useState("");
+  const [teacher, setTeacher] = useState(false);
+  const [answerLayout, setAnswerLayout] = useState<AnswerLayout>("inline_full");
   const [answerLines, setAnswerLines] = useState(3);
   const [answerPlaceholder, setAnswerPlaceholder] = useState(false);
   const [activeId, setActiveId] = useState("");
@@ -139,8 +143,9 @@ export function SourceCatalog({
       const saved = await exportFile({
         source: { kind: "catalog", question_ids: ordered },
         format,
-        teacher: false,
+        teacher,
         settings: {
+          ...(teacher ? { answer_layout: answerLayout } : {}),
           space_mode: "auto",
           answer_space: answerLines,
           answer_placeholder: answerPlaceholder,
@@ -166,6 +171,11 @@ export function SourceCatalog({
         <div>
           <h2>原资料目录</h2>
         </div>
+        <div className="segmented">
+          <button aria-pressed={!teacher} className={!teacher ? "active" : ""} onClick={() => setTeacher(false)}>学生版</button>
+          <button aria-pressed={teacher} className={teacher ? "active" : ""} onClick={() => setTeacher(true)}>教师版</button>
+        </div>
+        {teacher && <AnswerLayoutSelect value={answerLayout} onChange={setAnswerLayout} />}
         <label className="answer-lines-field">
           <span>大题目标可写行数</span>
           <input

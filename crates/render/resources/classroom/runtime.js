@@ -93,7 +93,26 @@ function discardSavedQuestionPanels(slide, records){
  });
 }
 
+const clockButton=document.getElementById('clockBtn');
+let clockTimer;
+function updateClock(){
+ const now=new Date();
+ clockButton.textContent=[now.getHours(),now.getMinutes(),now.getSeconds()].map(n=>String(n).padStart(2,'0')).join(':');
+ clockTimer=setTimeout(updateClock,1000-now.getMilliseconds());
+}
+function showClock(visible){
+ clearTimeout(clockTimer);
+ clockButton.setAttribute('aria-pressed',String(visible));
+ clockButton.classList.toggle('active',visible);
+ if(visible)updateClock();else clockButton.textContent='时钟';
+}
 function initialize(){
+ const storedClock=readLocal('clock');
+ showClock(storedClock===null?portable.clock===true:storedClock==='true');
+ clockButton.onclick=()=>{
+  const visible=clockButton.getAttribute('aria-pressed')!=='true';
+  showClock(visible);writeLocal('clock',String(visible));
+ };
  fit();addEventListener('resize',fit);const dpr=Math.min(2,devicePixelRatio||1);board.width=W*dpr;board.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.lineCap='round';ctx.lineJoin='round';
  for(const s of slides)packedRestore(s);
  deck.addEventListener('click',e=>{const b=e.target.closest('[data-jump]');if(b)goTo(b.dataset.jump)});
@@ -393,7 +412,7 @@ async function packedExportHTML(){
  try{
   if(!packedFileReady)await new Promise(resolve=>addEventListener('DOMContentLoaded',resolve,{once:true}));
   finishActiveStrokeBeforeNav();saveStrokes();saveFigures();
-  const saved={ink:{},figures:{}};
+  const saved={ink:{},figures:{},clock:clockButton.getAttribute('aria-pressed')==='true'};
   for(const id of Object.keys(DATA.pages)){
    let raw=readLocal(storageKey(id));
    try{const ink=strokeMemory[id]||(raw===null?portable.ink?.[id]:JSON.parse(raw));if(ink?.length)saved.ink[id]=ink}catch(_){}
@@ -425,5 +444,15 @@ async function packedExportHTML(){
  finally{button.disabled=false;packedExportHTML.busy=false}
 }
 
-initialize();
+async function start(){
+ if(document.readyState==='loading')await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
+ if(document.querySelector('#packed-pages').textContent.includes('data-answer-source=')){
+  await Promise.all(['35px SimSun','35px "Times New Roman"','italic 35px "Times New Roman"','35px "Cambria Math"'].map(font=>document.fonts.load(font)));
+  await document.fonts.load('35px "STIX Two Math"','①');
+  await document.fonts.ready;
+  paginateClassroomAnswers(deck,DATA);
+ }
+ initialize();
+}
+void start();
 })();

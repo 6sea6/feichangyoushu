@@ -115,7 +115,14 @@ fn strip_number(root: &mut Node, question: &Value) {
     // or a quantity for a source question number.
     let text=paragraph.text();
     let prefix=Regex::new(&format!(r"^\s*{}\s*[.．、]",regex::escape(&number))).unwrap();
-    if let Some(found)=prefix.find(&text){
+    let source_number = prefix.find(&text);
+    // Edited prose can legitimately start with a number. Only an explicit
+    // source number immediately followed by an item mark identifies a label.
+    if question["body_edited"] == true && (!question["score"].is_number()
+        || !source_number.is_some_and(|m| super::leading_score_bytes(&text[m.end()..]) > 0)) {
+        return;
+    }
+    if let Some(found)=source_number{
         if !text[found.end()..].chars().next().is_some_and(|c|c.is_ascii_digit()){
             let count=text[..found.end()].chars().count()+text[found.end()..].chars().take_while(|c|super::whitespace(*c)).count();
             fn cut(node:&mut Node,remaining:&mut usize){let mut kept=vec![];for mut child in std::mem::take(&mut node.children){if *remaining==0{kept.push(child);continue;}let count=child.text().chars().count();if count<=*remaining{*remaining-=count;continue;}match &mut child{Tree::Text(text)=>{*text=text.chars().skip(*remaining).collect();*remaining=0;},Tree::Element(node)=>cut(node,remaining)}kept.push(child);}node.children=kept;}
@@ -218,7 +225,14 @@ pub fn prepare_print_questions_with_progress(questions:&[Value],settings:&Value,
 }
 pub fn prepare_print_questions_in(
     questions: &[Value], settings: &Value, metrics: &impl PrintMetrics, assets: &mut OriginalAsset<'_>,
-    area: crate::print_rules::FigureArea, mut is_cancelled: impl FnMut() -> bool, progress: &mut dyn FnMut(usize, usize),
+    area: crate::print_rules::FigureArea, is_cancelled: impl FnMut() -> bool, progress: &mut dyn FnMut(usize, usize),
+) -> Result<PreparedPrint, CoreError> {
+    prepare_print_questions_for_edition(questions, settings, metrics, assets, area, false, is_cancelled, progress)
+}
+
+pub fn prepare_print_questions_for_edition(
+    questions: &[Value], settings: &Value, metrics: &impl PrintMetrics, assets: &mut OriginalAsset<'_>,
+    area: crate::print_rules::FigureArea, inline_teacher: bool, mut is_cancelled: impl FnMut() -> bool, progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PreparedPrint, CoreError> {
     if !settings.is_object() {
         return Err(invalid("打印设置须为对象"));
@@ -249,16 +263,14 @@ pub fn prepare_print_questions_in(
             if total > 64 * 1024 * 1024 {
                 return Err(invalid("打印正文超过输入预算"));
             }
-            let normalized=crate::answer_slots::normalize_html(html);
-            let root = crate::export_tree::parse(&normalized.html);
+            let mut root=crate::export_tree::parse(html);
+            crate::answer_slots::visit(&mut root);
             let transformed = compatibility(root.into(), assets, &mut replaced)?
                 .pop()
                 .and_then(|tree| tree.element().cloned())
                 .expect("root retained");
-            let html = super::normalize_print_html(
-                &transformed.serialize(),
-                question.get("score").filter(|value| !value.is_null()),
-            )?;
+            // Keep continuation markers until join compares them with the first page.
+            let html = super::normalize_print_html(&transformed.serialize(), None)?;
             let mut output = if page.is_object() {
                 page.clone()
             } else {
@@ -281,14 +293,14 @@ pub fn prepare_print_questions_in(
             .iter()
             .map(|page| crate::export_tree::parse(page["html"].as_str().unwrap()))
             .collect::<Vec<_>>();
-        if question["body_edited"] != true {
-            if let Some(first) = trees.first_mut() {
+        if let Some(first)=trees.first_mut(){
+            if question["body_edited"] != true || question["score"].is_number() {
                 strip_number(first, &question);
             }
-        }
-        if let Some(first)=trees.first_mut(){
+            if !question["score"].is_null() { super::remove_leading_score(first); }
             let original=question["number"].as_str().map(str::to_owned).unwrap_or_else(||question["number"].as_u64().map(|n|n.to_string()).unwrap_or_default());
-            if let Some(embedded)=super::source_number::prepare(first,&original,index+1,question["score"].as_f64(),metrics,assets)?{question["_print_number_embedded"]=embedded.into();}
+            let score = crate::export_input::question_number_score(&question).and_then(Value::as_f64);
+            if let Some(embedded)=super::source_number::prepare(first,&original,index+1,score,question["_print_score_in_heading"] == true,metrics,assets)?{question["_print_number_embedded"]=embedded.into();}
         }
         let kind = crate::export_input::question_type(&question);
         if kind=="选择题" {for tree in &mut trees {crate::choice_text::normalize_print(tree);}}
@@ -314,7 +326,7 @@ pub fn prepare_print_questions_in(
             options(tree, metrics, area.width_mm);
         }
         question.as_object_mut().unwrap().remove("_print_auto_solution_budget");
-        let answer_lines = if short {
+        let answer_lines = if short || inline_teacher {
             0
         } else if settings["space_mode"] == "auto" || question.get("answer_space").is_none() {
             let target = lines(settings.get("answer_space"), 3)?;
@@ -399,6 +411,18 @@ mod tests {
                 .contains("data-answer-lines=\"2\"")
         );
         assert_eq!(questions, before);
+    }
+    #[test]
+    fn inline_teacher_removes_calculation_bands_without_changing_prompt_or_student_budget() {
+        let questions=vec![json!({"id":1,"question_type":"解答题","answer_space":2,"stem_html":"<p>计算：(1)x+y；(2)x-y</p>"})];
+        for teacher in [true,false] {
+            let prepared=prepare_print_questions_for_edition(&questions,&json!({"space_mode":"manual"}),&crate::print_rules::answer_space::tests::Metrics,&mut |_|panic!("no assets"),
+                Default::default(),teacher,||false,&mut |_,_|{}).unwrap();
+            let html=prepared.questions[0]["stem_html"].as_str().unwrap();
+            assert!(html.contains("calculation-items"));
+            assert_eq!(html.contains("calculation-space"),!teacher);
+            assert!(html.contains("x+y"));
+        }
     }
     #[test]
     fn common_prepare_uses_effective_diagram_credit_and_content_geometry_independent_of_identity() {

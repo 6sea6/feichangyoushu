@@ -9,7 +9,7 @@ test('question editor previews and saves individual pages, keeps managed media a
     '<p>第二问</p><math><mfrac><mn>1</mn><mn>2</mn></mfrac></math>' +
     '<table><caption>测量值</caption><tr><td>3</td></tr></table><img alt="示意图" src="' + picture + '">'}];
   let question = {id:3, revision:2, source_key:'fixture', pages, stem_html:'旧的汇总正文',
-    answer_html:'<p>参考答案</p><a href="/manual">说明</a><input value="普通表单">',
+    answer_html:'<p>参考答案</p><div class="answer-key"><p>B</p></div><math><mrow><mi>A</mi><mo>(</mo><mo>−</mo><mn>1</mn><mo>)</mo><mo>∥</mo><mi>HL</mi></mrow></math><svg viewBox="0 0 160 80"><path d="M0 0 L160 80"/></svg><a href="/manual">说明</a><input value="普通表单">',
     knowledge:[],methods:[],difficulty:3};
   let patch;
   const {page, url} = await browserPage(t, {
@@ -35,10 +35,18 @@ test('question editor previews and saves individual pages, keeps managed media a
   assert.equal(await dialog.locator('table caption').textContent(), '测量值');
   await dialog.getByAltText('示意图').evaluate(img => img.decode());
   await dialog.getByText('展开参考答案').click();
-  const frame = dialog.frameLocator('iframe[title="答案预览"]');
+  const frame = dialog.getByRole('region',{name:'答案预览',exact:true});
   await frame.getByText('参考答案').waitFor();
-  assert.equal(await dialog.locator('iframe').getAttribute('sandbox'), '');
+  assert.equal(await frame.locator('.answer-body').evaluate(e => getComputedStyle(e).overflowY), 'auto');
   assert.equal(await frame.locator('a,input').count(), 0);
+  assert.equal(await frame.locator('.answer-key').textContent(),'答案：B');
+  assert.equal(await frame.locator('mi').first().getAttribute('mathvariant'),'normal');
+  assert.equal(await frame.locator('mi').first().evaluate(el=>getComputedStyle(el).fontStyle),'italic');
+  assert.equal(await frame.locator('mi').last().evaluate(el=>getComputedStyle(el).fontStyle),'normal');
+  assert.equal(await frame.locator('mo[form="prefix"]').getAttribute('rspace'),'0em');
+  assert.match(await frame.locator('mo.parallel-symbol').evaluate(el=>getComputedStyle(el).fontFamily),/SimSun/);
+  const image = await frame.locator('.answer-body svg').boundingBox();
+  assert.ok(image && image.width > 0 && Math.abs(image.width / image.height - 2) < 0.01);
   const dirty = () => page.evaluate(async () => (await import('/src/unsavedChanges.ts')).hasUnsavedChanges());
   assert.equal(await dirty(), true);
   await click('保存修改');
@@ -48,6 +56,16 @@ test('question editor previews and saves individual pages, keeps managed media a
   await dialog.getByLabel('关闭',{exact:true}).click();
   await page.getByRole('button',{name:'查看题目',exact:true}).first().click();
   await dialog.getByText('已改第一问',{exact:true}).waitFor();
+  await click('答案与 LaTeX');
+  const answer = dialog.getByLabel('参考答案 HTML');
+  await answer.fill('<p>开头</p><p>末尾</p>');
+  await answer.evaluate(e => e.setSelectionRange(9,9));
+  await click('三行全等左大括号');
+  assert.match(await answer.inputValue(), /^<p>开头<\/p><math.*<\/math><p>末尾<\/p>$/);
+  const preview = dialog.getByRole('region',{name:'答案编辑预览'});
+  assert.equal(await preview.locator('mtable mtr').count(),3);
+  await click('分式方程检验块');
+  assert.match(await answer.inputValue(), /<\/math><p>检验：当 /);
   await click('内容与分类');
   await dialog.getByLabel('第 2 页 HTML').fill('<p>临时修改</p>');
   await dialog.getByLabel('关闭',{exact:true}).click();
