@@ -15,7 +15,8 @@ from .question_types import QUESTION_TYPES, question_type as derive_question_typ
 app=FastAPI(title='本地数学题库',version='1.0.0')
 from .runtime_revision import LOADED_SOURCE_REVISION
 pool=ThreadPoolExecutor(max_workers=2)
-SOURCE_DEFAULT='' if getattr(sys,'frozen',False) else r'E:\实验\文\初二数学触控课件.html'
+# 仅在显式配置 MATH_BANK_SOURCE_HTML 环境变量时提供默认导入路径，避免写死本机路径
+SOURCE_DEFAULT='' if getattr(sys,'frozen',False) else os.environ.get('MATH_BANK_SOURCE_HTML','')
 
 @app.middleware('http')
 async def local_only(request:Request,call_next):

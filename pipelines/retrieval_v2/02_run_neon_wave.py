@@ -1,7 +1,7 @@
 """Step 2: Resumable MCP stdio batch runner driving local `gemini-web` MCP (`gemini-neon-task`).
 
 Features:
-- Connects to `D:\\agent\\mcp\\gemini-web-mcp` via official MCP stdio protocol.
+- Connects to local `gemini-web-mcp` via official MCP stdio protocol.
 - Resumable per-batch checkpoint (`batches/<batch_id>/output.json`).
 - Polls with `wait_seconds=90` via `gemini_task_result` (never hits 180s client deadline).
 - Immediately halts if `blocked=true` (usage limit, auth expiry, IP block).
@@ -20,9 +20,8 @@ import sys
 import time
 from pathlib import Path
 
-from common import GEMINI_LOCK, WORK, RO as RO_WS, EXE, write, read, wave, cli, lock, exported
+from common import GEMINI_LOCK, WORK, RO as RO_WS, EXE, write, read, wave, cli, lock, exported, resolve_mcp_runtime, maybe_reexec_mcp, mcp_stdio_env
 from answers import collect, entries_for, answer_sidecar
-MCP_PYTHON = Path(r"D:\agent\mcp\gemini-web-mcp\.venv\Scripts\python.exe")
 
 def build_prompt(batch: dict) -> str:
     bid = batch["batch_id"]
@@ -179,16 +178,12 @@ async def run_batches(args: argparse.Namespace) -> int:
 
     print(f"Will execute {len(selected_batches)} batch(es) via gemini-web MCP (gemini-neon-task)...", flush=True)
 
-    env = dict(os.environ)
-    env["GEMINI_MCP_PROXY"] = "http://127.0.0.1:7890"
-    env["GEMINI_MCP_WORKERS"] = "1"
-    env["GEMINI_MCP_MIN_INTERVAL"] = "9.0"
-    env["PYTHONUTF8"] = "1"
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    mcp_root, mcp_python = resolve_mcp_runtime()
+    env = mcp_stdio_env(GEMINI_MCP_WORKERS="1", GEMINI_MCP_MIN_INTERVAL="9.0")
     params = StdioServerParameters(
-        command=r"D:\agent\mcp\gemini-web-mcp\.venv\Scripts\python.exe",
+        command=str(mcp_python),
         args=["-m", "gemini_web_mcp", "serve"],
-        cwd=r"D:\agent\mcp\gemini-web-mcp",
+        cwd=str(mcp_root),
         env=env,
     )
 
@@ -325,11 +320,7 @@ def main() -> None:
     args = ap.parse_args()
     directory = wave(args.wave)
     BATCH_DIR = directory / "batches"
-    import importlib.util
-    if importlib.util.find_spec("mcp") is None:
-        if Path(sys.executable).resolve()==MCP_PYTHON.resolve():
-            raise RuntimeError("mcp dependency unavailable")
-        sys.exit(subprocess.call([MCP_PYTHON, "-B", "-X","utf8",__file__,*sys.argv[1:]]))
+    maybe_reexec_mcp(__file__)
     with lock(GEMINI_LOCK):
         try:
             rc = asyncio.run(run_batches(args))

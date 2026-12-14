@@ -1,6 +1,7 @@
 ﻿param(
     [string]$ToolRoot,
-    [switch]$VerifyWebviewRedirect
+    [switch]$VerifyWebviewRedirect,
+    [switch]$SkipWebView2
 )
 
 $ErrorActionPreference = 'Stop'
@@ -101,10 +102,15 @@ $webview = Join-Path $webviewRoot 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
 Assert-Input $cliZip '50a3ed1c43f75ea3b6e7233a52d8a7c994cfffd98d8545ff397db8b464338d9c' 7443301
 Assert-Input $nsisZip 'c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1' 2361546
 Assert-Input $plugin '5ba143b5db4a87d32d6e7802e033330aae56cbceabe0d1e3ba41948385ad4709' 34304
-Assert-Input $webview '1c401b327fbc7bb9731b4e350a2194f083cbc3ede46508d52e1cae6610a39bea' 214884560
+if ($SkipWebView2 -and $VerifyWebviewRedirect) {
+    throw 'Cannot combine -SkipWebView2 with -VerifyWebviewRedirect.'
+}
+if (-not $SkipWebView2) {
+    Assert-Input $webview '1c401b327fbc7bb9731b4e350a2194f083cbc3ede46508d52e1cae6610a39bea' 214884560
+}
 $expectedUrl = 'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/f699d81e-69ce-4b09-aa07-23ff2713045b/MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
 $resolvedUrl = $null
-if ($VerifyWebviewRedirect) {
+if (-not $SkipWebView2 -and $VerifyWebviewRedirect) {
     $client = New-Object Net.Http.HttpClient
     $request = New-Object Net.Http.HttpRequestMessage([Net.Http.HttpMethod]::Head, 'https://go.microsoft.com/fwlink/?linkid=2124701')
     try {
@@ -124,16 +130,19 @@ $nsisRoot = Join-Path $cacheRoot 'NSIS'
 Expand-Pinned $cliZip $cliRoot ''
 Expand-Pinned $nsisZip $nsisRoot 'nsis-3.11/'
 Copy-Pinned $plugin (Join-Path $nsisRoot 'Plugins\x86-unicode\additional\nsis_tauri_utils.dll')
-$webviewTarget = Join-Path $cacheRoot 'x64\f699d81e-69ce-4b09-aa07-23ff2713045b\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
-Copy-Pinned $webview $webviewTarget
+$webviewTarget = $null
+if (-not $SkipWebView2) {
+    $webviewTarget = Join-Path $cacheRoot 'x64\f699d81e-69ce-4b09-aa07-23ff2713045b\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+    Copy-Pinned $webview $webviewTarget
+}
 [pscustomobject]@{
     cli = Join-Path $cliRoot 'cargo-tauri.exe'
     cache_prepared_at = $cacheRoot
     cli_expected_cache = 'cargo metadata target_directory/.tauri when bundle.useLocalToolsDir=true; otherwise %LOCALAPPDATA%/tauri'
     webview2_installer = $webviewTarget
-    webview2_sha256 = Get-Sha256 $webviewTarget
+    webview2_sha256 = if ($webviewTarget) { Get-Sha256 $webviewTarget } else { $null }
     checked_rolling_url = $resolvedUrl
-    offline_tool_preparation = -not $VerifyWebviewRedirect
+    offline_tool_preparation = (-not $VerifyWebviewRedirect -and -not $SkipWebView2)
     cli_offline_installer_still_requires_head = $true
     system_tools_installed = $false
 } | ConvertTo-Json -Depth 4

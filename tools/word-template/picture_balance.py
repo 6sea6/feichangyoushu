@@ -149,7 +149,7 @@ def assess(stats, base, report, first, scales, gap, target_mm=5):
 
 
 def render_trials(directory, count):
-    host = Path(os.environ["WINDIR"])/"SysWOW64/WindowsPowerShell/v1.0/powershell.exe"
+    host = t.resolve_wps_powershell_host()
     subprocess.run([str(host), "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy",
                     "Bypass", "-File", str(t.HERE/"render-trials.ps1"), str(directory)],
                    check=True, timeout=max(120,count*12))

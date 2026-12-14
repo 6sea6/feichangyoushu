@@ -1,6 +1,6 @@
 # 当前开发状态与回归入口（2026-12）
 
-本页反映当前 Rust/Tauri 2 主干源码的实际实现与验收状态（早期 2026-10 原型文档中“尚未接线/未启用”均已过时，仅保留作历史记录）。开发根目录为 `D:\Lab\1`，日常启动双击根目录 [启动斐常有数.cmd](../启动斐常有数.cmd)，仅编译校验使用 `migration/run-dev.ps1 -Build -Check`。
+本页反映当前 Rust/Tauri 2 主干源码的实际实现与验收状态（早期 2026-10 原型文档中“尚未接线/未启用”均已过时，仅保留作历史记录）。请在仓库根目录双击 [启动斐常有数.cmd](../启动斐常有数.cmd) 启动，仅编译校验使用 `migration/run-dev.ps1 -Build -Check`。
 
 ---
 
@@ -19,13 +19,13 @@
 
 ## 二、常用回归检查入口
 
-所有检查均在独立临时工作区执行，严禁指向正式题库 `dev-runtime/test-data/workspace`：
+所有检查均在独立临时工作区执行，严禁指向本地正式题库（若本机存在 `dev-runtime/test-data/workspace`）：
 
 ```powershell
-# 1. 定向综合检查（按需选 State / Service / Core / Frontend / All）
-pwsh -NoProfile -File migration/check.ps1 -Module All
+# 1. 定向综合检查（按需选 State / Service / Core / Frontend / All；兼容 PowerShell 5.1 与 pwsh）
+powershell -NoProfile -ExecutionPolicy Bypass -File migration/check.ps1 -Module All
 
-# 2. Rust 单包 / 全工作区测试（GNU 工具链）
+# 2. Rust 单包 / 全工作区测试（GNU 工具链；新机器首次无本地缓存时去掉 -Offline 或先 cargo fetch --locked）
 powershell -NoProfile -ExecutionPolicy Bypass -File migration/build.ps1 -Mode Test -Toolchain gnu -Offline
 
 # 3. 前端类型与逻辑回归（frontend/ 目录）

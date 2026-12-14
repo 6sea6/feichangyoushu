@@ -1,4 +1,4 @@
-﻿param([switch]$Build, [switch]$Check, [string]$SmokeOutput)
+﻿param([switch]$Build, [switch]$Check, [string]$SmokeOutput, [switch]$Offline, [string]$MinGWBin)
 $ErrorActionPreference = 'Stop'
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $runtime = Join-Path $project 'dev-runtime'
@@ -9,7 +9,9 @@ $splashStateFile = Join-Path $project '.build\splash-state.txt'
 $backendStampFile = Join-Path $project '.build\dev-backend.stamp'
 $frontendUrl = 'http://127.0.0.1:5173'
 $viteEntry = Join-Path $project 'frontend\node_modules\vite\bin\vite.js'
-$node = (Get-Command node.exe -ErrorAction Stop).Source
+$nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
+if (-not $nodeCmd) { throw '缺少 Node.js 20+（未找到 node.exe），请安装并加入 PATH 后重试。' }
+$node = $nodeCmd.Source
 
 . (Join-Path $PSScriptRoot 'development-server.ps1')
 
@@ -64,7 +66,7 @@ if ($Check -and -not $Build) {
     [pscustomobject]@{Mode='live-source-development';Executable=$executable;Workspace=(Join-Path $runtime 'test-data\workspace');Frontend=$frontendUrl;CargoTarget=$target;Bundling=$false}
     return
 }
-if (-not (Test-Path -LiteralPath $viteEntry -PathType Leaf)) { throw 'Frontend dependencies are missing. Run npm ci in frontend first.' }
+if (-not (Test-Path -LiteralPath $viteEntry -PathType Leaf)) { throw '缺少前端依赖（frontend/node_modules）。请先运行 npm --prefix frontend ci，或执行 powershell -NoProfile -ExecutionPolicy Bypass -File migration\setup-dev.ps1。' }
 $existing = Get-Process -Name 'feichang-math' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $executable }
 if ($existing -and -not ($Build -and $Check) -and -not $SmokeOutput) {
     if ($Build -or $SmokeOutput -or -not (Get-DevelopmentServer)) { throw 'Close the existing development application before rebuilding or switching to live source mode.' }
@@ -106,12 +108,14 @@ try {
         if ($needsBackendBuild) {
             Set-SplashStage '正在增量编译开发后端…'
             . (Join-Path $PSScriptRoot 'gnu-workspace.ps1')
-            Invoke-GnuWorkspace -ProjectRoot $project -Action {
+            Invoke-GnuWorkspace -ProjectRoot $project -MinGWBin $MinGWBin -Action {
                 if (-not $script:splashActive -and -not $Check -and -not $SmokeOutput -and (Test-Path -LiteralPath $splashExe -PathType Leaf)) {
                     [IO.File]::WriteAllText($splashStateFile, "正在增量编译开发后端…`n", [System.Text.UTF8Encoding]::new($false))
                     $script:splashActive = $true
                     Start-Process -FilePath $splashExe -ArgumentList @('--state-file', ('"' + $splashStateFile + '"'), '--owner-pid', "$PID", '--stage', '"正在增量编译开发后端…"') -WorkingDirectory $project -WindowStyle Hidden | Out-Null
                 }
+                # 首次克隆无本地 Cargo 缓存且未显式要求离线时，自动拉取锁定依赖
+                Ensure-CargoLockedCache -Toolchain $env:RUSTUP_TOOLCHAIN -Offline:$Offline
                 $env:TAURI_CONFIG = Get-Content -LiteralPath (Join-Path $project 'crates\desktop\tauri.dev.conf.json') -Raw -Encoding UTF8
                 Write-Host 'Checking the Rust development backend (incremental, offline; no installer)...'
                 & rustup.exe run $env:RUSTUP_TOOLCHAIN cargo build -p math-bank-desktop --locked --offline --features development

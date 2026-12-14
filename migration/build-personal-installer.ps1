@@ -1,14 +1,17 @@
 ﻿param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$TargetDirectory,
-    [string]$MinGWBin = 'C:\mingw64\bin',
+    [string]$MinGWBin = '',
     [string]$SeedWorkspaceZip,
     [switch]$Candidate,
-    [switch]$OfflineWebView2
+    [switch]$OfflineWebView2,
+    [switch]$Offline
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'installer-payload.ps1')
 . (Join-Path $PSScriptRoot 'gnu-workspace.ps1')
+# 自动解析本机 MinGW bin 目录，不硬编码 C:\mingw64\bin
+$resolvedMinGW = Resolve-MinGWBin -MinGWBin $MinGWBin
 
 function Normalize-DrivePath([string]$PathValue) {
     $full = [IO.Path]::GetFullPath($PathValue)
@@ -91,10 +94,10 @@ $loader = Join-Path $project 'crates\desktop\resources\webview2-loader\WebView2L
 $loaderHash = '8427b1fc58ec707813e5c0a51eb5d69397bb333250a7b891be4d3b123f1e0f1c'
 [IO.Directory]::CreateDirectory($output) | Out-Null
 $started = [DateTime]::UtcNow
-Invoke-GnuWorkspace -ProjectRoot $project -Action {
+Invoke-GnuWorkspace -ProjectRoot $project -MinGWBin $resolvedMinGW -Action {
     Push-Location $project
     try {
-        $env:PATH = $MinGWBin + ';' + $env:PATH
+        $env:PATH = $resolvedMinGW + ';' + $env:PATH
         $env:CARGO_TARGET_DIR = $target
         $env:RUSTUP_TOOLCHAIN = '1.94.0-x86_64-pc-windows-gnu'
         $configPath = Join-Path $project 'crates\desktop\tauri.personal.conf.json'
@@ -134,13 +137,17 @@ Invoke-GnuWorkspace -ProjectRoot $project -Action {
             $effectiveConfigPath = $configPath
             $env:TAURI_CONFIG = $configRaw
         }
-        & (Join-Path $PSScriptRoot 'preflight.ps1') -Toolchain gnu
+        & (Join-Path $PSScriptRoot 'preflight.ps1') -Toolchain gnu -MinGWBin $resolvedMinGW
         Invoke-LoggedNative -LogPath (Join-Path $output 'frontend-build.log') -FailureMessage '前端构建失败。' -Command {
-            & (Join-Path $PSScriptRoot 'build-frontend.ps1') -Offline
+            & (Join-Path $PSScriptRoot 'build-frontend.ps1') -Offline:$Offline
         }
         if ($OfflineWebView2) {
             & (Join-Path $PSScriptRoot 'fetch-webview2.ps1')
             & (Join-Path $PSScriptRoot 'vendor\build-tools\prepare-tools.ps1') |
+                Set-Content -LiteralPath (Join-Path $output 'tool-inputs.json') -Encoding utf8
+        } elseif (-not (Test-Path -LiteralPath $cli -PathType Leaf)) {
+            # 未指定离线 WebView2 时，自动解压仓库内置打包 CLI 与 NSIS 工具
+            & (Join-Path $PSScriptRoot 'vendor\build-tools\prepare-tools.ps1') -SkipWebView2 |
                 Set-Content -LiteralPath (Join-Path $output 'tool-inputs.json') -Encoding utf8
         }
         if ((Get-FileHash -LiteralPath $cli).Hash.ToLowerInvariant() -ne '81b408cd5e29a1770e6d35aa42dfa926e53c1c9d358c0d67e18875854dca1a87' -or
@@ -156,6 +163,7 @@ Invoke-GnuWorkspace -ProjectRoot $project -Action {
                 if ((Get-FileHash -LiteralPath $destination).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) { throw "构建缓存不匹配：$relative" }
             } else { [IO.File]::Copy($file.FullName, $destination, $false) }
         }
+        Ensure-CargoLockedCache -Toolchain $env:RUSTUP_TOOLCHAIN -Offline:$Offline
         Invoke-LoggedNative -LogPath (Join-Path $output 'cargo-build.log') -FailureMessage '个人版 Release 构建失败。' -Command {
             & rustup.exe run $env:RUSTUP_TOOLCHAIN cargo build -p math-bank-desktop --bin feichang-math --features custom-protocol --release --locked --offline
         }

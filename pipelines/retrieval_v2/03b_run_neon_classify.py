@@ -20,7 +20,6 @@ from PIL import Image
 from common import *
 from math_text import html_to_readable
 
-MCP_PYTHON = Path(r"D:\agent\mcp\gemini-web-mcp\.venv\Scripts\python.exe")
 SVG_BLOCK_RE = re.compile(r"<svg\b[^>]*>.*?</svg\s*>", re.I | re.S)
 VALID_GOALS = {
     "find_length", "find_angle", "find_area", "find_coordinate", "find_perimeter",
@@ -320,16 +319,12 @@ async def run_batches(w: Path, manifest: list[dict], item_by_qid: dict[int, dict
     if not todo:
         return 0
 
-    env = dict(os.environ)
-    env["GEMINI_MCP_PROXY"] = "http://127.0.0.1:7890"
-    env["GEMINI_MCP_WORKERS"] = "1"
-    env["GEMINI_MCP_MIN_INTERVAL"] = "9.0"
-    env["PYTHONUTF8"] = "1"
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    mcp_root, mcp_python = resolve_mcp_runtime()
+    env = mcp_stdio_env(GEMINI_MCP_WORKERS="1", GEMINI_MCP_MIN_INTERVAL="9.0")
     params = StdioServerParameters(
-        command=str(MCP_PYTHON),
+        command=str(mcp_python),
         args=["-m", "gemini_web_mcp", "serve"],
-        cwd=r"D:\agent\mcp\gemini-web-mcp",
+        cwd=str(mcp_root),
         env=env,
     )
 
@@ -424,10 +419,8 @@ def main() -> None:
     ap.add_argument("--pack-only", action="store_true")
     args = ap.parse_args()
 
-    if not args.pack_only and importlib.util.find_spec("mcp") is None:
-        if Path(sys.executable).resolve() == MCP_PYTHON.resolve():
-            raise RuntimeError("mcp dependency unavailable")
-        sys.exit(subprocess.call([MCP_PYTHON, "-B", "-X", "utf8", __file__, *sys.argv[1:]]))
+    if not args.pack_only:
+        maybe_reexec_mcp(__file__)
 
     w = wave(args.wave)
     shard_files = read(w / "classify/shards_index.json")

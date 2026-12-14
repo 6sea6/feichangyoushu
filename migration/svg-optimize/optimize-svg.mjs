@@ -1,23 +1,56 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const defaultModule =
-  'F:/LAB/AGENT/antigravity/scratch/svgo-tool/node_modules/svgo/lib/svgo-node.js';
-let modulePath = process.env.MATH_BANK_SVGO_MODULE || defaultModule;
+let explicitModulePath = process.env.MATH_BANK_SVGO_MODULE || '';
 let jsonLines = false;
 const args = process.argv.slice(2);
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--json-lines') {
     jsonLines = true;
   } else if (args[i] === '--svgo-module' && args[i + 1]) {
-    modulePath = args[++i];
+    explicitModulePath = args[++i];
   } else {
     throw new Error(`Unknown or incomplete argument: ${args[i]}`);
   }
 }
-const { optimize } = await import(pathToFileURL(modulePath).href);
-if (typeof optimize !== 'function') throw new Error('SVGO module must export optimize()');
+
+// 按显式路径 -> 环境变量 -> 包名解析 -> 仓库相对 node_modules 顺序定位 svgo
+async function loadSvgoOptimize() {
+  if (explicitModulePath) {
+    const resolved = resolve(explicitModulePath);
+    if (!existsSync(resolved)) {
+      throw new Error(`SVGO module not found at specified path: ${resolved}`);
+    }
+    const mod = await import(pathToFileURL(resolved).href);
+    if (typeof mod.optimize !== 'function') {
+      throw new Error(`SVGO module does not export optimize(): ${resolved}`);
+    }
+    return mod.optimize;
+  }
+  try {
+    const mod = await import('svgo');
+    if (typeof mod.optimize === 'function') return mod.optimize;
+  } catch (err) {
+    if (err?.code !== 'ERR_MODULE_NOT_FOUND' && err?.code !== 'MODULE_NOT_FOUND') throw err;
+  }
+  const relativeCandidates = [
+    new URL('../../frontend/node_modules/svgo/lib/svgo-node.js', import.meta.url),
+    new URL('../../node_modules/svgo/lib/svgo-node.js', import.meta.url),
+  ];
+  for (const url of relativeCandidates) {
+    const path = fileURLToPath(url);
+    if (!existsSync(path)) continue;
+    const mod = await import(url.href);
+    if (typeof mod.optimize === 'function') return mod.optimize;
+  }
+  throw new Error(
+    'SVGO module not found. Install svgo, or set MATH_BANK_SVGO_MODULE / pass --svgo-module <path-to-svgo-node.js>.',
+  );
+}
+
+const optimize = await loadSvgoOptimize();
 
 function roundMatrixPreserveSyntax(precision) {
   return {

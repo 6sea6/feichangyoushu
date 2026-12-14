@@ -9,11 +9,11 @@
 `course preview` 默认不显示答题占位▲；加 `--answer-placeholder` 后，Word/PDF使用与目录、题篮相同的居中占位规则，HTML仍不添加。此开关不改写题目或已有数据包。
 
 ```powershell
-$courseApp = 'D:\Lab\1\dev-runtime\feichang-math.exe'
-& $courseApp course build --manifest 'E:\制作\manifest.json' --assets 'E:\制作\assets.json' --output 'E:\交付\课程.zip' --revision 1 --require-figure-complexity --require-panel-grid
-& $courseApp course validate 'E:\交付\课程.zip'
-& $courseApp course import 'E:\交付\课程.zip' --data-dir 'E:\验收\独立题库'
-& $courseApp course preview 'E:\交付\课程.zip' --output 'E:\验收\制作预览' --formats html docx pdf
+$courseApp = Join-Path (Get-Location) 'dev-runtime\feichang-math.exe'
+& $courseApp course build --manifest '<绝对路径>\manifest.json' --assets '<绝对路径>\assets.json' --output '<绝对路径>\课程.zip' --revision 1 --require-figure-complexity --require-panel-grid
+& $courseApp course validate '<绝对路径>\课程.zip'
+& $courseApp course import '<绝对路径>\课程.zip' --data-dir '<独立题库绝对路径>'
+& $courseApp course preview '<绝对路径>\课程.zip' --output '<独立预览绝对路径>' --formats html docx pdf
 ```
 
 打印预览默认在 `preview-result.json` 记录阶段耗时、候选数量、拒绝原因和最终调整。需要逐题页码或逐次试排记录时，在同一条 `course preview` 命令中加入 `--print-diagnostics`。DOCX 与 PDF 的打印中间稿和题目布局分别保存在 `print-diagnostics/docx` 与 `print-diagnostics/pdf`。拆成多个课时时再按文件序号分目录。
@@ -51,7 +51,7 @@ CLI 构建或校验通过不能替代真实 WPS 实排、原生 PDF 逐页检查
 同一 `feichang-math.exe` 同时提供 Retrieval V2 / 推荐边与工作区维护子命令（离线只读命令遵循 **P1-A** 门禁：零写入，且拒绝存在未清理 WAL/SHM/journal 伴生文件）：
 
 ```powershell
-$exe = 'D:\Lab\1\dev-runtime\feichang-math.exe'
+$exe = Join-Path (Get-Location) 'dev-runtime\feichang-math.exe'
 
 # Retrieval V2 与推荐边（完整规范见 create-math-data-package Skill）
 & $exe retrieval inspect-snapshot --data-dir <绝对隔离工作区>

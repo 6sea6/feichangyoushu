@@ -16,12 +16,14 @@ from pathlib import Path
 
 from PIL import Image
 
-from common import BINDINGS, GEMINI_LOCK, PROJECT, RO, WORK, cli, digest, exported, lock, read, render, wave, write
+from common import (
+    BINDINGS, GEMINI_LOCK, PROJECT, RO, WORK, cli, digest, exported, lock,
+    maybe_reexec_mcp, mcp_stdio_env, read, render, resolve_mcp_runtime, wave, write,
+)
 from lint_edges import lint_entries, valid_scopes
 from math_text import html_to_readable
 from scopes import native_original_scopes
 
-MCP_PYTHON = Path(r"D:\agent\mcp\gemini-web-mcp\.venv\Scripts\python.exe")
 MODEL = "gemini-carbon-task"
 PROMPT_VERSION = "carbon-blind-v1"
 SAMPLE_FILES = ("sample_answers_tikz.json", "sample_classify_edges.json")
@@ -448,10 +450,10 @@ async def run_audit(w: Path, plan: dict, args) -> int:
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    env = dict(os.environ, GEMINI_MCP_PROXY="http://127.0.0.1:7890", GEMINI_MCP_WORKERS="1",
-               GEMINI_MCP_MIN_INTERVAL="9.0", PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
-    params = StdioServerParameters(command=str(MCP_PYTHON), args=["-m", "gemini_web_mcp", "serve"],
-                                  cwd=str(MCP_PYTHON.parents[2]), env=env)
+    mcp_root, mcp_python = resolve_mcp_runtime()
+    env = mcp_stdio_env(GEMINI_MCP_WORKERS="1", GEMINI_MCP_MIN_INTERVAL="9.0")
+    params = StdioServerParameters(command=str(mcp_python), args=["-m", "gemini_web_mcp", "serve"],
+                                  cwd=str(mcp_root), env=env)
     async with stdio_client(params) as (reader, writer):
         async with ClientSession(reader, writer) as session:
             await session.initialize()
@@ -593,10 +595,8 @@ def main() -> None:
     ap.add_argument("--allow-mech-fail", action="store_true")
     args = ap.parse_args()
 
-    if not args.pack_only and importlib.util.find_spec("mcp") is None:
-        if Path(sys.executable).resolve() == MCP_PYTHON.resolve():
-            raise RuntimeError("mcp dependency unavailable")
-        sys.exit(subprocess.call([MCP_PYTHON, "-B", "-X", "utf8", __file__, *sys.argv[1:]]))
+    if not args.pack_only:
+        maybe_reexec_mcp(__file__)
 
     w = wave(args.wave)
     struct_rep = deterministic_structural_audit(w)

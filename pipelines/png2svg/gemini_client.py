@@ -3,15 +3,38 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import os
 import re
+import sys
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-MCP_ROOT = Path("D:/agent/mcp/gemini-web-mcp")
-MCP_PYTHON = MCP_ROOT / ".venv/Scripts/python.exe"
+
+def resolve_mcp_paths():
+    """从 GEMINI_WEB_MCP_ROOT / GEMINI_WEB_MCP_PYTHON 解析 MCP 服务路径，未配置时回退当前环境探测。"""
+    root_env = os.environ.get("GEMINI_WEB_MCP_ROOT", "").strip()
+    py_env = os.environ.get("GEMINI_WEB_MCP_PYTHON", "").strip()
+    if py_env:
+        mcp_python = Path(py_env).expanduser().resolve()
+        if root_env:
+            mcp_root = Path(root_env).expanduser().resolve()
+        elif len(mcp_python.parents) >= 3 and mcp_python.parents[1].name == ".venv":
+            mcp_root = mcp_python.parents[2]
+        else:
+            mcp_root = Path.cwd()
+        return mcp_root, mcp_python
+    if root_env:
+        mcp_root = Path(root_env).expanduser().resolve()
+        return mcp_root, mcp_root / ".venv/Scripts/python.exe"
+    if importlib.util.find_spec("gemini_web_mcp") is not None:
+        return Path.cwd(), Path(sys.executable).resolve()
+    return None, None
+
+
+MCP_ROOT, MCP_PYTHON = resolve_mcp_paths()
 ACTIVE = {"queued", "running"}
 TRANSIENT_BACKOFF = (10, 20, 35)
 RATE_LIMIT_BACKOFF = (120, 240)
@@ -280,12 +303,17 @@ async def connect(runtime, input_roots, *, workers=1):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
+    mcp_root, mcp_python = resolve_mcp_paths()
+    if mcp_python is None or not mcp_python.is_file():
+        raise GeminiError(
+            "未配置 gemini-web-mcp 运行环境，请设置环境变量 GEMINI_WEB_MCP_ROOT 或 GEMINI_WEB_MCP_PYTHON。"
+        )
     workers = max(1, int(workers))
     env = dict(os.environ)
     output_dir = runtime / "gemini-outputs"
     output_dir.mkdir(exist_ok=True)
+    # 若用户环境已设置 GEMINI_MCP_PROXY 则沿用，不在代码里强行写死本机代理端口
     env.update(
-        GEMINI_MCP_PROXY="http://127.0.0.1:7890",
         GEMINI_MCP_WORKERS=str(workers),
         GEMINI_MCP_MIN_INTERVAL="20.0" if workers > 1 else "12.0",
         GEMINI_MCP_LOG_LEVEL="INFO",
@@ -296,8 +324,8 @@ async def connect(runtime, input_roots, *, workers=1):
         PYTHONDONTWRITEBYTECODE="1",
     )
     params = StdioServerParameters(
-        command=str(MCP_PYTHON), args=["-m", "gemini_web_mcp", "serve"],
-        cwd=str(MCP_ROOT), env=env,
+        command=str(mcp_python), args=["-m", "gemini_web_mcp", "serve"],
+        cwd=str(mcp_root), env=env,
     )
     with (runtime / "mcp.stderr.log").open("a", encoding="utf-8") as log:
         async with stdio_client(params, errlog=log) as (reader, writer):

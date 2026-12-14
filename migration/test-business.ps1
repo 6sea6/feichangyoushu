@@ -6,11 +6,18 @@ param(
 $ErrorActionPreference = 'Stop'
 $build = Get-Content -LiteralPath $BuildResult -Raw | ConvertFrom-Json
 $installation = Get-Content -LiteralPath $InstallationResult -Raw | ConvertFrom-Json
-$executable = 'E:\实验\4\feichang-math-test-install.exe'
-if ($build.app_identifier -ne 'cn.feichang.mathbank.test' -or $installation.status -ne 'passed-local-prototype-install-tests' -or $installation.executable -ne $executable) { throw 'Use the verified isolated test installation.' }
+$executableRaw = [string]$installation.executable
+if ([string]::IsNullOrWhiteSpace($executableRaw) -or -not [IO.Path]::IsPathRooted($executableRaw)) { throw 'Use the verified isolated test installation.' }
+$executable = [IO.Path]::GetFullPath($executableRaw)
+$installDir = [IO.Path]::GetDirectoryName($executable)
+if ($build.app_identifier -ne 'cn.feichang.mathbank.test' -or
+    $installation.status -ne 'passed-local-prototype-install-tests' -or
+    [IO.Path]::GetFileName($executable) -ine 'feichang-math-test-install.exe' -or
+    $installDir.TrimEnd('\') -ine ([string]$build.permitted_install_directory).TrimEnd('\') -or
+    -not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw 'Use the verified isolated test installation.' }
 if ((Get-FileHash -LiteralPath $executable).Hash.ToLowerInvariant() -ne $build.nsis_payload_sha256) { throw 'Installed test executable changed.' }
 if (-not [IO.Path]::IsPathRooted($OutputDirectory) -or (Test-Path -LiteralPath $OutputDirectory)) { throw 'Use a new absolute synthetic business output directory.' }
-$process = Start-Process -FilePath $executable -ArgumentList @('--prototype-business',('"'+$OutputDirectory+'"')) -WorkingDirectory 'E:\实验\4' -WindowStyle Hidden -PassThru
+$process = Start-Process -FilePath $executable -ArgumentList @('--prototype-business',('"'+$OutputDirectory+'"')) -WorkingDirectory $installDir -WindowStyle Hidden -PassThru
 if (-not $process.WaitForExit(120000)) { $process.Kill(); throw 'Installed learning business timed out.' }
 if ($process.ExitCode -ne 0) { throw ('Installed learning business failed: '+$process.ExitCode) }
 $result = Get-Content -LiteralPath (Join-Path $OutputDirectory 'business-smoke.json') -Raw | ConvertFrom-Json

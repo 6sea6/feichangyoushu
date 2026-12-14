@@ -1,6 +1,6 @@
 # V2 极简模型归属（Classification）作业规范
 
-本规范用于将已通过原生校验的题库答案归属为 **V2 极简检索描述（`version: 2`, `semantic_version: 2`, `quality_version: 1`）**，输出将直接合并进 累积题库并经 `feichang-math.exe retrieval validate --data-dir D:\Lab\1\qa\v2_full_2160\work\ro_ws` 全量校验。
+本规范用于将已通过原生校验的题库答案归属为 **V2 极简检索描述（`version: 2`, `semantic_version: 2`, `quality_version: 1`）**，输出将直接合并进累积题库并经 `feichang-math.exe retrieval validate --data-dir <仓库根目录>\qa\v2_full_2160\work\ro_ws` 全量校验。
 
 ## 1. 严格禁止事项
 - **严禁修改 `answer_html`（`solution_draft.html`）**，除非原题存在明确硬错误且你在报告中单独列明；原则上原封不动拷贝分片输入里的 `answer_html` 与所有绑定字段（`source_key`, `expected_revision`, `content_digest`, `asset_hashes`, `answer_digest`）。
@@ -64,7 +64,7 @@
 - 代数：`"factor"`, `"factor_identity"`, `"calculate"`, `"parameter"`, `"domain"`, `"model"`, `"recognize"`, `"judge_true_false"`, `"prove"`, `"definition"`
 （说明：`status == "usable"` 时禁止 `"unknown"`。）
 
-### 3.3 `parts[].model_id` 与 `secondary_models`（见 `D:\Lab\1\content\retrieval.models.seed.json`）
+### 3.3 `parts[].model_id` 与 `secondary_models`（见 `content/retrieval.models.seed.json`）
 | 模型 ID | 领域 | 名称 | 建议章节 |
 |---|---|---|---|
 | coordinate_reflection | geometry | 坐标轴对称求坐标 | 14, 15, 20, 21 |
@@ -263,7 +263,7 @@
 ## 4. 交付前必跑原生自检命令
 写完你的输出文件 `<OUT_JSON>` 后，必须运行并确认返回 `valid: true` 且 `style_warning_counts: {}`：
 ```powershell
-D:\Lab\1\dev-runtime\feichang-math.exe retrieval validate --sidecar <OUT_JSON> --data-dir <隔离工作区>
+<仓库根目录>\dev-runtime\feichang-math.exe retrieval validate --sidecar <OUT_JSON> --data-dir <隔离工作区>
 ```
 如果对某题发现源题残缺或答案数学有误，不可强行标 `usable`：若确认原答有误，请在 `worker_done` 报告中明确指出题号与问题（同时按真实可判性标注 `needs_review` 并给出 `reasons`，或请协调端复核）。
 

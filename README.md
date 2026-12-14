@@ -6,35 +6,44 @@
 
 ## 一、快速启动与日常开发
 
+> **首次克隆初始化**（一键探测/安装依赖及环境变量说明见 [CONTRIBUTING.md](CONTRIBUTING.md)）：
+> ```powershell
+> # 检查当前环境缺项（只读）
+> powershell -NoProfile -ExecutionPolicy Bypass -File migration\setup-dev.ps1 -CheckOnly
+> # 一键安装前端依赖并预热 Cargo 锁定缓存（未装 Rust GNU 工具链时可加 -InstallToolchain）
+> powershell -NoProfile -ExecutionPolicy Bypass -File migration\setup-dev.ps1 -InstallToolchain
+> ```
+
 | 场景 | 命令 / 入口 | 说明 |
 | --- | --- | --- |
-| **启动桌面开发版** | 双击根目录 [启动斐常有数.cmd](启动斐常有数.cmd) | 增量检查并编译 Rust 后端至 `dev-runtime/feichang-math.exe`，启动仅监听 `127.0.0.1:5173` 的 Vite 前端实时加载；前端保存即热更新，Rust 改动关闭窗口后重新双击 |
+| **启动桌面开发版** | 双击根目录 [启动斐常有数.cmd](启动斐常有数.cmd) | 增量检查并编译 Rust 后端至 `dev-runtime/feichang-math.exe`，启动仅监听 `127.0.0.1:5173` 的 Vite 前端实时加载；前端保存即热更新，Rust 改动关闭窗口后重新双击（首次缺缓存时自动拉取锁定依赖，加 `-Offline` 可严格离线） |
+| **仅启动前端 UI（不含后端）** | `npm --prefix frontend run dev` | 仅启动普通 Vite 开发服务用于纯前端界面调试，不加载 Rust 后端及桌面端配置 |
 | **显式构建 / 检查** | `powershell -NoProfile -ExecutionPolicy Bypass -File migration\run-dev.ps1 -Build [-Check]` | `-Build` 强制重编；追加 `-Check` 仅校验不启动窗口 |
 | **Word 隐藏真渲染验收** | `powershell -NoProfile -ExecutionPolicy Bypass -File migration\convert-word-to-pdf.ps1 -DocumentPath <绝对docx> -OutputDirectory <独立目录>` | 调用本机 WPS 隐藏独立进程转 PDF 并记录源哈希与引擎；也可直接拖放至 [Word转PDF.cmd](Word转PDF.cmd) |
-| **定向回归检查** | `pwsh -NoProfile -File migration/check.ps1 -Module All` | 按需选 `State` / `Service` / `Core` / `Frontend` / `All`；Rust 单包测试用 `cargo test -p math-bank-core` / `math-bank-render` / `math-bank-desktop` |
+| **定向回归检查** | `powershell -NoProfile -ExecutionPolicy Bypass -File migration\check.ps1 -Module All`<br>或 `npm --prefix frontend run check:state` / `check:service` | 按需选 `State` / `Service` / `Core` / `Frontend` / `All`；手工运行 Rust 单包测试用 `rustup.exe run 1.94.0-x86_64-pc-windows-gnu cargo test -p math-bank-core` |
 | **发行安装包（仅明确授权时）** | `migration/build-personal-installer.ps1` | 需先按 [migration/webview2-installer.md](migration/webview2-installer.md) 锁定哈希获取微软离线 WebView2 安装器 |
 
 > **开发环境**：Windows 10/11 x64、Rust 1.94.0 GNU（MinGW-w64）、Node.js 20+、Python 3.12+（仅用于历史内容兼容工具、离线校验脚本与固化制作流水线，程序运行与排版导出不依赖 Python）。
-> **正式题库保护**：当前本机正式题库位于 `dev-runtime/test-data/workspace`（`2,160` 题、`1,061` 批准资产、`114` 份压缩原稿 PDF、`135.63 MiB`）。一切自动测试、试导入、排版验收与维护演练必须在独立临时目录中运行，严禁对正式工作区做破坏性写入。
+> **正式题库保护**：`dev-runtime/` 已被 [.gitignore](.gitignore) 忽略，新克隆仓库首次启动默认使用空白本地工作区；若本机已部署正式题库副本（通常位于 `dev-runtime/test-data/workspace`），一切自动测试、试导入、排版验收与维护演练必须在独立临时目录中运行，严禁对正式工作区做破坏性写入。
 
 ---
 
 ## 二、项目目录总览
 
 ```text
-D:\Lab\1\
+<repo>/
 ├── crates/               # Rust 工作区：core（存储/协议/检索/打印规则）、render（DOCX/PDF/课堂HTML）、desktop（Tauri 2 桌面与 CLI）
 ├── frontend/             # React + TypeScript + Vite 桌面前端源码与测试
 ├── backend/              # 历史 Python 内容解析、转录校验与 course CLI 兼容转发层（无排版实现）
 ├── tests/                # Python 内容语义与路由兼容测试
 ├── content/              # 内容交换与检索协议：schema.json、retrieval*.schema.json、63 模型与教材目录种子、examples/、outbox/ 模板
-├── dev-runtime/          # 开发版可执行程序（feichang-math.exe、resources/）与本机正式题库工作区（test-data/workspace）
+├── dev-runtime/          # （本地忽略目录，首次运行按需生成）开发版可执行程序（feichang-math.exe、resources/）与可选本地题库工作区（test-data/workspace）
 ├── pipelines/            # 固化自动化流水线：png2svg/（数学图转曲闭环）与 retrieval_v2/（V2 混合批处理）
 ├── docs/                 # 分类归档的里程碑验收总报告、架构审查报告与公式/排版标准研究文档
 ├── migration/            # 开发启动/构建/回归脚本、WPS 转 PDF、SVGO app_safe_p4 优化器及 vendor/ 离线运行时
 ├── tools/                # 辅助模板工具（word-template/）
-├── .build/               # 本地打包工具（installer-tools/、gnu-linker.exe）及按需生成的 Cargo 增量缓存（cargo-gnu/）
-└── 根目录入口与规范       # 启动斐常有数.cmd、Word转PDF.cmd、Cargo.toml、AGENTS.md、数据包协议.md、打印图片规则.md 等
+├── .build/               # （本地忽略目录，首次运行按需生成）本地打包工具（installer-tools/、gnu-linker.exe、feichang-splash.exe）及按需生成的 Cargo 增量缓存（cargo-gnu/）
+└── 根目录入口与规范       # 启动斐常有数.cmd、Word转PDF.cmd、Cargo.toml、CONTRIBUTING.md、AGENTS.md、数据包协议.md、打印图片规则.md 等
 ```
 
 详细目录与启动边界见 [开发启动与目录.md](开发启动与目录.md)。
@@ -74,10 +83,10 @@ D:\Lab\1\
 
 ## 四、常用 CLI 与测试命令速查
 
-以下 CLI 均由 `D:\Lab\1\dev-runtime\feichang-math.exe` 提供，所有路径须为绝对路径；验证均在独立目录执行：
+以下 CLI 均由开发版编译产物 `dev-runtime/feichang-math.exe` 提供。请在仓库根目录运行，传给子命令的所有输入、数据及输出路径均须为绝对路径，且验证均在独立临时目录执行：
 
 ```powershell
-$exe = 'D:\Lab\1\dev-runtime\feichang-math.exe'
+$exe = Join-Path (Get-Location) 'dev-runtime\feichang-math.exe'
 
 # 1. 课程包制作、校验与三格式预览（详情见 migration/课程制作CLI.md）
 & $exe course build --manifest <绝对manifest.json> --assets <绝对assets.json> --output <绝对课程.zip> --revision 1 --require-figure-complexity --require-panel-grid
@@ -101,6 +110,7 @@ $exe = 'D:\Lab\1\dev-runtime\feichang-math.exe'
 
 | 文档 | 内容 |
 | --- | --- |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 协作开发指南：Fork + PR 流程、首次环境初始化、依赖锁定与提交前验证矩阵 |
 | [AGENTS.md](AGENTS.md) | 开发者与 AI 代理的任务导航、正式库保护边界、WPS 验收与最小完整测试原则 |
 | [开发启动与目录.md](开发启动与目录.md) | 源码开发启动、增量编译、`run-dev.ps1` 与目录职责说明 |
 | [数据包协议.md](数据包协议.md) | `math-bank-course` v3 协议、导入预览、整题打印结构、P2-G/P2-O 与独立检索 sidecar 边界 |

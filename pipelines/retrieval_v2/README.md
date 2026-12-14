@@ -1,6 +1,6 @@
 # 全题库 V2 分波运行
 
-命令从 `D:\Lab\1\pipelines\retrieval_v2` 运行。默认 Python 已安装 Pillow。网页运行器按需切换到本机 gemini-web-mcp 的 Python 环境。工作区根目录可通过 `RETRIEVAL_V2_ROOT` 指定（默认 `qa/v2_full_2160`），选择和导出使用 `work/ro_ws`，基线及后续分类、边只导入 `work/ws_current`。
+命令从仓库的 `pipelines/retrieval_v2` 目录运行。默认 Python 已安装 Pillow。运行网页任务脚本（02 / 03b / 05a / 06 / 07）前，若当前 Python 环境未安装 `mcp` 与 `gemini_web_mcp`，请通过环境变量 `GEMINI_WEB_MCP_ROOT` 或 `GEMINI_WEB_MCP_PYTHON` 指定本地 `gemini-web-mcp` 目录或解释器，运行器会按需切换；如需代理请自行设置 `GEMINI_MCP_PROXY`。工作区根目录可通过 `RETRIEVAL_V2_ROOT` 指定（默认 `qa/v2_full_2160`），选择和导出使用 `work/ro_ws`，基线及后续分类、边只导入 `work/ws_current`。
 
 [混合流水线](README_V3_HYBRID.md)列出 03b、05a、06 与 07 的实际调用和分工。源题 PNG 复绘另见[独立闭环](../png2svg/README.md)。两者共用开发根目录 `.build/.gemini_web.lock` 账号锁。
 

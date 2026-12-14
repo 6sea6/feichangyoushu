@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Position=0)][string]$DocumentPath,
     [string]$OutputDirectory,
@@ -11,9 +11,50 @@ function Get-SourceHash([string]$Path){
     $stream=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete));$hash=[Security.Cryptography.SHA256]::Create()
     try{return ([BitConverter]::ToString($hash.ComputeHash($stream))).Replace('-','')}finally{$stream.Dispose();$hash.Dispose()}
 }
+# 自动探测 WPS（KWPS.Application）注册在 64 位还是 32 位 COM 视图，并返回对应位数的 PowerShell 宿主
+function Resolve-WpsAutomationHost {
+    $windir = $env:WINDIR
+    $isWow64 = [Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess
+    $host64 = Join-Path $windir ($(if ($isWow64) { 'Sysnative' } else { 'System32' }) + '/WindowsPowerShell/v1.0/powershell.exe')
+    $host32 = Join-Path $windir 'SysWOW64/WindowsPowerShell/v1.0/powershell.exe'
+    $candidates = @(
+        @{ view_name = '64'; reg_view = [Microsoft.Win32.RegistryView]::Registry64; host_exe = $host64 },
+        @{ view_name = '32'; reg_view = [Microsoft.Win32.RegistryView]::Registry32; host_exe = $host32 }
+    )
+    foreach ($candidate in $candidates) {
+        $base = $null
+        $key = $null
+        try {
+            $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::ClassesRoot, $candidate.reg_view)
+            $key = $base.OpenSubKey('KWPS.Application\CLSID')
+            if (-not $key) { continue }
+            $clsid = [string]$key.GetValue('')
+            $key.Dispose(); $key = $null
+            if ([string]::IsNullOrWhiteSpace($clsid)) { continue }
+            $key = $base.OpenSubKey('CLSID\' + $clsid + '\LocalServer32')
+            if (-not $key) { continue }
+            $server = [string]$key.GetValue('')
+            $key.Dispose(); $key = $null
+            $m = [regex]::Match($server, '^\s*"([^"]+\.exe)"|^\s*(.+?\.exe)(?:\s|$)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            if (-not $m.Success) { continue }
+            $exe = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
+            if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
+            if (-not (Test-Path -LiteralPath $candidate.host_exe -PathType Leaf)) { continue }
+            return @{
+                registry_view = $candidate.view_name
+                host_exe = $candidate.host_exe
+                wps_exe = $exe
+            }
+        } finally {
+            if ($key) { $key.Dispose() }
+            if ($base) { $base.Dispose() }
+        }
+    }
+    throw '未在 64 位或 32 位 COM 注册表中找到可用的 WPS Office（KWPS.Application）自动化服务。'
+}
 $projectRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$host32=Join-Path $env:WINDIR 'SysWOW64/WindowsPowerShell/v1.0/powershell.exe'
-if(-not(Test-Path -LiteralPath $host32 -PathType Leaf)){throw 'This renderer requires 32-bit Windows PowerShell and the installed WPS COM server.'}
+$wpsHost=Resolve-WpsAutomationHost
+$hostExe=$wpsHost.host_exe
 $inputPath=$null;$sourceHash=$null;$target=$null
 if(-not $Check){
     if([string]::IsNullOrWhiteSpace($DocumentPath)){throw 'Use -DocumentPath <file.docx>, or -Check to inspect the renderer.'}
@@ -34,11 +75,11 @@ if(-not $Check){
 $jobRoot=Join-Path $outputRoot ('.word-pdf-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($jobRoot)
 $configPath=Join-Path $jobRoot 'request.json'
-@{document=$inputPath;pdf=(Join-Path $jobRoot 'converted.pdf');check=[bool]$Check;job=$jobRoot}|
+@{document=$inputPath;pdf=(Join-Path $jobRoot 'converted.pdf');check=[bool]$Check;job=$jobRoot;registry_view=$wpsHost.registry_view}|
     ConvertTo-Json|Set-Content -LiteralPath $configPath -Encoding UTF8
 $workerScript=Join-Path $PSScriptRoot 'word-pdf/worker.ps1'
 $arguments=@('-NoProfile','-NonInteractive','-STA','-ExecutionPolicy','Bypass','-File',('"'+$workerScript+'"'),'-ConfigPath',('"'+$configPath+'"'))
-$worker=Start-Process -FilePath $host32 -ArgumentList $arguments -WindowStyle Hidden -PassThru
+$worker=Start-Process -FilePath $hostExe -ArgumentList $arguments -WindowStyle Hidden -PassThru
 $watch=[Diagnostics.Stopwatch]::StartNew()
 while(-not $worker.HasExited -and $watch.Elapsed.TotalSeconds -lt $TimeoutSeconds){Start-Sleep -Milliseconds 200;$worker.Refresh()}
 if(-not $worker.HasExited){

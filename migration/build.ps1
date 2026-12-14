@@ -1,29 +1,40 @@
-param(
+﻿param(
     [ValidateSet('Test','Prototype','Candidate','Release')][string]$Mode = 'Test',
     [ValidateSet('msvc','gnu')][string]$Toolchain = 'gnu',
     [string]$OutputDirectory,
-    [switch]$Offline
+    [switch]$Offline,
+    [string]$MinGWBin
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if ($Mode -in @('Candidate','Release')) {
     if ($Toolchain -ne 'gnu') { throw '个人版安装包使用已锁定 GNU 路线。' }
     if (-not $OutputDirectory) { throw '安装包必须显式指定绝对输出目录。' }
-    & (Join-Path $PSScriptRoot 'build-personal-installer.ps1') -OutputDirectory $OutputDirectory -Candidate:($Mode -eq 'Candidate')
+    $installerParams = @{ OutputDirectory = $OutputDirectory; Candidate = ($Mode -eq 'Candidate'); Offline = [bool]$Offline }
+    if (-not [string]::IsNullOrWhiteSpace($MinGWBin)) { $installerParams.MinGWBin = $MinGWBin }
+    & (Join-Path $PSScriptRoot 'build-personal-installer.ps1') @installerParams
     return
 }
-& (Join-Path $PSScriptRoot 'preflight.ps1') -Toolchain $Toolchain
+if ($Toolchain -eq 'gnu' -and -not [string]::IsNullOrWhiteSpace($MinGWBin)) {
+    & (Join-Path $PSScriptRoot 'preflight.ps1') -Toolchain $Toolchain -MinGWBin $MinGWBin
+} else {
+    & (Join-Path $PSScriptRoot 'preflight.ps1') -Toolchain $Toolchain
+}
 $rustName = "1.94.0-x86_64-pc-windows-$Toolchain"
 $cargoArguments = @('--locked')
 if ($Offline) { $cargoArguments += '--offline' }
 $checks = {
     $env:MATH_BANK_PDFIUM_DIRECTORY = Join-Path $projectRoot 'crates\desktop\resources\pdfium'
     $env:MATH_BANK_FONT_DIRECTORY = Join-Path $projectRoot 'crates\desktop\resources\fonts'
-    & rustup.exe run $rustName cargo test -p math-bank-core -p math-bank-render @cargoArguments -- --include-ignored
-    if ($LASTEXITCODE -ne 0) { throw 'Rust 隔离测试失败。' }
+    # math-bank-core 的 #[ignore] 测试均为需外部 QA 环境变量的手动探针，常规测试不启用 --include-ignored
+    & rustup.exe run $rustName cargo test -p math-bank-core @cargoArguments
+    if ($LASTEXITCODE -ne 0) { throw 'Rust core 隔离测试失败。' }
+    & rustup.exe run $rustName cargo test -p math-bank-render @cargoArguments -- --include-ignored
+    if ($LASTEXITCODE -ne 0) { throw 'Rust render 隔离测试失败。' }
+    # crates/desktop/build.rs 在非 development 模式下需要读取 frontend/dist，须先构建前端
+    & (Join-Path $PSScriptRoot 'build-frontend.ps1') -Offline:$Offline
     & rustup.exe run $rustName cargo test -p math-bank-desktop --lib @cargoArguments
     if ($LASTEXITCODE -ne 0) { throw '桌面来源隔离测试失败。' }
-    & (Join-Path $PSScriptRoot 'build-frontend.ps1') -Offline:$Offline
     & (Join-Path $PSScriptRoot 'check.ps1') -Module Service
     if ($LASTEXITCODE -ne 0) { throw 'TypeScript service cancellation checks failed.' }
     if ($Mode -eq 'Prototype') {
@@ -57,7 +68,7 @@ $checks = {
 }
 if($Toolchain -eq 'gnu'){
     . (Join-Path $PSScriptRoot 'gnu-workspace.ps1')
-    Invoke-GnuWorkspace -ProjectRoot $projectRoot -Action $checks
+    Invoke-GnuWorkspace -ProjectRoot $projectRoot -MinGWBin $MinGWBin -Action $checks
 }else{
     Push-Location $projectRoot
     try{& $checks}finally{Pop-Location}
