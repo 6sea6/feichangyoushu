@@ -60,7 +60,7 @@
 | **MinGW-w64** | `x86_64-w64-mingw32-gcc.exe` 与 `gcc.exe` | [migration/gnu-workspace.ps1](migration/gnu-workspace.ps1) 自动按显式 `-MinGWBin`、`MATH_BANK_MINGW_BIN`、`PATH` 与常见安装目录（`C:\mingw64\bin`、`C:\msys64\...`、Scoop、WinGet）定位，并通过 `subst` 映射临时盘符规避中文路径链接问题 |
 | **PowerShell** | Windows PowerShell 5.1（系统自带）或 PowerShell 7（`pwsh`） | `migration/*.ps1` 与 `frontend/package.json` 中的 `check:*` 脚本均直接兼容系统自带 `powershell.exe`，无需额外安装 `pwsh` |
 | **Python（可选）** | 3.12+ | 仅运行 `tests/` 兼容测试、`tools/word-template/`、`migration/check-print-layout.py` 或 `pipelines/` 时需要；桌面端与统一导出引擎运行不依赖 Python |
-| **WPS Office（可选）** | 本机桌面版（含 32 位 COM `KWPS.Application`） | 仅修改 Word（DOCX）排版规则并执行隐藏真渲染验收时需要 |
+| **WPS Office（可选）** | 本机桌面版（自动适配 64 位 / 32 位 COM `KWPS.Application`） | 仅修改 Word（DOCX）排版规则并执行隐藏真渲染验收时需要 |
 
 > **Python 虚拟环境规范**：如需运行 Python 脚本，请在仓库根目录创建并使用隔离的 `.venv`，不要把依赖装入全局 Python：
 > ```powershell

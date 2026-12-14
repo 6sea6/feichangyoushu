@@ -26,11 +26,15 @@ if ($Offline) { $cargoArguments += '--offline' }
 $checks = {
     $env:MATH_BANK_PDFIUM_DIRECTORY = Join-Path $projectRoot 'crates\desktop\resources\pdfium'
     $env:MATH_BANK_FONT_DIRECTORY = Join-Path $projectRoot 'crates\desktop\resources\fonts'
-    & rustup.exe run $rustName cargo test -p math-bank-core -p math-bank-render @cargoArguments -- --include-ignored
-    if ($LASTEXITCODE -ne 0) { throw 'Rust 隔离测试失败。' }
+    # math-bank-core 的 #[ignore] 测试均为需外部 QA 环境变量的手动探针，常规测试不启用 --include-ignored
+    & rustup.exe run $rustName cargo test -p math-bank-core @cargoArguments
+    if ($LASTEXITCODE -ne 0) { throw 'Rust core 隔离测试失败。' }
+    & rustup.exe run $rustName cargo test -p math-bank-render @cargoArguments -- --include-ignored
+    if ($LASTEXITCODE -ne 0) { throw 'Rust render 隔离测试失败。' }
+    # crates/desktop/build.rs 在非 development 模式下需要读取 frontend/dist，须先构建前端
+    & (Join-Path $PSScriptRoot 'build-frontend.ps1') -Offline:$Offline
     & rustup.exe run $rustName cargo test -p math-bank-desktop --lib @cargoArguments
     if ($LASTEXITCODE -ne 0) { throw '桌面来源隔离测试失败。' }
-    & (Join-Path $PSScriptRoot 'build-frontend.ps1') -Offline:$Offline
     & (Join-Path $PSScriptRoot 'check.ps1') -Module Service
     if ($LASTEXITCODE -ne 0) { throw 'TypeScript service cancellation checks failed.' }
     if ($Mode -eq 'Prototype') {

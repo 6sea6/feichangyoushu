@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -104,6 +105,31 @@ def ordinary_spacer(p):
                                   W+"rPrChange") for n in p.iter()))
 
 
+def resolve_wps_powershell_host():
+    """自动探测 64 位或 32 位 WPS COM 注册视图，返回匹配位数的 Windows PowerShell 路径。"""
+    windir = Path(os.environ["WINDIR"])
+    is_wow64 = sys.platform == "win32" and bool(os.environ.get("PROCESSOR_ARCHITEW6432"))
+    host64 = windir / ("Sysnative" if is_wow64 else "System32") / "WindowsPowerShell/v1.0/powershell.exe"
+    host32 = windir / "SysWOW64/WindowsPowerShell/v1.0/powershell.exe"
+    try:
+        import winreg
+    except ImportError:
+        return host32
+    for wow_flag, host in ((winreg.KEY_WOW64_64KEY, host64), (winreg.KEY_WOW64_32KEY, host32)):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"KWPS.Application\CLSID", 0, winreg.KEY_READ | wow_flag) as key:
+                clsid, _ = winreg.QueryValueEx(key, "")
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"CLSID\{clsid}\LocalServer32", 0, winreg.KEY_READ | wow_flag) as key:
+                server, _ = winreg.QueryValueEx(key, "")
+            match = re.match(r'^\s*"([^"]+\.exe)"|^\s*(.+?\.exe)(?:\s|$)', server, re.I)
+            exe = (match.group(1) or match.group(2)) if match else ""
+            if exe and Path(exe).is_file() and host.is_file():
+                return host
+        except OSError:
+            continue
+    return host32
+
+
 def import_template(source, stage):
     baseline = stage / "template.docx"
     suffix = source.suffix.lower()
@@ -113,7 +139,7 @@ def import_template(source, stage):
     if legacy:
         copy = stage / "legacy.doc"
         shutil.copyfile(source, copy)
-        host = Path(os.environ["WINDIR"]) / "SysWOW64/WindowsPowerShell/v1.0/powershell.exe"
+        host = resolve_wps_powershell_host()
         subprocess.run([str(host), "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy",
                         "Bypass", "-File", str(HERE/"import-legacy.ps1"), str(copy), str(baseline)],
                        check=True, timeout=120)

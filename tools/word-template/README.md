@@ -4,7 +4,7 @@
 
 ## 环境和入口
 
-在仓库根目录创建并使用 `.venv` 虚拟环境（或其他独立 Python 环境），安装 `lxml`、`python-docx`、`Pillow`、`pdfplumber` 和 `pypdfium2`。旧 DOC 的导入和实际排版检查使用本机 WPS 32 位 COM 服务。普通 DOCX 的导入、填写、结构核验可独立运行。本工具没有注册到桌面程序和安装器中。
+在仓库根目录创建并使用 `.venv` 虚拟环境（或其他独立 Python 环境），安装 `lxml`、`python-docx`、`Pillow`、`pdfplumber` 和 `pypdfium2`。旧 DOC 的导入和实际排版检查自动适配本机 64 位 / 32 位 WPS Office COM 服务。普通 DOCX 的导入、填写、结构核验可独立运行。本工具没有注册到桌面程序和安装器中。
 
 以下命令从项目根目录运行，python 表示上述解释器。每条生成命令使用新的输出目录，成功后整体发布。不要把输出目录用作输入目录。
 

@@ -2,7 +2,8 @@ param([Parameter(Mandatory=$true)][string]$ConfigPath)
 $ErrorActionPreference='Stop'
 $config=Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8|ConvertFrom-Json
 $app=$null;$docs=$null;$doc=$null;$owned=$false;$processes=@()
-$result=[ordered]@{status='error';actual_engine='WPS Office';prog_id='KWPS.Application';worker_bitness=([IntPtr]::Size*8)}
+$workerView=if([IntPtr]::Size -eq 8){'64'}else{'32'}
+$result=[ordered]@{status='error';actual_engine='WPS Office';prog_id='KWPS.Application';worker_bitness=([IntPtr]::Size*8);registry_view=$workerView}
 function Get-SourceHash([string]$Path){
     $stream=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete));$hash=[Security.Cryptography.SHA256]::Create()
     try{return ([BitConverter]::ToString($hash.ComputeHash($stream))).Replace('-','')}finally{$stream.Dispose();$hash.Dispose()}
@@ -11,11 +12,14 @@ function Write-ProgressFile($stage){
     @{stage=$stage;owned_processes=$script:processes}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath (Join-Path $config.job 'progress.json') -Encoding UTF8
 }
 try{
-    if([IntPtr]::Size -ne 4){throw 'The WPS COM worker must run in 32-bit PowerShell.'}
-    $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::ClassesRoot,[Microsoft.Win32.RegistryView]::Registry32)
+    if($config.registry_view -and [string]$config.registry_view -ne $workerView){
+        throw ("The WPS COM worker bitness ($workerView) does not match requested registry view ("+[string]$config.registry_view+').')
+    }
+    $regView=if($workerView -eq '64'){[Microsoft.Win32.RegistryView]::Registry64}else{[Microsoft.Win32.RegistryView]::Registry32}
+    $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::ClassesRoot,$regView)
     try{
         $key=$base.OpenSubKey('KWPS.Application/CLSID'.Replace('/','\'))
-        if(-not $key){throw 'KWPS.Application is not registered in the 32-bit COM registry.'}
+        if(-not $key){throw "KWPS.Application is not registered in the ${workerView}-bit COM registry."}
         $class=$key.GetValue('');$key.Dispose();$key=$base.OpenSubKey('CLSID\'+$class+'\LocalServer32')
         if(-not $key){throw 'The registered WPS automation server is missing.'}
         $server=$key.GetValue('');$key.Dispose()
