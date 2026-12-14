@@ -1,9 +1,17 @@
 # PNG 题图复绘与审校
 
-输入原 PNG、完整题干 Markdown 和 TikZ 技能 Markdown。脚本以同一账号单进程多槽运行 Gemini 网页任务，逐轮复绘、编译、验图和独立审校。每次 Judge 从新会话开始，只在修正 JSON 格式时续传该审核会话。绘图与审校契约均内置 `v6_tnr_100cap` 规则：
+输入原 PNG、完整题干 Markdown 和 TikZ 技能 Markdown。脚本以同一账号单进程多槽运行 Gemini 网页任务，逐轮复绘、编译、验图和独立审校。每次 Judge 从新会话开始，只在修正 JSON 格式时续传该审核会话。绘图与审校契约均内置 `v10_option_family_clean` 规则：
 - 自动识别并拉平扫描倾斜、对齐多子图顶底与图名基线、规范 45° 均匀斜线与统一尺寸线出头；
 - 双向约束字号贴近原图 1:1（控制在原图字高的 90%–100%，严禁超过原图 100%，常规单图 14–16pt、宽多联图 17–20pt）；
 - 强制经 `unicode-math` + `latinmodern-math.otf` 将数字、数学字母及 Times New Roman 已覆盖的常用运算符/分隔符（`+ − = () [] / <> ± × ÷ ° ≤ ≥ ≠ ≈`）全部绑定真实 **Times New Roman**，仅全等 `≌`、斜平行 `∥`（Times New Roman 缺字且与项目 `fonts.rs` 保持一致）与中文使用宋体 `SimSun`（灰底需厚实笔画可用 `STZhongsong`），且本机 `tikz_compiler.py` 通过 `mutool info -F` 自动拦截匹配 CM、LMRoman、LMMath 等指定前缀的回退字体。
+
+## 课程包双路线
+
+[produce_figures.py](D:/agent/skills/create-math-data-package/scripts/produce_figures.py) 的 `init-plan` 和 `run` 复用 `run_png2svg_loop.run_item`、编译器、账号锁和单会话客户端。课程包可选 `--engine local-ai` 和 `--review-mode human`。下文单独运行 SVG 的参数与目录限制保持不变。课程包默认网页版 Neon，SVG 只自动放行 PASS，非数学彩图用 `COLOR_CLARIFY_PROMPT` 原图清晰化，失败只重复同一指令。可用 `--color-judge` 独立审查，保留原有标点和细开口；后轮低分辨率图不得覆盖前轮。详见[双路线命令与审批](D:/agent/skills/create-math-data-package/references/workflow.md#图片)。
+
+- 黑白数学图与彩色几何、网格、坐标、面积、拼图、户型、勾股树等默认走网页版 Neon `svg`。TikZ 全路径 SVG 用 xcolor 忠实保留彩线、箭头、点与均匀平填，黑白图不加色。
+- 非数学实景照片、3D 吉祥物、卡通漫画、水彩手绘插画、复杂渐变、金属或异形品牌图标默认走网页版 Neon `color` 零干预清晰化 → `prepare_candidate.py` 净白裁边 → `optimize_asset.py` WebP q=92。
+- 课程包 `produce_figures.py run --concurrency 3` 最多三槽。production_summary.json 的 concurrency_metrics 统计任务时间之和除以墙钟时间，包含等待及本地工作，不能单独证明网页生成重叠。查看 calls 的 first_active_at 和 last_active_at（Unix 秒）核对停止生成按钮的可见时间范围。
 
 ## 环境与路径
 
@@ -60,7 +68,7 @@ $job = "$scratch/png2svg_job"
 ## 结果判读
 
 - 编译或本机校验失败回传精确错误，跳过 Judge。符合契约的 PASS 立即停止。其余候选按本机校验、裁决等级、分数、轮次排序。final/ 中可能有 FAIL 或未经有效评判的候选，投用以 run_summary.json 和逐轮证据为准。若各轮均无可用 SVG，最终候选为空。
-- 每轮保留 figure.tex、编译器 stdout/stderr、可用 SVG、Edge 渲染和左右对照图，以及阶段请求及响应 JSON。SVG 根宽高按 viewBox 统一为 pt。SVGO 改变视口、任一通道差值超过 24 的像素比例大于 0.2%、任一通道平均差大于 0.25，或优化后体积未变小，均保留经校验的标准化 raw.svg。
+- 每轮保留 figure.tex、编译器 stdout/stderr、可用 SVG、Edge 渲染和左右对照图，以及阶段请求及响应 JSON。`tikz_compiler.py` 在 Edge 渲染校验后自动按实墨包围盒将 `viewBox` 外围白边收紧至 **1 px（`0.75 pt`）**，再将 SVG 根宽高按 `viewBox` 统一为 `pt`（消除 `dvisvgm --pdf` 沿用 MediaBox 及 TikZ 不可见控制点带来的多余白边）。SVGO 改变视口、任一通道差值超过 24 的像素比例大于 0.2%、任一通道平均差大于 0.25，或优化后体积未变小，均保留经校验的标准化 raw.svg。
 - 对比 HTML 将源 PNG、各轮 SVG 和并排对照图嵌在本地页面中，SVG 随布局宽度真矢量重绘。底部的原始产物链接仍需访问同一台机器上的对应文件。保留文件树后可用 build_compare_html.py 指定两个位置参数 run_summary.json 和目标 HTML，另可加 --whitelist-json 重新生成。
 - 请求日志记录服务器运行时间、生成时间和本地往返时间。MCP 只在模型列表响应中稳定提供配额快照，同一配额窗口有读数前后差才可报告积分差值。单次 Task 缺少账单读数时，credit_delta 为空。
 - TeX 使用 no-shell-escape、TeX 文件访问限制和对明显外部 I/O 命令的预检。它依赖预安装可信宏包，这些措施属于本地工具链限制。SVG 验证限制元素、属性、引用并要求实际非空渲染。

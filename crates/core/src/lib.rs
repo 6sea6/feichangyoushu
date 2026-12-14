@@ -56,3 +56,4 @@ pub use workspace::{CoreError, QuestionPatch, ReadOnlySnapshot, Workspace, Works
 pub const SEARCH_UNICODE_VERSION: &str = casefold_data::CASEFOLD_UNICODE_VERSION;
 
 pub mod svg_safety;
+pub mod svg_stroke;

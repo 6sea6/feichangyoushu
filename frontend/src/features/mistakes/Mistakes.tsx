@@ -159,6 +159,7 @@ export function Mistakes({
   useEffect(
     () =>
       onQuestionsChanged((change) => {
+        if (change.taxonomy || change.curriculum || change.recommendations) return;
         if (!change.ids || !knownIds.current || change.ids.some((id) => knownIds.current!.has(id)))
           setQuestionVersion((value) => value + 1);
       }),

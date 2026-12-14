@@ -1,6 +1,9 @@
 //! Workspace space diagnostics, safe two-stage offline asset GC, recovery snapshot rotation,
 //! and atomic referenced-asset optimization/migration.
 
+mod options;
+pub use options::{option_policy,OptionPolicy,OptionSlot, compute_option_slot};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;

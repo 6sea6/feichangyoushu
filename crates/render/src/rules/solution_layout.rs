@@ -230,10 +230,43 @@ pub(crate) fn relax_solutions(
         else {
             continue;
         };
+        let side_width = usable_side - p.width;
+        let body_width = spec.body_width_mm();
+        let mut numbered_q = original.clone();
+        numbered_q.blocks = original.numbered_body_blocks(owner + 1);
+        let numbered_text = SingleFigureAnatomy::parse(&numbered_q)
+            .map(|np| np.text)
+            .filter(|t| t.len() == p.text.len())
+            .unwrap_or_else(|| p.text.clone());
         let figure_height = p.height;
         let mut best: Option<(usize, f64, ExportQuestion)> = None;
         let mut trials = Vec::new();
         for split in old_split + 1..=p.text.len() {
+            // Only promote up to a paragraph that actually wraps more in the narrow side column;
+            // pushing unwrapped single-line prose above the diagram leaves a hollow top-right corner.
+            let Some(narrow_h) = page_fit::page_tail::solution_overlap_height_with_spec(
+                &original,
+                &numbered_text[split - 1..split],
+                side_width,
+                metrics,
+                office,
+                &spec,
+            ) else {
+                continue;
+            };
+            let Some(full_h) = page_fit::page_tail::solution_overlap_height_with_spec(
+                &original,
+                &numbered_text[split - 1..split],
+                body_width,
+                metrics,
+                office,
+                &spec,
+            ) else {
+                continue;
+            };
+            if narrow_h <= full_h + 0.1 {
+                continue;
+            }
             let Some(mut candidate) = split_body(&original, &p, split, &spec, metrics) else {
                 continue;
             };
@@ -243,7 +276,7 @@ pub(crate) fn relax_solutions(
                 let Some(value) = page_fit::page_tail::solution_overlap_height_with_spec(
                     &original,
                     &p.text[split..],
-                    usable_side - p.width,
+                    side_width,
                     metrics,
                     office,
                     &spec,
@@ -252,7 +285,7 @@ pub(crate) fn relax_solutions(
                 };
                 value
             };
-            candidate.answer_lines = solution_lines(context.target_lines,figure_height-overlap,usable_side-p.width,&spec);
+            candidate.answer_lines = solution_lines(context.target_lines,figure_height-overlap,side_width,&spec);
             let Some(height) = page_fit::page_tail::complete_solution_height_with_spec(
                 &candidate, owner, metrics, office, &spec,
             ) else {
@@ -447,9 +480,67 @@ mod tests {
                 );
                 assert_eq!(d.auto_solutions, before.auto_solutions);
                 assert_eq!(d.questions[0].stable_id, before.questions[0].stable_id);
+                // Short trailing task did not wrap in the narrow column, so only the wrapped stem promotes.
+                assert_eq!(
+                    report["adjustments"][0]["layout"],
+                    "full-stem-lower-right",
+                    "{office}: {report}"
+                );
+                assert_eq!(report["adjustments"][0]["full_width_paragraphs"], 1);
                 let selected = d.clone();
                 relax_solutions(&mut d, &Metrics, office);
                 assert_eq!(d, selected, "Repeated layout must be stable");
+            }
+        }
+    }
+
+    #[test]
+    fn unwrapped_short_paragraphs_keep_figure_at_top_right_even_with_working_budget() {
+        for office in [false, true] {
+            for identity in ["orig-id", "swapped-id-999"] {
+                let mut d = fixture(true);
+                d.questions[0].stable_id = identity.into();
+                d.questions[0].answer_lines = 3;
+                d.auto_solutions[0].target_lines = 3;
+                let fig = d.questions[0]
+                    .blocks
+                    .iter()
+                    .find_map(|b| match b {
+                        Block::Table { value } => value.rows[0][2].content.first().cloned(),
+                        _ => None,
+                    })
+                    .unwrap();
+                // Three single-line paragraphs (none wrapping in 126.6mm narrow column) beside a 45.4x24.2mm figure.
+                let mut fig_block = fig;
+                if let Block::Table { value } = &mut fig_block
+                    && let Block::Figure { value: f } = &mut value.rows[0][0].content[0]
+                {
+                    f.width_mm = 45.4;
+                    f.height_mm = 24.2;
+                    value.columns_mm = vec![45.4];
+                }
+                d.questions[0].blocks = vec![Block::Table {
+                    value: Table {
+                        role: TableRole::Layout,
+                        caption: None,
+                        columns_mm: vec![126.6, 3.0, 45.4],
+                        rows: vec![vec![
+                            cell(vec![
+                                p(&"a".repeat(52)),
+                                p("(1) short task one."),
+                                p("(2) short task two."),
+                            ]),
+                            cell(vec![]),
+                            cell(vec![fig_block]),
+                        ]],
+                    },
+                }];
+                let before = d.clone();
+                let report = relax_solutions(&mut d, &Metrics, office);
+                assert_eq!(
+                    d, before,
+                    "unwrapped paragraphs must keep figure at top-right ({office}): {report}"
+                );
             }
         }
     }

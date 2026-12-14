@@ -240,7 +240,12 @@ export function Library({
                 options={meta.question_types}
                 placeholder="全部题型"
               />
-              <CurriculumPicker nodes={curriculum.nodes} value={filters.curriculum_node} onChange={v=>filter("curriculum_node",v)}/>
+              <CurriculumPicker
+                nodes={curriculum.nodes}
+                value={filters.curriculum_node}
+                onChange={(v) => filter("curriculum_node", v)}
+                compact
+              />
               {curriculum.error && <span role="alert">{curriculum.error}</span>}
               <select
                 aria-label="全部难度"
@@ -257,7 +262,7 @@ export function Library({
               <details className="more-filters">
                 <summary>
                   更多筛选
-                  {[filters.chapter, filters.lesson, filters.method].filter(Boolean).length > 0 &&
+                  {[filters.knowledge, filters.chapter, filters.lesson, filters.method].filter(Boolean).length > 0 &&
                     " · 已启用"}
                 </summary>
                 <div className="filter-row">

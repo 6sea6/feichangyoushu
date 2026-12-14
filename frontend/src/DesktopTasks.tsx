@@ -5,7 +5,7 @@ import {discardUnsavedChanges,hasUnsavedChanges,saveUnsavedChanges,subscribeUnsa
 import {Modal}from './Modal';
 
 function unsavedNames(){
-    const names=unsavedKeys().map(key=>key==='basket'?'组卷题篮':key==='editor'?'题目详情':key.startsWith('mistake:')?'错题笔记':'当前页面');
+    const names=unsavedKeys().map(key=>key==='basket'?'组卷题篮':key==='editor'?'题目详情':key.startsWith('mistake-practice:')?'错题相似练习校订':key.startsWith('mistake:')?'错题笔记':'当前页面');
     return [...new Set(names)].join('、');
 }
 

@@ -204,9 +204,10 @@ impl MapAssetReplacer {
             let lower = old_name.to_ascii_lowercase();
             let valid_key = lower
                 .strip_suffix(".png")
+                .or_else(|| lower.strip_suffix(".svg"))
                 .is_some_and(|stem| stem.len() == 64 && stem.bytes().all(|b| b.is_ascii_hexdigit()));
             if !valid_key {
-                return Err(invalid(format!("替换映射键须为 64 位小写 SHA256.png：{old_name}")));
+                return Err(invalid(format!("替换映射键须为 64 位小写 SHA256.png 或 SHA256.svg：{old_name}")));
             }
             let svg_path = absolute(&svg_raw_path)?;
             if !svg_path.is_file() {
@@ -265,7 +266,7 @@ impl AssetMigrationNormalizer for MapAssetReplacer {
             return Ok(MigratedAssetOutput {
                 bytes: svg_bytes.clone(),
                 extension: "svg",
-                route: "png_to_tikz_svg".into(),
+                route: if ext == "svg" { "svg_trim_1px" } else { "png_to_tikz_svg" }.into(),
                 locked_peaks: Vec::new(),
                 white_cutoff: None,
             });
@@ -283,7 +284,7 @@ impl AssetMigrationNormalizer for MapAssetReplacer {
 pub(crate) fn run(args: &[String], resources: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let command = args
         .get(1)
-        .ok_or_else(|| invalid("用法：workspace space-report|gc-assets|prune-recovery|optimize-assets|replace-assets|compact-db|backup --data-dir <绝对路径>"))?;
+        .ok_or_else(|| invalid("用法：workspace space-report|gc-assets|prune-recovery|optimize-assets|audit-option-figures|normalize-option-layouts|replace-assets|compact-db|backup --data-dir <绝对路径>"))?;
 
     let mut values: BTreeMap<String, String> = BTreeMap::new();
     let mut flags: Vec<String> = Vec::new();
@@ -348,6 +349,12 @@ pub(crate) fn run(args: &[String], resources: &Path) -> Result<(), Box<dyn std::
     let preview=||math_bank_core::ReadOnlySnapshot::open(config.clone());
     let writable=||Workspace::open(config.clone());
     let out = match command.as_str() {
+        "audit-option-figures" => {
+            if !flags.is_empty() || values.keys().any(|k|!matches!(k.as_str(),"--data-dir"|"--report")){
+                return Err(invalid("只接受 --data-dir 和 --report").into());
+            }
+            preview()?.audit_option_figures(|bytes|svg_to_png(bytes,&[]).ok())?
+        }
         "space-report" => preview()?.space_report()?,
         "gc-assets" => {
             if let Some(run_id) = values.get("--restore") {
@@ -397,6 +404,14 @@ pub(crate) fn run(args: &[String], resources: &Path) -> Result<(), Box<dyn std::
                 );
             }
             report
+        }
+        "normalize-option-layouts" => {
+            if values.keys().any(|k| !matches!(k.as_str(),"--data-dir"|"--report"))
+                || flags.len()>1 || flags.iter().any(|f| !matches!(f.as_str(),"--apply"|"--dry-run")) {
+                return Err(invalid("只接受 --data-dir、--report 和一个执行模式").into());
+            }
+            if flags.iter().any(|f|f=="--apply") {writable()?.normalize_option_layouts(false)?}
+            else {preview()?.option_layout_preview()?}
         }
         "replace-assets" => {
             let map_path = absolute(

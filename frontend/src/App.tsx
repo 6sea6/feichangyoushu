@@ -16,6 +16,7 @@ import {
   ChevronRight,
   ClipboardList,
   FileUp,
+  FolderTree,
   Leaf,
   ListChecks,
   Settings,
@@ -27,7 +28,7 @@ import { QuestionEditor } from "./features/editor/QuestionEditor";
 import { Baskets } from "./features/basket/Baskets";
 import { Mistakes } from "./features/mistakes/Mistakes";
 import { Imports } from "./features/import/Imports";
-import { TaxonomyWorkspace } from "./features/taxonomy/TaxonomyWorkspace";
+import { CurriculumWorkspace } from "./features/curriculum/CurriculumWorkspace";
 import { ContentWorkspace } from "./features/content/ContentWorkspace";
 import { SettingsView } from "./features/settings/SettingsView";
 export { QuestionEditor } from "./features/editor/QuestionEditor";
@@ -123,6 +124,7 @@ function WorkspaceApp({ restored }: { restored: boolean }) {
   const [basketGeneration, setBasketGeneration] = useState(0);
   const [importMounted, setImportMounted] = useState(false);
   const [contentMounted, setContentMounted] = useState(false);
+  const [taxonomyMounted, setTaxonomyMounted] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [meta, setMeta] = useState<Meta>(emptyMeta);
   const [rows, setRows] = useState<BasketRow[]>(() => {
@@ -171,12 +173,15 @@ function WorkspaceApp({ restored }: { restored: boolean }) {
     if (view === "mistakes") setMistakesMounted(true);
     if (view === "import") setImportMounted(true);
     if (view === "content") setContentMounted(true);
+    if (view === "taxonomy") setTaxonomyMounted(true);
   }, [view]);
   useEffect(
     () =>
       onQuestionsChanged((change) => {
-        store.invalidate(change.ids);
-        setQuestionVersion((value) => value + 1);
+        if (!change.taxonomy && !change.recommendations) {
+          if (!change.curriculum) store.invalidate(change.ids);
+          setQuestionVersion((value) => value + 1);
+        }
         if (change.catalog !== false) {
           catalogCache.invalidateCatalog();
           setCatalogVersion((value) => value + 1);
@@ -345,7 +350,7 @@ function WorkspaceApp({ restored }: { restored: boolean }) {
     { id: "basket", title: "组卷题篮", icon: <ClipboardList size={20} /> },
     { id: "mistakes", title: "错题本", icon: <ListChecks size={20} /> },
     { id: "import", title: "资料导入", icon: <FileUp size={20} /> },
-    { id: "taxonomy", title: "教材内容与归位", icon: <BookOpen size={20} /> },
+    { id: "taxonomy", title: "教材内容与归位", icon: <FolderTree size={20} /> },
     { id: "settings", title: "设置与备份", icon: <Settings size={20} /> },
   ];
   return (
@@ -353,7 +358,8 @@ function WorkspaceApp({ restored }: { restored: boolean }) {
       className={cx(
         "app",
         sidebarCollapsed && "sidebar-collapsed",
-        (view === "library" || view === "basket" || view === "mistakes") && "compact-workspace",
+        (view === "library" || view === "basket" || view === "mistakes" || view === "taxonomy") &&
+          "compact-workspace",
       )}
     >
       <aside className="sidebar">
@@ -467,7 +473,11 @@ function WorkspaceApp({ restored }: { restored: boolean }) {
               <ContentView selected={selected} toast={toast} />
             </div>
           )}
-          {view === "taxonomy" && <TaxonomyWorkspace />}
+          {(view === "taxonomy" || taxonomyMounted) && (
+            <div hidden={view !== "taxonomy"}>
+              <CurriculumWorkspace visible={view === "taxonomy"} open={open} />
+            </div>
+          )}
           {view === "settings" && <BackupView toast={toast} />}
         </main>
         <footer className="footer">

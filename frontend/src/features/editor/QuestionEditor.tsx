@@ -69,7 +69,14 @@ export function QuestionEditor({
   const [mistakeState, setMistakeState] = useState<"idle" | "adding" | "added">("idle");
   const [recommendationRefresh, refreshRecommendations] = useState(0);
   const [recommendationStatus, setRecommendationStatus] = useState("");
-  useEffect(() => onQuestionsChanged(() => refreshRecommendations(n => n + 1)), []);
+  useEffect(
+    () =>
+      onQuestionsChanged((change) => {
+        if (change.taxonomy || change.curriculum || change.recommendations) return;
+        if (!change.ids || change.ids.includes(question.id)) refreshRecommendations((n) => n + 1);
+      }),
+    [question.id],
+  );
   useEffect(() => {
     if (tab !== "notes" || question.id < 1) return;
     const controller = new AbortController();
@@ -372,7 +379,12 @@ export function QuestionEditor({
           )}
         </div>
       )}
-      {tab === "notes" && <><RelatedPractice id={question.id} onOpen={onOpen}/><CurriculumBrowse id={question.id} onOpen={onOpen}/></>}
+      {tab === "notes" && !creating && (
+        <>
+          <RelatedPractice id={question.id} onOpen={onOpen} />
+          <CurriculumBrowse id={question.id} onOpen={onOpen} onAdd={onAdd} selected={selected} />
+        </>
+      )}
       <div className="modal-actions">
         <span className="muted">修改会保存在本机题库</span>
         <Button onClick={closeEditor}>关闭</Button>

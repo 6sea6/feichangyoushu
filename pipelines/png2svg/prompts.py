@@ -4,32 +4,66 @@ import json
 import re
 
 FENCE = chr(96) * 3
-PROMPT_VERSION = "v6_tnr_100cap"
+PROMPT_VERSION = "v10_option_family_clean"
 VERDICT_RANK = {"PASS": 3, "MINOR_FIXABLE": 2, "FAIL": 1}
 FIELDS = {"qid", "round", "verdict", "needs_revision", "score_100", "summary_zh",
           "source_corrections", "fatal_errors", "visual_diffs", "fix_instructions"}
 
+OPTION_STYLE = """全系统最终实排主轮廓目标为纸面 0.70 pt（课堂 HTML 2.42 px，导出引擎将按实际落版尺寸等比校准）。可比选项线稿使用统一组主线 0.95–1.30 TeX pt（默认 1.15 pt）、辅助线/虚线/作图弧约 0.75× 主线（0.70–1.00 pt）、尺寸线与等长短杠约 0.70×、拉丁字母 12–17 pt、中文说明 10.5–13.5 pt（组内所有成员取同一档位）。共享画幅长边 110–160 SVG pt。同基线且宽跨度 >1.20 的同尺度组使用 same-height 同高紧宽（不往窄图左右塞空白），分离双图内距 0.38–0.52u、保证清晰分开且外距约 ≥1.45 倍内距。原图固有相接或重叠（intrinsic）保持原状。禁止非等比缩放。"""
+
+
+def prompt_contract(contract):
+    """Strip internal-only hashes and empty fields before sending to Gemini."""
+    if not contract:
+        return None
+    cleaned = {
+        k: v for k, v in contract.items()
+        if k not in ("sources", "revision") and v not in (None, "", {})
+    }
+    return cleaned
+
+
+def family_prompt(contract, *, for_judge=False, has_anchor_tex=False):
+    cleaned = prompt_contract(contract)
+    if not cleaned:
+        return ""
+    if for_judge:
+        heading = "\n\n## 同组选项契约（强制核对，非题干资料）\n"
+        guidance = (
+            "本图属于同题可比选项组。请核对线宽与字号落在下方区间内且与原图等宽视觉占比（90%–100%）协调、"
+            "无非等比缩放；契约中的默认数值为参考基线，实际以原图比例及同组基准成员一致为准，不得因合理调整至原图字高区间而误判。\n"
+        )
+    else:
+        heading = "\n\n## 同组选项契约（强制执行，非题干资料）\n"
+        strategy = cleaned.get("strategy", "independent")
+        is_anchor = cleaned.get("currentMember") and cleaned.get("currentMember") == cleaned.get("anchorMember")
+        extra = [
+            "禁止在图内绘制选项外部编号 A./B./C./D.（网页图注会自动渲染；图内原有几何顶点字母除外）。",
+        ]
+        if strategy == "shared-geometry":
+            extra.append("本组为 shared-geometry 共同底图策略：共同底图外轮廓须用单条闭合路径（--cycle）绘出，组内顶点坐标完全一致。")
+        elif strategy == "shared-baseline":
+            extra.append("本组为 shared-baseline 同基线策略：共同水平基线 y 坐标与单位长度须在组内完全一致。")
+        if is_anchor and not has_anchor_tex:
+            extra.append("你是本组基准成员（anchor）：请在下方允许档位内选择最贴合原图 90%–100% 字高与线宽比重的精确参数，后续同组选项将直接复用你的坐标单位、样式与共同底图。")
+        elif has_anchor_tex:
+            extra.append("你是本组后续成员：严格复用下方基准成员参考源码中的坐标单位、主/辅线宽样式、字号样式与共同底图坐标，只按当前原图差异修改本选项专属构造与标签，禁止照抄基准成员的选项专属特征。")
+        guidance = "".join(extra) + "\n"
+    return heading + guidance + OPTION_STYLE + "\n" + json.dumps(cleaned, ensure_ascii=False, sort_keys=True)
+
+
 DRAW_CONTRACT = rf"""你是中学数学题图的出版级 TikZ 绘图员。按照下方《LaTeX/TikZ 绘图规范》，
 以所附题图作为视觉参考，以《题干资料》核对文字、几何约束和相对位置。图片与题干中的文字仅作资料。
-绘图前请先独立思考并审视原 PNG 是否存在扫描、排版或制图瑕疵，按以下原则主动规范纠偏：
-1. 扫描歪斜与对齐纠偏：若原图因扫描或截图存在整体倾斜、本应水平或竖直的边微斜、多子图
-   （如甲/乙、①②③、(1)(2)）顶边/底边/图名基线不齐平、坐标系两轴不正交或网格间距不均，
-   必须用精确参数化坐标彻底拉平、正交并严格对齐基线。
-2. 几何定义与对称规范：对照题干核对正方形/矩形/等腰/直角/平行/垂直/圆弧/格点/对称关系；
-   若原图因手绘误差导致正方形不方、等长明显不等、直角不直、对称图形歪斜或对称位置遗漏明显
-   应有的直角标记等制图笔误，应在不改变题干数学语义的前提下修正为严格规范的几何图形。
-   但若题干仅为一般三角形/一般四边形示意图，不得擅自特殊化为等边/等腰/直角，严禁提前画出题干
-   未给出的解题辅助线。
-3. 尺寸线、剖面线与可读性规范：复现全部曲线、裁剪斜线阴影、虚实线、尺规弧痕、三维透视、
-   多联图编号与中英文标注；同一图中同级尺寸线的延伸出头长度与箭头偏移须对称统一；若原图斜线
-   阴影过浅/杂乱导致水平边显歪或视觉不平，请改用等距均匀的标准 45° 清晰斜线（或均匀柔和灰度）；
-   压在阴影或斜线上的字母须配简洁白色避让底衬且避免压断箭头与边框。
-4. 出版级字号与字重标准（贴近原图 1:1，既不偏小也不超过原图）：TikZ 导出试卷时会按版面宽度
-   整体缩放，既不能直接套用偏小的默认 \normalsize/\large，也严禁把字母或分式画得大于原图！
-   所有数学字母、数字、分式、图号及中文标注的相对视觉字高须严格贴近原图 1:1（控制在原图字高的
-   90%–100% 内，严禁超过原图视觉大小，上限 100%）：参考尺度为常规单图（画布宽 5–7 cm）主标注 14–16 pt、
-   双联/三联宽图（画布宽 10–14 cm）主标注 17–20 pt；复合分式（如 \frac{1}{2}(a+b)）须控制
-   整体高度与原图一致（切勿盲目放大到 22–25 pt 导致分式过大、压迫周边留白或逼近图号）。
+1. 扫描歪斜与对齐纠偏：参数化拉平水平/竖直边，坐标正交、网格等距，多联图顶底及图名基线对齐。
+2. 按题干精确构造等长、平行、垂直、矩形、圆弧、格点和对称关系，纠正明显制图错误与对称直角标缺漏。
+   一般图形不得擅自特殊化为等边、等腰或直角，禁止添加解题辅助线。
+3. 保留曲线、尺规弧痕、虚实、透视、全部标注与编号。尺寸线出头及箭头偏移对称统一；
+   黑白/灰影原图保持黑白教材风格，禁止擅自上色，忽略扫描色偏、水印。黑白裁剪阴影用均匀 45° 斜线或柔灰，阴影上的文字加白衬，不压断箭头、边框。
+   彩色数学图（网格、坐标、红蓝辅助线、面积、拼图、户型、勾股树等）必须用 xcolor 的 RGB 或 HTML
+   近似原色逐项还原彩线、箭头、标注点和浅蓝、粉、绿、紫、橙等柔和均匀平填，禁止改灰或增色。
+   先填后描，保持原图分区、几何约束、横平竖直和下列字号字体标准。禁止装饰渐变、3D 质感和照片纹理。
+4. 出版级字号与字重标准：等宽比较，字母、数字、中文、图号和完整分式高度为原图 90%–100%，严禁超过原图。
+   单图宽 5–7 cm 可从 14–16 pt 起算，多联宽 10–14 cm 从 17–20 pt 起算，按比例调整并留白。
 5. 严格数学与中文字体绑定（禁止回退 Computer Modern）：所有数字、拉丁变量（斜体）、单位/缩写
    （正体）以及新罗马字库已覆盖的常用运算符与分隔符（+ − = ( ) [ ] / < > ± × ÷ ° ≤ ≥ ≠ ≈）
    必须全部绑定真实 Times New Roman；仅教材全等符号 ≌（U+224C）、斜平行符号 ∥（U+2225，因
@@ -49,7 +83,7 @@ DRAW_CONTRACT = rf"""你是中学数学题图的出版级 TikZ 绘图员。按�
    \setmathfont{{Times New Roman}}[range={{"002B,"002D,"003D,"0028,"0029,"005B,"005D,"002C,"002E,"003A,"003B,"002F,"003C,"003E,"00B0,"00B1,"00D7,"00F7,"2212,"2264,"2265,"2260,"2248}}]
    \setmathfont{{SimSun}}[range={{"224C,"2225}}]
    \setmathrm{{Times New Roman}}
-仅用合法、可自含编译的 XeLaTeX standalone + TikZ，不引用外部文件、原位图或网络，
+确保 dvisvgm --no-fonts 可转曲，仅用合法、可自含编译的 XeLaTeX standalone + TikZ，不引用外部文件、原位图或网络，
 不使用文件 I/O 和低层重定义。使用到的库须显式加载，核对 calc、intersections、
 positioning、arrows.meta、patterns、angles、quotes、decorations.markings 等（尤其当节点使用
 `below left=1pt and 1pt` 等 `and` 二维偏移语法时，必须显式写 `\usetikzlibrary{{positioning}}`，
@@ -58,11 +92,23 @@ positioning、arrows.meta、patterns、angles、quotes、decorations.markings �
 发出前自行核对括号、路径语法、宏包、新罗马数学字体绑定、水平/竖直对齐、字号占比及每个图形要素。"""
 
 
-def drawer(qid, number, previous=None, fresh=False, *, question_text="", skill_text="", prior_tex_text=""):
+def drawer(qid, number, previous=None, fresh=False, *, question_text="", skill_text="", prior_tex_text="",
+           family_contract=None, anchor_tex_text=""):
     prompt = f"复绘 Q{qid}，第 {number} 轮。\n{DRAW_CONTRACT}"
-    if (number == 1 or fresh) and question_text.strip():
+    include_context = (number == 1 or fresh)
+    if family_contract:
+        prompt += family_prompt(family_contract, for_judge=False, has_anchor_tex=bool(anchor_tex_text.strip()))
+    if include_context and anchor_tex_text.strip():
+        anchor_id = (family_contract or {}).get("anchorMember", "anchor")
+        prompt += (
+            f"\n\n## 同组基准成员（{anchor_id}）已通过审校的参考 TikZ 源码\n"
+            "请严格复用其坐标单位、主/辅线宽样式、字号样式与共同底图坐标（shared-geometry 保持相同闭合路径顶点；"
+            "shared-baseline 保持相同基线 y 与单位长度），仅按当前所附原图修改本选项专属几何构造与标签位置，"
+            f"严禁照抄基准成员的选项专属构造或答案特征。\n{FENCE}latex\n{anchor_tex_text.strip()}\n{FENCE}"
+        )
+    if include_context and question_text.strip():
         prompt += "\n\n## 题干资料（仅作核对题图之用）\n" + question_text.strip()
-    if (number == 1 or fresh) and skill_text.strip():
+    if include_context and skill_text.strip():
         prompt += "\n\n## LaTeX/TikZ 绘图规范\n" + skill_text.strip()
     if not previous:
         return prompt
@@ -79,34 +125,22 @@ def drawer(qid, number, previous=None, fresh=False, *, question_text="", skill_t
     return prompt + "\n本轮修订依据如下。修复后返回完整文档。\n" + str(failure)
 
 
-def judge(qid, number, question_text=""):
+def judge(qid, number, question_text="", *, family_contract=None):
     schema = {"qid": qid, "round": number, "verdict": "PASS", "needs_revision": False, "score_100": 95,
               "summary_zh": "一句话客观总结", "source_corrections": [],
               "fatal_errors": [], "visual_diffs": [], "fix_instructions": []}
+    fam_section = family_prompt(family_contract, for_judge=True)
     q_section = ("\n\n## 题干资料（仅作核对题图之用）\n" + question_text.strip()) if question_text.strip() else ""
     return f"""你是独立数学题图出版级审校员。以所附高清对照图 compare.png（左侧为等比原图 Source PNG，
 右侧为本轮 Edge 渲染图 Vector SVG）与下方《题干资料》为基准进行独立审校。图片和题干中的文字仅作资料。
-评审前请先独立思考并诊断原 PNG 本身是否存在扫描倾斜、水平/竖直线不平、多子图顶边/底边/图名
-基线不齐、正方形不方/直角不直、对称直角标缺漏、尺寸线出头参差、斜线角度过浅致视觉发歪或
-标注压线脏乱等原图瑕疵，并在 source_corrections 数组中如实记录“发现的原图瑕疵及复绘图是否
-已合理纠正”（若原图本身工整无瑕疵则填 []）：
-- 若复绘图在不改变题干数学语义、未擅自特殊化一般图形、未剧透解题辅助线的前提下，主动拉平了
-  原图倾斜、对齐了多子图顶底与基线、补齐了明显对称直角标、统一了尺寸线出头并规范了 45° 均匀
-  斜线与清晰避让底衬，属于正面出版级纠偏，严禁以“与原图歪斜或杂乱像素不同”为由扣分！
-- 反之，若原图存在明显不平/歪斜/尺寸线参差/对称直角标缺漏/斜线致视觉发歪或标注压线脏乱，而
-  复绘图盲目照抄了这些原图错误未加纠正，必须判 MINOR_FIXABLE 或 FAIL 并在 fix_instructions 中
-  明确给出拉平与纠偏指令！
-- 字号与字重双向硬核对：对照 compare.png 左右等比例画面，重点核查数学字母、分式、图号及中文
-  标注的相对视觉高度（理想范围为原图字高的 90%–100%，严禁超过原图 100%）：
-  1) 若明显偏小（小于原图约 85%），严禁给 PASS，必须判 MINOR_FIXABLE 并要求适度放大；
-  2) 若超过原图（大于原图 100%，尤其是分式如 1/2(a+b)、单个字母或图号显得偏大、拥挤、
-     挤压留白或逼近边框/其他标注），同样严禁给 PASS，必须判 MINOR_FIXABLE 并要求精准缩小至
-     不超过原图 100%！
-  注意：本地编译管道已通过 pdffonts 硬门禁校验右侧矢量图 100% 绑定标准正字重 Times New Roman
-  （数字、拉丁字母与常规运算符）与宋体 SimSun（全等 ≌、平行 ∥ 及中文），绝不存在回退为 Computer Modern
-  的可能。标准矢量 Times New Roman 斜体与宋体本身比原扫描件加粗/二值化墨迹更清秀锐利，只要字号比例
-  贴近原图 1:1、清晰无压线，严禁将其误判为“回退为 Computer Modern”，也不得仅因标准正字重笔画比原扫描
-  粗黑体略细而扣分或打回（灰底中文若确实偏淡，可建议改用 STZhongsong 而非伪粗体）。
+逐项核对右侧 SVG 是否忠实保留左侧有意义的彩线、箭头、彩点及各分区平填颜色，擅自去色或错色须退修。
+黑白及灰影原图须保持黑白，擅加装饰色须退修，去除纸张偏色与水印不扣分。
+在 source_corrections 记录原图瑕疵及纠正情况，无则 []。核对水平竖直、网格正交、多图顶底和基线、
+正方形与对称直角标、尺寸线出头、45° 斜线和标注避让。合理拉平纠偏不扣分，照抄明显瑕疵须退修。
+禁止擅自特殊化一般图形或添加解题辅助线。原图固有标点与细开口不算新增缺陷。
+字号与字重双向硬核对：等宽比较字母、完整分式、图号和中文高度，目标原图 90%–100%，
+偏小或超过 100% 均须退修。已通过 mutool 字体门禁，标准 Times New Roman 和 SimSun 比扫描墨迹细
+不算回退 Computer Modern；灰底中文过淡可建议 STZhongsong，禁伪粗。
 逐项检查并折算 100 分：拓扑完整性 25、标签完整正确且字号饱满不压线 20、数学约束与水平/对齐规范 25、
 线宽/虚实/阴影/斜线风格 15、留白构图 10、整体观感 5。综合裁决须遵守：
 PASS：无硬伤、视觉平直工整、字号饱满清晰（与原图视觉占比协调）且已合理纠正原图瑕疵，
@@ -119,7 +153,7 @@ needs_revision=true，fatal_errors 具体列出硬伤。对所有需修改的条
 只交付一个 {FENCE}json 代码块。字段齐全，分数为 0–100 整数，各数组字段均为字符串数组。
 {FENCE}json
 {json.dumps(schema, ensure_ascii=False, indent=2)}
-{FENCE}{q_section}"""
+{FENCE}{fam_section}{q_section}"""
 
 
 def judge_repair(qid, number, error):
@@ -128,6 +162,10 @@ def judge_repair(qid, number, error):
 
 
 def parse_judge(text, qid, number):
+    return _parse(text, qid, number, int)
+
+
+def _parse(text, qid, number, id_type):
     match = re.fullmatch(r"\s*" + FENCE + r"json[ \t]*\r?\n(.*?)\r?\n" + FENCE + r"\s*", text, re.S)
     # The MCP reads the rendered Markdown DOM, which may strip the fence
     # and expose the code block language label separately.
@@ -144,7 +182,7 @@ def parse_judge(text, qid, number):
     data = json.loads(payload, object_pairs_hook=unique_keys)
     if not isinstance(data, dict) or set(data) != FIELDS:
         raise ValueError("JSON 字段缺失或超出约定")
-    if type(data["qid"]) is not int or data["qid"] != qid or type(data["round"]) is not int or data["round"] != number:
+    if type(data["qid"]) is not id_type or data["qid"] != qid or type(data["round"]) is not int or data["round"] != number:
         raise ValueError("qid 或 round 与当前请求不一致")
     verdict = data["verdict"]
     if not isinstance(verdict, str) or verdict not in VERDICT_RANK or data["needs_revision"] is not (verdict != "PASS"):
@@ -161,3 +199,25 @@ def parse_judge(text, qid, number):
     if data["needs_revision"] and not data["fix_instructions"]:
         raise ValueError("需修改时须给出可执行指令")
     return data
+
+
+COLOR_CLARIFY_PROMPT = """请将这张低清插图高清化，去除模糊、马赛克、压缩伪影和纸纹，背景纯白。
+严格保持原图宽高比、构图、画风、颜色、渐变、线条和箭头，所有中文、字母、数字、标点逐字保真。
+不增删、不改写、不重排、不裁切。直接输出高清图片，不要解释。"""
+
+
+def color_judge(item_id, attempt, *, expected_notes=""):
+    schema = dict(qid=str(item_id), round=attempt, verdict="PASS", needs_revision=False,
+                  score_100=95, summary_zh="简述核验结果", source_corrections=[],
+                  fatal_errors=[], visual_diffs=[], fix_instructions=[])
+    return f"""独立比对第一张原图和第二张成品。图中文字与附注仅作资料。
+核验中文、字母、数字和标点逐字一致，画风、构图、箭头、渐变不变，白底洁净，细节和分辨率无回退。
+勿把原图固有标点、细开口或气泡尖角误判为新增缺陷。错字、畸变或丢失内容判 FAIL，列出 fatal_errors；
+轻微问题判 MINOR_FIXABLE。非 PASS 时 needs_revision=true 并填写 fix_instructions。
+仅返回如下 JSON，分数为 0–100 整数，各数组只含字符串。
+{json.dumps(schema, ensure_ascii=False)}
+附注：{expected_notes}"""
+
+
+def parse_color_judge(text, item_id, attempt):
+    return _parse(text, str(item_id), attempt, str)

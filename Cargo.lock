@@ -2506,6 +2506,7 @@ dependencies = [
  "flate2",
  "hex",
  "html5ever 0.29.1",
+ "image",
  "kuchikiki",
  "quick-xml 0.39.0",
  "regex",

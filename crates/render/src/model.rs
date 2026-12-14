@@ -845,6 +845,37 @@ impl ExportDocument {
         }
         total
     }
+
+    pub fn visit_figures_mut(&mut self, mut visit: impl FnMut(&mut Figure)) {
+        fn walk_blocks(blocks: &mut [Block], visit: &mut impl FnMut(&mut Figure)) {
+            for block in blocks {
+                match block {
+                    Block::Figure { value } => visit(value),
+                    Block::FlowBox { content, .. } => walk_blocks(content, visit),
+                    Block::Table { value } => {
+                        for cell in value.rows.iter_mut().flatten() {
+                            walk_blocks(&mut cell.content, visit);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        walk_blocks(&mut self.answer_appendix, &mut visit);
+        for q in &mut self.questions {
+            walk_blocks(&mut q.blocks, &mut visit);
+            if let Some(answer) = &mut q.answer {
+                walk_blocks(&mut answer.blocks, &mut visit);
+            }
+        }
+        for flow in &mut self.short_flows {
+            walk_blocks(&mut flow.prefix, &mut visit);
+            walk_blocks(&mut flow.suffix, &mut visit);
+            for cell in flow.table.rows.iter_mut().flatten() {
+                walk_blocks(&mut cell.content, &mut visit);
+            }
+        }
+    }
 }
 
 fn hash_str(hash: &mut Sha256, s: &str) {

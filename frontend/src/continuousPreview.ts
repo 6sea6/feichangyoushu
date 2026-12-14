@@ -15,6 +15,25 @@ export type PreviewQuestion = {
 const screenReferences = {short: [200, 225, 250], solution: [240, 265, 290]};
 const levels = ['simple', 'standard', 'complex'];
 
+const managedSvgAssetUrl = /^(http:\/\/math-assets\.localhost\/(?:workspace\/|preview\/[a-f0-9]{32}\/)[a-f0-9]{64}\.svg)(?:\?sw=\d+)?$/;
+
+function stripStrokeQuery(source: string | null): string | null {
+  if (!source) return source;
+  const match = managedSvgAssetUrl.exec(source);
+  return match ? match[1] : source;
+}
+
+function applyPreviewStrokeUrl(image: HTMLElement, widthPx: number): void {
+  const view = image.ownerDocument.defaultView;
+  if (!view || !(image instanceof view.HTMLImageElement) || image.closest('.source-panel')) return;
+  const raw = image.getAttribute('src');
+  const match = raw ? managedSvgAssetUrl.exec(raw) : null;
+  if (!match || !Number.isFinite(widthPx) || widthPx <= 0) return;
+  const bucket = Math.min(4096, Math.max(20, Math.round(widthPx / 4) * 4));
+  const next = `${match[1]}?sw=${bucket}`;
+  if (raw !== next) image.setAttribute('src', next);
+}
+
 function markFigureSizes(body: HTMLElement, question: PreviewQuestion, assetBase: string, pageId?: string): void {
   const page = question.course_layout?.find(p => p.id === pageId);
   const hints = question.print_layout?.figures || [];
@@ -24,7 +43,8 @@ function markFigureSizes(body: HTMLElement, question: PreviewQuestion, assetBase
     if (image.closest('.source-panel')) return;
     const group = image.closest('.figure-group,.option-figure')!;
     const id = image.getAttribute('data-figure-id') || group.getAttribute('data-figure-id');
-    const matches = (page?.figures || []).filter(f => displayAssetSource(f.src, assetBase) === image.getAttribute('src') && (!id || f.id === id));
+    const cleanSrc = stripStrokeQuery(image.getAttribute('src'));
+    const matches = (page?.figures || []).filter(f => displayAssetSource(f.src, assetBase) === cleanSrc && (!id || f.id === id));
     // An edited or ambiguous reference must never borrow another picture's hint.
     const hint = matches.length === 1 ? hints.find(h => h.id === matches[0].id) : undefined;
     const sourceRole = hint?.role || image.getAttribute('data-print-role') || group.getAttribute('data-print-role');
@@ -72,9 +92,23 @@ function planFigureSizes(question: HTMLElement) {
     const scale = edge / unit;
     const group = image.closest<HTMLElement>('.figure-group,.option-figure');
     if (!group) return [];
-    return [{image, group, width: width * scale, height: height * scale, widthLimit: 340 * columns, heightLimit: 340 * rows}];
+    const scaleGroup = image.getAttribute('data-auto-scale-group') || group.getAttribute('data-auto-scale-group') || '';
+    return [{image, group, width: width * scale, height: height * scale, rawWidth: width, rawHeight: height, edge, scaleGroup, widthLimit: 340 * columns, heightLimit: 340 * rows}];
   });
   if (!sizes.length) return;
+  // Shared-scale same-height option families share one common px/unit scale
+  // across the row so wider members keep identical feature scale and height.
+  const firstScaleGroup = sizes[0].scaleGroup;
+  if (firstScaleGroup && sizes.length > 1 && sizes.every(s => s.scaleGroup === firstScaleGroup)) {
+    const sharedUnit = Math.max(...sizes.map(s => Math.max(s.rawWidth, s.rawHeight)));
+    if (sharedUnit > 0) {
+      for (const s of sizes) {
+        const sharedScale = s.edge / sharedUnit;
+        s.width = s.rawWidth * sharedScale;
+        s.height = s.rawHeight * sharedScale;
+      }
+    }
+  }
   const limit = Math.min(1, ...sizes.flatMap(size => [size.widthLimit / size.width, size.heightLimit / size.height]));
   // A compound bitmap stays intact. Only explicitly recorded independent
   // panels expand its ceiling; keep ordinary rails unchanged and leave room
@@ -119,7 +153,11 @@ function fitFigureRoots(roots: PreviewRoot[]): void {
   });
   for (const {rail, gap, sizes, scale} of measured) {
     if (rail && rail.childElementCount > 1) setStyle(rail, 'column-gap', `${gap}px`);
-    for (const {image, width} of sizes) setFigureWidth(image, width * scale);
+    for (const {image, width} of sizes) {
+      const renderedWidth = width * scale;
+      setFigureWidth(image, renderedWidth);
+      applyPreviewStrokeUrl(image, renderedWidth);
+    }
   }
 }
 

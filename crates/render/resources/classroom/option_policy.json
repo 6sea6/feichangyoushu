@@ -1,0 +1,18 @@
+{
+  "gapX4Col": 20,
+  "gapXSemantic": 35,
+  "gapXSameHeight": 44,
+  "gapXWideGrid": 24,
+  "gapXNarrowGrid": 20,
+  "gapY": 20,
+  "cardPadding": 20,
+  "singleRowMaxRatio": 1.45,
+  "multiRowMaxRatio": 2.4,
+  "minRatio": 0.8,
+  "fallbackRatio": 1.08,
+  "spreadThreshold": 1.6,
+  "longEdgeFloor": 0.85,
+  "maxSlotHeight": 360,
+  "minInkGapPx": 40,
+  "revision": "scheme3-option-slot-v3"
+}

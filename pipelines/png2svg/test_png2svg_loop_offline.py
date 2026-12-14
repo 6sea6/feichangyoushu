@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw
 from gemini_client import GeminiClient, read_json
 from prompts import FENCE
 from run_png2svg_loop import parse_args, run_all
-from tikz_compiler import PILOT, CandidateError, compile_round, compare_png, normalize_svg, validate_svg
+from tikz_compiler import PILOT, CandidateError, compile_round, compare_png, normalize_svg, trim_svg_viewbox, validate_svg
 
 ROOT = PILOT / "offline_test"
 MODEL = "gemini-neon-task"
@@ -189,6 +189,12 @@ async def tests():
     fixed = normalize_svg(MIXED_SVG)
     assert b'width="80pt"' in fixed and b'height="48pt"' in fixed and b"<text" not in fixed
     validate_svg(fixed)
+    padded_raster = Image.new("RGB", (800, 480), "white")
+    ImageDraw.Draw(padded_raster).rectangle((100, 100, 700, 380), fill="black")
+    trimmed_svg, trimmed_ok = trim_svg_viewbox(fixed, validate_svg(fixed), padded_raster)
+    assert trimmed_ok is True
+    tvb = validate_svg(trimmed_svg)
+    assert abs(float(tvb[2]) - 61.5) < 0.3 and abs(float(tvb[3]) - 29.5) < 0.3, tvb
     for bad in (fixed.replace(b'href="#a"', b'href="https://example.com/a"'),
                 fixed.replace(b'href="#a"', b'href="#missing"'),
                 fixed.replace(b"</svg>", b"<text>oops</text></svg>"),
@@ -203,6 +209,7 @@ async def tests():
     assert len(requests[0]["files"]) == 1 and requests[0]["files"][0].endswith("source.png")
     assert len(requests[1]["files"]) == 1 and requests[1]["files"][0].endswith("compare.png")
     assert "扫描歪斜与对齐纠偏" in requests[0]["prompt"] and "出版级字号与字重标准" in requests[0]["prompt"]
+    assert "可比选项线稿使用" not in requests[0]["prompt"]
     assert "latinmodern-math.otf" in requests[0]["prompt"]
     assert "题干资料" in requests[0]["prompt"] and "LaTeX/TikZ 绘图规范" in requests[0]["prompt"]
     assert "source_corrections" in requests[1]["prompt"] and "字号与字重双向硬核对" in requests[1]["prompt"]

@@ -12,7 +12,13 @@ import type {
 export type {DesktopTask, ExportDownloadResult, ExportFormat, ExportRequest, ExportResult, ExportTaskProgress, SavedFile} from './shared/types';
 
 type RecordChange = {ids?: number[]};
-export type QuestionChange = RecordChange & {metadata?: boolean; catalog?: boolean; taxonomy?: boolean};
+export type QuestionChange = RecordChange & {
+  metadata?: boolean;
+  catalog?: boolean;
+  taxonomy?: boolean;
+  curriculum?: boolean;
+  recommendations?: boolean;
+};
 type LocalEvents = {
   'math-questions-changed': QuestionChange;
   'math-mistakes-changed': RecordChange;
@@ -190,14 +196,35 @@ const definitions = {
   retrieval_anchors: noArgs<Record<string,unknown>[]>('read'),
   retrieval_question: command<Id,RetrievalInfo>('read',{validate:checkId}),
   retrieval_preview: noArgs<RetrievalPreview|null>('file'),
-  retrieval_apply: command<{sidecar:RetrievalSidecar;token:string},{applied:number;unchanged:number}>('write',{session:true,success:()=>announce('math-questions-changed',{})}),
-  solution_review: command<{request:SolutionReview},{ok:boolean;state:string}>('write',{session:true,success:(_,a)=>announce('math-questions-changed',{ids:[a.request.id]})}),
-  recommendation_feedback: command<{request:RecommendationFeedback},{ok:boolean}>('write',{session:true,success:()=>announce('math-questions-changed',{})}),
+  retrieval_apply: command<{sidecar:RetrievalSidecar;token:string},{applied:number;unchanged:number}>('write',{
+    session:true,
+    success:()=>announce('math-questions-changed',{recommendations:true,catalog:false,metadata:false}),
+  }),
+  solution_review: command<{request:SolutionReview},{ok:boolean;state:string}>('write',{
+    session:true,
+    success:(_,a)=>announce('math-questions-changed',{ids:[a.request.id],catalog:false,metadata:false}),
+  }),
+  recommendation_feedback: command<{request:RecommendationFeedback},{ok:boolean}>('write',{
+    session:true,
+    success:(_,a)=>{
+      const ids=[a.request?.original,a.request?.candidate].filter((id):id is number=>typeof id==='number');
+      announce('math-questions-changed',{ids:ids.length?ids:undefined,recommendations:true,catalog:false,metadata:false});
+    },
+  }),
   curriculum_tree: noArgs<CurriculumTree>('read'),
   curriculum_question: command<Id,QuestionCurriculum>('read',{validate:checkId}),
   curriculum_browse: command<Id & {limit:number},{items:Question[];message:string}>('read',{validate:checkId}),
-  curriculum_place: command<{request:CurriculumRequest},{ok:boolean;count:number}>('write',{session:true,success:()=>announce('math-questions-changed',{catalog:true})}),
-  curriculum_bind_lesson: command<{request:CurriculumLessonRequest},{ok:boolean;count:number}>('write',{session:true,success:()=>announce('math-questions-changed',{catalog:true})}),
+  curriculum_place: command<{request:CurriculumRequest},{ok:boolean;count:number}>('write',{
+    session:true,
+    success:(_,a)=>{
+      const ids=Array.isArray(a.request?.targets)?a.request.targets.map(t=>t.id):undefined;
+      announce('math-questions-changed',{ids,curriculum:true,catalog:true,metadata:false});
+    },
+  }),
+  curriculum_bind_lesson: command<{request:CurriculumLessonRequest},{ok:boolean;count:number}>('write',{
+    session:true,
+    success:()=>announce('math-questions-changed',{curriculum:true,catalog:true,metadata:false}),
+  }),
   taxonomy_list: noArgs<TaxonomyTerm[]>('read'),
   taxonomy_create: command<{term: TaxonomyTerm}, Ack>('write', {session: true, success: () => announce('math-questions-changed', {taxonomy:true, catalog:false, metadata:false})}),
   taxonomy_update: command<{termId: string; term: TaxonomyTerm}, Ack>('write', {session: true, success: () => announce('math-questions-changed', {taxonomy:true, catalog:false, metadata:false})}),

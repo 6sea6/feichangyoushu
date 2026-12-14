@@ -70,7 +70,15 @@ export function LibraryPracticePanel({ questionId, store, refresh, selected, app
             </div>
           </article>
         ))}
-        <RelatedPractice id={questionId} onOpen={onEdit}/><CurriculumBrowse id={questionId} onOpen={onEdit} onAdd={id=>append([id])}/>
+        <RelatedPractice id={questionId} onOpen={onEdit} />
+        <CurriculumBrowse
+          id={questionId}
+          onOpen={onEdit}
+          selected={selected}
+          onAdd={(id) => {
+            if (!selected.includes(id)) append([id]);
+          }}
+        />
       </div>
     </Modal>
   );

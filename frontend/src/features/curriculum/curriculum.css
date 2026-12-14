@@ -1,1 +1,642 @@
-.curriculum-selects{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.curriculum-selects select{max-width:100%;min-width:140px}.curriculum-question,.curriculum-browse{margin:12px 0;padding:12px;border:1px solid var(--border,#ddd);border-radius:8px}.curriculum-browse summary,.curriculum-question summary{cursor:pointer}.taxonomy-detail fieldset{margin:12px 0;padding:12px;border:1px solid var(--border,#ddd)}.taxonomy-detail fieldset button{margin:5px}.taxonomy-tree small{display:block;color:var(--muted,#667);padding-left:20px}
+.curriculum-workspace {
+  display: grid;
+  gap: 12px;
+}
+
+.curriculum-workspace .workspace-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 2px;
+}
+
+.curriculum-workspace .workspace-heading p {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.curriculum-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.curriculum-columns {
+  display: grid;
+  grid-template-columns: minmax(250px, 310px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.curriculum-tree-panel {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100vh - 110px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  min-width: 0;
+}
+
+.curriculum-tree-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.curriculum-tree-head h2 {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.curriculum-all-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--cream);
+  color: var(--ink);
+  font-size: 12px;
+  border: 1px solid var(--border);
+}
+
+.curriculum-all-btn:hover,
+.curriculum-all-btn.active {
+  background: var(--accent-weak);
+  color: var(--green);
+  border-color: #bfd6c7;
+  font-weight: 600;
+}
+
+.curriculum-tree-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.curriculum-tree-search input {
+  border: 0;
+  padding: 7px 0;
+  font-size: 12px;
+  background: transparent;
+}
+
+.curriculum-tree-search input:focus {
+  box-shadow: none;
+}
+
+.curriculum-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+}
+
+.curriculum-clear-btn:hover {
+  background: var(--accent-weak);
+  color: var(--green);
+}
+
+.curriculum-tree-scroll {
+  overflow-y: auto;
+  flex: 1 1 auto;
+  padding-right: 4px;
+}
+
+.curriculum-tree-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.curriculum-tree-children {
+  margin-left: 11px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+
+.curriculum-tree-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  border-radius: 6px;
+  padding: 2px 4px;
+}
+
+.curriculum-tree-row:hover {
+  background: #f1f6f3;
+}
+
+.curriculum-tree-row.active {
+  background: var(--accent-weak);
+}
+
+.curriculum-tree-toggle {
+  flex: 0 0 22px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: #567064;
+  border-radius: 4px;
+}
+
+.curriculum-tree-toggle:hover {
+  background: #dfebe4;
+  color: var(--green);
+}
+
+.curriculum-tree-leaf-dot {
+  flex: 0 0 22px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.curriculum-tree-leaf-dot::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #a5b7ae;
+}
+
+.curriculum-tree-node {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  text-align: left;
+  background: transparent;
+  padding: 3px 4px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink);
+  white-space: normal;
+  word-break: break-word;
+}
+
+.curriculum-tree-row.active .curriculum-tree-node {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.curriculum-page-badge {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #5b7267;
+  background: #eef3ef;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.curriculum-tree-footnote {
+  font-size: 11px;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.curriculum-work-area {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.curriculum-filter-panel,
+.curriculum-action-panel {
+  padding: 12px 14px;
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.curriculum-action-panel {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.curriculum-action-panel legend {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 0 6px;
+}
+
+.curriculum-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.curriculum-mode-tabs {
+  display: inline-flex;
+  background: var(--cream);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 3px;
+  gap: 2px;
+}
+
+.curriculum-mode-tabs button {
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: transparent;
+  color: #4f675c;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.curriculum-mode-tabs button.active {
+  background: var(--surface);
+  color: var(--green);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(24, 52, 40, 0.08);
+}
+
+.curriculum-queue-check,
+.curriculum-select-all,
+.curriculum-card-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.curriculum-selects {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0;
+}
+
+.curriculum-picker-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #4e655b;
+  white-space: nowrap;
+}
+
+.curriculum-selects select {
+  width: auto;
+  flex: 1 1 150px;
+  min-width: 130px;
+  max-width: 260px;
+  padding: 7px 26px 7px 10px;
+  font-size: 12.5px;
+}
+
+.curriculum-active-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #f2f7f4;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.curriculum-scope-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.curriculum-hint {
+  font-size: 12px;
+  color: #9b5b15;
+}
+
+.curriculum-primary-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.curriculum-lesson-ops {
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+  font-size: 12px;
+}
+
+.curriculum-lesson-ops summary {
+  cursor: pointer;
+  color: #4b655a;
+  font-weight: 500;
+  padding: 2px 0;
+}
+
+.curriculum-lesson-ops p {
+  margin: 6px 0 8px;
+  font-size: 12px;
+}
+
+.curriculum-lesson-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.curriculum-status-banner,
+.curriculum-status {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #edf6f0;
+  border: 1px solid #c7e0d0;
+  color: #1f543f;
+  font-size: 12.5px;
+}
+
+.curriculum-list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 4px 2px;
+  font-size: 12.5px;
+}
+
+.curriculum-toolbar-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.curriculum-list-toolbar .page-controls .btn,
+.curriculum-pagination .page-controls .btn {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.curriculum-pagination {
+  margin: 2px 0;
+}
+
+.curriculum-cards {
+  display: grid;
+  gap: 10px;
+}
+
+.curriculum-card {
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: grid;
+  gap: 8px;
+  transition: border-color 0.14s, box-shadow 0.14s;
+}
+
+.curriculum-card.selected {
+  border-color: #79ad95;
+  box-shadow: 0 0 0 2px #e6f2eb;
+}
+
+.curriculum-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.curriculum-card-title {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.curriculum-card-source {
+  font-size: 12px;
+  color: #5b7167;
+}
+
+.curriculum-open-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.curriculum-snippet {
+  font-size: 13px;
+  line-height: 1.55;
+  color: #32483f;
+  overflow-wrap: anywhere;
+}
+
+.curriculum-card-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #fff4f3;
+  border: 1px solid #f2c9c5;
+  color: #a62a2a;
+  font-size: 12px;
+}
+
+.placement-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.placement-chip {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid var(--border);
+  background: #f5f8f6;
+  color: var(--ink);
+}
+
+.placement-chip b {
+  font-weight: 600;
+}
+
+.placement-chip small {
+  color: #566d62;
+  font-size: 11px;
+}
+
+.placement-chip.origin-question_explicit {
+  background: #e9f5ee;
+  border-color: #badac7;
+  color: #1c533e;
+}
+
+.placement-chip.origin-lesson_confirmed,
+.placement-chip.origin-lesson_inherited {
+  background: #eef4f8;
+  border-color: #c8dce8;
+  color: #214c69;
+}
+
+.placement-chip.origin-chapter_range,
+.placement-chip.origin-unassigned {
+  background: #fdf6ea;
+  border-color: #ebd5ad;
+  color: #7d5211;
+}
+
+.curriculum-question,
+.curriculum-browse {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.curriculum-question > summary,
+.curriculum-browse > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.curriculum-question-body,
+.curriculum-browse-body {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+
+.curriculum-question-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.curriculum-scope-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #51685e;
+}
+
+.curriculum-scope-field select {
+  width: auto;
+  min-width: 100px;
+  padding: 6px 24px 6px 9px;
+  font-size: 12px;
+}
+
+.curriculum-utilities {
+  display: grid;
+  gap: 10px;
+}
+
+.curriculum-utility-card {
+  padding: 12px 14px;
+}
+
+.retrieval-import > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.retrieval-import-body {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+
+.retrieval-preview-list {
+  margin: 0;
+  padding-left: 18px;
+  max-height: 260px;
+  overflow-y: auto;
+  font-size: 12.5px;
+  display: grid;
+  gap: 6px;
+}
+
+.retrieval-import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.practice-inline-scopes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.practice-inline-scopes label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #4f665c;
+}
+
+.practice-inline-scopes input {
+  width: 128px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+@media (max-width: 850px) {
+  .curriculum-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .curriculum-tree-panel {
+    position: static;
+    max-height: 36vh;
+  }
+}
+
+@media (max-width: 600px) {
+  .curriculum-workspace .workspace-heading {
+    flex-direction: column;
+  }
+
+  .curriculum-selects select {
+    max-width: none;
+    flex: 1 1 100%;
+  }
+}

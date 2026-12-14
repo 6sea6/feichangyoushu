@@ -157,7 +157,7 @@ impl ClassroomDocument {
                             .flatten()
                             .find(|spec| spec["id"] == figure.id)
                             .and_then(|spec| spec["role"].as_str())
-                            .map(str::to_owned);
+                            .map(str::to_owned).or(figure.role);
                         figures.push(figure);
                     }
                     pages.push(ClassroomPage {

@@ -12,7 +12,8 @@ function scene(count,lines,id,manual=false){
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.argv[3]}),context=await browser.newContext({viewport:{width:1600,height:900}}),page=await context.newPage();
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
- async function setup(count,lines,id,manual=false){await page.setContent(scene(count,lines,id,manual));await page.addScriptTag({path:path.join(resources,'layout.js')});await page.evaluate(async()=>{await document.fonts.ready;await Promise.all([...document.images].map(i=>i.decode()));});}
+ async function setup(count,lines,id,manual=false){await page.setContent(scene(count,lines,id,manual));await page.evaluate(policy=>globalThis.MathBankOptionPolicy=policy,require(path.join(resources,'option_policy.json')));
+ await page.addScriptTag({path:path.join(resources,'layout.js')});await page.evaluate(async()=>{await document.fonts.ready;await Promise.all([...document.images].map(i=>i.decode()));});}
  const geometry=[];
  const captions=[];
  for(const[count,required,gap]of [[1,3,6],[1,5,4],[2,5,4]]){

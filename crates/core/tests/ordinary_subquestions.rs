@@ -72,4 +72,25 @@ fn a_long_heading_can_stay_full_width_while_a_wrapped_list_uses_the_picture_side
         }
     }
     assert!(found,"Nested ordinary lists must supply a safe subquestion boundary");
+
+    // A short single-line stem that does not wrap in the side column must stay
+    // at top-right (`question`) even when many subquestions exceed the figure height.
+    let many_subtasks = (1..=8)
+        .map(|n| format!("<p>({n}) 求图中线段长度.</p>"))
+        .collect::<String>();
+    let short_stem_body = format!("<p>如图，已知条件成立.</p>{many_subtasks}{}", figure(40.));
+    let short_q = prepare(
+        &short_stem_body,
+        Value::Null,
+        json!({"space_mode":"manual","answer_space":0}),
+        true,
+    );
+    assert!(
+        short_q["stem_html"]
+            .as_str()
+            .unwrap()
+            .contains("data-print-side=\"question\""),
+        "unwrapped short stem should keep diagram at top-right: {}",
+        short_q["stem_html"]
+    );
 }

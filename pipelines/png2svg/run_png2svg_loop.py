@@ -92,6 +92,8 @@ def initialize(item, work, args):
         folder.replace(archive / f"Q{qid}-{time.time_ns()}")
     folder.mkdir(exist_ok=True)
     spec = {key: str(item[key]) for key in ("png_path", "question_md_path", "skill_md_path")}
+    if getattr(args,"family_contract",None):
+        spec["family_contract"]=read_json(args.family_contract)
     spec.update(hashes=item["hashes"], model=args.model, judge_model=args.judge_model,
                 max_rounds=args.max_rounds, prompt_version=prompts.PROMPT_VERSION)
     if checkpoint.exists():
@@ -109,26 +111,29 @@ def initialize(item, work, args):
 async def task(client, record, phase, folder, prompt, files, model, conversation_id=None):
     journal = folder / f"{phase}.json"
     reply = await client.run_task(prompt, files, model, conversation_id, pending_path=journal)
+    gemini.check_blocked(reply)
     audit = read_json(journal)
     record.setdefault("tasks", {})[phase] = {
         key: reply[key] for key in ("task_id", "status", "conversation_id", "model",
-                                    "run_seconds", "generation_seconds", "error") if key in reply
+                                    "run_seconds", "generation_seconds", "first_active_at", "last_active_at", "error") if key in reply
     } | {key: audit[key] for key in ("elapsed_seconds", "credit_delta") if key in audit}
     return reply
 
 
-async def review(client, record, folder, qid, number, files, model, drawer_id, question_text=""):
-    reply = await task(client, record, "judge", folder, prompts.judge(qid, number, question_text=question_text), files, model)
+async def review(client, record, folder, qid, number, files, model, drawer_id, question_text="", *, family_contract=None):
+    reply = await task(client, record, "judge", folder,
+                       prompts.judge(qid, number, question_text=question_text, family_contract=family_contract),
+                       files, model)
     if reply.get("status") != "succeeded":
         return None, f"Judge request: {gemini.error_message(reply)}"
     judge_id = reply.get("conversation_id")
-    if judge_id and judge_id == drawer_id:
+    if not judge_id:
+        return None, "Judge did not return an independent conversation ID"
+    if judge_id == drawer_id:
         return None, "Judge returned the Drawer conversation ID"
     try:
         return prompts.parse_judge(reply.get("text") or "", qid, number), None
     except ValueError as exc:
-        if not judge_id:
-            return None, f"Invalid Judge JSON and no conversation ID: {exc}"
         record["judge_format_error"] = str(exc)
         fixed = await task(client, record, "judge_format_fix", folder, prompts.judge_repair(qid, number, str(exc)),
                            [], model, judge_id)
@@ -170,6 +175,8 @@ async def run_item(client, folder, checkpoint, state, work, runtime, compile_one
         print(f"Q{qid} complete; checkpoint reused", flush=True)
         return
     png, question, skill = (Path(spec[key]) for key in ("png_path", "question_md_path", "skill_md_path"))
+    family_contract = spec.get("family_contract")
+    anchor_tex_text = spec.get("anchor_tex_text") or ""
     question_text = question.read_text(encoding="utf-8-sig")
     skill_text = skill.read_text(encoding="utf-8-sig")
     for number in range(1, spec["max_rounds"] + 1):
@@ -198,17 +205,19 @@ async def run_item(client, folder, checkpoint, state, work, runtime, compile_one
             if prior is None:
                 drawer_files = [png]
                 drawer_prompt = prompts.drawer(qid, number, None, False,
-                                               question_text=question_text, skill_text=skill_text)
+                                               question_text=question_text, skill_text=skill_text,
+                                               family_contract=family_contract, anchor_tex_text=anchor_tex_text)
                 fresh_files = [png]
                 fresh_prompt = drawer_prompt
             else:
                 fresh_files = [prev_compare] if prev_ok else [png]
                 fresh_prompt = prompts.drawer(qid, number, prior, True,
                                               question_text=question_text, skill_text=skill_text,
-                                              prior_tex_text=prior_tex_text)
+                                              prior_tex_text=prior_tex_text,
+                                              family_contract=family_contract, anchor_tex_text=anchor_tex_text)
                 if conversation:
                     drawer_files = [prev_compare] if prev_ok else []
-                    drawer_prompt = prompts.drawer(qid, number, prior, False)
+                    drawer_prompt = prompts.drawer(qid, number, prior, False, family_contract=family_contract)
                 else:
                     drawer_files = fresh_files
                     drawer_prompt = fresh_prompt
@@ -236,7 +245,7 @@ async def run_item(client, folder, checkpoint, state, work, runtime, compile_one
                 judgment, error = await review(client, record, target, qid, number,
                                                [target / "compare.png"],
                                                spec["judge_model"], reply.get("conversation_id"),
-                                               question_text=question_text)
+                                               question_text=question_text, family_contract=family_contract)
                 if judgment:
                     record["judge"] = judgment
                     write_json(target / "judge_result.json", judgment)
@@ -376,6 +385,7 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("manifest", "png", "question", "skill", "whitelist-json"):
         parser.add_argument(f"--{name}", type=Path)
+    parser.add_argument("--family-contract", type=Path)
     parser.add_argument("--qid", type=int)
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--html-out", type=Path, required=True)

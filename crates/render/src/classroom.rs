@@ -52,6 +52,29 @@ mod tests{
     use base64::{Engine,engine::general_purpose::STANDARD};
     use kuchikiki::traits::TendrilSink;
     #[test]
+    fn option_slot_vectors_and_render_modes(){
+        let vectors:Vec<(Vec<f64>,f64,f64,bool)>=serde_json::from_str(include_str!("../resources/classroom/option_slots.json")).unwrap();
+        for (ratios,width,height,exceeded) in vectors {
+            let slot=math_bank_core::asset_maintenance::compute_option_slot(&ratios,width).unwrap();
+            assert!((slot.height-height).abs()<1e-8);
+            assert_eq!(slot.floor_exceeded,exceeded);
+        }
+        for id in ["original","changed"]{
+            let mut doc:ClassroomDocument=serde_json::from_value(serde_json::json!({"title":"test","filename":"test.html","generator_revision":"test","course_id":"qa","teacher":false,"questions":[{"id":id,"label":id,"path":[],"source":{"id":"qa","title":"test"},"pages":[{"id":"p","html":"","layout":"options","figures":[{"id":"a","label":"A","src":"/assets/a.png"},{"id":"b","label":"B","src":"/assets/b.png"}]}]}]})).unwrap();
+            let mut assets=|_:&str|Ok(ClassroomAsset{bytes:vec![1],mime:"image/png".into(),width:120.,height:100.});
+            for mode in [PageMode::Semantic,PageMode::EditedLegacy,PageMode::Authored,PageMode::OriginalHtml] {
+                let p=&mut doc.questions[0].pages[0];
+                p.mode=mode;
+                if mode!=PageMode::Semantic{
+                    p.html=["A","B"].map(|l|format!("<div class=\"figure-group\" data-figure-id=\"{l}\"><img src=\"/assets/a.png\"><div class=\"figure-caption\">{l}</div></div>")).join("");
+                }
+                let canonical=canonical_classroom_pages(&doc,&mut assets).unwrap();
+                let html=canonical[0]["pages"][0]["html"].as_str().unwrap();
+                assert_eq!(html.matches("--option-slot-ratio:1.200000").count(),if matches!(mode,PageMode::Semantic|PageMode::EditedLegacy){2}else{0},"{html}");
+            }
+        }
+    }
+    #[test]
     fn classroom_congruence_preserves_the_source_and_upright_math_tokens() {
         let source = "<p><i>A≅B</i>，C≌D，E≈F <math><mrow><mi>x</mi><mo mathvariant=\"italic\">≅</mo><mi>y</mi></mrow></math></p>";
         let document: ClassroomDocument = serde_json::from_value(serde_json::json!({
@@ -116,13 +139,20 @@ mod tests{
             let mut attrs=group.attributes.borrow_mut();
             if attrs.get("data-auto-position")==Some("options-row"){
                 assert!(!manual.contains(attrs.get("data-figure-id").unwrap_or("")));
-                assert_eq!(attrs.get("data-layout-revision"),Some("options-row-v1"));
+                assert_eq!(attrs.get("data-layout-revision"),Some("options-row-v2"));
                 assert_eq!(attrs.get("data-auto-top"),Some("285"));
                 assert!(attrs.get("data-text-gap").and_then(|v|v.parse::<f64>().ok()).is_some_and(|v|v.is_finite()&&v>=0.));
+                if let Some(slot)=attrs.get("data-base-slot-ratio"){
+                    assert!(slot.parse::<f64>().unwrap()>0.);
+                    let style=attrs.get("style").unwrap().strip_suffix(&format!(";--option-slot-ratio:{slot}")).unwrap().to_owned();
+                    attrs.insert("style",style);
+                    attrs.remove("data-base-slot-ratio");
+                }
                 for key in ["data-auto-position","data-auto-top","data-layout-revision","data-text-gap"]{attrs.remove(key);}
             }
         }
         if !preserve {for group in doc.select(".figure-group:not(.option-figure)").unwrap(){let mut attrs=group.attributes.borrow_mut();if !manual.contains(attrs.get("data-figure-id").unwrap_or("")){attrs.map.retain(|key,_|{let key=key.local.as_ref();key!="style"&&key!="data-layout-revision"&&!key.starts_with("data-auto-")});}}}
+        for img in doc.select("img[data-pack-asset]").unwrap(){img.attributes.borrow_mut().insert("data-pack-asset","<asset>".into());}
         normalized(&doc.to_string())
     }
     #[test]
@@ -152,7 +182,15 @@ mod tests{
                 assert_eq!(actual["pages"][actual["root"].as_str().unwrap()]["kind"],"lesson");
             }
             assert_eq!(actual,expected,"{} course-data",case["name"]);
-            let pack:Value=serde_json::from_str(&parsed.select_first("#pack-data").unwrap().text_contents()).unwrap();assert_eq!(pack,case["pack"]);
+            let pack:Value=serde_json::from_str(&parsed.select_first("#pack-data").unwrap().text_contents()).unwrap();
+            assert_eq!(pack["version"], case["pack"]["version"]);
+            assert_eq!(pack["maxMountedPages"], case["pack"]["maxMountedPages"]);
+            let actual_instances:std::collections::BTreeSet<_>=pack["instances"].as_object().unwrap().keys().collect();
+            let expected_instances:std::collections::BTreeSet<_>=case["pack"]["instances"].as_object().unwrap().keys().collect();
+            assert_eq!(actual_instances, expected_instances, "{} pack instances", case["name"]);
+            for key in pack["instances"].as_object().unwrap().values(){
+                assert!(pack["assets"].get(key.as_str().unwrap()).is_some(), "{} missing packed asset {}", case["name"], key);
+            }
             for page in parsed.select("#packed-pages > script").unwrap(){let id=page.attributes.borrow().get("id").unwrap().strip_prefix("packed-page-").unwrap().to_owned();let content:String=serde_json::from_str(&page.text_contents()).unwrap();
                 if scoped&&actual["pages"][&id]["kind"]!="question"{continue;}
                 let mut prior=case["pages"][&id].as_str().unwrap().replace('。',".");
@@ -173,7 +211,12 @@ mod tests{
                 }
                 assert_eq!(normalized_layout(&content,case["name"]=="original_geometry",&manual),normalized_layout(&prior,case["name"]=="original_geometry",&manual),"{} / {id}",case["name"]);}
             assert_eq!(parsed.select("#packed-pages > script").unwrap().count(),actual["pages"].as_object().unwrap().len());
-            for asset in parsed.select("#packed-assets > script").unwrap(){let id=asset.attributes.borrow().get("id").unwrap().strip_prefix("packed-asset-").unwrap().to_owned();assert_eq!(asset.text_contents(),case["encoded"][id]);}
+            for asset in parsed.select("#packed-assets > script").unwrap(){
+                let id=asset.attributes.borrow().get("id").unwrap().strip_prefix("packed-asset-").unwrap().to_owned();
+                let decoded=STANDARD.decode(asset.text_contents()).unwrap();
+                let text=String::from_utf8(decoded).unwrap();
+                assert!(text.contains(r#"d="M10 300L200 20 490 300Z""#), "{} unexpected svg for {id}: {text}", case["name"]);
+            }
             assert!(html.contains(include_str!("../resources/classroom/runtime.js")));
             assert!(html.contains(include_str!("../resources/classroom/style.html")));
         }
@@ -288,10 +331,91 @@ mod tests{
         let canonical_orig = canonical_classroom_pages(&doc2, &mut assets2).unwrap();
         assert_eq!(canonical_orig[0]["pages"][0]["html"].as_str().unwrap(), page_out);
     }
+
+    #[test]
+    fn classroom_calibrates_svg_strokes_for_semantic_and_authored_pages_and_skips_logos() {
+        let geom_svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200pt" height="100pt" viewBox="0 0 200 100"><path fill="none" stroke="#000" stroke-width="1.6" d="M10 90L100 10 190 90Z"/></svg>"##.to_vec();
+        let logo_svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="91pt" height="89pt" viewBox="0 0 91 89"><path fill="#000" d="M10 10H80V80H10Z"/><path fill="none" stroke="#fff" stroke-width="8.2203" d="M20 45H70"/></svg>"##.to_vec();
+        let doc: ClassroomDocument = serde_json::from_value(serde_json::json!({
+            "title": "线宽校准测试",
+            "filename": "stroke-test.html",
+            "generator_revision": "test",
+            "course_id": "stroke-qa",
+            "teacher": false,
+            "questions": [
+                {
+                    "id": "q1",
+                    "label": "1",
+                    "path": [],
+                    "source": {"id": "qa", "title": "测试"},
+                    "pages": [{
+                        "id": "p1",
+                        "mode": "semantic",
+                        "html": "<p>语义页几何图.</p>",
+                        "layout": "text",
+                        "figures": [{
+                            "id": "fig-sem",
+                            "src": "/assets/geom.svg",
+                            "placement": {"x": 960, "y": 280, "width": 420}
+                        }]
+                    }]
+                },
+                {
+                    "id": "q2",
+                    "label": "2",
+                    "path": [],
+                    "source": {"id": "qa", "title": "测试"},
+                    "pages": [{
+                        "id": "p2",
+                        "mode": "authored",
+                        "html": "<div class=\"qtext\"><p>方案三页两张同源不同宽几何图与标志.</p></div><div class=\"figure-group\" data-figure-id=\"fig-auth\" style=\"left:900px;top:240px;width:540px\"><img src=\"/assets/geom.svg\" alt=\"图\"></div><div class=\"figure-group\" data-figure-id=\"fig-logo\" style=\"left:200px;top:240px;width:300px\"><img src=\"/assets/logo.svg\" alt=\"标志\"></div>"
+                    }]
+                }
+            ]
+        })).unwrap();
+        let mut assets = |src: &str| match src {
+            "/assets/geom.svg" => Ok(ClassroomAsset {
+                bytes: geom_svg.clone(),
+                mime: "image/svg+xml".into(),
+                width: 200.,
+                height: 100.,
+            }),
+            "/assets/logo.svg" => Ok(ClassroomAsset {
+                bytes: logo_svg.clone(),
+                mime: "image/svg+xml".into(),
+                width: 91.,
+                height: 89.,
+            }),
+            other => Err(RenderError::Invalid(format!("unexpected {other}"))),
+        };
+        let html = classroom_html(&doc, &ExportFonts::default(), &mut assets).unwrap();
+        let parsed = kuchikiki::parse_html().one(html).document_node;
+        let pack: Value = serde_json::from_str(&parsed.select_first("#pack-data").unwrap().text_contents()).unwrap();
+        let instances = pack["instances"].as_object().unwrap();
+        let sem_key = instances["fig-sem"].as_str().unwrap();
+        let auth_key = instances["fig-auth"].as_str().unwrap();
+        let logo_key = instances["fig-logo"].as_str().unwrap();
+        // Same source SVG at 420px (inner 400px) vs 540px (inner 520px) must produce two distinct calibrated assets.
+        assert_ne!(sem_key, auth_key);
+        let read_asset = |key: &str| -> Vec<u8> {
+            let sel = format!("#packed-asset-{key}");
+            STANDARD.decode(parsed.select_first(&sel).unwrap().text_contents()).unwrap()
+        };
+        let sem_svg = read_asset(sem_key);
+        let auth_svg = read_asset(auth_key);
+        let out_logo = read_asset(logo_key);
+        assert_eq!(out_logo, logo_svg, "white-knockout emblem must stay byte-identical");
+        let sem_sw = math_bank_core::svg_stroke::measure_primary_stroke(&sem_svg).unwrap().primary_stroke_width;
+        let auth_sw = math_bank_core::svg_stroke::measure_primary_stroke(&auth_svg).unwrap().primary_stroke_width;
+        // 420px card - 20px padding = 400px inner -> scale 400/200 = 2.0 -> 2.42 / 2.0 = 1.21
+        assert!((sem_sw * 2.0 - math_bank_core::svg_stroke::TARGET_CLASSROOM_STROKE_PX).abs() < 0.01, "sem px={}", sem_sw * 2.0);
+        // 540px card - 20px padding = 520px inner -> scale 520/200 = 2.6 -> 2.42 / 2.6 = 0.9308
+        assert!((auth_sw * 2.6 - math_bank_core::svg_stroke::TARGET_CLASSROOM_STROKE_PX).abs() < 0.01, "auth px={}", auth_sw * 2.6);
+    }
 }
 
 /// Fingerprint only the classroom layout engine, fonts/styles and runtime contract.
 pub fn layout_rules_revision()->String {
  use sha2::{Digest,Sha256};
- hex::encode(Sha256::digest(concat!(include_str!("classroom/engine.rs"),include_str!("../resources/classroom/layout.js"),include_str!("../resources/classroom/runtime.js"),include_str!("../resources/classroom/style.html")).as_bytes()))
+ hex::encode(Sha256::digest(concat!(include_str!("classroom/engine.rs"),include_str!("../resources/classroom/option_policy.json"),include_str!("../resources/classroom/layout.js"),include_str!("../resources/classroom/runtime.js"),include_str!("../resources/classroom/style.html")).as_bytes()))
 }

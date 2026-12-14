@@ -95,6 +95,7 @@ const appSafeP4 = {
         overrides: {
           convertTransform: false,
           collapseGroups: false,
+          cleanupNumericValues: { convertToPx: false },
           removeUnknownsAndDefaults: { keepDataAttrs: true, keepAriaAttrs: true, keepRoleAttr: true },
           cleanupIds: { minify: true, preserve: [] },
           convertPathData: {

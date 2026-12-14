@@ -4,9 +4,13 @@
   background: #f7f8f4;
   font-synthesis: none;
   --green:#215745;
+  --primary:#255d48;
   --ink:#273e34;
   --muted:#839089;
   --line:#e6ebe5;
+  --border:#dfe6df;
+  --surface:#fff;
+  --accent-weak:#e6f0e9;
   --cream:#f7f8f4;
 }
 
@@ -44,7 +48,7 @@ button {
   border: 0;
 }
 
-input,select,textarea {
+:where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
   width: 100%;
   border: 1px solid #dfe6df;
   border-radius: 8px;
@@ -54,6 +58,32 @@ input,select,textarea {
   outline: none;
   font-size: 13px;
   transition: border-color .16s,box-shadow .16s;
+}
+
+input[type="checkbox"],input[type="radio"] {
+  width: auto;
+  height: auto;
+  padding: 0;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+
+.answer-layout-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #54695f;
+  white-space: nowrap;
+}
+
+.answer-layout-field select {
+  width: auto;
+  min-width: 148px;
+  padding: 7px 26px 7px 9px;
+  font-size: 12px;
 }
 
 input:focus,select:focus,textarea:focus {

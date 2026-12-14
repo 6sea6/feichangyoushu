@@ -170,6 +170,19 @@
   font-size: 12px;
 }
 
+.primary-filters>.curriculum-selects {
+  display: contents;
+}
+
+.primary-filters>.curriculum-selects select {
+  flex: 1 1 115px;
+  width: 115px;
+  min-width: 0;
+  max-width: 200px;
+  padding: 8px 24px 8px 9px;
+  font-size: 12px;
+}
+
 .more-filters {
   position: relative;
   flex: 0 0 auto;

@@ -239,6 +239,8 @@ impl ReadOnlySnapshot {
         Ok(Self{workspace,_source:source})
     }
     pub fn space_report(&self)->Result<Value,CoreError>{self.workspace.space_report()}
+    pub fn audit_option_figures(&self,render:impl Fn(&[u8])->Option<Vec<u8>>)->Result<Value,CoreError>{self.workspace.audit_option_figures(render)}
+    pub fn option_layout_preview(&self)->Result<Value,CoreError>{self.workspace.normalize_option_layouts(true)}
     pub fn gc_preview(&self)->Result<Value,CoreError>{self.workspace.gc_assets(false)}
     pub fn prune_preview(&self,keep:usize)->Result<Value,CoreError>{self.workspace.prune_recovery(keep,true)}
     pub fn optimize_preview(&self,normalizer:&dyn crate::asset_maintenance::AssetMigrationNormalizer)->Result<Value,CoreError>{

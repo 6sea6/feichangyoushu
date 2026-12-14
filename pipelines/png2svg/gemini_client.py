@@ -45,20 +45,28 @@ def read_json(path):
 
 def error_message(data):
     error = data.get("error") or {}
+    if not isinstance(error, dict):
+        return str(error)
     return error.get("message") or data.get("message") or str(data.get("status"))
 
 
 def check_blocked(data):
     error = data.get("error") or {}
+    if not isinstance(error, dict):
+        error = {"message": str(error)}
     kind = str(error.get("type") or error.get("code") or "").lower()
     auth = re.search(
-        r"\b(?:401|403)\b|authenticat\w* (?:failed|required)|"
+        r"\b(?:401|403)\b|(?:quota|credits?|usage limit) (?:exceeded|exhausted|reached)|额度耗尽|authenticat\w* (?:failed|required)|"
         r"unauthenticated|unauthorized|session expired|not logged in|"
         r"cannot decrypt stored credentials|cookies (?:are )?(?:invalid|expired)",
         str(error.get("message") or data.get("message") or ""), re.I,
     )
     if (data.get("blocked") is True or data.get("status") == "blocked"
+        or any(str(row.get(k)) in {"401", "403"} for row in (data, error)
+               for k in ("status", "code", "http_status", "status_code"))
+        or any(win["remaining"] in (0, "0") for win in credit_snapshot(data).values())
         or error.get("blocked") is True or auth or kind in {
+            "quota_exceeded", "credits_exhausted", "usage_exhausted",
             "auth_failed", "not_logged_in", "unauthenticated", "unauthorized",
             "usage_limit", "ip_blocked", "account_restricted",
         }):
@@ -128,6 +136,8 @@ class GeminiClient:
     async def call(self, name, arguments):
         if self.workers > 1:
             async with self._rpc_lock:
+                if self._blocked_error is not None:
+                    raise self._blocked_error
                 result = await self.session.call_tool(name, arguments)
         else:
             result = await self.session.call_tool(name, arguments)

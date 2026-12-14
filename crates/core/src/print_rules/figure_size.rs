@@ -117,6 +117,51 @@ pub(crate) fn prepare_auto_sizes(pages:&mut[crate::export_tree::Node],kind:&str,
             let image=first_image(group)?;let (w,h)=metrics.image_size_px(image.attr("src")?)?;
             (w.is_finite()&&h.is_finite()&&w>0.&&h>0.).then_some((i,w,h))
         }).collect::<Vec<_>>();
+        // Shared-scale same-height option families (explicitly registered with
+        // one calibrated physical unit & height, tight individual widths) use
+        // one common mm/unit factor across the row so wider members never shrink.
+        let shared_scale_group = candidates.len() >= 2
+            && candidates.len() == node.children.iter().filter_map(Tree::element).count()
+            && {
+                let first_group = node.children[candidates[0].0].element().and_then(|g| {
+                    g.attr("data-auto-scale-group")
+                        .or_else(|| first_image(g).and_then(|im| im.attr("data-auto-scale-group")))
+                });
+                let min_h = candidates.iter().map(|c| c.2).fold(f64::INFINITY, f64::min);
+                let max_h = candidates.iter().map(|c| c.2).fold(0., f64::max);
+                first_group.is_some_and(|gid| {
+                    !gid.trim().is_empty()
+                        && min_h > 0.
+                        && max_h / min_h <= 1.02
+                        && candidates.iter().all(|(i, _, _)| {
+                            node.children[*i].element().and_then(|g| {
+                                g.attr("data-auto-scale-group")
+                                    .or_else(|| first_image(g).and_then(|im| im.attr("data-auto-scale-group")))
+                            }) == Some(gid)
+                        })
+                })
+            };
+        if shared_scale_group {
+            let mut min_ref = f64::INFINITY;
+            for (i, _, _) in &candidates {
+                let group = node.children[*i].element().unwrap();
+                let image = first_image(group).unwrap();
+                let level = image.attr("data-print-complexity").or_else(|| group.attr("data-print-complexity"));
+                min_ref = min_ref.min(default_width(kind, "option", level)?);
+            }
+            let h_shared = candidates.iter().map(|c| c.2).fold(0., f64::max);
+            let max_w = candidates.iter().map(|c| c.1).fold(0., f64::max);
+            let factor = if candidates.len() == 4 { 0.85 } else { 1.0 };
+            let col_cap_mm = (super::PAGE_WIDTH_MM / candidates.len().min(4) as f64 - FIGURE_GAP_MM) / factor;
+            let scale = (min_ref / h_shared)
+                .min(col_cap_mm / max_w)
+                .min(figure_height_limit("option", None) / h_shared);
+            for (i, w, _) in candidates {
+                let group = node.children[i].element_mut().unwrap();
+                set_figure_width(group, round_six(w * scale));
+            }
+            return Ok(());
+        }
         // Unknown or independently confirmed geometry keeps its own size.
         for(i,w,h)in candidates{
             let group=node.children[i].element_mut().unwrap();let image=first_image(group).unwrap();
@@ -291,6 +336,29 @@ pub fn spread_figure_rows_mm(sizes:&[(f64,f64)],units:&[usize],available_mm:f64)
                 assert!(images(&pages[0]).iter().all(|img| img.attr("data-print-width-mm") == Some(expected)));
             }
         }
+    }
+    #[test]
+    fn shared_scale_same_height_options_preserve_exact_relative_widths_in_print() {
+        struct SameH;
+        impl super::super::PrintMetrics for SameH {
+            fn image_size_px(&self, source: &str) -> Option<(f64, f64)> {
+                match source {
+                    "/assets/narrow" => Some((110., 112.)),
+                    "/assets/wide" => Some((154., 112.)),
+                    _ => None,
+                }
+            }
+            fn text_width_pt(&self, text: &str, font_pt: f64) -> Option<f64> { Some(text.len() as f64 * font_pt * 0.5) }
+            fn math_size_pt(&self, _: &crate::export_tree::Node, font_pt: f64) -> Option<(f64, f64)> { Some((font_pt, font_pt)) }
+        }
+        let html = r#"<div class="graphic-options"><div class="figure-group option-figure" data-auto-scale-group="g1"><img src="/assets/narrow" data-auto-scale-group="g1"></div><div class="figure-group option-figure" data-auto-scale-group="g1"><img src="/assets/narrow" data-auto-scale-group="g1"></div><div class="figure-group option-figure" data-auto-scale-group="g1"><img src="/assets/narrow" data-auto-scale-group="g1"></div><div class="figure-group option-figure" data-auto-scale-group="g1"><img src="/assets/wide" data-auto-scale-group="g1"></div></div>"#;
+        let mut pages = vec![crate::export_tree::parse(html)];
+        prepare_auto_sizes(&mut pages, "选择题", &SameH).unwrap();
+        size_figures(&mut pages, "选择题", 1, &SameH).unwrap();
+        let ws: Vec<f64> = images(&pages[0]).iter().map(|im| im.attr("data-print-width-mm").unwrap().parse().unwrap()).collect();
+        // Equal physical scale => wide/narrow ratio == 154/110 = 1.4, and stays 4 columns
+        assert!((ws[3] / ws[0] - 154. / 110.).abs() < 1e-3, "ws={ws:?}");
+        assert_eq!(pages[0].children[0].element().unwrap().attr("data-print-columns"), Some("4"));
     }
 }
 pub fn figure_caption(label:&str,kind:&str,number:usize)->String{use std::sync::OnceLock;static PREFIX:OnceLock<regex::Regex>=OnceLock::new();let label=PREFIX.get_or_init(||regex::Regex::new(r"^第\s*\d+\s*题(?:\s*[·・]\s*)?").unwrap()).replace(label.trim(),"").trim().to_owned();if ["选择题","填空题"].contains(&kind){format!("第{number}题{}",if label.is_empty(){String::new()}else{format!(" · {label}")})}else{label}}

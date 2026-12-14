@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+image.workspace = true
 regex.workspace = true
 quick-xml.workspace = true
 sha2.workspace = true

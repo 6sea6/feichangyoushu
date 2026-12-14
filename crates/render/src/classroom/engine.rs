@@ -208,7 +208,8 @@ struct Builder<'a> {
     packed: BTreeMap<String, Value>,
     encoded: BTreeMap<String, String>,
     instances: BTreeMap<String, String>,
-    images: HashMap<String, (String, ClassroomAsset)>,
+    images: HashMap<String, ClassroomAsset>,
+    key_sources: HashMap<String, String>,
     labels: HashMap<usize, String>,
     question_order: Vec<String>,
     number: usize,
@@ -257,14 +258,16 @@ impl Builder<'_> {
             }
         }
     }
-    fn image(&mut self, source: &str, canonical: Option<&str>) -> Result<(String, ClassroomAsset)> {
-        if let Some(image) = self.images.get(source) {
-            return Ok(image.clone());
+    fn load_raw_image(&mut self, source: &str) -> Result<ClassroomAsset> {
+        if let Some(asset) = self.images.get(source) {
+            return Ok(asset.clone());
         }
         let asset = (self.assets)(source)?;
-        self.register_image(source, canonical, asset)
+        self.validate_asset(&asset)?;
+        self.images.insert(source.into(), asset.clone());
+        Ok(asset)
     }
-    fn register_image(&mut self, source: &str, canonical: Option<&str>, asset: ClassroomAsset) -> Result<(String, ClassroomAsset)> {
+    fn validate_asset(&self, asset: &ClassroomAsset) -> Result<()> {
         if ![
             "image/png",
             "image/webp",
@@ -281,24 +284,66 @@ impl Builder<'_> {
         {
             return Err(invalid("课堂图片格式、大小或尺寸无效"));
         }
-        self.asset_bytes = self
-            .asset_bytes
-            .checked_add(asset.bytes.len())
-            .ok_or_else(|| invalid("课堂素材超过预算"))?;
-        if self.asset_bytes > 512 * 1024 * 1024 {
-            return Err(invalid("课堂素材超过预算"));
-        }
-        let key = format!("a{}", &hex::encode(Sha256::digest(&asset.bytes))[..24]);
+        Ok(())
+    }
+    fn pack_bytes(
+        &mut self,
+        source: &str,
+        canonical: Option<&str>,
+        mime: &str,
+        bytes: &[u8],
+    ) -> Result<String> {
+        let key = format!("a{}", &hex::encode(Sha256::digest(bytes))[..24]);
         if !self.packed.contains_key(&key) {
+            self.asset_bytes = self
+                .asset_bytes
+                .checked_add(bytes.len())
+                .ok_or_else(|| invalid("课堂素材超过预算"))?;
+            if self.asset_bytes > 512 * 1024 * 1024 {
+                return Err(invalid("课堂素材超过预算"));
+            }
             self.packed.insert(
                 key.clone(),
-                json!({"mime":asset.mime,"canonical":canonical.unwrap_or(&key)}),
+                json!({"mime":mime,"canonical":canonical.unwrap_or(&key)}),
             );
-            if self.encode_assets{self.encoded.insert(key.clone(), STANDARD.encode(&asset.bytes));}
+            if self.encode_assets {
+                self.encoded.insert(key.clone(), STANDARD.encode(bytes));
+            }
         }
-        self.images
-            .insert(source.into(), (key.clone(), asset.clone()));
+        self.key_sources
+            .entry(key.clone())
+            .or_insert_with(|| source.to_owned());
+        Ok(key)
+    }
+    fn image(&mut self, source: &str, canonical: Option<&str>) -> Result<(String, ClassroomAsset)> {
+        let asset = self.load_raw_image(source)?;
+        let key = self.pack_bytes(source, canonical, &asset.mime, &asset.bytes)?;
         Ok((key, asset))
+    }
+    fn register_raw_image(&mut self, source: &str, asset: ClassroomAsset) -> Result<ClassroomAsset> {
+        self.validate_asset(&asset)?;
+        self.images.insert(source.into(), asset.clone());
+        Ok(asset)
+    }
+    fn pack_calibrated_asset(
+        &mut self,
+        source: &str,
+        canonical: Option<&str>,
+        asset: &ClassroomAsset,
+        display_width_px: f64,
+        display_height_px: f64,
+    ) -> Result<String> {
+        if self.encode_assets && asset.mime == "image/svg+xml" {
+            let outcome = math_bank_core::svg_stroke::calibrate_svg_for_px(
+                &asset.bytes,
+                display_width_px,
+                display_height_px,
+                math_bank_core::svg_stroke::TARGET_CLASSROOM_STROKE_PX,
+            );
+            let bytes = outcome.into_bytes_or_original(&asset.bytes);
+            return self.pack_bytes(source, canonical, &asset.mime, bytes);
+        }
+        self.pack_bytes(source, canonical, &asset.mime, &asset.bytes)
     }
     fn safe(&self, source: &Tree, allow_layout: bool, in_math: bool) -> Result<Vec<Tree>> {
         let Some(node) = source.element() else {
@@ -462,15 +507,76 @@ impl Builder<'_> {
         Ok(root)
     }
     fn pack_tree(&mut self, node: &mut Node) -> Result<()> {
+        self.pack_tree_in_box(node, None)
+    }
+    fn pack_tree_in_box(&mut self, node: &mut Node, fig_box: Option<(f64, Option<f64>)>) -> Result<()> {
+        let next_box = if node.has_class("figure-group") && !node.has_class("source-panel") {
+            let style = node.attr("style").unwrap_or("");
+            let mut width_px = None;
+            let mut slot_ratio = node
+                .attr("data-base-slot-ratio")
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v > 0.0);
+            for decl in style.split(';') {
+                if let Some((k, v)) = decl.split_once(':') {
+                    let key = k.trim().to_ascii_lowercase();
+                    let val = v.trim();
+                    if key == "width"
+                        && let Some(num) = val.strip_suffix("px").and_then(|s| s.trim().parse::<f64>().ok())
+                        && num.is_finite()
+                        && num > 0.0
+                    {
+                        width_px = Some(num);
+                    } else if key == "--option-slot-ratio"
+                        && let Ok(r) = val.parse::<f64>()
+                        && r.is_finite()
+                        && r > 0.0
+                    {
+                        slot_ratio = Some(r);
+                    }
+                }
+            }
+            if node.has_class("option-figure") && slot_ratio.is_none() {
+                slot_ratio = Some(option_policy().fallback_ratio);
+            }
+            width_px.map(|w| (w, slot_ratio)).or(fig_box)
+        } else {
+            fig_box
+        };
         if node.tag == "img" {
-            let (key, _) = self.image(node.attr("src").unwrap_or(""), None)?;
+            let src = node.attr("src").unwrap_or("").to_owned();
+            let key = if !node.has_class("source-panel")
+                && let Some((container_w, slot_ratio)) = next_box
+                && container_w > option_policy().card_padding + 4.0
+            {
+                let asset = self.load_raw_image(&src)?;
+                let inner_w = (container_w - option_policy().card_padding).max(1.0);
+                let (disp_w, disp_h) = if let Some(ratio) = slot_ratio {
+                    let scale = (inner_w / asset.width).min((inner_w / ratio) / asset.height);
+                    (asset.width * scale, asset.height * scale)
+                } else {
+                    (inner_w, inner_w * asset.height / asset.width)
+                };
+                self.pack_calibrated_asset(&src, None, &asset, disp_w, disp_h)?
+            } else {
+                self.image(&src, None)?.0
+            };
             node.attrs.retain(|(name, _)| name != "src");
             node.set_attr("data-pack-asset", key);
         }
         for child in node.children.iter_mut().filter_map(Tree::element_mut) {
-            self.pack_tree(child)?;
+            self.pack_tree_in_box(child, next_box)?;
         }
         Ok(())
+    }
+    fn option_ratio(&mut self, figures:&[FigureSpec], layout:&str) -> Result<Option<f64>> {
+        if layout!="options" || figures.is_empty() || figures.iter().any(|f|f.placement.is_some()) {return Ok(None)}
+        let mut ratios=Vec::new();
+        for f in figures {
+            let a=self.load_raw_image(&f.src)?;
+            ratios.push(a.width/a.height);
+        }
+        Ok(math_bank_core::asset_maintenance::compute_option_slot(&ratios,option_width(figures.len())-option_policy().card_padding).map(|s|s.slot_ratio))
     }
     fn figure(
         &mut self,
@@ -479,6 +585,7 @@ impl Builder<'_> {
         count: usize,
         layout: &str,
         classroom: Option<&Value>,
+        option_ratio:Option<f64>,
         legacy_defaults:bool,
     ) -> Result<String> {
         let mut settings = vec![
@@ -517,18 +624,17 @@ impl Builder<'_> {
         } else {
             &figure.asset_id
         };
-        let (key, asset) = self.image(&figure.src, Some(&fid))?;
-        self.instances.insert(fid.clone(), key.clone());
+        let asset = self.load_raw_image(&figure.src)?;
         let (w, h) = (asset.width, asset.height);
         let caption = if figure.label.is_empty() { 0. } else { 60. };
         let (mut x, mut y, mut width) = if layout == "right" {
             let width = 490_f64.min(setting("figure_height")? * w / h + 20.);
             (965. + (535. - width) / 2., 300., width)
         } else if layout == "options" {
-            let width = 300_f64.min((1428. - (count - 1) as f64 * 35.) / count as f64);
+            let width = option_width(count);
             (
-                86. + index as f64 * (width + 35.)
-                    + (1428. - (count as f64 * width + (count - 1) as f64 * 35.)) / 2.,
+                86. + index as f64 * (width + option_policy().gap_x_semantic)
+                    + (1428. - (count as f64 * width + (count - 1) as f64 * option_policy().gap_x_semantic)) / 2.,
                 285.,
                 width,
             )
@@ -572,10 +678,23 @@ impl Builder<'_> {
         {
             return Err(invalid(format!("题图位置超出课堂画布：{fid}")));
         }
-        let revision = if !figure.layout_revision.is_empty() {
+        let inner_w = (width - option_policy().card_padding).max(1.0);
+        let (disp_w, disp_h) = if let Some(slot_r) = option_ratio
+            .filter(|r| r.is_finite() && *r > 0.0)
+            .or_else(|| {
+                (layout == "options" || figure.role.as_deref() == Some("option"))
+                    .then_some(option_policy().fallback_ratio)
+            })
+        {
+            let scale = (inner_w / w).min((inner_w / slot_r) / h);
+            (w * scale, h * scale)
+        } else {
+            (inner_w, inner_w * h / w)
+        };
+        let key = self.pack_calibrated_asset(&figure.src, Some(&fid), &asset, disp_w, disp_h)?;
+        self.instances.insert(fid.clone(), key.clone());
+        let revision = if automatic_options { "options-row-v2".into() } else if !figure.layout_revision.is_empty() {
             figure.layout_revision.clone()
-        } else if automatic_options {
-            "options-row-v1".into()
         } else if automatic {
             let mut parts = vec![];
             for (name, value) in &settings {
@@ -621,6 +740,8 @@ impl Builder<'_> {
         } else {
             format!(" data-layout-revision=\"{}\"", esc(&revision))
         };
+        let slot=option_ratio.map(|r|format!(";--option-slot-ratio:{r:.6}")).unwrap_or_default();
+        let base=option_ratio.map(|r|format!(" data-base-slot-ratio=\"{r:.6}\"")).unwrap_or_default();
         let auto = if automatic {
             let center = if count == 1 {
                 settings[1].1.clone()
@@ -653,7 +774,7 @@ impl Builder<'_> {
             String::new()
         };
         Ok(format!(
-            "<div class=\"{}\" data-figure-id=\"{fid}\" data-asset-id=\"{}\" data-original=\"1\"{revision}{auto} style=\"left:{x:.2}px;top:{y:.2}px;width:{width:.2}px\"><img alt=\"{}\" width=\"{}\" height=\"{}\" data-pack-asset=\"{key}\">{}{TOOLS}</div>",
+            "<div class=\"{}\" data-figure-id=\"{fid}\" data-asset-id=\"{}\" data-original=\"1\"{revision}{auto}{base} style=\"left:{x:.2}px;top:{y:.2}px;width:{width:.2}px{slot}\"><img alt=\"{}\" width=\"{}\" height=\"{}\" data-pack-asset=\"{key}\">{}{TOOLS}</div>",
             if layout == "options" || figure.role.as_deref() == Some("option") {
                 "figure-group option-figure"
             } else {
@@ -720,13 +841,13 @@ impl Builder<'_> {
                 let bytes = crate::svg::inline_drawing(node)?.serialize().into_bytes();
                 let (w, h, _) = crate::course_assets::svg_dimensions(&bytes)?;
                 let src = format!("inline:{}", hex::encode(Sha256::digest(&bytes)));
-                let (_, asset) = self.register_image(&src, Some(&id), ClassroomAsset {
+                let asset = self.register_raw_image(&src, ClassroomAsset {
                     bytes, mime:"image/svg+xml".into(), width:w.into(), height:h.into()
                 })?;
                 (src, node.attr("aria-label").unwrap_or("答案图").to_owned(), asset)
             } else {
                 let src = node.attr("src").unwrap_or("").to_owned();
-                let (_, asset) = self.image(&src, Some(&id))?;
+                let asset = self.load_raw_image(&src)?;
                 (src, node.attr("alt").unwrap_or("答案图").to_owned(), asset)
             };
             let edge = match (role.as_str(), complexity.as_str()) {
@@ -736,7 +857,7 @@ impl Builder<'_> {
                 placement:None, layout_revision:"answer-sidebar-v1".into(), role:Some(role) };
             let placement = json!({"figure_height":edge * asset.height / asset.width.max(asset.height),
                 "figure_top":140., "figure_center_x":1230., "figure_right":1514.});
-            let html = self.figure(&spec, 0, 1, "answer", Some(&placement), false)?;
+            let html = self.figure(&spec, 0, 1, "answer", Some(&placement), None, false)?;
             *node = math_bank_core::export_tree::parse(&html).children.into_iter()
                 .find_map(|tree|tree.element().cloned()).ok_or_else(||invalid("答案图结构无效"))?;
             node.set_attr("data-auto-min-left","955");
@@ -777,6 +898,7 @@ impl Builder<'_> {
                     let mut source = self.safe_html(&page.html, false)?;
                     self.pack_tree(&mut source)?;
                     let mut content = format!("<div class=\"qtext\">{}</div>", source.serialize());
+                    let ratio=self.option_ratio(&page.figures,&page.layout)?;
                     for (fi, figure) in page.figures.iter().enumerate() {
                         content.push_str(&self.figure(
                             figure,
@@ -784,7 +906,7 @@ impl Builder<'_> {
                             page.figures.len(),
                             &page.layout,
                             question.classroom_layout.as_ref(),
-                            question.content_version<3,
+                            ratio, question.content_version<3,
                         )?);
                     }
                     (
@@ -816,6 +938,7 @@ impl Builder<'_> {
                 }
                 PageMode::EditedLegacy => {
                     let mut source = math_bank_core::export_tree::parse(&page.html);
+                    let manual=has_manual_figure(&source);
                     math_bank_core::print_content::group_explicit_options(&mut source);
                     let mut root = self.safe_html(&source.serialize(), false)?;
                     remove_shell(&mut root, true);
@@ -823,14 +946,19 @@ impl Builder<'_> {
                     extract_figures(&mut root, &question.id, &pid, &mut figures)?;
                     self.pack_tree(&mut root)?;
                     let mut content = format!("<div class=\"qtext\">{}</div>", root.serialize());
+                    let layout=if !manual && (2..=4).contains(&figures.len())
+                        && (figures.iter().all(|f|f.role.as_deref()==Some("option"))
+                            || figures.iter().zip(["A","B","C","D"]).all(|(f,l)|f.label.trim().trim_end_matches('.')==l))
+                        {"options"}else{"text"};
+                    let ratio=self.option_ratio(&figures,layout)?;
                     for (fi, figure) in figures.iter().enumerate() {
                         content.push_str(&self.figure(
                             figure,
                             fi,
                             figures.len(),
-                            "text",
+                            layout,
                             question.classroom_layout.as_ref(),
-                            question.content_version<3,
+                            ratio, question.content_version<3,
                         )?);
                     }
                     (content, "question text".into())
@@ -1062,6 +1190,15 @@ fn remove_shell(node: &mut Node, legacy: bool) {
     }
     node.children = children;
 }
+fn has_manual_figure(node: &Node) -> bool {
+    if node.has_class("figure-group") && (node.has_attr("data-placement")
+        || node.has_attr("data-manual") || node.attr("data-original")==Some("0")
+        || node.attr("data-layout-revision").is_some_and(|r| r.contains("manual"))
+        || node.attr("style").is_some_and(|s|s.split(';').any(|d|d.split_once(':').is_some_and(|(k,_)|matches!(k.trim(),"left"|"top"|"width")))) && !node.has_attr("data-auto-position")) {
+        return true;
+    }
+    node.children.iter().filter_map(Tree::element).any(has_manual_figure)
+}
 fn extract_figures(
     node: &mut Node,
     question: &str,
@@ -1285,11 +1422,11 @@ pub(super) fn canonical_pages(document:&ClassroomDocument,assets:&mut dyn FnMut(
     let mut body_document=document.clone();body_document.teacher=false;
     let document=&body_document;
     let (_,labels)=tree(document);
-    let mut builder=Builder{document,assets,used:HashSet::new(),pages:vec![],packed:BTreeMap::new(),encoded:BTreeMap::new(),instances:BTreeMap::new(),images:HashMap::new(),labels,question_order:vec![],number:0,asset_bytes:0,encode_assets:false};
+    let mut builder=Builder{document,assets,used:HashSet::new(),pages:vec![],packed:BTreeMap::new(),encoded:BTreeMap::new(),instances:BTreeMap::new(),images:HashMap::new(),key_sources:HashMap::new(),labels,question_order:vec![],number:0,asset_bytes:0,encode_assets:false};
     let mut result=vec![];
     for index in 0..document.questions.len(){
         let start=builder.pages.len();builder.render_question(index,"canonical-root")?;
-        let sources:HashMap<_,_>=builder.images.iter().map(|(source,(key,_))|(key.clone(),source.clone())).collect();
+        let sources = builder.key_sources.clone();
         let mut pages=vec![];
         for (id,page) in &builder.pages[start..] {
             let root=math_bank_core::export_tree::parse(&page.html);
@@ -1345,6 +1482,7 @@ pub(super) fn export(
         encoded: BTreeMap::new(),
         instances: BTreeMap::new(),
         images: HashMap::new(),
+        key_sources: HashMap::new(),
         labels,
         question_order: vec![],
         number: 0,
@@ -1397,7 +1535,7 @@ pub(super) fn export(
         serialized(&pack)?,
         include_str!("../../resources/classroom/shell.html"),
         include_str!("../../resources/classroom/arrows.html"),
-        format!("{}\n{}\n{}\n{}", include_str!("../../resources/classroom/layout.js"),
+        format!("globalThis.MathBankOptionPolicy={};\n{}\n{}\n{}\n{}", include_str!("../../resources/classroom/option_policy.json"),include_str!("../../resources/classroom/layout.js"),
             include_str!("../../../../frontend/src/answerTypography.js").trim_start_matches("export "),
             include_str!("../../resources/classroom/answer_pages.js"), include_str!("../../resources/classroom/runtime.js"))
     );
@@ -1808,3 +1946,6 @@ fn align_mtable_equation_labels(mtable: &mut Node) {
         mtr.children = vec![Tree::Element(original_mtd), Tree::Element(label_mtd)];
     }
 }
+
+use math_bank_core::asset_maintenance::option_policy;
+fn option_width(count:usize)->f64{300_f64.min((1428. - (count - 1) as f64 * option_policy().gap_x_semantic) / count as f64)}

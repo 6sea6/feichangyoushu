@@ -1,5 +1,6 @@
 // Shared geometry for placement, the native maker check and the skill audit.
 (function(root){'use strict';
+ const policy=root.MathBankOptionPolicy||(typeof module!=='undefined'&&require('./option_policy.json'));
  const W=1600,H=900,EPS=.75;
  const overlaps=(a,b,gap=0)=>a.left<b.right+gap-EPS&&a.right>b.left-gap+EPS&&a.top<b.bottom+gap-EPS&&a.bottom>b.top-gap+EPS;
  function geometry(slide){
@@ -42,11 +43,35 @@
   return {fitted,ratio};
  }
  const compactTextClass='auto-compact-figure-text';
+ function computeOptionSlot(ratios,innerWidth,maxRatio=policy.singleRowMaxRatio){
+  const valid=x=>Number.isFinite(x)&&x>0;
+  if(!valid(innerWidth)||!valid(maxRatio)||!Array.isArray(ratios)||!ratios.length||!Array.from(ratios).every(valid))return null;
+  const t=[...ratios].sort((a,b)=>a-b),n=t.length;
+  const median=(t[Math.floor((n-1)/2)]+t[Math.floor(n/2)])/2;
+  const upper=Math.max(policy.minRatio,maxRatio);
+  const h0=innerWidth/(t[n-1]>policy.spreadThreshold*t[0]?policy.fallbackRatio:Math.min(upper,Math.max(policy.minRatio,median)));
+  const floor=policy.longEdgeFloor*innerWidth/Math.max(1,t[0]),height=Math.min(policy.maxSlotHeight,Math.max(h0,floor));
+  return {height,slotRatio:innerWidth/height,floorExceeded:floor>policy.maxSlotHeight};
+ }
+ function physicalRows(groups,rect){
+  const rows=[];
+  for(const g of groups.sort((a,b)=>rect(a).top-rect(b).top)){
+   const last=rows.at(-1);
+   if(last&&rect(g).top-rect(last[0]).top<=2)last.push(g);else rows.push([g]);
+  }
+  return rows;
+ }
+ function modified(g){
+  return g.dataset.original==='0'||['Left','Top','Width'].some(key=>{
+   const base=parseFloat(g.dataset['autoLast'+key]??g.dataset['base'+key]);
+   return Math.abs(parseFloat(g.style[key.toLowerCase()])-base)>.1;
+  });
+ }
  function position(slide,reflow=false,trial=false){
   const lowerRight=[...slide.querySelectorAll('[data-auto-position="lower-right"]')];
   const moved=g=>g.dataset.autoPositioned&&(!reflow||['Left','Top','Width'].some(key=>Math.abs(parseFloat(g.style[key.toLowerCase()])-Number(g.dataset['autoLast'+key]))>.1));
   const fixedFigures=[...slide.querySelectorAll('.figure-group:not([data-auto-position])')];
-  const options=[...slide.querySelectorAll('[data-auto-position="options-row"]')],row=[];
+  const options=[...slide.querySelectorAll('[data-auto-position="options-row"]')],pending=[];
   const automaticGroup=lowerRight.length&&lowerRight.every(g=>g.dataset.original==='1'&&!moved(g))&&!fixedFigures.length&&!options.length;
   if(!trial){
    // Recheck normal spacing when available space changes. Keep user-moved or
@@ -57,15 +82,46 @@
   const {rect,obstacles,controls}=geometry(slide),fixed=fixedFigures.map(rect);
   const occupied=[...obstacles,...controls,...fixed];
   const remember=g=>{for(const key of ['Left','Top','Width']){g.dataset['base'+key]=g.style[key.toLowerCase()];g.dataset['autoLast'+key]=parseFloat(g.style[key.toLowerCase()]);}g.dataset.autoPositioned='1';occupied.push(rect(g));};
-  for(const g of options){if(moved(g))occupied.push(rect(g));else row.push(g);}
-  if(row.length){
-   // Keep image options in one row below the complete measured stem, without
-   // changing image sizes or explicit/manual placements.
+  // A saved edit must not change the median or base positions of its siblings.
+  const userLayout=options.some(g=>g.dataset.original!=='0'&&modified(g));
+  for(const g of options){if(userLayout||moved(g)||modified(g))occupied.push(rect(g));else pending.push(g);}
+  let nextTop=0;
+  for(const row of physicalRows(pending,rect)){
+   const sharedGroup=row.length>1&&row[0].dataset.autoScaleGroup&&row.every(g=>g.dataset.autoScaleGroup===row[0].dataset.autoScaleGroup);
+   if(sharedGroup){
+    for(const g of row){
+     const im=g.querySelector('img');
+     const r=im?.naturalWidth&&im.naturalHeight?im.naturalWidth/im.naturalHeight:
+      Number(im?.getAttribute('width'))/Number(im?.getAttribute('height'));
+     if(Number.isFinite(r)&&r>0){
+      g.dataset.baseSlotRatio=r.toFixed(6);
+      g.style.setProperty('--option-slot-ratio',g.dataset.baseSlotRatio);
+     }
+    }
+   }else{
+    const widths=row.map(g=>parseFloat(g.style.width)),width=Math.min(...widths);
+    const slot=computeOptionSlot(row.map(g=>{
+     const im=g.querySelector('img');
+     return im?.naturalWidth&&im.naturalHeight?im.naturalWidth/im.naturalHeight:
+      Number(im?.getAttribute('width'))/Number(im?.getAttribute('height'));
+    }),width-policy.cardPadding);
+    for(const g of row){
+     g.style.width=width+'px';
+     if(slot){
+      g.dataset.baseSlotRatio=slot.slotRatio.toFixed(6);
+      g.style.setProperty('--option-slot-ratio',g.dataset.baseSlotRatio);
+     }else{
+      delete g.dataset.baseSlotRatio;
+      g.style.removeProperty('--option-slot-ratio');
+     }
+    }
+   }
    const gap=Math.max(...row.map(g=>Number(g.dataset.textGap??18))),boxes=row.map(rect);
    const left=Math.min(...boxes.map(r=>r.left)),right=Math.max(...boxes.map(r=>r.right));
-   const top=Math.max(...row.map(g=>Number(g.dataset.autoTop??285)),...obstacles.map(r=>r.bottom+gap));
-   const fitted=candidate(right-left,Math.max(...boxes.map(r=>r.bottom-r.top)),left,top,left,right,occupied,gap);
-   for(const g of row){if(fitted)g.style.top=fitted.top+'px';g.dataset.layoutOverflow=fitted?'0':'1';remember(g);}
+   const top=Math.max(nextTop,...row.map(g=>Number(g.dataset.autoTop??285)),...obstacles.map(r=>r.bottom+gap));
+   const fitAt=y=>candidate(right-left,Math.max(...boxes.map(r=>r.bottom-r.top)),left,y,left,right,occupied,gap);
+   const fitted=fitAt(top)||fitAt(Math.max(108,nextTop,...obstacles.map(r=>r.bottom+gap)));
+   for(const g of row){g.style.top=(fitted?.top??top)+'px';nextTop=Math.max(nextTop,rect(g).bottom+policy.gapY);g.dataset.layoutOverflow=fitted?'0':'1';remember(g);}
   }
   const text=slide.querySelector('.qtext');
   for(const g of lowerRight){
@@ -114,9 +170,48 @@
   const fitted=candidate(box.right-box.left,box.bottom-box.top,box.left,box.top,86,1560,occupied,gap,H-gap);
   if(fitted){counter.style.right='auto';counter.style.bottom='auto';counter.style.left=fitted.left+'px';counter.style.top=fitted.top+'px';}
  }
+ // Project the visible columns of each decoded image into slide coordinates.
+ function inkSpan(im,rect){
+  if(!im?.naturalWidth||!im.naturalHeight)return null;
+  const box=rect(im),w=box.right-box.left,h=box.bottom-box.top;
+  const dw=Math.min(w,h*im.naturalWidth/im.naturalHeight),x=box.left+(w-dw)/2;
+  const canvas=document.createElement('canvas');
+  const k=Math.min(1,1024/Math.max(im.naturalWidth,im.naturalHeight));
+  canvas.width=Math.max(1,Math.round(im.naturalWidth*k));
+  canvas.height=Math.max(1,Math.round(im.naturalHeight*k));
+  try{
+   const ctx=canvas.getContext('2d'),a=canvas.width,b=canvas.height;
+   ctx.drawImage(im,0,0,a,b);
+   const data=ctx.getImageData(0,0,a,b).data;
+   let l=a,r=0;
+   for(let i=0;i<data.length;i+=4){
+    if(data[i+3]*(255-Math.min(data[i],data[i+1],data[i+2]))>2550){
+     const u=(i/4)%a;l=Math.min(l,u);r=Math.max(r,u+1);
+    }
+   }
+   if(r>l)return [x+l*dw/a,x+r*dw/a];
+  }catch{/* Local cross-origin images can be opaque to canvas. */}
+  return null;
+ }
  function inspect(slide){
+  const warnings=[],inkGaps=[];
   const {rect,obstacles,controls}=geometry(slide),issues=[],figures=[...slide.querySelectorAll('.figure-group')];
   const record=(reason,extra={})=>issues.push({reason,...extra});
+  const options=figures.filter(g=>g.classList.contains('option-figure')&&!modified(g)&&g.querySelector('.figure-caption')?.textContent.trim());
+  for(const row of physicalRows(options,rect)){
+   const spans=row.map(g=>inkSpan(g.querySelector('img'),rect));
+   if(spans.every(Boolean)){
+    spans.sort((a,b)=>a[0]-b[0]);
+    for(let i=1;i<spans.length;i++){
+     const gap=spans[i][0]-spans[i-1][1];
+     inkGaps.push(gap);
+     if(gap<policy.minInkGapPx)warnings.push({reason:'option_ink_gap',gap});
+    }
+   }
+   const ys=row.map(g=>rect(g.querySelector('.figure-caption')).top);
+   const delta=Math.max(...ys)-Math.min(...ys);
+   if(delta>EPS)record('option_caption_misaligned',{delta,figures:row.map(g=>g.dataset.figureId)});
+  }
   const head=slide.querySelector('.slide-head');if(head&&obstacles.some(r=>overlaps(r,rect(head))))record('heading_overlap');
   if(obstacles.some(r=>r.left<-.75||r.right>W+.75||r.top<0||r.bottom>H+.75||controls.some(c=>overlaps(r,c))))record('body_outside_safe_area');
   const boxes=figures.map(g=>({figure:g.dataset.figureId||'',...rect(g),image:g.querySelector('img')?rect(g.querySelector('img')):null}));
@@ -129,9 +224,9 @@
    for(let prior=0;prior<index;prior++)if(overlaps(box,boxes[prior],gap))record('figure_overlap',{figure:box.figure,other:boxes[prior].figure});
   });
   return {page:slide.id,question:slide.dataset.questionId||null,source_page:slide.dataset.sourcePageId||null,
-   label:slide.querySelector('.slide-title,h1')?.textContent||'',passed:!issues.length,issues,figures:boxes,
+   label:slide.querySelector('.slide-title,h1')?.textContent||'',passed:!issues.length,issues,warnings,inkGaps,figures:boxes,
    ...(issues.length?{text_rectangles:obstacles,controls}:{})};
  }
- const api={geometry,overlaps,candidate,position,positionCounter,inspect};
+ const api={policy,computeOptionSlot,geometry,overlaps,candidate,position,positionCounter,inspect};
  if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MathBankLayout=api;
 })(typeof globalThis==='undefined'?this:globalThis);

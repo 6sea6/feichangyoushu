@@ -55,7 +55,13 @@ pub(super) fn arrange(source: &mut Node, question: &Value, number: usize, metric
             let head=Node{tag:"root".into(),attrs:vec![],children:source.children[..split].to_vec()};
             let tail=Node{tag:"root".into(),attrs:vec![],children:source.children[split..].to_vec()};
             let lead=if split==0 { Some(0.) } else { measured_text(&head,area.width_mm,question,number,metrics) };
-            if let (Some(lead),Some(text))=(lead,measured_text(&tail,available-2.,question,if split==0{number}else{0},metrics)) {
+            let head_wraps=if split==0 {
+                true
+            } else {
+                let narrow_lead=measured_text(&head,available-2.,question,number,metrics);
+                matches!((lead,narrow_lead),(Some(full),Some(narrow)) if narrow>full+0.1)
+            };
+            if head_wraps && let (Some(lead),Some(text))=(lead,measured_text(&tail,available-2.,question,if split==0{number}else{0},metrics)) {
                 let occupied=lead+text.max(height(&rows));
                 let baseline=full_text.map(|text|text+height(&rows)+FIGURE_VERTICAL_GAP_MM);
                 if hints["layout"]=="right" && split==0 || baseline.is_some_and(|base|occupied+0.5<base) {

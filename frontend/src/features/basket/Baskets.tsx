@@ -532,7 +532,13 @@ export function Baskets({
             已编排 <b>{ids.length}</b>
             {" 道题目 "}
             <span>
-              总分 <strong>{total}</strong> 分
+              {total === null ? (
+                "部分题目分值未标注"
+              ) : (
+                <>
+                  总分 <strong>{total}</strong> 分
+                </>
+              )}
             </span>
           </div>
         </section>

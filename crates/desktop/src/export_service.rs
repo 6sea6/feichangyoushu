@@ -137,37 +137,7 @@ struct Assets<'a> {
     converted: Option<&'a ConvertedAssetCache>,
 }
 impl Assets<'_> {
-    fn pdf_vectors(&self)->Result<std::collections::BTreeMap<String,Vec<u8>>,CoreError>{
-        let mut vectors=std::collections::BTreeMap::new();let mut ambiguous=HashSet::new();
-        for asset in self.cache.borrow().values().filter(|a|a.kind==CourseAssetKind::Svg){
-            let png=asset.png.borrow();let Some(png)=png.as_ref() else{continue};
-            let key=png.sha256_hex();
-            if ambiguous.contains(&key){continue;}
-            let svg_key = (asset.raw_sha256, self.font_key);
-            let svg = if let Some(shared) = self.converted.and_then(|c| c.vectors.lock().ok().and_then(|mut m| m.get(&svg_key))) {
-                shared
-            } else {
-                let rendered = math_bank_render::svg_to_vector(&asset.bytes,&self.fonts).map_err(invalid)?;
-                if let Some(conv) = self.converted {
-                    if let Ok(mut guard) = conv.vectors.lock() {
-                        let len = rendered.len();
-                        guard.insert(svg_key, rendered.clone(), len);
-                    }
-                }
-                rendered
-            };
-            // Distinct vector detail can share a low-resolution PNG fallback.
-            // In that case retain the unambiguous original PNG representation.
-            if vectors.get(&key).is_some_and(|old|old!=&svg){vectors.remove(&key);ambiguous.insert(key);}
-            else{vectors.insert(key,svg);}
-        }
-        for asset in self.cache.borrow().values().filter(|a|a.kind!=CourseAssetKind::Svg){
-            if asset.kind==CourseAssetKind::Png{vectors.remove(&hex::encode(asset.raw_sha256));}
-            else if let Some(png)=asset.png.borrow().as_ref(){vectors.remove(&png.sha256_hex());}
-        }
-        self.verify_vectors(&vectors)?;
-        Ok(vectors)
-    }
+    #[cfg(test)]
     fn verify_vectors(&self,vectors:&std::collections::BTreeMap<String,Vec<u8>>)->Result<(),CoreError>{
         for asset in self.cache.borrow().values().filter(|a|a.kind==CourseAssetKind::Svg){
             if let Some(png)=asset.png.borrow().as_ref() && !vectors.contains_key(&png.sha256_hex()){
@@ -303,7 +273,243 @@ impl Assets<'_> {
         *asset.png.borrow_mut() = Some(shared.clone());
         Ok(shared)
     }
+    /// Calibrate every SVG figure in the settled `ExportDocument` to `TARGET_PAPER_STROKE_PT`
+    /// at its final physical `(width_mm, height_mm)`, then materialize either high-res DOCX
+    /// PNGs or outlined native-PDF vector SVGs keyed without cross-size collisions.
+    fn materialize_calibrated_svgs(
+        &self,
+        document: &mut ExportDocument,
+        is_pdf_output: bool,
+        cancelled: &(impl Fn() -> bool + Sync),
+    ) -> Result<(std::collections::BTreeMap<String, Vec<u8>>, Value), CoreError> {
+        use math_bank_core::svg_stroke::{
+            StrokeCalibrationOutcome, TARGET_PAPER_STROKE_PT, calibrate_svg_for_paper,
+        };
+        let mut by_placeholder: HashMap<[u8; 32], Rc<Asset>> = HashMap::new();
+        for asset in self.cache.borrow().values() {
+            if asset.kind == CourseAssetKind::Svg
+                && let Some(placeholder) = asset.png.borrow().as_ref()
+            {
+                by_placeholder.insert(*placeholder.sha256(), asset.clone());
+            }
+        }
+
+        type VariantKey = ([u8; 32], u32, u32);
+        let quantize = |mm: f64| -> u32 { (mm * 10.0).round().clamp(1.0, 100_000.0) as u32 };
+        let mut variants: std::collections::BTreeMap<VariantKey, (Rc<Asset>, f64, f64)> =
+            std::collections::BTreeMap::new();
+        let mut svg_instances = 0usize;
+        document.visit_figures_mut(|fig| {
+            if let Some(asset) = by_placeholder.get(fig.png.sha256()) {
+                svg_instances += 1;
+                let key = (asset.raw_sha256, quantize(fig.width_mm), quantize(fig.height_mm));
+                variants
+                    .entry(key)
+                    .or_insert_with(|| (asset.clone(), fig.width_mm, fig.height_mm));
+            }
+        });
+
+        let mut calibrated_svgs: HashMap<VariantKey, (Arc<[u8]>, [u8; 32])> = HashMap::new();
+        let mut calibrated_count = 0usize;
+        let mut unchanged_count = 0usize;
+        let mut skipped_count = 0usize;
+        for (vkey, (asset, w_mm, h_mm)) in &variants {
+            if cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+            let outcome = calibrate_svg_for_paper(&asset.bytes, *w_mm, *h_mm, TARGET_PAPER_STROKE_PT);
+            let (svg_bytes, svg_sha) = match outcome {
+                StrokeCalibrationOutcome::Calibrated { bytes, .. } => {
+                    calibrated_count += 1;
+                    let sha: [u8; 32] = Sha256::digest(&bytes).into();
+                    (Arc::from(bytes), sha)
+                }
+                StrokeCalibrationOutcome::Unchanged => {
+                    unchanged_count += 1;
+                    (asset.bytes.clone(), asset.raw_sha256)
+                }
+                StrokeCalibrationOutcome::Skipped(_) => {
+                    skipped_count += 1;
+                    (asset.bytes.clone(), asset.raw_sha256)
+                }
+            };
+            calibrated_svgs.insert(*vkey, (svg_bytes, svg_sha));
+        }
+
+        let report = json!({
+            "target_paper_pt": TARGET_PAPER_STROKE_PT,
+            "svg_instances": svg_instances,
+            "unique_size_variants": variants.len(),
+            "calibrated_variants": calibrated_count,
+            "unchanged_variants": unchanged_count,
+            "skipped_variants": skipped_count,
+        });
+
+        if !is_pdf_output {
+            // Deduplicate by calibrated SVG digest so identical results rasterize once.
+            let mut by_digest: std::collections::BTreeMap<[u8; 32], Arc<[u8]>> =
+                std::collections::BTreeMap::new();
+            for (svg_bytes, svg_sha) in calibrated_svgs.values() {
+                by_digest.entry(*svg_sha).or_insert_with(|| svg_bytes.clone());
+            }
+            let mut resolved_pngs: HashMap<[u8; 32], math_bank_render::PngBytes> = HashMap::new();
+            let mut pending: Vec<([u8; 32], Arc<[u8]>)> = Vec::new();
+            for (svg_sha, svg_bytes) in by_digest {
+                if cancelled() {
+                    return Err(CoreError::Cancelled);
+                }
+                let cache_key = (svg_sha, self.font_key);
+                if let Some(hit) = self
+                    .converted
+                    .and_then(|c| c.pngs.lock().ok()?.get(&cache_key))
+                {
+                    resolved_pngs.insert(svg_sha, hit);
+                } else {
+                    pending.push((svg_sha, svg_bytes));
+                }
+            }
+            let fonts = &self.fonts;
+            let convert = |index: usize| {
+                let raw =
+                    math_bank_render::svg_to_print_png(&pending[index].1, fonts).map_err(invalid)?;
+                if cancelled() {
+                    return Err(CoreError::Cancelled);
+                }
+                let sha = Sha256::digest(&raw).into();
+                let size = raw.len();
+                Ok((
+                    index,
+                    math_bank_render::PngBytes::from_verified_arc_with_sha256(raw.into(), sha),
+                    size,
+                ))
+            };
+            let mut results = match pending.len() {
+                0 => Vec::new(),
+                1 => vec![convert(0)?],
+                _ => {
+                    let next = std::sync::atomic::AtomicUsize::new(0);
+                    let worker = || {
+                        let mut done = Vec::new();
+                        loop {
+                            if cancelled() {
+                                return Err(CoreError::Cancelled);
+                            }
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if i >= pending.len() {
+                                return Ok(done);
+                            }
+                            done.push(convert(i)?);
+                        }
+                    };
+                    std::thread::scope(|scope| {
+                        let other = scope.spawn(&worker);
+                        let mut done = worker()?;
+                        done.extend(other.join().map_err(|_| invalid("SVG 转换线程异常"))??);
+                        Ok::<_, CoreError>(done)
+                    })?
+                }
+            };
+            results.sort_unstable_by_key(|r| r.0);
+            for (i, png, size) in results {
+                if cancelled() {
+                    return Err(CoreError::Cancelled);
+                }
+                let svg_sha = pending[i].0;
+                if let Some(mut cache) = self.converted.and_then(|c| c.pngs.lock().ok()) {
+                    cache.insert((svg_sha, self.font_key), png.clone(), size);
+                }
+                resolved_pngs.insert(svg_sha, png);
+            }
+            document.visit_figures_mut(|fig| {
+                if let Some(asset) = by_placeholder.get(fig.png.sha256()) {
+                    let vkey = (asset.raw_sha256, quantize(fig.width_mm), quantize(fig.height_mm));
+                    if let Some((_, svg_sha)) = calibrated_svgs.get(&vkey)
+                        && let Some(png) = resolved_pngs.get(svg_sha)
+                    {
+                        fig.png = png.clone();
+                    }
+                }
+            });
+            return Ok((std::collections::BTreeMap::new(), report));
+        }
+
+        // Native PDF vector path: build outlined SVG vectors keyed by per-variant placeholder hash.
+        let mut vectors = std::collections::BTreeMap::new();
+        let mut variant_placeholders: HashMap<VariantKey, math_bank_render::PngBytes> =
+            HashMap::new();
+        for (vkey, (asset, _, _)) in &variants {
+            if cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+            let (svg_bytes, svg_sha) = &calibrated_svgs[vkey];
+            let cache_key = (*svg_sha, self.font_key);
+            let vector_svg = if let Some(shared) = self
+                .converted
+                .and_then(|c| c.vectors.lock().ok().and_then(|mut m| m.get(&cache_key)))
+            {
+                shared
+            } else {
+                let rendered =
+                    math_bank_render::svg_to_vector(svg_bytes, &self.fonts).map_err(invalid)?;
+                if let Some(conv) = self.converted
+                    && let Ok(mut guard) = conv.vectors.lock()
+                {
+                    let len = rendered.len();
+                    guard.insert(cache_key, rendered.clone(), len);
+                }
+                rendered
+            };
+            let placeholder = if *svg_sha == asset.raw_sha256 {
+                asset
+                    .png
+                    .borrow()
+                    .clone()
+                    .ok_or_else(|| invalid("PDF矢量占位图缺失"))?
+            } else {
+                let raw = math_bank_render::svg_pdf_placeholder_png(
+                    asset.width,
+                    asset.height,
+                    svg_sha,
+                )
+                .map_err(invalid)?;
+                let sha: [u8; 32] = Sha256::digest(&raw).into();
+                math_bank_render::PngBytes::from_verified_arc_with_sha256(Arc::from(raw), sha)
+            };
+            vectors.insert(placeholder.sha256_hex(), vector_svg);
+            variant_placeholders.insert(*vkey, placeholder);
+        }
+        // Protect raster assets from ever colliding with vector placeholder hashes.
+        for asset in self
+            .cache
+            .borrow()
+            .values()
+            .filter(|a| a.kind != CourseAssetKind::Svg)
+        {
+            if asset.kind == CourseAssetKind::Png {
+                vectors.remove(&hex::encode(asset.raw_sha256));
+            } else if let Some(png) = asset.png.borrow().as_ref() {
+                vectors.remove(&png.sha256_hex());
+            }
+        }
+        let mut missing_vector = false;
+        document.visit_figures_mut(|fig| {
+            if let Some(asset) = by_placeholder.get(fig.png.sha256()) {
+                let vkey = (asset.raw_sha256, quantize(fig.width_mm), quantize(fig.height_mm));
+                if let Some(placeholder) = variant_placeholders.get(&vkey) {
+                    fig.png = placeholder.clone();
+                    if !vectors.contains_key(&fig.png.sha256_hex()) {
+                        missing_vector = true;
+                    }
+                }
+            }
+        });
+        if missing_vector {
+            return Err(invalid("PDF矢量占位图映射缺失或冲突"));
+        }
+        Ok((vectors, report))
+    }
     // Only immutable input bytes cross threads. Publish cache entries in digest order.
+    #[cfg(test)]
     fn prepare_svgs(&self, cancelled: &(impl Fn() -> bool + Sync)) -> Result<(), CoreError> {
         let mut groups = std::collections::BTreeMap::new();
         for asset in self.cache.borrow().values() {
@@ -610,6 +816,123 @@ mod restore_print_tests {
         c.insert(3,3,5);
         assert_eq!(c.get(&1),None);
         assert_eq!((c.total_bytes,c.hits,c.misses,c.evictions),(10,1,1,1));
+    }
+
+    #[test]
+    fn materialize_calibrated_svgs_handles_multi_size_docx_and_pdf_and_skips_logos() {
+        use math_bank_render::{Block, Figure, QuestionKind};
+        let geom = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200pt" height="100pt" viewBox="0 0 200 100"><path fill="none" stroke="#000" stroke-width="1.6" d="M10 90L100 10 190 90Z"/></svg>"##.to_vec();
+        let logo = br##"<svg xmlns="http://www.w3.org/2000/svg" width="91pt" height="89pt" viewBox="0 0 91 89"><path fill="#000" d="M10 10H80V80H10Z"/><path fill="none" stroke="#fff" stroke-width="8.2203" d="M20 45H70"/></svg>"##.to_vec();
+        let cache = ConvertedAssetCache::default();
+        let make_assets = || {
+            let a = Assets {
+                root: PathBuf::new(),
+                font_key: [0; 32],
+                fonts: Arc::from(Vec::new()),
+                cache: RefCell::new(HashMap::new()),
+                converted: Some(&cache),
+            };
+            for (src, raw, w, h) in [
+                ("geom", &geom, 267u32, 133u32),
+                ("logo", &logo, 121u32, 119u32),
+            ] {
+                let sha: [u8; 32] = Sha256::digest(raw).into();
+                a.cache.borrow_mut().insert(
+                    src.into(),
+                    Rc::new(Asset {
+                        bytes: Arc::from(raw.clone()),
+                        raw_sha256: sha,
+                        mime: "image/svg+xml",
+                        width: w,
+                        height: h,
+                        kind: CourseAssetKind::Svg,
+                        png: RefCell::new(None),
+                    }),
+                );
+            }
+            a
+        };
+        let build_doc = |assets: &Assets<'_>| {
+            let p_geom = assets.pdf_figure_shared("geom").unwrap();
+            let p_logo = assets.pdf_figure_shared("logo").unwrap();
+            let mut doc = math_bank_render::prototype_document();
+            doc.questions.truncate(1);
+            doc.questions[0].kind = QuestionKind::Solution;
+            doc.questions[0].blocks = vec![
+                Block::Figure {
+                    value: Figure {
+                        png: p_geom.clone(),
+                        width_mm: 30.0,
+                        height_mm: 15.0,
+                        alt: "small".into(),
+                    },
+                },
+                Block::Figure {
+                    value: Figure {
+                        png: p_geom,
+                        width_mm: 50.0,
+                        height_mm: 25.0,
+                        alt: "large".into(),
+                    },
+                },
+                Block::Figure {
+                    value: Figure {
+                        png: p_logo,
+                        width_mm: 25.5,
+                        height_mm: 24.9,
+                        alt: "logo".into(),
+                    },
+                },
+            ];
+            doc
+        };
+
+        // 1. Native PDF vector mode
+        let assets_pdf = make_assets();
+        let mut doc_pdf = build_doc(&assets_pdf);
+        let (vectors, report_pdf) = assets_pdf
+            .materialize_calibrated_svgs(&mut doc_pdf, true, &|| false)
+            .unwrap();
+        assert_eq!(report_pdf["calibrated_variants"], 2);
+        assert_eq!(report_pdf["skipped_variants"], 1);
+        assert_eq!(vectors.len(), 3);
+        let figs_pdf: Vec<&Figure> = doc_pdf.questions[0]
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Figure { value } => Some(value),
+                _ => None,
+            })
+            .collect();
+        assert_ne!(figs_pdf[0].png.sha256_hex(), figs_pdf[1].png.sha256_hex());
+        for (fig, expected_pt) in [(figs_pdf[0], 0.70_f64), (figs_pdf[1], 0.70_f64)] {
+            let vec_svg = &vectors[&fig.png.sha256_hex()];
+            let m = math_bank_core::svg_stroke::measure_primary_stroke(vec_svg).unwrap();
+            let paper_pt = m.primary_stroke_width * (fig.width_mm * 72.0 / 25.4 / m.view_width);
+            assert!((paper_pt - expected_pt).abs() < 0.01, "pdf paper_pt={paper_pt}");
+        }
+
+        // 2. DOCX rasterized PNG mode
+        let assets_docx = make_assets();
+        let mut doc_docx = build_doc(&assets_docx);
+        let (vectors_docx, report_docx) = assets_docx
+            .materialize_calibrated_svgs(&mut doc_docx, false, &|| false)
+            .unwrap();
+        assert!(vectors_docx.is_empty());
+        assert_eq!(report_docx["calibrated_variants"], 2);
+        assert_eq!(report_docx["skipped_variants"], 1);
+        let figs_docx: Vec<&Figure> = doc_docx.questions[0]
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Figure { value } => Some(value),
+                _ => None,
+            })
+            .collect();
+        // Same SVG at 30mm vs 50mm yields distinct calibrated high-res PNGs; logo matches raw resvg PNG.
+        assert_ne!(figs_docx[0].png.sha256(), figs_docx[1].png.sha256());
+        let raw_logo_png = math_bank_render::svg_to_print_png(&logo, &[]).unwrap();
+        assert_eq!(figs_docx[2].png.as_slice(), raw_logo_png.as_slice());
     }
     #[test]
     fn page_fit_native_fonts_reach_both_outputs(){
@@ -1131,7 +1454,6 @@ impl ExportService {
             let is_pdf_output = input.request.format == ExportFormat::Pdf;
             let metrics=CachedMetrics::new(Metrics{assets:&assets,fonts:&fonts},8192,2*1024*1024);
             let cancelled=||task.is_some_and(|t|t.cancelled());
-            if !is_pdf_output { assets.prepare_svgs(&cancelled)?; }
             let render_error=|error|if cancelled(){CoreError::Cancelled}else{invalid(error)};
             let mut document = ExportDocument::from_prepared_cancellable(
                 input,
@@ -1139,12 +1461,12 @@ impl ExportService {
                 env!("MATH_BANK_BUILD_REVISION"),
                 layout_spec,
                 &mut |source| {
-                    let loaded = if is_pdf_output {
-                        assets.pdf_figure_shared(source)
-                    } else {
-                        assets.png_shared(source)
-                    };
-                    loaded.map_err(|error| math_bank_render::RenderError::Invalid(error.to_string()))
+                    // Use fast exact-dimension SVG placeholders during layout; final
+                    // stroke-calibrated DOCX PNGs / PDF vectors are materialized after
+                    // page_fit settles every figure's physical width_mm × height_mm.
+                    assets
+                        .pdf_figure_shared(source)
+                        .map_err(|error| math_bank_render::RenderError::Invalid(error.to_string()))
                 },
                 Some(&metrics),
                 &mut |done,total|if let Some(task)=task{task.work("生成图文内容",30+(done*5/total.max(1))as u8,Some((done,total)));},
@@ -1165,6 +1487,9 @@ impl ExportService {
             }
             if let Some(task)=task{task.checkpoint()?;}
             let t_output_start = std::time::Instant::now();
+            let (vectors, stroke_report) =
+                assets.materialize_calibrated_svgs(&mut document, is_pdf_output, &cancelled)?;
+            report["stroke_calibration"] = stroke_report;
             let rendered_bytes = if input.request.format == ExportFormat::Docx {
                 if let Some(directory)=diagnostics{std::fs::write(directory.join("print.html"),math_bank_render::print_html_with_fonts(&document,&fonts.fonts).map_err(invalid)?)?;}
                 if let Some(task)=task{task.stage("写入Word文档",88);}
@@ -1179,7 +1504,6 @@ impl ExportService {
                 })?);
                 Vec::new()
             } else {
-                let vectors=assets.pdf_vectors()?;
                 report["pdf_quality"]=json!({"profile":"high-fidelity","vector_assets":vectors.len(),"svg_text":"outlined","raster_images":"original-pixels-lossless-PNG","downsample":false,"whole_page_rasterization":false});
                 let html = math_bank_render::print_html_with_vectors(&document, &fonts.fonts,&vectors)
                     .map_err(invalid)?;

@@ -95,9 +95,29 @@ fn cache_control_header(is_ok: bool, is_workspace: bool) -> &'static str {
     }
 }
 
+fn stroke_width_query(query: Option<&str>, is_svg: bool) -> Result<Option<u16>, CoreError> {
+    let Some(raw) = query else {
+        return Ok(None);
+    };
+    if !is_svg {
+        return Err(invalid("非SVG素材不允许附带线宽查询参数"));
+    }
+    let Some(digits) = raw.strip_prefix("sw=") else {
+        return Err(invalid("素材协议只允许受控线宽参数"));
+    };
+    if digits.is_empty() || digits.len() > 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid("线宽校准显示宽度无效"));
+    }
+    let width = digits.parse::<u16>().map_err(invalid)?;
+    if !(20..=4096).contains(&width) {
+        return Err(invalid("线宽校准显示宽度超出范围"));
+    }
+    Ok(Some(width))
+}
+
 pub(crate) fn respond(app:&tauri::AppHandle,label:&str,request:&tauri::http::Request<Vec<u8>>)->tauri::http::Response<Vec<u8>> {
     let result=(|| -> Result<(String,Vec<u8>,bool),CoreError> {
-        if label!="main" || request.method()!=tauri::http::Method::GET || request.uri().query().is_some() {
+        if label!="main" || request.method()!=tauri::http::Method::GET {
             return Err(invalid("素材协议只允许主窗口只读请求"));
         }
         let workspace=app.try_state::<std::sync::Arc<math_bank_core::Workspace>>().ok_or_else(||invalid("工作区尚未就绪"))?;
@@ -113,6 +133,7 @@ pub(crate) fn respond(app:&tauri::AppHandle,label:&str,request:&tauri::http::Req
                 (name, file, false)
             },
         };
+        let display_width_px = stroke_width_query(request.uri().query(), name.ends_with(".svg"))?;
         let bytes=asset_bytes(file)?;
         let path=format!("assets/{name}");
         if is_workspace {
@@ -124,6 +145,22 @@ pub(crate) fn respond(app:&tauri::AppHandle,label:&str,request:&tauri::http::Req
         } else {
             math_bank_render::validate_workspace_asset(&bytes, &path).map_err(invalid)?;
         }
+        let bytes = if let Some(width_px) = display_width_px {
+            let outcome = math_bank_core::svg_stroke::calibrate_svg_for_display_width_px(
+                &bytes,
+                f64::from(width_px),
+                math_bank_core::svg_stroke::TARGET_PREVIEW_STROKE_PX,
+            );
+            match outcome {
+                math_bank_core::svg_stroke::StrokeCalibrationOutcome::Calibrated {
+                    bytes: calibrated,
+                    ..
+                } => calibrated,
+                _ => bytes,
+            }
+        } else {
+            bytes
+        };
         let mime=match name.rsplit_once('.').unwrap().1 {"png"=>"image/png","webp"=>"image/webp","svg"=>"image/svg+xml","jpg"=>"image/jpeg","gif"=>"image/gif",_=>unreachable!()};
         Ok((mime.into(), bytes, is_workspace))
     })();
@@ -288,5 +325,16 @@ mod tests {
         remember_verified_workspace_asset(asset_cache_key(&name,a).unwrap());
         assert!(is_verified_workspace_asset(&asset_cache_key(&name,a).unwrap()));
         assert!(asset_cache_key(&name,b).is_err());
+    }
+
+    #[test]
+    fn stroke_width_query_accepts_only_bounded_svg_display_width() {
+        assert_eq!(stroke_width_query(None, true).unwrap(), None);
+        assert_eq!(stroke_width_query(None, false).unwrap(), None);
+        assert_eq!(stroke_width_query(Some("sw=224"), true).unwrap(), Some(224));
+        assert!(stroke_width_query(Some("sw=224"), false).is_err());
+        for bad in ["", "sw=", "sw=0", "sw=19", "sw=4097", "sw=-10", "sw=224&x=1", "path=C:/x", "sw=224.5"] {
+            assert!(stroke_width_query(Some(bad), true).is_err(), "{bad}");
+        }
     }
 }

@@ -171,7 +171,14 @@ export function MistakePracticePanel({mistakeId, original, basketIds, onAdd, onC
   const [refresh, setRefresh] = useState(0);
   const latest = useRef(0);
   const reload = () => setRefresh(count => count + 1);
-  useEffect(() => onQuestionsChanged(reload), []);
+  useEffect(
+    () =>
+      onQuestionsChanged((change) => {
+        if (change.taxonomy || change.curriculum || change.recommendations) return;
+        reload();
+      }),
+    [],
+  );
   useEffect(() => {
     const run = ++latest.current, controller = new AbortController();
     setLoadError(''); setList(null); setUpdateError('');
@@ -274,7 +281,13 @@ export function MistakePracticePanel({mistakeId, original, basketIds, onAdd, onC
               }}>恢复推荐</Button>}
           </div>)}
         </details>}
-        <RelatedPractice id={original.id} onOpen={onEditQuestion}/><CurriculumBrowse id={original.id} onOpen={onEditQuestion} onAdd={onAdd}/>
+        <RelatedPractice id={original.id} onOpen={onEditQuestion} />
+        <CurriculumBrowse
+          id={original.id}
+          onOpen={onEditQuestion}
+          onAdd={onAdd}
+          selected={[...basketIds]}
+        />
       </div>
     </Modal>
     {draft && <PracticeEditor original={original} draft={draft} onClose={() => setDraft(null)} onSaved={receive} onReload={reload} />}
