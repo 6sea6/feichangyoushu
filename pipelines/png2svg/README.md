@@ -7,7 +7,7 @@
 
 ## 课程包双路线
 
-[produce_figures.py](D:/agent/skills/create-math-data-package/scripts/produce_figures.py) 的 `init-plan` 和 `run` 复用 `run_png2svg_loop.run_item`、编译器、账号锁和单会话客户端。课程包可选 `--engine local-ai` 和 `--review-mode human`。下文单独运行 SVG 的参数与目录限制保持不变。课程包默认网页版 Neon，SVG 只自动放行 PASS，非数学彩图用 `COLOR_CLARIFY_PROMPT` 原图清晰化，失败只重复同一指令。可用 `--color-judge` 独立审查，保留原有标点和细开口；后轮低分辨率图不得覆盖前轮。详见[双路线命令与审批](D:/agent/skills/create-math-data-package/references/workflow.md#图片)。
+课程包制作技能脚本 `produce_figures.py` 的 `init-plan` 和 `run` 复用 `run_png2svg_loop.run_item`、编译器、账号锁和单会话客户端。课程包可选 `--engine local-ai` 和 `--review-mode human`。下文单独运行 SVG 的参数与目录限制保持不变。课程包默认网页版 Neon，SVG 只自动放行 PASS，非数学彩图用 `COLOR_CLARIFY_PROMPT` 原图清晰化，失败只重复同一指令。可用 `--color-judge` 独立审查，保留原有标点和细开口；后轮低分辨率图不得覆盖前轮。详见 `create-math-data-package` 技能工作流参考文档的“图片”章节。
 
 - 黑白数学图与彩色几何、网格、坐标、面积、拼图、户型、勾股树等默认走网页版 Neon `svg`。TikZ 全路径 SVG 用 xcolor 忠实保留彩线、箭头、点与均匀平填，黑白图不加色。
 - 非数学实景照片、3D 吉祥物、卡通漫画、水彩手绘插画、复杂渐变、金属或异形品牌图标默认走网页版 Neon `color` 零干预清晰化 → `prepare_candidate.py` 净白裁边 → `optimize_asset.py` WebP q=92。
@@ -15,7 +15,7 @@
 
 ## 环境与路径
 
-从 [开发根目录](D:/Lab/1) 启动，需要 MCP 虚拟环境、Pillow、完整的 TinyTeX 与 xeCJK、MuPDF、Edge、Node 和项目 SVGO。运行前先核实账号和模型并取得外发许可，下面两条运行命令会联网。见[账号与排障](D:/agent/skills/gemini-web/references/operations-and-troubleshooting.md)。
+从仓库根目录启动，需要 MCP 虚拟环境、Pillow、完整的 TinyTeX 与 xeCJK、MuPDF、Edge、Node 和项目 SVGO。运行前先核实账号和模型并取得外发许可，下面两条运行命令会联网（操作规程见本机 `gemini-web` 技能文档 `operations-and-troubleshooting.md`）。
 
 [tikz_compiler.py](tikz_compiler.py) 在导入时读取下表变量。显式设置最高优先级，请使用可信绝对路径。可执行文件其次用 shutil.which 搜索 PATH，最后回退旧位置。旧 T95 位于 scratch 下的 t95_png2svg_pilot/tmp，T96 为 t96_auto_loop_pilot。
 
@@ -25,7 +25,7 @@
 | PNG2SVG_EDGE | msedge.exe，回退 Program Files (x86) 中的 Edge |
 | PNG2SVG_MUTOOL | mutool.exe，回退 T95 的 mupdf-1.28.5-windows。缺失须另装 MuPDF 或指定可执行文件 |
 | PNG2SVG_TEXMFHOME | 宏包树目录，未设则优先兼容 T95 的 texmf，目录不存在时沿用 TeX 环境及发行版默认值 |
-| PNG2SVG_OPTIMIZER | optimize-svg.mjs，回退[项目优化器](D:/Lab/1/migration/svg-optimize/optimize-svg.mjs)，由 node 执行 |
+| PNG2SVG_OPTIMIZER | optimize-svg.mjs，回退[项目优化器](../../migration/svg-optimize/optimize-svg.mjs)，由 node 执行 |
 | PNG2SVG_PILOT | 仅离线夹具父目录，默认 T96，须在 scratch 内，生产目录由 --work-dir 指定 |
 
 ## 参数和示例
@@ -33,9 +33,9 @@
 在 PowerShell 先设置变量。将本次输入放入自选的 input 目录。--work-dir 必填且限指定 scratch 下，--html-out 必填，须为工作目录、scratch 或 qa/ 下的 .html。运行时临时文件、TeX 缓存和 Edge 配置置于工作目录的 runtime 内。
 
 ~~~powershell
-$python = 'D:/agent/mcp/gemini-web-mcp/.venv/Scripts/python.exe'
+$python = '<本机 gemini-web-mcp 虚拟环境>\Scripts\python.exe'
 $pipe = 'pipelines/png2svg'
-$scratch = 'F:/LAB/AGENT/antigravity/scratch'
+$scratch = '<独立 scratch 绝对路径>'
 $env:TEMP = $env:TMP = $scratch
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $job = "$scratch/png2svg_job"
@@ -63,7 +63,7 @@ $job = "$scratch/png2svg_job"
 - 批次并发支持 `--concurrency 1..6`（默认 `1`；稳态建议 `3`）：单 MCP 进程内部启动多个 Playwright 任务协程，同一题图的 Drawer/编译/Judge 严格顺序且按 `conversation_id` 加锁防串话；多槽有附件提交预约错峰 `20s`，限流后提高至至少 45 秒，本地 XeLaTeX/Edge 编译通过 asyncio.Lock 和 asyncio.to_thread串行避免共享 `edge-profile` 争用；任一槽位触发 `ProcessFile 1095` 会触发全槽位共享冷却，触发账号阻断（退出码 10）立即清空待启队列并写 `blocked.json`。
 - 退出码 10 和 blocked.json 表示硬停（含认证/配额阻断，以及 Gemini `ProcessFile` 限流 `BardErrorInfo 1095` 在 120s/240s 冷却退避后仍持续触发的情形）。为将 `ProcessFile` 调用量降低 ~73%，纯文本题干/TikZ 规范/上轮源码直接内联至提示词，每次 Drawer/Judge 仅上传 0–1 张图片（首轮 `source.png`，复审/修订 `compare.png`，同会话编译报错修订 0 附件）。原目录保留断点，原命令再次执行仍返回 10。检查账户与 MCP 状态由操作人员处理。程序不会切换账户、模型或代理。退出码 4 表示库 SHA-256 或 assets 文件数变化，同时硬停时优先返回 10。0 表示流程完成，未必全图 PASS。参数和未捕获异常另行报错。
 
-- [gemini_client.py](gemini_client.py) 覆盖子进程代理为 http://127.0.0.1:7890，worker 数同槽数，最小请求间隔单槽 12 秒、多槽 20 秒，日志 INFO，输入根为工作目录和输入父目录，输出限制在 runtime/gemini-outputs。提交立即返回，单槽查询等 90 秒，多槽立即查询并每 3 秒轮询。故障重试与会话回退见[客户端契约](D:/agent/skills/gemini-web/references/solidified-workflows.md#批处理契约)。
+- [gemini_client.py](gemini_client.py) 覆盖子进程代理为 http://127.0.0.1:7890，worker 数同槽数，最小请求间隔单槽 12 秒、多槽 20 秒，日志 INFO，输入根为工作目录和输入父目录，输出限制在 runtime/gemini-outputs。提交立即返回，单槽查询等 90 秒，多槽立即查询并每 3 秒轮询。故障重试与会话回退见本机 `gemini-web` 技能文档（`solidified-workflows.md`“批处理契约”）。
 
 ## 结果判读
 

@@ -1,9 +1,9 @@
 # V2 候选有向边离线精判（Edge Judging）作业规范
 
-本规范用于对 `feichang-math.exe retrieval candidates` 生成的 Top-12 有向候选对进行逐对数学精判，产出符合 `D:\Lab\1\content\retrieval.edges.schema.json` 的有向静态边 JSON。
+本规范用于对 `feichang-math.exe retrieval candidates` 生成的 Top-12 有向候选对进行逐对数学精判，产出符合 `content/retrieval.edges.schema.json` 的有向静态边 JSON。
 
 ## 1. 核心原则
-1. **逐对核读真实数学内容**：必须核对源题与候选题的完整题面（`source_semantic_text` / `pages`）、**双方解答（`solution_draft.html`）**、分问结构及所有几何批准原题图（位于 `D:\Lab\1\qa\v2_full_2160\work\ws_current\assets\`）。
+1. **逐对核读真实数学内容**：必须核对源题与候选题的完整题面（`source_semantic_text` / `pages`）、**双方解答（`solution_draft.html`）**、分问结构及所有几何批准原题图（位于 `<仓库根目录>\qa\v2_full_2160\work\ws_current\assets\`）。
 2. **绝不凭同章节/同词条/同宽桶直接给高分**：如“同属因式分解但一个是提公因式、一个是完全平方配方求参”，“同属等腰三角形但一个是分类讨论腰底、一个是三线合一证垂直”，必须严格区分！
 3. **精准绑定分问作用域（`source_scope`, `target_scope`）**：
    - `source_scope` 与 `target_scope` 必须存在于对应题目的合法分问列表中（单问题用 `"整题"`，多问题精准指明匹配的那一问，如 `"第（1）问"`、`"第（2）问"`）。
@@ -49,7 +49,7 @@
 
 ## 3. 交付前必跑原生自检命令
 ```powershell
-D:\Lab\1\dev-runtime\feichang-math.exe retrieval edges-validate --sidecar <OUT_JSON> --data-dir <隔离工作区>
+<仓库根目录>\dev-runtime\feichang-math.exe retrieval edges-validate --sidecar <OUT_JSON> --data-dir <隔离工作区>
 ```
 必须返回退出码 0 后再发 `worker_done`。
 

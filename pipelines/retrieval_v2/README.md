@@ -1,6 +1,6 @@
 # 全题库 V2 分波运行
 
-命令从 `D:\Lab\1\pipelines\retrieval_v2` 运行。默认 Python 已安装 Pillow。网页运行器按需切换到本机 gemini-web-mcp 的 Python 环境。工作区根目录可通过 `RETRIEVAL_V2_ROOT` 指定（默认 `qa/v2_full_2160`），选择和导出使用 `work/ro_ws`，基线及后续分类、边只导入 `work/ws_current`。
+命令从仓库的 `pipelines/retrieval_v2` 目录运行。默认 Python 已安装 Pillow。网页运行器按需切换到本机 gemini-web-mcp 的 Python 环境。工作区根目录可通过 `RETRIEVAL_V2_ROOT` 指定（默认 `qa/v2_full_2160`），选择和导出使用 `work/ro_ws`，基线及后续分类、边只导入 `work/ws_current`。
 
 [混合流水线](README_V3_HYBRID.md)列出 03b、05a、06 与 07 的实际调用和分工。源题 PNG 复绘另见[独立闭环](../png2svg/README.md)。两者共用开发根目录 `.build/.gemini_web.lock` 账号锁。
 

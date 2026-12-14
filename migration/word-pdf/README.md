@@ -1,19 +1,19 @@
 # Word 转 PDF 开发验收工具
 
-已在本机验证，输入项目导出的 `.docx`，由已安装的 **WPS Office** 实际分页并导出 PDF。使用32位 COM 自动化，在隐藏的独立进程中运行，不操作桌面、不点击窗口，无需手工“另存为 PDF”，也无需另装转换软件。
+已在 Windows + **WPS Office** 环境下验证，输入项目导出的 `.docx`，由已安装的 **WPS Office** 实际分页并导出 PDF。使用32位 COM 自动化，在隐藏的独立进程中运行，不操作桌面、不点击窗口，无需手工“另存为 PDF”，也无需另装转换软件。
 
 ## 调用
 
 在项目根目录运行：
 
 ```powershell
-& .\migration\convert-word-to-pdf.ps1 -DocumentPath 'D:\资料\试卷.docx' -OutputDirectory 'D:\Lab\1\qa\本次验收\word-render'
+& .\migration\convert-word-to-pdf.ps1 -DocumentPath '<绝对路径>\试卷.docx' -OutputDirectory '<仓库根目录>\qa\word-render'
 ```
 
 也可将一份 DOCX 拖到根目录 `Word转PDF.cmd`，或运行：
 
 ```cmd
-Word转PDF.cmd "D:\资料\试卷.docx" "D:\Lab\1\qa\本次验收\word-render"
+Word转PDF.cmd "<绝对路径>\试卷.docx" "<仓库根目录>\qa\word-render"
 ```
 
 不指定输出目录时，保存到项目 `.build\word-pdf\文件名-内容哈希\`。输出同名 `.pdf` 和 `.render.json`；后者记录真实引擎路径、版本、页数、公式/图片数量、源文件前后SHA256、只读状态及进程退出情况。
