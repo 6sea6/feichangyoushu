@@ -241,7 +241,12 @@ def flatten_tikz_svg(
 
 
 if __name__ == "__main__":
-    sample_dir = Path(r"D:\Lab\1\qa\ab_model_test\tikz_arm\rendered")
+    import sys
+
+    if len(sys.argv) < 2:
+        print("用法：python tikz_svg_flattener.py <SVG目录>", file=sys.stderr)
+        sys.exit(2)
+    sample_dir = Path(sys.argv[1])
     for p in sorted(sample_dir.glob("*.svg")):
         raw = p.read_text(encoding="utf-8")
         flat = flatten_tikz_svg(raw)

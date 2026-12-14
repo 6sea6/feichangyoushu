@@ -1,11 +1,25 @@
-﻿param([Parameter(Mandatory)][string]$OutputDirectory)
+﻿param(
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$InstallDirectory,
+    [string]$MinGWBin,
+    [switch]$Offline
+)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'installer-payload.ps1')
+. (Join-Path $PSScriptRoot 'gnu-workspace.ps1')
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 if (-not [IO.Path]::IsPathRooted($OutputDirectory) -or (Test-Path -LiteralPath $output)) {
     throw 'Use an absolute new output directory for this prototype installer.'
 }
+if ([string]::IsNullOrWhiteSpace($InstallDirectory)) {
+    $InstallDirectory = Join-Path $project 'qa\test-install-target'
+}
+if (-not [IO.Path]::IsPathRooted($InstallDirectory)) {
+    throw 'InstallDirectory must be an absolute path.'
+}
+$installRoot = [IO.Path]::GetFullPath($InstallDirectory)
+$resolvedMinGW = Resolve-MinGWBin -MinGWBin $MinGWBin
 $saved = @{}
 foreach ($name in @('PATH','CARGO_TARGET_DIR','RUSTUP_TOOLCHAIN','TAURI_CONFIG')) {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -18,47 +32,50 @@ $loader = Join-Path $project 'crates\desktop\resources\webview2-loader\WebView2L
 $expectedLoader = '8427b1fc58ec707813e5c0a51eb5d69397bb333250a7b891be4d3b123f1e0f1c'
 $started = [DateTime]::UtcNow
 [IO.Directory]::CreateDirectory($output) | Out-Null
-Push-Location $project
 try {
-    $env:PATH = 'C:\mingw64\bin;' + $env:PATH
-    $env:CARGO_TARGET_DIR = $target
-    $env:RUSTUP_TOOLCHAIN = '1.94.0-x86_64-pc-windows-gnu'
-    $configPath = Join-Path $project 'crates\desktop\tauri.test.conf.json'
-    $env:TAURI_CONFIG = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8
-    $config = $env:TAURI_CONFIG | ConvertFrom-Json
-    if ($config.identifier -ne 'cn.feichang.mathbank.test' -or
-        $config.mainBinaryName -ne 'feichang-math-test-install' -or
-        $config.bundle.windows.webviewInstallMode.type -ne 'offlineInstaller') {
-        throw 'Refusing a non-isolated or non-offline-installer configuration.'
-    }
-    & (Join-Path $PSScriptRoot 'preflight.ps1') -Toolchain gnu
-    if ((Get-FileHash -LiteralPath $loader).Hash.ToLowerInvariant() -ne $expectedLoader) {
-        throw 'Pinned GNU WebView2Loader resource changed.'
-    }
-    & (Join-Path $PSScriptRoot 'build-frontend.ps1') -Offline 2>&1 |
-        Tee-Object -FilePath (Join-Path $output 'frontend-build.log')
-    & (Join-Path $PSScriptRoot 'fetch-webview2.ps1')
-    & (Join-Path $PSScriptRoot 'vendor\build-tools\prepare-tools.ps1') -VerifyWebviewRedirect |
-        Set-Content -LiteralPath (Join-Path $output 'tool-inputs.json') -Encoding utf8
-    if ((Get-FileHash -LiteralPath $cli).Hash.ToLowerInvariant() -ne '81b408cd5e29a1770e6d35aa42dfa926e53c1c9d358c0d67e18875854dca1a87') {
-        throw 'Pinned Tauri CLI changed.'
-    }
-    $sourceCache = Join-Path $tools '.tauri'
-    $destinationCache = Join-Path $target '.tauri'
-    foreach ($file in Get-ChildItem -LiteralPath $sourceCache -File -Recurse) {
-        $relative = $file.FullName.Substring($sourceCache.Length).TrimStart('\')
-        $destination = Join-Path $destinationCache $relative
-        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
-        if (Test-Path -LiteralPath $destination) {
-            if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $destination).Hash) {
-                throw ('Existing tool cache differs: ' + $relative)
-            }
-        } else {
-            [IO.File]::Copy($file.FullName, $destination, $false)
+Invoke-GnuWorkspace -ProjectRoot $project -MinGWBin $resolvedMinGW -Action {
+    Push-Location $project
+    try {
+        $env:PATH = $resolvedMinGW + ';' + $env:PATH
+        $env:CARGO_TARGET_DIR = $target
+        $env:RUSTUP_TOOLCHAIN = '1.94.0-x86_64-pc-windows-gnu'
+        $configPath = Join-Path $project 'crates\desktop\tauri.test.conf.json'
+        $env:TAURI_CONFIG = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8
+        $config = $env:TAURI_CONFIG | ConvertFrom-Json
+        if ($config.identifier -ne 'cn.feichang.mathbank.test' -or
+            $config.mainBinaryName -ne 'feichang-math-test-install' -or
+            $config.bundle.windows.webviewInstallMode.type -ne 'offlineInstaller') {
+            throw 'Refusing a non-isolated or non-offline-installer configuration.'
         }
-    }
-    & rustup.exe run $env:RUSTUP_TOOLCHAIN cargo build -p math-bank-desktop --bin feichang-math --features test-install,custom-protocol --release --locked --offline 2>&1 |
-        Tee-Object -FilePath (Join-Path $output 'cargo-build.log')
+        & (Join-Path $PSScriptRoot 'preflight.ps1') -Toolchain gnu -MinGWBin $resolvedMinGW
+        if ((Get-FileHash -LiteralPath $loader).Hash.ToLowerInvariant() -ne $expectedLoader) {
+            throw 'Pinned GNU WebView2Loader resource changed.'
+        }
+        & (Join-Path $PSScriptRoot 'build-frontend.ps1') -Offline:$Offline 2>&1 |
+            Tee-Object -FilePath (Join-Path $output 'frontend-build.log')
+        & (Join-Path $PSScriptRoot 'fetch-webview2.ps1')
+        & (Join-Path $PSScriptRoot 'vendor\build-tools\prepare-tools.ps1') -VerifyWebviewRedirect |
+            Set-Content -LiteralPath (Join-Path $output 'tool-inputs.json') -Encoding utf8
+        if ((Get-FileHash -LiteralPath $cli).Hash.ToLowerInvariant() -ne '81b408cd5e29a1770e6d35aa42dfa926e53c1c9d358c0d67e18875854dca1a87') {
+            throw 'Pinned Tauri CLI changed.'
+        }
+        $sourceCache = Join-Path $tools '.tauri'
+        $destinationCache = Join-Path $target '.tauri'
+        foreach ($file in Get-ChildItem -LiteralPath $sourceCache -File -Recurse) {
+            $relative = $file.FullName.Substring($sourceCache.Length).TrimStart('\')
+            $destination = Join-Path $destinationCache $relative
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
+            if (Test-Path -LiteralPath $destination) {
+                if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $destination).Hash) {
+                    throw ('Existing tool cache differs: ' + $relative)
+                }
+            } else {
+                [IO.File]::Copy($file.FullName, $destination, $false)
+            }
+        }
+        Ensure-CargoLockedCache -Toolchain $env:RUSTUP_TOOLCHAIN -Offline:$Offline
+        & rustup.exe run $env:RUSTUP_TOOLCHAIN cargo build -p math-bank-desktop --bin feichang-math --features test-install,custom-protocol --release --locked --offline 2>&1 |
+            Tee-Object -FilePath (Join-Path $output 'cargo-build.log')
     if ($LASTEXITCODE -ne 0) { throw 'Test-channel application build failed.' }
     if ((Get-FileHash -LiteralPath $loader).Hash.ToLowerInvariant() -ne $expectedLoader) {
         throw 'Pinned GNU WebView2Loader changed.'
@@ -128,7 +145,7 @@ try {
         cargo_binary = 'feichang-math'
         installed_binary = 'feichang-math-test-install.exe'
         app_identifier = $config.identifier
-        permitted_install_directory = 'E:\实验\4'
+        permitted_install_directory = $installRoot
         executable = $executable
         executable_sha256 = (Get-FileHash -LiteralPath $executable).Hash.ToLowerInvariant()
         source_executable_sha256 = $payload.source_executable_sha256
@@ -145,7 +162,10 @@ try {
         completely_offline_build = $false
         signing = 'unsigned local prototype'
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'build-result.json') -Encoding utf8
+    } finally {
+        Pop-Location
+    }
+}
 } finally {
-    Pop-Location
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
 }

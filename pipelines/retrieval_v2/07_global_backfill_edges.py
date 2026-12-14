@@ -29,7 +29,6 @@ from math_text import html_to_readable
 from importlib import import_module
 
 _e05 = import_module("05a_run_neon_edges")
-MCP_PYTHON = _e05.MCP_PYTHON
 GLOBAL_DIR = ROOT / "global_backfill"
 FORMAL_DB = PROJECT / "dev-runtime/test-data/workspace/bank.sqlite3"
 
@@ -695,17 +694,13 @@ async def run_web_batches(todo: list[dict], docs_by_key: dict, profiles: dict, p
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
+    mcp_root, mcp_python = resolve_mcp_runtime()
     broot = run_dir / "neon_batches"
-    env = dict(os.environ)
-    env["GEMINI_MCP_PROXY"] = "http://127.0.0.1:7890"
-    env["GEMINI_MCP_WORKERS"] = "1"
-    env["GEMINI_MCP_MIN_INTERVAL"] = "9.0"
-    env["PYTHONUTF8"] = "1"
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env = mcp_stdio_env(GEMINI_MCP_WORKERS="1", GEMINI_MCP_MIN_INTERVAL="9.0")
     params = StdioServerParameters(
-        command=str(MCP_PYTHON),
+        command=str(mcp_python),
         args=["-m", "gemini_web_mcp", "serve"],
-        cwd=r"D:\agent\mcp\gemini-web-mcp",
+        cwd=str(mcp_root),
         env=env,
     )
 
@@ -905,7 +900,8 @@ def main() -> None:
         ]
         if todo:
             if importlib.util.find_spec("mcp") is None:
-                if Path(sys.executable).resolve() == MCP_PYTHON.resolve():
+                _, mcp_python = resolve_mcp_runtime()
+                if Path(sys.executable).resolve() == mcp_python.resolve():
                     raise RuntimeError("mcp dependency unavailable")
             else:
                 with lock(GEMINI_LOCK):
@@ -926,7 +922,10 @@ def main() -> None:
             return
 
     # Release the plan lock before handing execution to the MCP interpreter.
-    sys.exit(subprocess.call([MCP_PYTHON, "-B", "-X", "utf8", __file__, *sys.argv[1:]]))
+    _, mcp_python = resolve_mcp_runtime()
+    if not mcp_python.is_file():
+        raise RuntimeError(f"Configured GEMINI_WEB_MCP_PYTHON not found: {mcp_python}")
+    sys.exit(subprocess.call([str(mcp_python), "-B", "-X", "utf8", __file__, *sys.argv[1:]]))
 
 
 if __name__ == "__main__":

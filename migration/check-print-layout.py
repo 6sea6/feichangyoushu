@@ -35,6 +35,10 @@ def generate(root):
     root.mkdir(parents=True)
     workspace = root / "workspace"
     exe = PROJECT / "dev-runtime/feichang-math.exe"
+    if not exe.is_file():
+        raise FileNotFoundError(
+            f"Missing {exe}. Run: powershell -NoProfile -ExecutionPolicy Bypass -File migration/run-dev.ps1 -Build -Check"
+        )
     subprocess.run([exe, "course", "import", FIXTURE / "fixture.zip", "--data-dir", workspace,
                     "--report", root / "import.json"], check=True)
     ids = read_json(root / "import.json")["question_ids"]
@@ -58,14 +62,17 @@ def generate(root):
     env = dict(os.environ, MATH_BANK_EXPORT_QA_ROOT=str(root))
     command = """. ./migration/gnu-workspace.ps1
 Invoke-GnuWorkspace -ProjectRoot (Get-Location).Path -Action {
+    Ensure-CargoLockedCache -Toolchain $env:RUSTUP_TOOLCHAIN
     $env:TAURI_CONFIG=Get-Content -Raw -Encoding utf8 crates/desktop/tauri.dev.conf.json
-    cargo test -p math-bank-desktop --lib --locked --offline --features development inspect_workspace_export_requests -- --ignored
+    & rustup.exe run $env:RUSTUP_TOOLCHAIN cargo test -p math-bank-desktop --lib --locked --offline --features development inspect_workspace_export_requests -- --ignored
     if ($LASTEXITCODE) { throw 'Export fixture failed' }
 }"""
-    subprocess.run(["powershell", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'\n" + command],
+    subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                    "$ErrorActionPreference='Stop'\n" + command],
                    cwd=PROJECT, env=env, check=True)
     for profile in PROFILES:
-        subprocess.run(["powershell", "-NoProfile", "-File", PROJECT / "migration/convert-word-to-pdf.ps1",
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                        PROJECT / "migration/convert-word-to-pdf.ps1",
                         "-DocumentPath", root / f"service-exports/{profile}-docx.docx",
                         "-OutputDirectory", root / "wps"], check=True)
 

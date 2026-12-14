@@ -6,21 +6,21 @@
 
 ## 一、快速启动与日常开发
 
-> **首次克隆初始化**（完整步骤、MinGW 与离线缓存说明见 [CONTRIBUTING.md](CONTRIBUTING.md)）：
+> **首次克隆初始化**（一键探测/安装依赖及环境变量说明见 [CONTRIBUTING.md](CONTRIBUTING.md)）：
 > ```powershell
-> npm --prefix frontend ci
-> rustup toolchain install 1.94.0-x86_64-pc-windows-gnu --profile minimal
-> rustup.exe run 1.94.0-x86_64-pc-windows-gnu cargo fetch --locked
-> powershell -NoProfile -ExecutionPolicy Bypass -File migration\preflight.ps1 -Toolchain gnu
+> # 检查当前环境缺项（只读）
+> powershell -NoProfile -ExecutionPolicy Bypass -File migration\setup-dev.ps1 -CheckOnly
+> # 一键安装前端依赖并预热 Cargo 锁定缓存（未装 Rust GNU 工具链时可加 -InstallToolchain）
+> powershell -NoProfile -ExecutionPolicy Bypass -File migration\setup-dev.ps1 -InstallToolchain
 > ```
 
 | 场景 | 命令 / 入口 | 说明 |
 | --- | --- | --- |
-| **启动桌面开发版** | 双击根目录 [启动斐常有数.cmd](启动斐常有数.cmd) | 增量检查并编译 Rust 后端至 `dev-runtime/feichang-math.exe`，启动仅监听 `127.0.0.1:5173` 的 Vite 前端实时加载；前端保存即热更新，Rust 改动关闭窗口后重新双击 |
+| **启动桌面开发版** | 双击根目录 [启动斐常有数.cmd](启动斐常有数.cmd) | 增量检查并编译 Rust 后端至 `dev-runtime/feichang-math.exe`，启动仅监听 `127.0.0.1:5173` 的 Vite 前端实时加载；前端保存即热更新，Rust 改动关闭窗口后重新双击（首次缺缓存时自动拉取锁定依赖，加 `-Offline` 可严格离线） |
 | **仅启动前端 UI（不含后端）** | `npm --prefix frontend run dev` | 仅启动普通 Vite 开发服务用于纯前端界面调试，不加载 Rust 后端及桌面端配置 |
 | **显式构建 / 检查** | `powershell -NoProfile -ExecutionPolicy Bypass -File migration\run-dev.ps1 -Build [-Check]` | `-Build` 强制重编；追加 `-Check` 仅校验不启动窗口 |
 | **Word 隐藏真渲染验收** | `powershell -NoProfile -ExecutionPolicy Bypass -File migration\convert-word-to-pdf.ps1 -DocumentPath <绝对docx> -OutputDirectory <独立目录>` | 调用本机 WPS 隐藏独立进程转 PDF 并记录源哈希与引擎；也可直接拖放至 [Word转PDF.cmd](Word转PDF.cmd) |
-| **定向回归检查** | `powershell -NoProfile -ExecutionPolicy Bypass -File migration\check.ps1 -Module All`<br>（或 `pwsh -NoProfile -File migration/check.ps1 -Module All`） | 按需选 `State` / `Service` / `Core` / `Frontend` / `All`；Rust 单包测试用 `cargo test -p math-bank-core` / `math-bank-render` / `math-bank-desktop` |
+| **定向回归检查** | `powershell -NoProfile -ExecutionPolicy Bypass -File migration\check.ps1 -Module All`<br>或 `npm --prefix frontend run check:state` / `check:service` | 按需选 `State` / `Service` / `Core` / `Frontend` / `All`；手工运行 Rust 单包测试用 `rustup.exe run 1.94.0-x86_64-pc-windows-gnu cargo test -p math-bank-core` |
 | **发行安装包（仅明确授权时）** | `migration/build-personal-installer.ps1` | 需先按 [migration/webview2-installer.md](migration/webview2-installer.md) 锁定哈希获取微软离线 WebView2 安装器 |
 
 > **开发环境**：Windows 10/11 x64、Rust 1.94.0 GNU（MinGW-w64）、Node.js 20+、Python 3.12+（仅用于历史内容兼容工具、离线校验脚本与固化制作流水线，程序运行与排版导出不依赖 Python）。

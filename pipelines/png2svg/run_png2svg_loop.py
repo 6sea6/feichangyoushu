@@ -29,8 +29,7 @@ LOCK = compiler.PROJECT / ".build/.gemini_web.lock"
 
 @contextmanager
 def lock(path):
-    # Same exclusive PID-file protocol as pipelines/retrieval_v2/common.py, without its
-    # module-level redirection of tempfile to the D: drive.
+    # 与 pipelines/retrieval_v2/common.py 共用同一 PID 独占锁协议
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x", encoding="ascii") as handle:
         handle.write(str(os.getpid()))
@@ -46,8 +45,12 @@ def sha256(file):
 
 
 def bank_snapshot():
-    return {"bank_sha256": sha256(BANK / "bank.sqlite3"),
-            "asset_count": sum(path.is_file() for path in (BANK / "assets").rglob("*"))}
+    db_path = BANK / "bank.sqlite3"
+    if not db_path.is_file():
+        return {"bank_sha256": None, "asset_count": 0, "present": False}
+    assets_dir = BANK / "assets"
+    asset_count = sum(path.is_file() for path in assets_dir.rglob("*")) if assets_dir.is_dir() else 0
+    return {"bank_sha256": sha256(db_path), "asset_count": asset_count, "present": True}
 
 
 def load_items(args):

@@ -1,18 +1,25 @@
-param(
+﻿param(
     [ValidateSet('Test','Prototype','Candidate','Release')][string]$Mode = 'Test',
     [ValidateSet('msvc','gnu')][string]$Toolchain = 'gnu',
     [string]$OutputDirectory,
-    [switch]$Offline
+    [switch]$Offline,
+    [string]$MinGWBin
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if ($Mode -in @('Candidate','Release')) {
     if ($Toolchain -ne 'gnu') { throw '个人版安装包使用已锁定 GNU 路线。' }
     if (-not $OutputDirectory) { throw '安装包必须显式指定绝对输出目录。' }
-    & (Join-Path $PSScriptRoot 'build-personal-installer.ps1') -OutputDirectory $OutputDirectory -Candidate:($Mode -eq 'Candidate')
+    $installerParams = @{ OutputDirectory = $OutputDirectory; Candidate = ($Mode -eq 'Candidate'); Offline = [bool]$Offline }
+    if (-not [string]::IsNullOrWhiteSpace($MinGWBin)) { $installerParams.MinGWBin = $MinGWBin }
+    & (Join-Path $PSScriptRoot 'build-personal-installer.ps1') @installerParams
     return
 }
-& (Join-Path $PSScriptRoot 'preflight.ps1') -Toolchain $Toolchain
+if ($Toolchain -eq 'gnu' -and -not [string]::IsNullOrWhiteSpace($MinGWBin)) {
+    & (Join-Path $PSScriptRoot 'preflight.ps1') -Toolchain $Toolchain -MinGWBin $MinGWBin
+} else {
+    & (Join-Path $PSScriptRoot 'preflight.ps1') -Toolchain $Toolchain
+}
 $rustName = "1.94.0-x86_64-pc-windows-$Toolchain"
 $cargoArguments = @('--locked')
 if ($Offline) { $cargoArguments += '--offline' }
@@ -57,7 +64,7 @@ $checks = {
 }
 if($Toolchain -eq 'gnu'){
     . (Join-Path $PSScriptRoot 'gnu-workspace.ps1')
-    Invoke-GnuWorkspace -ProjectRoot $projectRoot -Action $checks
+    Invoke-GnuWorkspace -ProjectRoot $projectRoot -MinGWBin $MinGWBin -Action $checks
 }else{
     Push-Location $projectRoot
     try{& $checks}finally{Pop-Location}

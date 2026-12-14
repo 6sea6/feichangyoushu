@@ -2,11 +2,13 @@
 import argparse
 from contextlib import contextmanager, closing
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import sqlite3
 import subprocess
+import sys
 import tempfile
 
 PIPE = Path(__file__).resolve().parent
@@ -145,6 +147,54 @@ def render(paths, folder):
         for path in paths:
             name = path.stem+".png"
             (staging/name).replace(folder/name)
+
+def resolve_mcp_runtime():
+    """从环境变量或当前 Python 环境解析 gemini-web-mcp 根目录与解释器路径。"""
+    root_env = os.environ.get("GEMINI_WEB_MCP_ROOT", "").strip()
+    py_env = os.environ.get("GEMINI_WEB_MCP_PYTHON", "").strip()
+    if py_env:
+        mcp_python = Path(py_env).expanduser().resolve()
+        if root_env:
+            mcp_root = Path(root_env).expanduser().resolve()
+        elif len(mcp_python.parents) >= 3 and mcp_python.parents[1].name == ".venv":
+            mcp_root = mcp_python.parents[2]
+        else:
+            mcp_root = PROJECT
+        return mcp_root, mcp_python
+    if root_env:
+        mcp_root = Path(root_env).expanduser().resolve()
+        return mcp_root, mcp_root / ".venv/Scripts/python.exe"
+    if importlib.util.find_spec("mcp") is not None and importlib.util.find_spec("gemini_web_mcp") is not None:
+        return PROJECT, Path(sys.executable).resolve()
+    raise RuntimeError(
+        "未配置 gemini-web-mcp 运行环境；请设置环境变量 GEMINI_WEB_MCP_ROOT 或 GEMINI_WEB_MCP_PYTHON。"
+    )
+
+
+def maybe_reexec_mcp(script_file):
+    """当前环境缺少 mcp 时，自动切换到已配置的 MCP Python 解释器重入。"""
+    if importlib.util.find_spec("mcp") is not None:
+        return
+    _, mcp_python = resolve_mcp_runtime()
+    if Path(sys.executable).resolve() == mcp_python.resolve():
+        raise RuntimeError("mcp dependency unavailable")
+    if not mcp_python.is_file():
+        raise RuntimeError(f"Configured GEMINI_WEB_MCP_PYTHON not found: {mcp_python}")
+    sys.exit(subprocess.call([str(mcp_python), "-B", "-X", "utf8", str(script_file), *sys.argv[1:]]))
+
+
+def mcp_stdio_env(**overrides):
+    """构造 gemini-web-mcp 子进程环境变量，不强制硬编码代理端口。"""
+    env = dict(os.environ)
+    env.setdefault("GEMINI_MCP_WORKERS", "1")
+    env.setdefault("GEMINI_MCP_MIN_INTERVAL", "9.0")
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    for key, value in overrides.items():
+        if value is not None:
+            env[key] = str(value)
+    return env
+
 
 @contextmanager
 def lock(path):

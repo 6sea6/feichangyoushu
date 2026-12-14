@@ -15,18 +15,20 @@
 
 ## 环境与路径
 
-从仓库根目录启动，需要 MCP 虚拟环境、Pillow、完整的 TinyTeX 与 xeCJK、MuPDF、Edge、Node 和项目 SVGO。运行前先核实账号和模型并取得外发许可，下面两条运行命令会联网（操作规程见本机 `gemini-web` 技能文档 `operations-and-troubleshooting.md`）。
+从仓库根目录启动，需要配置好 `gemini-web-mcp` 虚拟环境（通过 `GEMINI_WEB_MCP_ROOT` 或 `GEMINI_WEB_MCP_PYTHON` 指定，如所在环境需要代理可设置 `GEMINI_MCP_PROXY`）、Pillow、完整的 TinyTeX 与 xeCJK、MuPDF、Edge、Node 和项目 SVGO（可通过 `MATH_BANK_SVGO_MODULE` 指定模块路径）。运行前先核实账号和模型并取得外发许可，下面两条运行命令会联网（操作规程见本机 `gemini-web` 技能文档 `operations-and-troubleshooting.md`）。
 
-[tikz_compiler.py](tikz_compiler.py) 在导入时读取下表变量。显式设置最高优先级，请使用可信绝对路径。可执行文件其次用 shutil.which 搜索 PATH，最后回退旧位置。旧 T95 位于 scratch 下的 t95_png2svg_pilot/tmp，T96 为 t96_auto_loop_pilot。
+[tikz_compiler.py](tikz_compiler.py) 在导入时读取下表变量。显式设置最高优先级，请使用可信绝对路径。可执行文件其次用 `shutil.which` 搜索 `PATH`，最后回退常见系统目录或 `PNG2SVG_SCRATCH` 下的工具树。默认 `SCRATCH` 为仓库忽略目录 `qa/png2svg_scratch`，其中 `t95_png2svg_pilot/tmp` 为兼容资源目录、`t96_auto_loop_pilot` 为默认离线夹具目录。
 
 | 环境变量 | 类型与发现规则 |
 |---|---|
-| PNG2SVG_TEX_BIN | 工具目录。自动查找 xelatex.exe 且要求同目录有 dvisvgm.exe，回退原用户目录的 CodexTikZ/TinyTeX/bin/windows |
-| PNG2SVG_EDGE | msedge.exe，回退 Program Files (x86) 中的 Edge |
-| PNG2SVG_MUTOOL | mutool.exe，回退 T95 的 mupdf-1.28.5-windows。缺失须另装 MuPDF 或指定可执行文件 |
-| PNG2SVG_TEXMFHOME | 宏包树目录，未设则优先兼容 T95 的 texmf，目录不存在时沿用 TeX 环境及发行版默认值 |
-| PNG2SVG_OPTIMIZER | optimize-svg.mjs，回退[项目优化器](../../migration/svg-optimize/optimize-svg.mjs)，由 node 执行 |
-| PNG2SVG_PILOT | 仅离线夹具父目录，默认 T96，须在 scratch 内，生产目录由 --work-dir 指定 |
+| PNG2SVG_SCRATCH | 临时根目录（默认 `<repo>/qa/png2svg_scratch`）。 |
+| PNG2SVG_TEX_BIN | 工具目录。依次探测 `PATH` 中同时包含 `xelatex.exe` 与 `dvisvgm.exe` 的目录、`%APPDATA%/TinyTeX/bin/windows`、`%LOCALAPPDATA%/TinyTeX/bin/windows` 与 `%LOCALAPPDATA%/CodexTikZ/TinyTeX/bin/windows`。 |
+| PNG2SVG_EDGE | `msedge.exe`，依次回退 `Program Files (x86)` 与 `Program Files` 中的 Microsoft Edge。 |
+| PNG2SVG_MUTOOL | `mutool.exe`，回退 `SCRATCH/t95_png2svg_pilot/tmp/mupdf-1.28.5-windows/mutool.exe`。缺失须另装 MuPDF 或指定可执行文件。 |
+| PNG2SVG_TEXMFHOME | 宏包树目录，未设则优先兼容 `SCRATCH/t95_png2svg_pilot/tmp/texmf`，目录不存在时沿用 TeX 环境及发行版默认值。 |
+| PNG2SVG_OPTIMIZER | `optimize-svg.mjs`，回退[项目优化器](../../migration/svg-optimize/optimize-svg.mjs)，由 `node` 执行（缺依赖时可配 `MATH_BANK_SVGO_MODULE`）。 |
+| PNG2SVG_PILOT | 仅离线夹具父目录，默认 `SCRATCH/t96_auto_loop_pilot`，须在 `SCRATCH` 内；生产目录由 `--work-dir` 指定。 |
+| GEMINI_WEB_MCP_ROOT / GEMINI_WEB_MCP_PYTHON | 指定本地 `gemini-web-mcp` 根目录或其 `.venv/Scripts/python.exe`；当前环境已安装 `gemini_web_mcp` 时可省略。 |
 
 ## 参数和示例
 
@@ -61,9 +63,9 @@ $job = "$scratch/png2svg_job"
 - 中断后原命令续跑。已完成的题和已落盘的阶段自动复用，模型、输入路径或内容、轮数或提示契约版本变更会拒绝使用旧断点。当前 MCP 的在途任务 ID 只存在服务进程内，重启后若明确返回 unknown task_id，脚本会保留原请求 ID 并重新提交该阶段一次。提交后、返回 ID 前若进程退出，服务端是否受理没有可查询的证据。
 - --force 归档并重跑已完成题，在途题仍使用原断点。遇到共享 `.build/.gemini_web.lock` 只核实 PID 和进程归属后再处理遗留锁。
 - 批次并发支持 `--concurrency 1..6`（默认 `1`；稳态建议 `3`）：单 MCP 进程内部启动多个 Playwright 任务协程，同一题图的 Drawer/编译/Judge 严格顺序且按 `conversation_id` 加锁防串话；多槽有附件提交预约错峰 `20s`，限流后提高至至少 45 秒，本地 XeLaTeX/Edge 编译通过 asyncio.Lock 和 asyncio.to_thread串行避免共享 `edge-profile` 争用；任一槽位触发 `ProcessFile 1095` 会触发全槽位共享冷却，触发账号阻断（退出码 10）立即清空待启队列并写 `blocked.json`。
-- 退出码 10 和 blocked.json 表示硬停（含认证/配额阻断，以及 Gemini `ProcessFile` 限流 `BardErrorInfo 1095` 在 120s/240s 冷却退避后仍持续触发的情形）。为将 `ProcessFile` 调用量降低 ~73%，纯文本题干/TikZ 规范/上轮源码直接内联至提示词，每次 Drawer/Judge 仅上传 0–1 张图片（首轮 `source.png`，复审/修订 `compare.png`，同会话编译报错修订 0 附件）。原目录保留断点，原命令再次执行仍返回 10。检查账户与 MCP 状态由操作人员处理。程序不会切换账户、模型或代理。退出码 4 表示库 SHA-256 或 assets 文件数变化，同时硬停时优先返回 10。0 表示流程完成，未必全图 PASS。参数和未捕获异常另行报错。
+- 退出码 10 和 blocked.json 表示硬停（含认证/配额阻断，以及 Gemini `ProcessFile` 限流 `BardErrorInfo 1095` 在 120s/240s 冷却退避后仍持续触发的情形）。为将 `ProcessFile` 调用量降低 ~73%，纯文本题干/TikZ 规范/上轮源码直接内联至提示词，每次 Drawer/Judge 仅上传 0–1 张图片（首轮 `source.png`，复审/修订 `compare.png`，同会话编译报错修订 0 附件）。原目录保留断点，原命令再次执行仍返回 10。检查账户与 MCP 状态由操作人员处理。程序不会切换账户、模型或代理。若本机未部署 `dev-runtime/test-data/workspace/bank.sqlite3`，`bank_snapshot()` 自动记录 `present: false` 而不报错；若已部署则记录库 SHA-256 与资产数校验，退出码 4 表示库或资产变化，同时硬停时优先返回 10。0 表示流程完成，未必全图 PASS。参数和未捕获异常另行报错。
 
-- [gemini_client.py](gemini_client.py) 覆盖子进程代理为 http://127.0.0.1:7890，worker 数同槽数，最小请求间隔单槽 12 秒、多槽 20 秒，日志 INFO，输入根为工作目录和输入父目录，输出限制在 runtime/gemini-outputs。提交立即返回，单槽查询等 90 秒，多槽立即查询并每 3 秒轮询。故障重试与会话回退见本机 `gemini-web` 技能文档（`solidified-workflows.md`“批处理契约”）。
+- [gemini_client.py](gemini_client.py) 沿用当前环境中已设置的 `GEMINI_MCP_PROXY`（不强制写入固定代理地址），worker 数同槽数，最小请求间隔单槽 12 秒、多槽 20 秒，日志 INFO，输入根为工作目录和输入父目录，输出限制在 runtime/gemini-outputs。提交立即返回，单槽查询等 90 秒，多槽立即查询并每 3 秒轮询。故障重试与会话回退见本机 `gemini-web` 技能文档（`solidified-workflows.md`“批处理契约”）。
 
 ## 结果判读
 

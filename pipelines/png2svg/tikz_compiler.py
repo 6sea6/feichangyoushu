@@ -15,8 +15,6 @@ from xml.etree import ElementTree as ET
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 PROJECT = Path(__file__).resolve().parents[2]
-SCRATCH = Path("F:/LAB/AGENT/antigravity/scratch")
-T95 = SCRATCH / "t95_png2svg_pilot/tmp"
 
 
 def _override(name):
@@ -24,8 +22,24 @@ def _override(name):
     return Path(value).expanduser().resolve() if value else None
 
 
+# 允许通过 PNG2SVG_SCRATCH 指定临时工作根目录，未设置时默认放在仓库忽略目录 qa/png2svg_scratch
+SCRATCH = _override("SCRATCH") or (PROJECT / "qa" / "png2svg_scratch").resolve()
+T95 = SCRATCH / "t95_png2svg_pilot/tmp"
+
+
 def _tool(name, executable, fallback):
     return _override(name) or Path(shutil.which(executable) or fallback).resolve()
+
+
+def _default_edge():
+    for env_key in ("ProgramFiles(x86)", "ProgramFiles"):
+        root = os.environ.get(env_key, "").strip()
+        if root:
+            candidate = Path(root) / "Microsoft/Edge/Application/msedge.exe"
+            if candidate.is_file():
+                return candidate
+    base = os.environ.get("ProgramFiles(x86)") or "C:/Program Files (x86)"
+    return Path(base) / "Microsoft/Edge/Application/msedge.exe"
 
 
 def _tex_bin():
@@ -35,12 +49,25 @@ def _tex_bin():
         directory = Path(exe).resolve().parent
         if (directory / "dvisvgm.exe").is_file():
             return directory
-    return Path("C:/Users/MSI-NB/AppData/Local/CodexTikZ/TinyTeX/bin/windows")
+    candidates = []
+    for env_key, sub in (
+        ("APPDATA", "TinyTeX/bin/windows"),
+        ("LOCALAPPDATA", "TinyTeX/bin/windows"),
+        ("LOCALAPPDATA", "CodexTikZ/TinyTeX/bin/windows"),
+    ):
+        base = os.environ.get(env_key, "").strip()
+        if base:
+            candidates.append(Path(base) / sub)
+    for candidate in candidates:
+        if (candidate / "xelatex.exe").is_file() and (candidate / "dvisvgm.exe").is_file():
+            return candidate.resolve()
+    fallback_base = os.environ.get("APPDATA", "").strip()
+    return ((Path(fallback_base) if fallback_base else Path.home()) / "TinyTeX/bin/windows").resolve()
 
 
 PILOT = _override("PILOT") or SCRATCH / "t96_auto_loop_pilot"
 TEX_BIN = _tex_bin()
-EDGE = _tool("EDGE", "msedge.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe")
+EDGE = _tool("EDGE", "msedge.exe", _default_edge())
 OPTIMIZER = _tool("OPTIMIZER", "optimize-svg.mjs", PROJECT / "migration/svg-optimize/optimize-svg.mjs")
 MUTOOL = _tool("MUTOOL", "mutool.exe", T95 / "mupdf-1.28.5-windows/mutool.exe")
 TEXMFHOME = _override("TEXMFHOME") or T95 / "texmf"

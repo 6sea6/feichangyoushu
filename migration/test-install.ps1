@@ -1,29 +1,50 @@
 ﻿param(
     [Parameter(Mandatory)][string]$BuildResult,
     [Parameter(Mandatory)][string]$ReportDirectory,
+    [string]$InstallDirectory,
     [switch]$KeepRunning,
     [switch]$ResumeInstalled
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'test-data-snapshot.ps1')
-$target = 'E:\实验\4'
 $reportRoot = [IO.Path]::GetFullPath($ReportDirectory)
 if (-not [IO.Path]::IsPathRooted($ReportDirectory) -or (Test-Path -LiteralPath $reportRoot)) { throw 'Use a new absolute report directory.' }
 $build = Get-Content -LiteralPath $BuildResult -Raw | ConvertFrom-Json
+$targetRaw = if (-not [string]::IsNullOrWhiteSpace($InstallDirectory)) { $InstallDirectory } else { [string]$build.permitted_install_directory }
+if ([string]::IsNullOrWhiteSpace($targetRaw) -or -not [IO.Path]::IsPathRooted($targetRaw)) { throw 'Install directory must be an absolute path.' }
+$target = [IO.Path]::GetFullPath($targetRaw)
 if ($build.status -ne 'built-test-installer-only' -or $build.app_identifier -ne 'cn.feichang.mathbank.test' -or
     $build.permitted_install_directory -ne $target) { throw 'Not the isolated local test installer.' }
 if ((Get-FileHash -LiteralPath $build.installer).Hash.ToLowerInvariant() -ne $build.installer_sha256) { throw 'Installer SHA256 mismatch.' }
-foreach ($directory in @('E:\','E:\实验',$target)) {
-    $item = Get-Item -LiteralPath $directory -Force
-    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw ('Unsafe install directory: ' + $directory) }
+# 自底向上校验目标安装目录及已存在父目录均非重解析点
+$currentDir = $target
+while ($currentDir) {
+    if (Test-Path -LiteralPath $currentDir) {
+        $item = Get-Item -LiteralPath $currentDir -Force
+        if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw ('Unsafe install directory: ' + $currentDir) }
+    }
+    $parentDir = [IO.Path]::GetDirectoryName($currentDir)
+    if (-not $parentDir -or $parentDir -eq $currentDir) { break }
+    $currentDir = $parentDir
 }
+[IO.Directory]::CreateDirectory($target) | Out-Null
 if (-not $ResumeInstalled -and @(Get-ChildItem -LiteralPath $target -Force).Count -ne 0) { throw 'Initial test installation requires an empty directory.' }
 $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\斐常有数测试版'
 if (-not $ResumeInstalled -and (Test-Path -LiteralPath $registry)) { throw 'A test application is already registered.' }
 if (-not $build.nsis_payload_sha256) { throw 'Verified NSIS payload identity is required.' }
 if (-not $build.webview2_loader_sha256 -or -not $build.resource_payload) { throw 'Pinned loader and resource inventory are required.' }
-$runtime = 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application\150.0.4078.65\msedgewebview2.exe'
-if (-not (Test-Path -LiteralPath $runtime)) { throw 'This local reuse test requires the previously tested Runtime; missing-Runtime installation needs a separate clean environment.' }
+# 自动探测本机已安装的 WebView2 Runtime 版本
+$runtimeCandidates = @()
+foreach ($progRoot in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+    if ($progRoot) {
+        $wvRoot = Join-Path $progRoot 'Microsoft\EdgeWebView\Application'
+        if (Test-Path -LiteralPath $wvRoot -PathType Container) {
+            $runtimeCandidates += Get-ChildItem -LiteralPath $wvRoot -Filter 'msedgewebview2.exe' -Recurse -ErrorAction SilentlyContinue
+        }
+    }
+}
+$runtime = ($runtimeCandidates | Sort-Object { $_.VersionInfo.FileVersion } -Descending | Select-Object -First 1).FullName
+if (-not $runtime -or -not (Test-Path -LiteralPath $runtime -PathType Leaf)) { throw 'This local reuse test requires an installed WebView2 Runtime (msedgewebview2.exe); missing-Runtime installation needs a separate clean environment.' }
 [IO.Directory]::CreateDirectory($reportRoot) | Out-Null
 $executable = Join-Path $target 'feichang-math-test-install.exe'
 $uninstaller = Join-Path $target 'uninstall.exe'
