@@ -15,8 +15,29 @@ pub(super) fn audit(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized))->Value{ba
 pub(crate) fn balanced_solution_reflow(before:&ExportDocument,after:&ExportDocument,m:&(impl PrintMetrics + ?Sized))->bool{
     balance::balanced_solution_reflow(before,after,m)
 }
+pub(super) fn recover_conditional_fill_pairs(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{
+    balance::recover_conditional_fill_pairs(d,m,office)
+}
+pub(super) fn adapt_on_figure_answers(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{
+    balance::adapt_on_figure_answers(d,m,office)
+}
+pub(super) fn recover_blank_tail_page(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{
+    balance::recover_blank_tail_page(d,m,office)
+}
+pub(super) fn recover_orphan_tail(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{
+    balance::recover_orphan_tail(d,m,office)
+}
 pub(super) fn expand_output_tail(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{
     balance::expand_output_tail(d,m,office)
+}
+pub(super) fn guard_blank_tail_boundary(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{
+    balance::guard_blank_tail_boundary(d,m,office)
+}
+pub(super) fn recover_answer_sections(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{
+    balance::recover_answer_sections(d,m,office)
+}
+pub(super) fn place_inline_short_single_figures(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{
+    balance::place_inline_short_single_figures(d,m,office)
 }
 pub(super) fn keep_shared_groups(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{balance::keep_shared_groups(d,m,office)}
 pub(super) fn balance_tail(d:&mut ExportDocument,original:&ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value{
@@ -262,13 +283,31 @@ fn measure_indexed(d:&ExportDocument,e:Entry,office:bool,m:&(impl PrintMetrics +
         if q.starts_new_page() {
             result.push(Unit::page_break());
         }
-        result.extend(measured_question_body_with_spec(q,i+1,!index.map_or_else(|| crate::short_flow::joins_after_flow(d,i), |idx| idx.starts[i].is_none() && idx.joins[i]),office,m,reserve_flow_reference,spec, !d.questions[e.first].keep_figure_group)?);
-        if include_tail || i + 1 < e.end || d.teacher {
-            super::append_working_lines(&mut result, q, d.teacher, answer_line_mm);
+        let right_fig_leading = office
+            && crate::box_contract::layout_right_figure_needs_question_leading_at(d, i);
+        let bind_tail = q.keep_trailing_answer_space
+            && d.student_front()
+            && q.kind == crate::QuestionKind::Solution
+            && q.answer_lines > 0;
+        result.extend(measured_question_body_with_options(
+            q,
+            i + 1,
+            !index.map_or_else(|| crate::short_flow::joins_after_flow(d, i), |idx| idx.starts[i].is_none() && idx.joins[i]),
+            office,
+            m,
+            reserve_flow_reference,
+            spec,
+            !d.questions[e.first].keep_figure_group,
+            right_fig_leading,
+            bind_tail,
+        )?);
+        if !bind_tail && (include_tail || i + 1 < e.end || d.inline_teacher()) {
+            super::append_working_lines(&mut result, q, d.inline_teacher(), answer_line_mm);
         }
-        if d.teacher {
+        if d.inline_teacher() {
             if let Some(a) = q.answer.as_ref().filter(|a| a.reviewed) {
-                result.extend(measured_blocks_with_spec(&a.blocks,body_width,reduction,1.,office,m,0.,reserve_flow_reference,spec)?);
+                let ans_reduction = a.spacing_reduction.max(reduction);
+                result.extend(measured_blocks_with_spec(&a.blocks,body_width,ans_reduction,1.,office,m,0.,reserve_flow_reference,spec)?);
             }
         }
     }
@@ -291,6 +330,10 @@ pub(crate) fn selection_question_body_with_spec(q:&ExportQuestion,number:usize,w
     measured_question_body_with_spec(q,number,with_leading,office,m,true,spec,true)
 }
 pub(super) fn measured_question_body_with_spec(q:&ExportQuestion,number:usize,with_leading:bool,office:bool,m:&(impl PrintMetrics + ?Sized),reserve_flow_reference:bool,spec:&PrintLayoutSpec,standalone:bool)->Option<Vec<Unit>>{
+    measured_question_body_with_options(q, number, with_leading, office, m, reserve_flow_reference, spec, standalone, false, false)
+}
+#[allow(clippy::too_many_arguments)]
+fn measured_question_body_with_options(q:&ExportQuestion,number:usize,with_leading:bool,office:bool,m:&(impl PrintMetrics + ?Sized),reserve_flow_reference:bool,spec:&PrintLayoutSpec,standalone:bool,right_figure_leading:bool,bind_tail:bool)->Option<Vec<Unit>>{
     let with_leading = with_leading && q.section_heading.is_none();
     let mut h = sha2::Sha256::new();
     use sha2::Digest;
@@ -306,11 +349,17 @@ pub(super) fn measured_question_body_with_spec(q:&ExportQuestion,number:usize,wi
         u8::from(q.tight_line_spacing),
         u8::from(q.trim_figure_tail),
         u8::from(q.keep_short_intro),
+        u8::from(q.allow_body_split),
+        u8::from(bind_tail),
         u8::from(q.kind == crate::QuestionKind::Solution),
         u8::from(with_leading),
         u8::from(office),
         u8::from(reserve_flow_reference),
+        u8::from(right_figure_leading),
     ]);
+    if bind_tail {
+        h.update([q.answer_lines]);
+    }
     if let Some(score) = q.score {
         h.update(crate::layout_spec::f64_bits(score).to_le_bytes());
     }
@@ -329,12 +378,56 @@ pub(super) fn measured_question_body_with_spec(q:&ExportQuestion,number:usize,wi
         let body_width = spec.body_width_mm();
         let reduction=q.spacing_reduction.max(if q.compact_spacing{spec.max_spacing_reduction_pct}else{0});
         let leading=if with_leading{(Spacing::reduced(reduction,office).leading_pt + f64::from(q.extra_leading_pt))*PT_MM}else{0.};
-        let body=q.numbered_body_blocks(number);
-        let inside=office&&matches!(body.first(),Some(Block::Table{value}) if value.role==TableRole::Layout&&value.rows.first().and_then(|r|r.first()).is_some_and(|c|matches!(c.content.first(),Some(Block::Paragraph{..}))));
+        let mut body = q.numbered_body_blocks(number);
+        if bind_tail {
+            body.push(Block::AnswerSpace { lines: q.answer_lines });
+        }
+        let reading_slice = if bind_tail {
+            body.as_slice()
+        } else {
+            crate::model::split_working_tail(&body).0
+        };
+        let inside=office&&matches!(reading_slice.first(),Some(Block::Table{value}) if value.role==TableRole::Layout&&value.rows.first().and_then(|r|r.first()).is_some_and(|c|matches!(c.content.first(),Some(Block::Paragraph{..}))));
+        let spacing=Spacing{reserve_flow_reference,tight_line_spacing:q.tight_line_spacing&&spec.allow_tight_line_spacing,right_figure_leading:if inside&&right_figure_leading{leading}else{0.},..Spacing::reduced(reduction,office)};
+        if q.allow_body_split && !bind_tail && standalone
+            && let Some(segments) = crate::box_contract::semantic_body_segments(reading_slice)
+        {
+            let mut all_units = Vec::new();
+            for (seg_idx, seg) in segments.iter().enumerate() {
+                let mut seg_units = Vec::new();
+                if seg_idx == 0 {
+                    seg_units.push(Unit::space(leading));
+                }
+                seg_units.extend(blocks_with_cell_leading_and_spec(
+                    seg,
+                    body_width,
+                    spacing,
+                    1.,
+                    &Reader(m, office),
+                    false,
+                    0.,
+                    spec,
+                    Some(q),
+                )?);
+                if let Some(mut row) = fitted_body(&seg_units, spec) {
+                    if office {
+                        keep_word_row_edges(&mut row, crate::box_contract::ends_in_docx_table(seg));
+                    }
+                    if row[1].height <= spec.usable_height_mm() {
+                        row[1].whole_body = false;
+                        all_units.extend(row);
+                    } else {
+                        all_units.extend(seg_units);
+                    }
+                } else {
+                    all_units.extend(seg_units);
+                }
+            }
+            return Some(all_units);
+        }
         let mut units=vec![];
         if !inside{units.push(Unit::space(leading));}
-        let spacing=Spacing{reserve_flow_reference,tight_line_spacing:q.tight_line_spacing&&spec.allow_tight_line_spacing,..Spacing::reduced(reduction,office)};
-        units.extend(blocks_with_cell_leading_and_spec(crate::model::split_working_tail(&body).0,body_width,spacing,1.,&Reader(m,office),false,
+        units.extend(blocks_with_cell_leading_and_spec(reading_slice,body_width,spacing,1.,&Reader(m,office),false,
             if inside{leading}else{0.},spec,Some(q))?);
         if q.trim_figure_tail {
             if office {
@@ -343,7 +436,7 @@ pub(super) fn measured_question_body_with_spec(q:&ExportQuestion,number:usize,wi
                 if let Some(last)=units.iter_mut().rev().find(|u|!u.space){if last.pictures>0{last.height=(last.height-Spacing::reduced(reduction,office).figure_after).max(0.);}}
             }else if let Some(last)=units.last_mut().filter(|u|u.space){last.height=0.;}
         }
-        let tail = word_question_row_tail(crate::model::split_working_tail(&body).0, office && standalone);
+        let tail = word_question_row_tail(reading_slice, office && standalone);
         Some(fitted_print_body(units, spec, tail))
     })?;
     with_section_heading(q, units, spec, &Reader(m, office))
@@ -355,8 +448,14 @@ pub(super) fn mark_fitting_bodies(d: &mut ExportDocument, m: &(impl PrintMetrics
         let units = if let Some(flow) = d.short_flows.iter().find(|flow| flow.first == i) {
             units_with_tail(d, Entry { first: i, end: i + flow.count }, office, m, false)
         } else {
-            measured_question_body_with_spec(&d.questions[i], i + 1, !crate::short_flow::joins_after_flow(d, i),
-                office, m, false, &d.layout_spec, true)
+            let right_fig_leading = office
+                && crate::box_contract::layout_right_figure_needs_question_leading_at(d, i);
+            let bind_tail = d.questions[i].keep_trailing_answer_space
+                && d.student_front()
+                && d.questions[i].kind == crate::QuestionKind::Solution
+                && d.questions[i].answer_lines > 0;
+            measured_question_body_with_options(&d.questions[i], i + 1, !crate::short_flow::joins_after_flow(d, i),
+                office, m, false, &d.layout_spec, true, right_fig_leading, bind_tail)
         };
         // The heading can require a separate page when a body fills an entire
         // sheet. The measured body itself still carries its keep contract.
@@ -405,7 +504,7 @@ pub(crate) fn initial(d: &ExportDocument, m: &(impl PrintMetrics + ?Sized)) -> O
             ),
             Unit::space(5.),
         ], usable, SAFE_BOTTOM)?;
-        if !d.teacher {
+        if d.student_front() {
             let text = vec![Inline::Text {
                 text: "姓名：____________　班级：____________　日期：____________".into(),
                 style: crate::TextStyle::Normal,
@@ -531,9 +630,12 @@ pub(crate) fn selection_picture_pages(d:&ExportDocument,m:&(impl PrintMetrics + 
 fn safe_blocks(bs: &[Block]) -> bool {
     bs.iter().all(|b| match b {
         Block::Paragraph { .. }
+        | Block::CalcStep { .. }
         | Block::Formula { .. }
         | Block::Figure { .. }
-        | Block::AnswerHeading { .. } | Block::Caption { .. } => true,
+        | Block::AnswerHeading { .. }
+        | Block::AnswerKey { .. }
+        | Block::Caption { .. } => true,
         Block::Table { value } => {
             if value.is_plain_calculation(){return true;}
             matches!(
@@ -550,7 +652,7 @@ fn safe_blocks(bs: &[Block]) -> bool {
     })
 }
 fn eligible(d: &ExportDocument, e: Entry,additional:bool) -> bool {
-    !d.teacher
+    d.student_front()
         && d.questions[e.first..e.end].iter().all(|q| {
             q.spacing_reduction == 0
                 && !q.compact_spacing

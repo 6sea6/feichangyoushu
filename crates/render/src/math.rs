@@ -58,6 +58,8 @@ pub enum Math {
         role: MathTokenKind,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         form: Option<OperatorForm>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stretchy: Option<bool>,
     },
     Fraction {
         numerator: Box<Math>,
@@ -108,6 +110,7 @@ impl Math {
             style: MathStyle::Italic,
             role: MathTokenKind::Identifier,
             form: None,
+            stretchy: None,
         }
     }
     pub fn upright(text: impl Into<String>) -> Self {
@@ -116,6 +119,7 @@ impl Math {
             style: MathStyle::Upright,
             role: MathTokenKind::Text,
             form: None,
+            stretchy: None,
         }
     }
 
@@ -184,12 +188,14 @@ impl Math {
                 style,
                 role,
                 form,
+                stretchy,
             } => {
                 1u8.hash(state);
                 text.hash(state);
                 (*style as u8).hash(state);
                 (*role as u8).hash(state);
                 form.map(|f| f as u8).hash(state);
+                stretchy.hash(state);
             }
             Self::Fraction {
                 numerator,
@@ -298,10 +304,19 @@ impl Math {
             return Err(RenderError::Invalid("公式嵌套超过64层".into()));
         }
         match self {
-            Self::Token { text, role, form, .. } => {
+            Self::Token {
+                text,
+                role,
+                form,
+                stretchy,
+                ..
+            } => {
                 validate_text(text)?;
                 if form.is_some() && *role != MathTokenKind::Operator {
                     return Err(RenderError::Invalid("MathML form 仅适用于运算符".into()));
+                }
+                if stretchy.is_some() && *role != MathTokenKind::Operator {
+                    return Err(RenderError::Invalid("MathML stretchy 仅适用于运算符".into()));
                 }
             }
             Self::Row { children } | Self::Fenced { children, .. } => {
@@ -389,9 +404,48 @@ impl Math {
         Ok(String::from_utf8(xml.finish()).expect("XML writer produces UTF-8"))
     }
 
+    pub(crate) fn to_mathml_with_trailing_punct(&self, punct: &str) -> Result<String> {
+        self.validate(0)?;
+        let mut xml = Xml::fragment();
+        xml.start("math", &[("xmlns", "http://www.w3.org/1998/Math/MathML")])?;
+        self.write_mathml_with_trailing_punct(&mut xml, punct)?;
+        xml.end("math")?;
+        Ok(String::from_utf8(xml.finish()).expect("XML writer produces UTF-8"))
+    }
+
+    fn write_mathml_with_trailing_punct(&self, xml: &mut Xml, punct: &str) -> Result<()> {
+        if let Self::Row { children } = self
+            && let Some((last, init)) = children.split_last()
+        {
+            xml.start("mrow", &[])?;
+            for child in init {
+                child.write_mathml(xml)?;
+            }
+            if matches!(last, Self::Row { children } if !children.is_empty()) {
+                last.write_mathml_with_trailing_punct(xml, punct)?;
+            } else {
+                xml.start("mrow", &[])?;
+                last.write_mathml(xml)?;
+                xml.start("mtext", &[("mathvariant", "normal")])?;
+                xml.text(punct)?;
+                xml.end("mtext")?;
+                xml.end("mrow")?;
+            }
+            xml.end("mrow")?;
+            return Ok(());
+        }
+        xml.start("mrow", &[])?;
+        self.write_mathml(xml)?;
+        xml.start("mtext", &[("mathvariant", "normal")])?;
+        xml.text(punct)?;
+        xml.end("mtext")?;
+        xml.end("mrow")?;
+        Ok(())
+    }
+
     fn write_mathml(&self, xml: &mut Xml) -> Result<()> {
         match self {
-            Self::Token { text, style, role, form } => {
+            Self::Token { text, style, role, form, stretchy } => {
                 let name = match role {
                     MathTokenKind::Identifier => "mi",
                     MathTokenKind::Number => "mn",
@@ -407,6 +461,9 @@ impl Math {
                     let mut attributes = vec![("mathvariant", variant)];
                     if let Some(glyph) = relation { attributes.push(("class", crate::fonts::relation_class(glyph))); }
                     if let Some(form) = form { attributes.push(("form", form.as_str())); }
+                    if let Some(stretchy) = stretchy {
+                        attributes.push(("stretchy", if *stretchy { "true" } else { "false" }));
+                    }
                     xml.start(name, &attributes)?;
                     let mut encoded = [0; 4];
                     xml.text(relation.map_or(part, |glyph| glyph.encode_utf8(&mut encoded)))?;
@@ -515,6 +572,39 @@ impl Math {
         Ok(())
     }
 
+    pub(crate) fn write_omml_with_trailing_punct(&self, xml: &mut Xml, punct: &str) -> Result<()> {
+        if let Self::Row { children } = self
+            && let Some((last, init)) = children.split_last()
+        {
+            for child in init {
+                child.write_omml(xml)?;
+            }
+            if matches!(last, Self::Row { children } if !children.is_empty()) {
+                return last.write_omml_with_trailing_punct(xml, punct);
+            }
+            xml.start("m:box", &[])?;
+            xml.start("m:boxPr", &[])?;
+            xml.empty("m:noBreak", &[("m:val", "1")])?;
+            xml.end("m:boxPr")?;
+            xml.start("m:e", &[])?;
+            last.write_omml(xml)?;
+            write_omml_trailing_punct_run(xml, punct)?;
+            xml.end("m:e")?;
+            xml.end("m:box")?;
+            return Ok(());
+        }
+        xml.start("m:box", &[])?;
+        xml.start("m:boxPr", &[])?;
+        xml.empty("m:noBreak", &[("m:val", "1")])?;
+        xml.end("m:boxPr")?;
+        xml.start("m:e", &[])?;
+        self.write_omml(xml)?;
+        write_omml_trailing_punct_run(xml, punct)?;
+        xml.end("m:e")?;
+        xml.end("m:box")?;
+        Ok(())
+    }
+
     pub(crate) fn write_omml(&self, xml: &mut Xml) -> Result<()> {
         match self {
             Self::Row { children } => {
@@ -523,37 +613,49 @@ impl Math {
                 }
             }
             Self::Token { text, style, .. } => {
-                for(text,family)in xml.font_runs(text){
-                xml.start("m:r", &[])?;
-                xml.start("m:rPr", &[])?;
-                if text.chars().all(|c| crate::relation_glyph(c).is_some()){xml.empty("m:nor",&[])?;}
-                xml.empty(
-                    "m:sty",
-                    &[(
-                        "m:val",
-                        if *style == MathStyle::Italic && !crate::fonts::upright_text_symbol(&text) {
-                            "i"
+                for (run_text, family) in xml.font_runs(text) {
+                    for (sub_text, is_han) in split_han_runs(&run_text) {
+                        xml.start("m:r", &[])?;
+                        xml.start("m:rPr", &[])?;
+                        if is_han || sub_text.chars().all(|c| crate::relation_glyph(c).is_some()) {
+                            xml.empty("m:nor", &[])?;
+                        }
+                        xml.empty(
+                            "m:sty",
+                            &[(
+                                "m:val",
+                                if !is_han
+                                    && *style == MathStyle::Italic
+                                    && !crate::fonts::upright_text_symbol(&sub_text)
+                                {
+                                    "i"
+                                } else {
+                                    "p"
+                                },
+                            )],
+                        )?;
+                        xml.end("m:rPr")?;
+                        xml.start("w:rPr", &[])?;
+                        let slot_font = if is_han {
+                            family.unwrap_or(xml.chinese_font)
                         } else {
-                            "p"
-                        },
-                    )],
-                )?;
-                xml.end("m:rPr")?;
-                xml.start("w:rPr", &[])?;
-                xml.empty(
-                    "w:rFonts",
-                    &[
-                        ("w:ascii", family.unwrap_or(xml.math_font)),
-                        ("w:hAnsi", family.unwrap_or(xml.math_font)),
-                        ("w:eastAsia", family.unwrap_or(xml.chinese_font)),
-                    ],
-                )?;
-                xml.empty("w:sz", &[("w:val", "21")])?;
-                xml.end("w:rPr")?;
-                xml.start("m:t", &[("xml:space", "preserve")])?;
-                xml.text(&text)?;
-                xml.end("m:t")?;
-                xml.end("m:r")?;
+                            family.unwrap_or(xml.math_font)
+                        };
+                        xml.empty(
+                            "w:rFonts",
+                            &[
+                                ("w:ascii", slot_font),
+                                ("w:hAnsi", slot_font),
+                                ("w:eastAsia", family.unwrap_or(xml.chinese_font)),
+                            ],
+                        )?;
+                        xml.empty("w:sz", &[("w:val", "21")])?;
+                        xml.end("w:rPr")?;
+                        xml.start("m:t", &[("xml:space", "preserve")])?;
+                        xml.text(&sub_text)?;
+                        xml.end("m:t")?;
+                        xml.end("m:r")?;
+                    }
                 }
             }
             Self::Fraction {
@@ -586,11 +688,19 @@ impl Math {
                 subscript,
                 superscript,
             } => {
+                let atomic_base = is_compact_atomic_script_base(base);
                 let name = match (subscript, superscript) {
                     (Some(_), Some(_)) => "m:sSubSup",
                     (Some(_), None) => "m:sSub",
                     _ => "m:sSup",
                 };
+                if atomic_base {
+                    xml.start("m:box", &[])?;
+                    xml.start("m:boxPr", &[])?;
+                    xml.empty("m:noBreak", &[("m:val", "1")])?;
+                    xml.end("m:boxPr")?;
+                    xml.start("m:e", &[])?;
+                }
                 xml.start(name, &[])?;
                 omml_slot(xml, "m:e", base)?;
                 if let Some(value) = subscript {
@@ -600,6 +710,10 @@ impl Math {
                     omml_slot(xml, "m:sup", value)?;
                 }
                 xml.end(name)?;
+                if atomic_base {
+                    xml.end("m:e")?;
+                    xml.end("m:box")?;
+                }
             }
             Self::Fenced {
                 open,
@@ -680,6 +794,117 @@ impl Math {
     }
 }
 
+fn write_omml_trailing_punct_run(xml: &mut Xml, punct: &str) -> Result<()> {
+    let body_sz = format!("{:.0}", xml.body_font_pt * 2.0);
+    let slot_font = if punct.is_ascii() {
+        xml.latin_font
+    } else {
+        xml.chinese_font
+    };
+    xml.start("m:r", &[])?;
+    xml.start("m:rPr", &[])?;
+    xml.empty("m:nor", &[])?;
+    xml.empty("m:sty", &[("m:val", "p")])?;
+    xml.end("m:rPr")?;
+    xml.start("w:rPr", &[])?;
+    xml.empty(
+        "w:rFonts",
+        &[
+            ("w:ascii", slot_font),
+            ("w:hAnsi", slot_font),
+            ("w:eastAsia", xml.chinese_font),
+        ],
+    )?;
+    xml.empty("w:sz", &[("w:val", &body_sz)])?;
+    xml.end("w:rPr")?;
+    xml.start("m:t", &[("xml:space", "preserve")])?;
+    xml.text(punct)?;
+    xml.end("m:t")?;
+    xml.end("m:r")?;
+    Ok(())
+}
+
+fn is_compact_atomic_script_base(base: &Math) -> bool {
+    fn flat_leaf_count(node: &Math) -> Option<usize> {
+        match node {
+            Math::Token { text, .. } => Some(text.chars().count().max(1)),
+            Math::Space { .. } => Some(1),
+            Math::Row { children } => {
+                let mut sum = 0usize;
+                for c in children {
+                    sum = sum.checked_add(flat_leaf_count(c)?)?;
+                    if sum > 8 {
+                        return None;
+                    }
+                }
+                Some(sum)
+            }
+            Math::Fraction { numerator, denominator } => {
+                let n = flat_leaf_count(numerator)?;
+                let d = flat_leaf_count(denominator)?;
+                (n + d <= 6).then_some(n.max(d) + 1)
+            }
+            Math::Radical { value, degree } => {
+                let v = flat_leaf_count(value)?;
+                let d = degree.as_deref().map_or(Some(0), flat_leaf_count)?;
+                (v + d <= 6).then_some(v + d + 1)
+            }
+            Math::Script { base, subscript, superscript } => {
+                let b = flat_leaf_count(base)?;
+                let sub = subscript.as_deref().map_or(Some(0), flat_leaf_count)?;
+                let sup = superscript.as_deref().map_or(Some(0), flat_leaf_count)?;
+                (b + sub + sup <= 6).then_some(b + sub + sup)
+            }
+            Math::Fenced { children, .. } => {
+                let mut sum = 2usize;
+                for c in children {
+                    sum = sum.checked_add(flat_leaf_count(c)?)?;
+                    if sum > 8 {
+                        return None;
+                    }
+                }
+                Some(sum)
+            }
+            _ => None,
+        }
+    }
+    match base {
+        Math::Fenced { open, close, .. }
+            if matches!((open.as_str(), close.as_str()), ("(", ")") | ("[", "]")) =>
+        {
+            flat_leaf_count(base).is_some_and(|n| n <= 8)
+        }
+        Math::Row { children } if (3..=5).contains(&children.len()) => {
+            let open = matches!(children.first(), Some(Math::Token { text, .. }) if matches!(text.as_str(), "(" | "["));
+            let close = matches!(children.last(), Some(Math::Token { text, .. }) if matches!(text.as_str(), ")" | "]"));
+            open && close && flat_leaf_count(base).is_some_and(|n| n <= 8)
+        }
+        _ => false,
+    }
+}
+
+fn is_han_char(character: char) -> bool {
+    matches!(
+        character as u32,
+        0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x323af
+    )
+}
+
+fn split_han_runs(text: &str) -> Vec<(String, bool)> {
+    let mut runs: Vec<(String, bool)> = Vec::new();
+    for character in text.chars() {
+        let han = is_han_char(character);
+        if let Some((last, last_han)) = runs.last_mut()
+            && *last_han == han
+        {
+            last.push(character);
+        } else {
+            runs.push((character.to_string(), han));
+        }
+    }
+    runs
+}
+
 fn mathml_operator(xml: &mut Xml, text: &str) -> Result<()> {
     xml.start("mo", &[("stretchy", "true")])?;
     xml.text(text)?;
@@ -753,10 +978,16 @@ pub fn parse_mathml(source: &str) -> Result<Math> {
                         attributes.insert(key, value);
                         continue;
                     }
+                    if key == "stretchy" {
+                        if tag == "mo" && matches!(value.as_str(), "true" | "false") {
+                            attributes.insert(key, value);
+                        }
+                        continue;
+                    }
                     if key.starts_with("xmlns")
                         || matches!(
                             key.as_str(),
-                            "display" | "data-math-role" | "encoding" | "stretchy" | "class"
+                            "display" | "data-math-role" | "encoding" | "class"
                         )
                     {
                         continue;
@@ -879,6 +1110,15 @@ fn convert(node: &ParsedNode, inherited: Option<MathStyle>) -> Result<Math> {
                 }),
                 role,
                 form: node.attributes.get("form").map(|value| OperatorForm::parse(value)).transpose()?,
+                stretchy: if role == MathTokenKind::Operator {
+                    node.attributes.get("stretchy").and_then(|v| match v.as_str() {
+                        "true" => Some(true),
+                        "false" => Some(false),
+                        _ => None,
+                    })
+                } else {
+                    None
+                },
             })
         }
         "math" | "mrow" | "mstyle" | "mtd" | "semantics" | "mpadded" => {
@@ -897,7 +1137,9 @@ fn convert(node: &ParsedNode, inherited: Option<MathStyle>) -> Result<Math> {
             }
             if node.tag=="mrow" && node.children.first().is_some_and(|n|n.tag=="mo"&&n.attributes.get("fence").is_some_and(|v|v=="true")) {
                 let first=&node.children[0];let last=node.children.last().unwrap();
-                let pair=matches!((first.text.as_str(),last.text.as_str()),("(",")")|("[","]")|("{","}")|("|","|")|("∥","∥"));
+                let explicit_fixed = first.attributes.get("stretchy").map(String::as_str) == Some("false")
+                    || last.attributes.get("stretchy").map(String::as_str) == Some("false");
+                let pair=!explicit_fixed && matches!((first.text.as_str(),last.text.as_str()),("(",")")|("[","]")|("{","}")|("|","|")|("∥","∥"));
                 let case=node.children.len()==2&&first.text=="{"&&last.tag=="mtable";
                 if pair||case {
                     let end=node.children.len()-usize::from(pair);
@@ -1141,6 +1383,7 @@ fn match_three_item_paren_label(open: &Math, num: &Math, close: &Math) -> Option
         text: open_text,
         role: open_role,
         form: open_form,
+        stretchy: open_stretchy,
         ..
     } = unwrap_single_row(open)
     else {
@@ -1153,6 +1396,7 @@ fn match_three_item_paren_label(open: &Math, num: &Math, close: &Math) -> Option
         text: close_text,
         role: close_role,
         form: close_form,
+        stretchy: close_stretchy,
         ..
     } = unwrap_single_row(close)
     else {
@@ -1175,18 +1419,21 @@ fn match_three_item_paren_label(open: &Math, num: &Math, close: &Math) -> Option
             style: MathStyle::Upright,
             role: *open_role,
             form: *open_form,
+            stretchy: *open_stretchy,
         },
         Math::Token {
             text: num_text.trim().to_owned(),
             style: MathStyle::Upright,
             role: MathTokenKind::Number,
             form: None,
+            stretchy: None,
         },
         Math::Token {
             text: close_text.trim().to_owned(),
             style: MathStyle::Upright,
             role: *close_role,
             form: *close_form,
+            stretchy: *close_stretchy,
         },
     ])
 }
@@ -1216,6 +1463,7 @@ fn match_single_paren_label(item: &Math) -> Option<Math> {
                     style: MathStyle::Upright,
                     role: MathTokenKind::Number,
                     form: None,
+                    stretchy: None,
                 }],
             })
         }
@@ -1223,6 +1471,7 @@ fn match_single_paren_label(item: &Math) -> Option<Math> {
             text,
             role,
             form: None,
+            stretchy,
             ..
         } => {
             let (fullwidth, digits) = parse_paren_number_token(text)?;
@@ -1236,6 +1485,7 @@ fn match_single_paren_label(item: &Math) -> Option<Math> {
                 style: MathStyle::Upright,
                 role: *role,
                 form: None,
+                stretchy: *stretchy,
             })
         }
         Math::Row { children } if children.len() == 3 => {
@@ -1270,6 +1520,7 @@ fn extract_trailing_equation_label(cell: &Math) -> Option<(Math, Math)> {
             text,
             role,
             form: None,
+            stretchy,
             ..
         } if is_enclosed_equation_label(text) => Some((
             end - 1,
@@ -1278,6 +1529,7 @@ fn extract_trailing_equation_label(cell: &Math) -> Option<(Math, Math)> {
                 style: MathStyle::Upright,
                 role: *role,
                 form: None,
+                stretchy: *stretchy,
             }],
         )),
         _ => None,

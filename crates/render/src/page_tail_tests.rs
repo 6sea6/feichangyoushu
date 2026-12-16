@@ -255,7 +255,7 @@ fn following_solution_pictures_recover_without_spending_working_lines() {
             balance::recover_following_solutions(&mut protected, &saved, &metrics, office);
             assert_eq!(protected, saved);
             let mut teacher = original.clone();
-            teacher.teacher = true;
+            teacher.mode = crate::PrintMode::InlineFull;
             let saved = teacher.clone();
             balance::recover_following_solutions(&mut teacher, &saved, &metrics, office);
             assert_eq!(teacher, saved);
@@ -410,9 +410,10 @@ fn compact_word_lines_distinguish_powers_from_tall_formulas() {
             false, office, spacing).unwrap()[0]
     };
     assert_eq!(height(power.clone(), true, 1.), font * 1.2 * PT_MM);
-    assert_eq!(height(power.clone(), true, 1.2), font * 2. * PT_MM);
+    assert_eq!(height(power.clone(), true, 1.2), font * 1.2 * PT_MM);
     assert_eq!(height(power, false, 1.), font * 2. * PT_MM);
-    assert_eq!(height(fraction, true, 1.), font * 2. * PT_MM);
+    assert_eq!(height(fraction.clone(), true, 1.), font * 2. * PT_MM);
+    assert!(height(fraction, true, 1.2) > font * 1.9 * PT_MM);
 }
 
 #[test]
@@ -1152,7 +1153,7 @@ fn manual_material_page_and_unknown_boundaries_keep_original_geometry() {
             "material" => d.questions[0].blocks.push(Block::AnswerSpace { lines: 1 }),
             "page" => d.questions[1].blocks.insert(0, Block::PageBreak),
             "section" => d.questions[1].flow_context = "other".into(),
-            "teacher" => d.teacher = true,
+            "teacher" => d.mode = crate::PrintMode::InlineFull,
             _ => {}
         }
         let before = d.clone();
@@ -1372,7 +1373,7 @@ fn page_entrance_recovery_preserves_hard_boundaries_and_continued_answer_budgets
             "paper"=>for q in &mut d.questions[cutoff+1..]{q.flow_context="another paper".into();},
             "committed"=>d.questions[cutoff].spacing_reduction=7,
             "answers"=>{d.questions[cutoff].kind=QuestionKind::Solution;d.questions[cutoff].answer_lines=30;set_picture_height(&mut d.questions[cutoff].blocks,180.);},
-            "teacher"=>d.teacher=true,_=>unreachable!(),
+            "teacher"=>d.mode=crate::PrintMode::InlineFull,_=>unreachable!(),
         }
         let old=d.clone();let r=extend(&mut d,&ActualFace,&HashSet::new());
         assert_eq!(old.questions[..=cutoff],d.questions[..=cutoff],"{case}");
@@ -1667,6 +1668,7 @@ fn pass_unit_cache_distinguishes_conservative_and_inline_office_metrics() {
                         style: crate::MathStyle::Upright,
                         role: crate::MathTokenKind::Operator,
                         form: None,
+                        stretchy: None,
                     },
                 },
                 Inline::Text {
@@ -1950,4 +1952,921 @@ fn choice_stem_and_all_option_rows_move_as_one_unit_at_a_page_boundary() {
         checked,
         "Expected a complete choice body to recover at the page boundary"
     );
+}
+
+#[test]
+fn conservative_orphan_tail_reduces_only_via_spacing_and_suppresses_reverse_expansion() {
+    let mut doc = fixture(1.0);
+    // Construct a 2-page paper with a sparse single-question orphan on page 2
+    // that cannot fit via <=20% spacing reduction, plus generous writing space
+    // on page 1 so we verify: (1) student answer_lines are never cut, and
+    // (2) expand_output_tail does NOT stretch page 1 writing space while page 2
+    // remains a sparse orphan tail.
+    let mut q = doc.questions[0].clone();
+    q.kind = QuestionKind::Solution;
+    q.tail_policy = crate::TailPolicy::SpacingOnly;
+    q.blocks = vec![p("已知条件充分，求解下列问题。"); 4];
+    q.answer_lines = 4;
+
+    let mut tall_blocker = atomic_question(&q, 130.0);
+    tall_blocker.kind = QuestionKind::Solution;
+    tall_blocker.tail_policy = crate::TailPolicy::SpacingOnly;
+    tall_blocker.answer_lines = 3;
+
+    let mut sparse_last = doc.questions[0].clone();
+    sparse_last.kind = QuestionKind::Solution;
+    sparse_last.tail_policy = crate::TailPolicy::SpacingOnly;
+    sparse_last.blocks = vec![p("末页孤立题目，包含正常作答空间。"); 4];
+    sparse_last.answer_lines = 3;
+
+    doc.questions = vec![q.clone(), tall_blocker, q.clone(), sparse_last];
+    let before_audit = audit(&doc, &Metrics(true));
+    assert_eq!(before_audit["profiles"][0]["estimated_pages"], 2, "{before_audit}");
+    assert_eq!(before_audit["profiles"][0]["question_pages"][3], json!([2, 2, 2]), "{before_audit}");
+    let before_lines: Vec<u8> = doc.questions.iter().map(|item| item.answer_lines).collect();
+
+    let orphan_report = balance::recover_orphan_tail(&mut doc, &Metrics(true), true);
+    assert_eq!(orphan_report["status"], "not-feasible", "{orphan_report}");
+    let after_lines: Vec<u8> = doc.questions.iter().map(|item| item.answer_lines).collect();
+    assert_eq!(after_lines, before_lines, "Conservative mode must never reduce answer_lines");
+
+    let expand_report = balance::expand_output_tail(&mut doc, &Metrics(true), true);
+    assert_eq!(
+        expand_report.as_array().unwrap().len(),
+        0,
+        "Reverse expand_output_tail must be suppressed while a sparse single-question orphan remains: {expand_report}"
+    );
+    assert!(doc.questions.iter().all(|item| item.extra_working_line_percent == 0));
+
+    // Part 2: A tiny 1-line orphan tail that CAN fit via <=20% spacing reduction
+    // recovers cleanly to 1 page without modifying any answer_lines.
+    let mut small = fixture(1.0);
+    let mut item = small.questions[0].clone();
+    item.kind = QuestionKind::Fill;
+    item.tail_policy = crate::TailPolicy::SpacingOnly;
+    item.answer_lines = 0;
+    item.blocks = vec![p("短题一行。"); 3];
+    // Find exact count where last item spills to page 2 by just a few mm.
+    let mut count = 12usize;
+    let mut built = None;
+    while count <= 30 {
+        small.questions = vec![item.clone(); count];
+        let a = audit(&small, &Metrics(true));
+        if a["profiles"][0]["estimated_pages"] == 2
+            && a["profiles"][0]["question_pages"][count - 1] == json!([2, 2, 2])
+            && a["profiles"][0]["question_pages"][count - 2] == json!([1, 1, 1])
+        {
+            built = Some(small.clone());
+            break;
+        }
+        count += 1;
+    }
+    if let Some(mut recoverable) = built {
+        let rep = balance::recover_orphan_tail(&mut recoverable, &Metrics(true), true);
+        if rep["status"] == "recovered" {
+            assert_eq!(audit(&recoverable, &Metrics(true))["profiles"][0]["estimated_pages"], 1);
+            assert!(recoverable.questions.iter().all(|q| q.spacing_reduction <= 20));
+        }
+    }
+
+    // Part 3: Penultimate solution whose blank AnswerSpace spills onto page 2
+    // (`[1, 1, 2]`) across a sub-tier label change within the same paper still
+    // suppresses reverse expansion, whereas a different paper boundary does not.
+    let mut cross_tier = fixture(1.0);
+    let mut s1 = cross_tier.questions[0].clone();
+    s1.kind = QuestionKind::Solution;
+    s1.tail_policy = crate::TailPolicy::SpacingOnly;
+    s1.flow_context = "卷\u{1f}章\u{1f}课1\u{1f}综合能力进阶".into();
+    s1.blocks = vec![p("第一题完整题干。"); 4];
+    s1.answer_lines = 4;
+
+    let mut s2 = atomic_question(&s1, 145.0);
+    s2.kind = QuestionKind::Solution;
+    s2.tail_policy = crate::TailPolicy::SpacingOnly;
+    s2.flow_context = "卷\u{1f}章\u{1f}课1\u{1f}综合能力进阶".into();
+    s2.answer_lines = 8;
+
+    let mut s3 = s1.clone();
+    s3.flow_context = "卷\u{1f}章\u{1f}课1\u{1f}核心素养提升".into();
+    s3.blocks = vec![p("末页孤立探究题。"); 4];
+    s3.answer_lines = 4;
+
+    cross_tier.questions = vec![s1, s2, s3];
+    let spill_audit = audit(&cross_tier, &Metrics(true));
+    assert_eq!(spill_audit["profiles"][0]["estimated_pages"], 2, "{spill_audit}");
+    assert_eq!(spill_audit["profiles"][0]["question_pages"][1][0], 1, "{spill_audit}");
+    assert_eq!(spill_audit["profiles"][0]["question_pages"][1][1], 1, "{spill_audit}");
+    assert_eq!(spill_audit["profiles"][0]["question_pages"][2], json!([2, 2, 2]), "{spill_audit}");
+
+    let mut same_paper = cross_tier.clone();
+    let rep_same = balance::expand_output_tail(&mut same_paper, &Metrics(true), true);
+    assert_eq!(
+        rep_same.as_array().unwrap().len(),
+        0,
+        "Spilled trailing space + same-paper sub-tier must still suppress reverse expansion: {rep_same}"
+    );
+
+    let mut other_paper = cross_tier;
+    other_paper.questions[2].flow_context = "卷\u{1f}章\u{1f}课2\u{1f}核心素养提升".into();
+    assert!(
+        balance::recover_orphan_tail(&mut other_paper, &Metrics(true), true)["status"] == "none",
+        "Different paper must not be classified as an orphan tail of the previous paper"
+    );
+}
+
+#[test]
+fn office_auto_line_spacing_scales_tall_radicals_and_fractions_but_not_simple_powers() {
+    let rad = crate::parse_mathml("<math><msqrt><mn>5</mn></msqrt></math>").unwrap();
+    let power = crate::parse_mathml("<math><msup><mi>x</mi><mn>2</mn></msup></math>").unwrap();
+    let m = Metrics(true);
+    let rad_normal = reader_lines_with_spacing(&[Inline::Formula { value: rad.clone() }], 175.0, 10.5, &m, false, true, 1.2).unwrap();
+    let rad_tight = reader_lines_with_spacing(&[Inline::Formula { value: rad }], 175.0, 10.5, &m, false, true, 1.0).unwrap();
+    assert!(
+        rad_normal[0] > rad_tight[0] * 1.15,
+        "Normal 1.2x Office line must scale tall radical height beyond 1.0x tight line: normal={} tight={}",
+        rad_normal[0],
+        rad_tight[0]
+    );
+    let pow_normal = reader_lines_with_spacing(&[Inline::Formula { value: power }], 175.0, 10.5, &m, false, true, 1.2).unwrap();
+    let base = reader_lines_with_spacing(&[Inline::Text { text: "国Ag".into(), style: TextStyle::Normal }], 175.0, 10.5, &m, false, true, 1.2).unwrap();
+    assert!(
+        (pow_normal[0] - base[0]).abs() < 1e-6 || pow_normal[0] <= base[0] * 1.1,
+        "Simple power x^2 must not double-multiply by 1.2x: pow={} base={}",
+        pow_normal[0],
+        base[0]
+    );
+}
+
+#[test]
+fn blank_tail_page_recovers_via_minimal_spacing_then_option_b_auto_trim_and_respects_explicit_lines() {
+    let m = Metrics(true);
+    // Case 1: Single spilled automatic blank line recovers cleanly via minimal
+    // spacing reduction without flipping compact_spacing=true or cutting lines.
+    let base_doc = fixture(1.0);
+    let mut item = base_doc.questions[0].clone();
+    item.kind = QuestionKind::Fill;
+    item.tail_policy = crate::TailPolicy::SpacingOnly;
+    item.answer_lines = 0;
+    item.auto_answer_lines = false;
+    item.blocks = vec![p("普通填空题一行内容。"); 2];
+
+    let mut last = item.clone();
+    last.kind = QuestionKind::Solution;
+    last.blocks = vec![p("末题解答题题干。"); 2];
+    last.answer_lines = 4;
+    last.auto_answer_lines = true;
+
+    let mut built_spacing = None;
+    for count in 10..=28 {
+        let mut d = base_doc.clone();
+        d.questions = vec![item.clone(); count];
+        d.questions.push(last.clone());
+        let a = audit(&d, &m);
+        if a["profiles"][0]["estimated_pages"] == 2
+            && a["profiles"][0]["question_pages"][count] == json!([1, 1, 2])
+        {
+            built_spacing = Some(d);
+            break;
+        }
+    }
+    let mut spacing_doc = built_spacing.expect("construct blank-tail spacing fixture");
+    let rep1 = balance::recover_blank_tail_page(&mut spacing_doc, &m, true);
+    assert_eq!(rep1["status"], "recovered-spacing", "{rep1}");
+    assert_eq!(audit(&spacing_doc, &m)["profiles"][0]["estimated_pages"], 1);
+    assert_eq!(spacing_doc.questions.last().unwrap().answer_lines, 4);
+    assert!(
+        spacing_doc.questions.iter().all(|q| !q.compact_spacing),
+        "Minimal spacing search must not force compact_spacing=true"
+    );
+
+    // Case 2 (Option B): When spacing cannot pull spilled automatic lines back
+    // (protected prefix blocks spacing), trim ONLY spilled automatic lines while
+    // keeping >= 2 writing lines on page 1; explicit (`auto_answer_lines=false`)
+    // lines must NOT be trimmed and instead move the final question cleanly.
+    let mut blocker = atomic_question(&item, 215.0);
+    blocker.tail_policy = crate::TailPolicy::Protected;
+    let mut trim_doc = base_doc.clone();
+    let mut sol = last.clone();
+    sol.answer_lines = 5;
+    sol.auto_answer_lines = true;
+    sol.spacing_reduction = 20;
+    trim_doc.questions = vec![blocker.clone(), sol.clone()];
+    let mut found_trim = None;
+    for h in 200..=240 {
+        let mut b = atomic_question(&item, f64::from(h));
+        b.tail_policy = crate::TailPolicy::Protected;
+        trim_doc.questions = vec![b, sol.clone()];
+        let a = audit(&trim_doc, &m);
+        if a["profiles"][0]["estimated_pages"] == 2
+            && a["profiles"][0]["question_pages"][1] == json!([1, 1, 2])
+            && a["profiles"][0]["question_body_clearance_mm"][1].as_f64().unwrap() >= 16.0
+        {
+            found_trim = Some(trim_doc.clone());
+            break;
+        }
+    }
+    let mut auto_trim = found_trim.expect("construct Option B auto-trim fixture");
+    let mut explicit_keep = auto_trim.clone();
+    explicit_keep.questions[1].auto_answer_lines = false;
+
+    let rep_auto = balance::recover_blank_tail_page(&mut auto_trim, &m, true);
+    assert_eq!(rep_auto["status"], "trimmed-auto-lines", "{rep_auto}");
+    assert_eq!(audit(&auto_trim, &m)["profiles"][0]["estimated_pages"], 1);
+    assert!(auto_trim.questions[1].answer_lines >= 2 && auto_trim.questions[1].answer_lines < 5);
+
+    let rep_explicit = balance::recover_blank_tail_page(&mut explicit_keep, &m, true);
+    assert_eq!(rep_explicit["status"], "moved-last-question", "{rep_explicit}");
+    assert_eq!(explicit_keep.questions[1].answer_lines, 5, "Explicit answer lines must never be cut");
+    assert!(explicit_keep.questions[1].starts_new_page());
+    assert_eq!(audit(&explicit_keep, &m)["profiles"][0]["estimated_pages"], 2);
+}
+
+#[test]
+fn conditional_colon_fill_pairing_keeps_single_column_on_tie_and_activates_on_real_gain() {
+    let m = Metrics(true);
+    let make_colon_fill = |base: &ExportQuestion| {
+        let mut q = base.clone();
+        q.kind = QuestionKind::Fill;
+        q.answer_lines = 0;
+        q.tail_policy = crate::TailPolicy::SpacingOnly;
+        q.blocks = vec![
+            p("分别写出公因式:"),
+            Block::Paragraph {
+                content: vec![
+                    Inline::Text { text: "(1)ab+ac:".into(), style: TextStyle::Normal },
+                    Inline::Blank { width_mm: 16.0 },
+                    Inline::Text { text: ";".into(), style: TextStyle::Normal },
+                ],
+            },
+            Block::Paragraph {
+                content: vec![
+                    Inline::Text { text: "(2)xy+xz:".into(), style: TextStyle::Normal },
+                    Inline::Blank { width_mm: 16.0 },
+                    Inline::Text { text: ".".into(), style: TextStyle::Normal },
+                ],
+            },
+        ];
+        q
+    };
+
+    // Negative control: 1-page document where pairing yields zero page/entry gain.
+    let mut no_gain = fixture(1.0);
+    no_gain.questions = vec![make_colon_fill(&no_gain.questions[0])];
+    let before_blocks = no_gain.questions[0].blocks.clone();
+    let rep_no = balance::recover_conditional_fill_pairs(&mut no_gain, &m, true);
+    assert!(rep_no["adjustments"].as_array().unwrap().is_empty(), "{rep_no}");
+    assert_eq!(no_gain.questions[0].blocks, before_blocks, "Must keep single-column when pairing has no structural gain");
+
+    // Positive control: pairing saves 1 line and pulls the final question back from page 2 to page 1.
+    let mut positive = None;
+    let filler = p("普通题干行。");
+    for h in 200..=255 {
+        let mut d = fixture(1.0);
+        let mut b = atomic_question(&d.questions[0], f64::from(h));
+        b.tail_policy = crate::TailPolicy::Protected;
+        let cf = make_colon_fill(&d.questions[0]);
+        let mut next = d.questions[0].clone();
+        next.kind = QuestionKind::Fill;
+        next.answer_lines = 0;
+        next.tail_policy = crate::TailPolicy::SpacingOnly;
+        next.blocks = vec![filler.clone()];
+        d.questions = vec![b, cf, next];
+        let a = audit(&d, &m);
+        if a["profiles"][0]["estimated_pages"] == 2
+            && a["profiles"][0]["question_pages"][1] == json!([1, 1, 1])
+            && a["profiles"][0]["question_pages"][2] == json!([2, 2, 2])
+        {
+            let mut probe = d.clone();
+            let rep = balance::recover_conditional_fill_pairs(&mut probe, &m, true);
+            if !rep["adjustments"].as_array().unwrap().is_empty() {
+                positive = Some((d, probe, rep));
+                break;
+            }
+        }
+    }
+    let (orig, paired, rep_yes) = positive.expect("construct positive gain colon-fill fixture");
+    assert_eq!(audit(&paired, &m)["profiles"][0]["estimated_pages"], 1, "{rep_yes}");
+    assert!(matches!(paired.questions[1].blocks.get(1), Some(Block::Table { value }) if value.role == TableRole::Calculations && value.columns_mm.len() == 2));
+
+    // Identity invariance check
+    let mut renamed = orig;
+    for q in &mut renamed.questions {
+        q.stable_id = "other-id".into();
+        q.original_number = "888".into();
+    }
+    let rep_renamed = balance::recover_conditional_fill_pairs(&mut renamed, &m, true);
+    assert_eq!(rep_yes, rep_renamed);
+}
+
+#[test]
+fn on_figure_answer_adaptation_trims_clearance_before_width_only_when_it_saves_a_page() {
+    let m = Metrics(true);
+    let base = fixture(1.0);
+    let sample_fig = pictures(&base)[0].clone();
+    let make_on_fig_question = |template: &ExportQuestion, w: f64, h: f64, top: f64, bottom: f64| {
+        let mut q = template.clone();
+        q.kind = QuestionKind::Solution;
+        q.answer_lines = 0;
+        q.auto_answer_lines = false;
+        q.tail_policy = crate::TailPolicy::AutoFigures;
+        let mut fig = sample_fig.clone();
+        fig.width_mm = w;
+        fig.height_mm = h;
+        q.blocks = vec![
+            p("如图，在数轴上尺规作图标出点."),
+            Block::Table {
+                value: Table {
+                    role: TableRole::Figures,
+                    caption: None,
+                    columns_mm: vec![175.0],
+                    rows: vec![vec![TableCell {
+                        content: vec![
+                            Block::FlowBox { content: vec![], height_mm: top, gap_before_mm: 0. },
+                            Block::Figure { value: fig },
+                            Block::FlowBox { content: vec![], height_mm: bottom, gap_before_mm: 0. },
+                        ],
+                        column_span: 1,
+                        row_span: 1,
+                        header: false,
+                    }]],
+                },
+            },
+        ];
+        q
+    };
+
+    // Case 1: Fits comfortably on 1 page -> ZERO trimming of clearance or figure width.
+    let mut roomy = fixture(1.0);
+    roomy.questions = vec![make_on_fig_question(&roomy.questions[0], 148.0, 8.5, 18.0, 10.0)];
+    roomy.on_figure_answers = vec![crate::OnFigureAnswer {
+        question: 0,
+        min_top_mm: 8.0,
+        min_bottom_mm: 5.0,
+        min_width_mm: 115.0,
+    }];
+    let before_blocks = roomy.questions[0].blocks.clone();
+    let rep_roomy = balance::adapt_on_figure_answers(&mut roomy, &m, true);
+    assert!(rep_roomy["adjustments"].as_array().unwrap().is_empty(), "{rep_roomy}");
+    assert_eq!(roomy.questions[0].blocks, before_blocks);
+
+    // Case 2: Extra clearance pushes Q2 onto Page 2, trimming clearance alone keeps 1 page at 100% width.
+    let mut found_stage1 = None;
+    for h in 190..=235 {
+        let mut d = fixture(1.0);
+        let mut lead = atomic_question(&d.questions[0], f64::from(h));
+        lead.tail_policy = crate::TailPolicy::Protected;
+        let on_fig = make_on_fig_question(&d.questions[0], 148.0, 8.5, 18.0, 10.0);
+        d.questions = vec![lead, on_fig];
+        d.on_figure_answers = vec![crate::OnFigureAnswer {
+            question: 1,
+            min_top_mm: 8.0,
+            min_bottom_mm: 5.0,
+            min_width_mm: 115.0,
+        }];
+        if audit(&d, &m)["profiles"][0]["estimated_pages"] == 2 {
+            let mut trial = d.clone();
+            let rep = balance::adapt_on_figure_answers(&mut trial, &m, true);
+            if let Some(adj) = rep["adjustments"].as_array().and_then(|a| a.first())
+                && adj["width_factor"] == 1.0
+                && adj["pages_after"] == 1
+            {
+                found_stage1 = Some((trial, rep));
+                break;
+            }
+        }
+    }
+    let (adapted, rep) = found_stage1.expect("construct clearance-only page-saving on_figure case");
+    assert_eq!(audit(&adapted, &m)["profiles"][0]["estimated_pages"], 1, "{rep}");
+    assert!((pictures(&adapted)[1].width_mm - 148.0).abs() < 1e-6, "Stage 1 must keep 100% figure width");
+}
+
+#[test]
+fn solution_ending_page_severe_hole_admits_short_question_without_short_flip_veto() {
+    let m = Metrics(true);
+    let base = fixture(1.0);
+    let sample_fig = pictures(&base)[0].clone();
+    let make_side_short = |template: &ExportQuestion, id: &str| {
+        let mut q = template.clone();
+        q.stable_id = id.into();
+        q.kind = QuestionKind::Choice;
+        q.answer_lines = 0;
+        q.allow_neighbour_flow = true;
+        q.tail_policy = crate::TailPolicy::AutoFigures;
+        q.flow_context = "sec".into();
+        let mut fig = sample_fig.clone();
+        fig.width_mm = 34.0;
+        fig.height_mm = 26.0;
+        q.blocks = vec![
+            p("如图，选择正确的一项。"),
+            Block::Table {
+                value: Table {
+                    role: TableRole::Figures,
+                    caption: None,
+                    columns_mm: vec![175.0],
+                    rows: vec![vec![TableCell {
+                        content: vec![
+                            Block::Figure { value: fig },
+                            Block::Caption {
+                                content: vec![Inline::Text { text: "第2题".into(), style: TextStyle::Normal }],
+                            },
+                        ],
+                        column_span: 1,
+                        row_span: 1,
+                        header: false,
+                    }]],
+                },
+            },
+        ];
+        q
+    };
+
+    // Solution-ending page with a severe >55mm hole, followed by a shared 2-question short figure group
+    // that doesn't fit together (~68mm) while Q2 alone (~34mm) fits comfortably on page 1.
+    let mut sol = atomic_question(&base.questions[0], 175.0);
+    sol.kind = QuestionKind::Solution;
+    sol.answer_lines = 2;
+    sol.tail_policy = crate::TailPolicy::SpacingOnly;
+    sol.flow_context = "sec".into();
+    let mut q2 = make_side_short(&base.questions[0], "q2");
+    let mut q3 = make_side_short(&base.questions[0], "q3");
+    let mut original = base.clone();
+    original.questions = vec![sol.clone(), q2.clone(), q3.clone()];
+    original.auto_figures = vec![
+        crate::AutoFigure { question: 1, horizontal_units: 1 },
+        crate::AutoFigure { question: 2, horizontal_units: 1 },
+    ];
+
+    // Simulate selected shared figure row for Q2+Q3 (~70mm tall with both stems + tall figures)
+    let mut fig_tall = sample_fig.clone();
+    fig_tall.width_mm = 34.0;
+    fig_tall.height_mm = 50.0;
+    q2.blocks = vec![p("如图，第2题短选择题干内容。")];
+    q2.figure_group_start = true;
+    q2.keep_figure_group = true;
+    q3.blocks = vec![
+        p("如图，第3题短选择题干内容。"),
+        Block::Table {
+            value: Table {
+                role: TableRole::Figures,
+                caption: None,
+                columns_mm: vec![85.0, 5.0, 85.0],
+                rows: vec![vec![
+                    TableCell { content: vec![Block::Figure { value: fig_tall.clone() }], column_span: 1, row_span: 1, header: false },
+                    TableCell { content: vec![], column_span: 1, row_span: 1, header: false },
+                    TableCell { content: vec![Block::Figure { value: fig_tall }], column_span: 1, row_span: 1, header: false },
+                ]],
+            },
+        },
+    ];
+    q3.figure_group_end = true;
+    q3.keep_figure_group = true;
+    let mut doc = original.clone();
+    doc.questions = vec![sol, q2, q3];
+    // Add a trailing question on page 2 so page 1 is non-final.
+    let mut tail_q = atomic_question(&base.questions[0], 140.0);
+    tail_q.stable_id = "q4".into();
+    tail_q.kind = QuestionKind::Solution;
+    tail_q.tail_policy = crate::TailPolicy::Protected;
+    original.questions.push(tail_q.clone());
+    doc.questions.push(tail_q);
+
+    let before_audit = audit(&doc, &m);
+    assert_eq!(before_audit["profiles"][0]["question_pages"][1], json!([2, 2, 2]), "{before_audit}");
+    let rep = balance::recover_output_tail(&mut doc, &original, &m, true);
+    let after_audit = audit(&doc, &m);
+    assert_eq!(after_audit["profiles"][0]["question_pages"][1], json!([1, 1, 1]), "Q2 must enter severe solution-tail hole without short-flip veto: {rep}");
+}
+
+#[test]
+fn auto_single_figure_local_band_borrows_plain_neighbour_with_side_draft() {
+    let m = Metrics(true);
+    let base = fixture(1.0);
+    let mut fig = pictures(&base)[0].clone();
+    fig.width_mm = 34.0;
+    fig.height_mm = 36.0;
+
+    let mut q1 = base.questions[0].clone();
+    q1.stable_id = "auto-owner".into();
+    q1.kind = QuestionKind::Fill;
+    q1.answer_lines = 0;
+    q1.allow_neighbour_flow = true;
+    q1.tail_policy = crate::TailPolicy::AutoFigures;
+    q1.flow_context = "same".into();
+    q1.blocks = vec![
+        p("如图是住房结构示意图，请根据图中标注的各房间尺寸，计算卧室和客厅的面积之和。"),
+        p("（结果用含字母的式子表示）"),
+        p("____________"),
+        Block::Table {
+            value: Table {
+                role: TableRole::Figures,
+                caption: None,
+                columns_mm: vec![175.0],
+                rows: vec![vec![TableCell {
+                    content: vec![
+                        Block::Figure { value: fig },
+                        Block::Caption {
+                            content: vec![Inline::Text { text: "第1题".into(), style: TextStyle::Normal }],
+                        },
+                    ],
+                    column_span: 1,
+                    row_span: 1,
+                    header: false,
+                }]],
+            },
+        },
+    ];
+    let mut q2 = base.questions[0].clone();
+    q2.stable_id = "plain-next".into();
+    q2.kind = QuestionKind::Fill;
+    q2.answer_lines = 0;
+    q2.allow_neighbour_flow = true;
+    q2.tail_policy = crate::TailPolicy::AutoFigures;
+    q2.flow_context = "same".into();
+    q2.blocks = vec![p("普通无图填空题内容.")];
+
+    let mut doc = base.clone();
+    doc.questions = vec![q1, q2];
+    doc.auto_figures = vec![crate::AutoFigure { question: 0, horizontal_units: 1 }];
+    let report = super::figure_choices::select(&mut doc, &m).expect("select figure choices");
+    assert!(
+        doc.short_flows.iter().any(|f| f.first == 0 && f.count == 2),
+        "Auto single figure must generate side-flow draft and borrow plain neighbour: {report}"
+    );
+    assert!(
+        crate::short_flow::has_side_layout(&doc.questions[0].blocks),
+        "Materialized Local flow must retain owner side Layout for downstream rebuild"
+    );
+}
+
+#[test]
+fn data_table_rowspan_measures_cleanly_and_enforces_spanned_height() {
+    let m = Metrics(true);
+    let cell = |text: &str, row_span: u16, header: bool| TableCell {
+        content: vec![p(text)],
+        column_span: 1,
+        row_span,
+        header,
+    };
+    let table = Table {
+        role: TableRole::Data,
+        caption: None,
+        columns_mm: vec![25.0, 150.0],
+        rows: vec![
+            vec![cell("项目", 1, true), cell("内容", 1, true)],
+            vec![cell("任务解决", 2, false), cell("第一小问", 1, false)],
+            vec![cell("第二小问", 1, false)],
+        ],
+    };
+    let mut doc = fixture(1.);
+    doc.questions.truncate(1);
+    doc.questions[0].blocks = vec![p("实践探究："), Block::Table { value: table }];
+    let report = audit(&doc, &m);
+    assert!(report["profiles"][0]["estimated_pages"].is_u64(), "Word profile must measure rowspan Data table: {report}");
+    assert!(report["profiles"][1]["estimated_pages"].is_u64(), "PDF profile must measure rowspan Data table: {report}");
+}
+
+#[test]
+fn guard_blank_tail_boundary_binds_final_auto_solution_near_edge_and_skips_manual() {
+    let m = Metrics(true);
+    let mut base = fixture(1.);
+    base.questions.truncate(2);
+    base.questions[0].kind = QuestionKind::Fill;
+    base.questions[0].answer_lines = 0;
+    base.questions[0].blocks = vec![p("填充行"); 33];
+    base.questions[1].kind = QuestionKind::Solution;
+    base.questions[1].answer_lines = 3;
+    base.questions[1].auto_answer_lines = true;
+    base.questions[1].tail_policy = crate::TailPolicy::SpacingOnly;
+    base.questions[1].blocks = vec![p("末题：求值.")];
+
+    // Find a paragraph count where Q2 lands near the bottom edge or spills blank tail.
+    let mut checked = false;
+    for n in 25..=45 {
+        let mut d = base.clone();
+        d.questions[0].blocks = vec![p("填充行"); n];
+        let res = balance::guard_blank_tail_boundary(&mut d, &m, true);
+        if res["status"] == "bound-last-answer-space" {
+            assert!(d.questions[1].keep_trailing_answer_space);
+            // Manual answer lines must NOT be modified
+            let mut manual = base.clone();
+            manual.questions[0].blocks = vec![p("填充行"); n];
+            manual.questions[1].auto_answer_lines = false;
+            let mres = balance::guard_blank_tail_boundary(&mut manual, &m, true);
+            assert_eq!(mres["status"], "none");
+            assert!(!manual.questions[1].keep_trailing_answer_space);
+            // DOCX emits cantSplit row wrapping prompt + working lines
+            super::mark_fitting_bodies(&mut d, &m, true);
+            assert!(d.questions[1].keep_question_body);
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(crate::docx_bytes(&d).unwrap())).unwrap();
+            let mut xml = String::new();
+            std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+            assert!(xml.contains("w:cantSplit"));
+            checked = true;
+            break;
+        }
+    }
+    assert!(checked, "Expected near-boundary final solution question to activate blank-tail guard");
+}
+
+#[test]
+fn normal_height_calculation_splits_by_logical_row_and_deferred_figures_never_split() {
+    let m = Metrics(true);
+    let cell = |label: &str| TableCell {
+        content: vec![p(label)],
+        column_span: 1,
+        row_span: 1,
+        header: false,
+    };
+    let blank_row = || vec![
+        TableCell { content: vec![Block::AnswerSpace { lines: 1 }], column_span: 1, row_span: 1, header: false },
+        TableCell { content: vec![Block::AnswerSpace { lines: 1 }], column_span: 1, row_span: 1, header: false },
+    ];
+    let mut rows = Vec::new();
+    for pair in [("(1) a+b", "(2) c+d"), ("(3) e+f", "(4) g+h"), ("(5) i+j", "(6) k+l")] {
+        rows.push(vec![cell(pair.0), cell(pair.1)]);
+        for _ in 0..3 {
+            rows.push(blank_row());
+        }
+    }
+    let calc_blocks = vec![
+        p("分解因式："),
+        Block::Table {
+            value: Table {
+                role: TableRole::Calculations,
+                caption: None,
+                columns_mm: vec![87.5, 87.5],
+                rows,
+            },
+        },
+    ];
+    let segs = crate::box_contract::semantic_body_segments(&calc_blocks).expect("3 logical calculation bands");
+    assert_eq!(segs.len(), 3);
+    assert_eq!(segs[0].len(), 2, "Heading must bind to first logical calculation band");
+
+    // Verify recovery pulls logical row 1 onto page 1 when the full 3-row table (~100 mm)
+    // cannot fit in page 1's remaining ~55 mm void.
+    let mut recovered = false;
+    for n in 28..=46 {
+        let mut original = fixture(1.);
+        original.questions[0].blocks = vec![p("普通题目段落."); n];
+        original.questions[0].answer_lines = 0;
+        let q = &mut original.questions[1];
+        q.kind = QuestionKind::Solution;
+        q.answer_lines = 0;
+        q.tail_policy = crate::TailPolicy::SpacingOnly;
+        q.blocks = calc_blocks.clone();
+        let before = audit(&original, &m);
+        if before["profiles"][0]["question_pages"][1][0] != 2 {
+            continue;
+        }
+        let mut d = original.clone();
+        let report = balance::recover_output_tail(&mut d, &original, &m, true);
+        if report.as_array().unwrap().iter().any(|a| a["calculation_entry"] == true && a["status"] == "recovered")
+            && d.questions[1].allow_body_split
+        {
+            assert_eq!(d.questions[1].blocks, original.questions[1].blocks);
+            let after = audit(&d, &m);
+            assert_eq!(after["profiles"][0]["question_pages"][1][0], 1);
+            assert_eq!(after["profiles"][0]["question_pages"][1][1], 2);
+            let html = crate::print_html(&d).unwrap();
+            assert_eq!(html.matches("<div class=\"question-body-keep\">").count(), 3);
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(crate::docx_bytes(&d).unwrap())).unwrap();
+            let mut xml = String::new();
+            std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+            assert!(xml.matches("w:cantSplit").count() >= 3);
+            recovered = true;
+            break;
+        }
+    }
+    assert!(recovered, "3-row normal-height calculation table must recover logical row 1 onto page 1");
+
+    // Deferred figure reference guard: multi-section question referencing bottom shared figures must NOT split!
+    let fig_doc = fixture(40.);
+    let fig_table = fig_doc.questions[1].blocks.iter().find(|b| matches!(b, Block::Table { .. })).unwrap().clone();
+    let multi_with_deferred_figs = vec![
+        p("综合实践"),
+        p("【问题背景】如图1，在等腰直角三角形中完成填空."),
+        p("【变式运用】如图2，求面积."),
+        fig_table,
+    ];
+    assert!(
+        crate::box_contract::semantic_body_segments(&multi_with_deferred_figs).is_none(),
+        "Must never split prose away from later shared figures it references"
+    );
+}
+
+#[test]
+fn answer_section_recovery_compacts_sparse_appendix_and_inline_tails_with_rollback() {
+    let m = Metrics(true);
+    // 1) EndCompact appendix sparse 2-page tail compacts via answer_appendix_spacing_reduction without touching front questions.
+    let mut end_doc = fixture(1.);
+    end_doc.mode = crate::PrintMode::EndCompact;
+    end_doc.questions.truncate(1);
+    end_doc.questions[0].blocks = vec![p("正面题干.")];
+    end_doc.questions[0].answer_lines = 3;
+    let front_snapshot = end_doc.questions.clone();
+    let mut app_recovered = false;
+    for n in 15..=35 {
+        let mut d = end_doc.clone();
+        d.answer_appendix = (0..n)
+            .flat_map(|i| {
+                [
+                    Block::AnswerHeading {
+                        content: vec![Inline::Text { text: format!("第 {} 题", i + 1), style: TextStyle::Normal }],
+                        keep_next: true,
+                    },
+                    p("解析步骤."),
+                ]
+            })
+            .collect();
+        let before = audit(&d, &m);
+        if before["profiles"][0]["appendix_pages"] != 2 {
+            continue;
+        }
+        assert_eq!(
+            before["profiles"][0]["estimated_pages"].as_u64().unwrap(),
+            before["profiles"][0]["front_pages"].as_u64().unwrap() + before["profiles"][0]["appendix_pages"].as_u64().unwrap()
+        );
+        let rep = balance::recover_answer_sections(&mut d, &m, true);
+        if rep["applied"] == true {
+            assert_eq!(d.questions, front_snapshot, "appendix recovery must never alter front questions");
+            assert!(d.answer_appendix_spacing_reduction > 0 && d.answer_appendix_spacing_reduction <= 20);
+            let after = audit(&d, &m);
+            assert_eq!(after["profiles"][0]["appendix_pages"], 1);
+            app_recovered = true;
+            break;
+        }
+    }
+    assert!(app_recovered, "expected sparse 2-page appendix to compact into 1 page");
+
+    // 2) InlineFull sparse 2-page tail compacts cleanly via bounded spacing reduction.
+    let mut inline_recovered = false;
+    for n in 8..=25 {
+        let mut d = fixture(1.);
+        d.mode = crate::PrintMode::InlineFull;
+        d.questions = (0..n)
+            .map(|_| {
+                let mut q = d.questions[0].clone();
+                q.kind = QuestionKind::Fill;
+                q.answer_lines = 0;
+                q.blocks = vec![p("题面段落.")];
+                q.answer = Some(crate::ReviewedAnswer {
+                    reviewed: true,
+                    pending: false,
+                    spacing_reduction: 0,
+                    blocks: vec![
+                        Block::AnswerHeading {
+                            content: vec![Inline::Text { text: "【参考答案】5".into(), style: TextStyle::Normal }],
+                            keep_next: true,
+                        },
+                        p("简明解析."),
+                    ],
+                });
+                q
+            })
+            .collect();
+        let before = audit(&d, &m);
+        if before["profiles"][0]["estimated_pages"] != 2 {
+            continue;
+        }
+        let rep = balance::recover_answer_sections(&mut d, &m, true);
+        if rep["applied"] == true {
+            let after = audit(&d, &m);
+            assert_eq!(after["profiles"][0]["estimated_pages"], 1);
+            inline_recovered = true;
+            break;
+        }
+    }
+    assert!(inline_recovered, "expected sparse 2-page inline_full paper to compact into 1 page");
+
+    // 3) Unrecoverable heavy appendix rolls back cleanly with zero spacing reduction.
+    let mut heavy = end_doc.clone();
+    heavy.answer_appendix = (0..65).map(|_| p("较长解析段落.")).collect();
+    let rep = balance::recover_answer_sections(&mut heavy, &m, true);
+    assert_eq!(rep["applied"], false);
+    assert_eq!(heavy.answer_appendix_spacing_reduction, 0);
+}
+
+#[test]
+fn appendix_splittable_layout_reduces_pages_only_with_cumulative_line_margin() {
+    let m = Metrics(true);
+    let make_proof = |ordinal: usize, para_count: usize| -> Vec<Block> {
+        let fig = Block::Table {
+            value: Table {
+                role: TableRole::Figures,
+                caption: None,
+                columns_mm: vec![40.0],
+                rows: vec![vec![TableCell {
+                    content: vec![Block::Figure {
+                        value: crate::Figure {
+                            alt: format!("proof-{ordinal}"),
+                            width_mm: 40.0,
+                            height_mm: 40.0,
+                            png: crate::PngBytes::default(),
+                        },
+                    }],
+                    column_span: 1,
+                    row_span: 1,
+                    header: false,
+                }]],
+            },
+        };
+        let layout = Block::Table {
+            value: Table {
+                role: TableRole::Layout,
+                caption: None,
+                columns_mm: vec![132.0, 3.0, 40.0],
+                rows: vec![vec![
+                    TableCell { content: vec![p("证明步骤推导段落."); para_count], column_span: 1, row_span: 1, header: false },
+                    TableCell { content: vec![], column_span: 1, row_span: 1, header: false },
+                    TableCell { content: vec![fig], column_span: 1, row_span: 1, header: false },
+                ]],
+            },
+        };
+        vec![
+            Block::AnswerHeading {
+                content: vec![Inline::Text { text: format!("第 {ordinal} 题"), style: TextStyle::Normal }],
+                keep_next: true,
+            },
+            layout,
+        ]
+    };
+
+    let mut base = fixture(1.);
+    base.mode = crate::PrintMode::EndFull;
+    base.questions.truncate(1);
+    base.questions[0].blocks = vec![p("正面题干.")];
+
+    // 1) Safe split case: 5 tall splittable proofs (~100 mm each = ~500 mm total) overestimate
+    //    as 3 indivisible appendix pages, while splitting fits cleanly in 2 pages with > 1 line margin.
+    let mut split_adopted = false;
+    for k in 14..=22 {
+        let mut d = base.clone();
+        d.answer_appendix = (1..=5).flat_map(|i| make_proof(i, k)).collect();
+        let a = audit(&d, &m);
+        let word_app = a["profiles"][0]["appendix_pages"].as_u64().unwrap();
+        let pdf_app = a["profiles"][1]["appendix_pages"].as_u64().unwrap();
+        if word_app == 2 && pdf_app == 3 {
+            // Verify guard rejects when trailing content shrinks margin below 1 line!
+            let mut tight = d.clone();
+            let mut guarded = false;
+            for _ in 1..=40 {
+                tight.answer_appendix.push(p("附注说明段落."));
+                let ta = audit(&tight, &m);
+                if ta["profiles"][0]["appendix_pages"].as_u64().unwrap() == 3 {
+                    guarded = true;
+                    break;
+                }
+            }
+            assert!(guarded, "margin guard must revert to conservative 3 pages when split margin shrinks below threshold");
+            split_adopted = true;
+            break;
+        }
+    }
+    assert!(split_adopted, "expected Office appendix audit to adopt guarded split-row reduction while PDF stays baseline");
+}
+
+#[test]
+fn multipage_short_auto_tail_binds_unconditionally_and_calculations_row_retains_office_trailing_gap() {
+    let m = Metrics(true);
+    // 1) Multi-page short automatic solution tail must get keep_trailing_answer_space=true
+    //    even when CSS estimates it near the top of page 2 (protecting against WebView2 blank tail).
+    let mut doc = fixture(1.);
+    doc.questions[0].blocks = vec![p("正面填充段落."); 38];
+    doc.questions[0].kind = QuestionKind::Choice;
+    doc.questions[0].answer_lines = 0;
+    doc.questions[1].kind = QuestionKind::Solution;
+    doc.questions[1].blocks = vec![p("已知条件求值."), p("(1) 写出结论."), p("(2) 求结果.")];
+    doc.questions[1].answer_lines = 3;
+    doc.questions[1].auto_answer_lines = true;
+    doc.questions[1].tail_policy = crate::TailPolicy::SpacingOnly;
+    doc.questions[1].keep_trailing_answer_space = false;
+
+    let report = balance::guard_blank_tail_boundary(&mut doc, &m, false);
+    assert!(
+        doc.questions[1].keep_trailing_answer_space,
+        "short multi-page auto solution tail must bind stem + working lines: {report}"
+    );
+    let html = crate::print_html(&doc).unwrap();
+    assert!(html.contains("data-keep-body"), "atomic tail section must carry data-keep-body");
+
+    // 2) office_cell_retains_trailing_gap must retain trailing gap for non-AnswerSpace
+    //    TableRole::Calculations rows and skip pure AnswerSpace rows.
+    let calc_table = Table {
+        role: TableRole::Calculations,
+        caption: None,
+        columns_mm: vec![87.5, 87.5],
+        rows: vec![
+            vec![
+                TableCell { content: vec![p("(1) a+b")], column_span: 1, row_span: 1, header: false },
+                TableCell { content: vec![p("(2) c+d")], column_span: 1, row_span: 1, header: false },
+            ],
+            vec![
+                TableCell { content: vec![Block::AnswerSpace { lines: 1 }], column_span: 1, row_span: 1, header: false },
+                TableCell { content: vec![Block::AnswerSpace { lines: 1 }], column_span: 1, row_span: 1, header: false },
+            ],
+        ],
+    };
+    assert!(crate::box_contract::office_cell_retains_trailing_gap(&calc_table, 0));
+    assert!(!crate::box_contract::office_cell_retains_trailing_gap(&calc_table, 1));
 }

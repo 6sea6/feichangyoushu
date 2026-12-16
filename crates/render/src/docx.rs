@@ -4,6 +4,7 @@ use crate::{
 };
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     io::{Cursor, Write},
     path::Path,
 };
@@ -72,7 +73,7 @@ pub fn stream_docx<W:Write+std::io::Seek>(document:&ExportDocument,fonts:&Export
     )?;
     xml.start("w:body", &[])?;
     paragraph(&mut xml, &document.title, Some("Title"))?;
-    if !document.teacher {
+    if document.student_front() {
         paragraph(
             &mut xml,
             "姓名：____________　班级：____________　日期：____________",
@@ -81,10 +82,21 @@ pub fn stream_docx<W:Write+std::io::Seek>(document:&ExportDocument,fonts:&Export
     }
     let mut figures = Vec::new();
     let numbered_bodies=crate::short_flow::groups(document);
+    let segmented_bodies: Vec<Option<Vec<Vec<Block>>>> = numbered_bodies
+        .iter()
+        .map(|(index, _, body)| {
+            let q = &document.questions[*index];
+            if q.allow_body_split && !q.keep_trailing_answer_space {
+                crate::box_contract::semantic_body_segments(crate::model::split_working_tail(body).0)
+            } else {
+                None
+            }
+        })
+        .collect();
     let mut previous_table=false;
     let mut keep_group=false;
     let mut wrapped_group=false;
-    for (index, end, body) in &numbered_bodies {
+    for ((index, end, body), segments) in numbered_bodies.iter().zip(&segmented_bodies) {
         let question=&document.questions[*index];
         if question.figure_group_start{keep_group=question.keep_figure_group;}
         xml.leading_gap_mm=crate::short_flow::joins_after_flow(document,*index).then_some(0.);
@@ -103,29 +115,80 @@ pub fn stream_docx<W:Write+std::io::Seek>(document:&ExportDocument,fonts:&Export
         }
         if let Some(heading) = &question.section_heading {
             // The heading's after-spacing supplies the entire gap to the first item.
+            if previous_table { table_separator(&mut xml)?; }
             xml.leading_gap_mm = Some(0.);
             paragraph(&mut xml, heading, Some("PaperSection"))?;
             previous_table = false;
         }
-        let (reading, working) = crate::model::split_working_tail(body);
-        let group_start = question.figure_group_start && keep_group && question.keep_question_body;
+        let (reading, working) = if question.keep_trailing_answer_space {
+            (body.as_slice(), &[][..])
+        } else {
+            crate::model::split_working_tail(body)
+        };
+        if let Some(segments) = segments.as_ref().filter(|_| !keep_group && !wrapped_group) {
+            if previous_table {
+                table_separator(&mut xml)?;
+            }
+            start_question_table(&mut xml)?;
+            let saved_figure_after = xml.figure_after_mm;
+            if question.trim_figure_tail {
+                xml.figure_after_mm = Some(0.);
+            }
+            for (seg_idx, seg) in segments.iter().enumerate() {
+                start_cant_split_row(&mut xml)?;
+                xml.atomic_cell = true;
+                xml.keep_with_next = false;
+                xml.keep_body_lines = false;
+                xml.end_figure_group = false;
+                blocks_with_leading(&mut xml, seg, &mut figures, seg_idx == 0, None, false)?;
+                if crate::box_contract::ends_in_docx_table(seg) {
+                    table_separator(&mut xml)?;
+                }
+                xml.end("w:tc")?;
+                xml.end("w:tr")?;
+            }
+            xml.end("w:tbl")?;
+            xml.figure_after_mm = saved_figure_after;
+            xml.atomic_cell = false;
+            xml.keep_with_next = false;
+            xml.keep_body_lines = false;
+            xml.end_figure_group = false;
+            previous_table = true;
+        } else {
+        let keep_unit = question.keep_question_body || question.keep_trailing_answer_space;
+        let group_start = question.figure_group_start && keep_group && keep_unit;
         let plain = !crate::box_contract::needs_question_row(reading);
-        let local_row = question.keep_question_body && !keep_group && !plain;
+        let local_row = keep_unit && !keep_group && !plain;
         let start_row = group_start || local_row;
-        if previous_table && (start_row || reading.first().is_some_and(crate::box_contract::emits_docx_table)){table_separator(&mut xml)?;}
+        // Separate independent tables from any following question (not only another
+        // table): in Word/WPS, a keepNext on the first paragraph of a table's last
+        // row can otherwise glue the entire table to the next question's paragraph.
+        if previous_table && (!wrapped_group || start_row || reading.first().is_some_and(crate::box_contract::emits_docx_table)){table_separator(&mut xml)?;}
         if start_row {
             start_question_row(&mut xml)?;
             wrapped_group |= group_start;
         }
         let end_group = document.questions[end-1].figure_group_end;
-        let keep_plain = question.keep_question_body && plain && !keep_group;
+        let keep_plain = keep_unit && plain && !keep_group;
+        xml.atomic_cell = local_row || wrapped_group;
         xml.keep_with_next = keep_plain || keep_group && !wrapped_group;
         xml.keep_body_lines = keep_plain;
         xml.end_figure_group = keep_plain || end_group;
         let saved_figure_after=xml.figure_after_mm;
         if question.trim_figure_tail{xml.figure_after_mm=Some(0.);}
+        let saved_right_fig_leading = xml.right_figure_leading_mm;
+        xml.right_figure_leading_mm = crate::box_contract::layout_right_figure_needs_question_leading_at(document, *index)
+            .then(|| {
+                xml.leading_gap_mm.unwrap_or_else(|| {
+                    crate::page_fit::Spacing::reduced(xml.spacing_reduction, true).leading_pt
+                        * 25.4
+                        / 72.
+                })
+            });
         blocks_with_leading(&mut xml, reading, &mut figures, true,None,false)?;
+        xml.right_figure_leading_mm = saved_right_fig_leading;
         xml.figure_after_mm=saved_figure_after;
+        xml.atomic_cell = false;
         xml.keep_with_next = false;
         xml.keep_body_lines = false;
         xml.end_figure_group = false;
@@ -138,23 +201,45 @@ pub fn stream_docx<W:Write+std::io::Seek>(document:&ExportDocument,fonts:&Export
             previous_table = true;
             wrapped_group = false;
         }
+        }
         if !working.is_empty() {
             if previous_table { table_separator(&mut xml)?; }
             blocks(&mut xml, working, &mut figures)?;
             previous_table = false;
         }
         if document.questions[end-1].figure_group_end{keep_group=false;}
-        if document.teacher {
+        if document.inline_teacher() {
             if let Some(answer) = question.answer.as_ref().filter(|answer| answer.reviewed) {
-                paragraph(&mut xml, if answer.pending {math_bank_core::retrieval::NOTE} else {"【参考答案】"}, Some("QuestionHeading"))?;
+                if previous_table { table_separator(&mut xml)?; }
+                let saved_red = xml.spacing_reduction;
+                let saved_compact = xml.compact_spacing;
+                let saved_tight = xml.tight_line_spacing;
+                let saved_lead = xml.leading_gap_mm;
+                let ans_red = answer.spacing_reduction.max(xml.spacing_reduction);
+                xml.spacing_reduction = ans_red;
+                xml.compact_spacing = ans_red > 0;
+                xml.tight_line_spacing = false;
+                xml.leading_gap_mm = None;
+                if !matches!(answer.blocks.first(), Some(Block::AnswerHeading { .. })) {
+                    paragraph(&mut xml, if answer.pending {math_bank_core::retrieval::NOTE} else {"【参考答案】"}, Some("QuestionHeading"))?;
+                }
                 blocks(&mut xml, &answer.blocks, &mut figures)?;
+                xml.spacing_reduction = saved_red;
+                xml.compact_spacing = saved_compact;
+                xml.tight_line_spacing = saved_tight;
+                xml.leading_gap_mm = saved_lead;
                 previous_table=crate::box_contract::ends_in_docx_table(&answer.blocks);
             }
         }
     }
-    if document.teacher && !document.answer_appendix.is_empty() {
-        blocks(&mut xml, &[Block::PageBreak], &mut figures)?;
-        paragraph(&mut xml,"参考答案",Some("PaperSection"))?;
+    if document.has_appendix() && !document.answer_appendix.is_empty() {
+        xml.spacing_reduction = document.answer_appendix_spacing_reduction;
+        xml.compact_spacing = document.answer_appendix_spacing_reduction > 0;
+        xml.tight_line_spacing = false;
+        xml.leading_gap_mm = None;
+        xml.keep_short_intro = false;
+        xml.figure_after_mm = None;
+        paragraph_with_page_break(&mut xml, "参考答案", Some("PaperSection"), true)?;
         blocks(&mut xml,&document.answer_appendix,&mut figures)?;
         previous_table=crate::box_contract::ends_in_docx_table(&document.answer_appendix);
     }
@@ -219,11 +304,111 @@ pub fn stream_docx<W:Write+std::io::Seek>(document:&ExportDocument,fonts:&Export
             archive.write_all(font.license.as_bytes())?;
         }
     }
+    let mut flattened_cache: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
     for (index, figure) in figures.into_iter().enumerate() {
         archive.start_file(format!("word/media/image{}.png", index + 1), stored)?;
-        archive.write_all(&figure.png)?;
+        let raw = figure.png.as_slice();
+        let hash = *figure.png.sha256();
+        if let Some(cached) = flattened_cache.get(&hash) {
+            archive.write_all(cached)?;
+        } else if let Some(flattened) = flatten_docx_png_on_white(raw)? {
+            archive.write_all(&flattened)?;
+            flattened_cache.insert(hash, flattened);
+        } else {
+            archive.write_all(raw)?;
+        }
     }
     Ok(archive.finish()?)
+}
+
+/// Composite any transparent PNG (RGBA, GrayscaleAlpha, or tRNS) onto opaque white RGB
+/// before embedding into DOCX media, preventing WPS PDF export from splitting transparent
+/// black pixels into dark-halo JPEG + SMask pairs. Already-opaque PNGs pass through unchanged.
+fn flatten_docx_png_on_white(raw: &[u8]) -> Result<Option<Vec<u8>>> {
+    let mut probe = png::Decoder::new(std::io::Cursor::new(raw));
+    probe.set_limits(png::Limits { bytes: 128 * 1024 * 1024 });
+    let Ok(reader) = probe.read_info() else {
+        return Ok(None);
+    };
+    let info = reader.info();
+    let has_alpha = matches!(
+        info.color_type,
+        png::ColorType::Rgba | png::ColorType::GrayscaleAlpha
+    ) || info.trns.is_some();
+    if !has_alpha {
+        return Ok(None);
+    }
+    let width = info.width;
+    let height = info.height;
+    let pixel_dims = info.pixel_dims;
+    if width == 0
+        || height == 0
+        || width > 8192
+        || height > 8192
+        || u64::from(width) * u64::from(height) > 32_000_000
+    {
+        return Ok(None);
+    }
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(raw));
+    decoder.set_limits(png::Limits { bytes: 128 * 1024 * 1024 });
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder
+        .read_info()
+        .map_err(|error| RenderError::Invalid(error.to_string()))?;
+    let buf_len = reader
+        .output_buffer_size()
+        .ok_or_else(|| RenderError::Invalid("PNG 缓冲区大小溢出".into()))?;
+    let mut buf = vec![0u8; buf_len];
+    let out_info = reader
+        .next_frame(&mut buf)
+        .map_err(|error| RenderError::Invalid(error.to_string()))?;
+    let bytes = &buf[..out_info.buffer_size()];
+    let blend = |c: u8, a: u8| -> u8 {
+        ((u16::from(c) * u16::from(a) + 255 * (255 - u16::from(a)) + 127) / 255) as u8
+    };
+    let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
+    match out_info.color_type {
+        png::ColorType::Rgba => {
+            for px in bytes.chunks_exact(4) {
+                rgb.push(blend(px[0], px[3]));
+                rgb.push(blend(px[1], px[3]));
+                rgb.push(blend(px[2], px[3]));
+            }
+        }
+        png::ColorType::GrayscaleAlpha => {
+            for px in bytes.chunks_exact(2) {
+                let v = blend(px[0], px[1]);
+                rgb.push(v);
+                rgb.push(v);
+                rgb.push(v);
+            }
+        }
+        png::ColorType::Rgb => rgb.extend_from_slice(bytes),
+        png::ColorType::Grayscale => {
+            for &g in bytes {
+                rgb.push(g);
+                rgb.push(g);
+                rgb.push(g);
+            }
+        }
+        png::ColorType::Indexed => return Ok(None),
+    }
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        if let Some(dims) = pixel_dims {
+            encoder.set_pixel_dims(Some(dims));
+        }
+        let mut writer = encoder
+            .write_header()
+            .map_err(|error| RenderError::Invalid(error.to_string()))?;
+        writer
+            .write_image_data(&rgb)
+            .map_err(|error| RenderError::Invalid(error.to_string()))?;
+    }
+    Ok(Some(out))
 }
 
 fn blocks<'a>(
@@ -234,9 +419,7 @@ fn blocks<'a>(
     blocks_with_leading(xml, content, figures, false,None,false)
 }
 
-/// A single full-width, zero-inset Word row binds heterogeneous blocks (including
-/// nested tables). Paragraph-only questions retain their natural document flow.
-fn start_question_row(xml: &mut Xml) -> Result<()> {
+fn start_question_table(xml: &mut Xml) -> Result<()> {
     let width = mm_twips(xml.content_width_mm);
     xml.start("w:tbl", &[])?;
     xml.start("w:tblPr", &[])?;
@@ -251,6 +434,11 @@ fn start_question_row(xml: &mut Xml) -> Result<()> {
     xml.start("w:tblGrid", &[])?;
     xml.empty("w:gridCol", &[("w:w", &width)])?;
     xml.end("w:tblGrid")?;
+    Ok(())
+}
+
+fn start_cant_split_row(xml: &mut Xml) -> Result<()> {
+    let width = mm_twips(xml.content_width_mm);
     xml.start("w:tr", &[])?;
     xml.start("w:trPr", &[])?;
     xml.empty("w:cantSplit", &[])?;
@@ -260,6 +448,13 @@ fn start_question_row(xml: &mut Xml) -> Result<()> {
     xml.empty("w:tcW", &[("w:w", &width), ("w:type", "dxa")])?;
     xml.end("w:tcPr")?;
     Ok(())
+}
+
+/// A single full-width, zero-inset Word row binds heterogeneous blocks (including
+/// nested tables). Paragraph-only questions retain their natural document flow.
+fn start_question_row(xml: &mut Xml) -> Result<()> {
+    start_question_table(xml)?;
+    start_cant_split_row(xml)
 }
 fn blocks_with_leading<'a>(
     xml: &mut Xml,
@@ -299,7 +494,12 @@ fn blocks_with_leading<'a>(
         let picture_choice_intro = matches!(block, Block::Paragraph { .. })
             && (picture_choice_panel || matches!(content.get(index+1), Some(Block::Table { value }) if value.is_picture_options()));
         let answer_heading = matches!(block, Block::AnswerHeading { .. });
-        let keep_next = answer_heading || xml.keep_with_next || tail || section_keep
+        let calc_step = matches!(block, Block::CalcStep { .. });
+        let block_keep_next = match block {
+            Block::AnswerHeading { keep_next, .. } | Block::AnswerKey { keep_next, .. } => *keep_next,
+            _ => false,
+        };
+        let keep_next = block_keep_next || xml.keep_with_next || tail || section_keep
             || opening_keep || picture_choice_intro
             // A free picture row is atomic on its own. Linking the preceding
             // subtask to the whole row pushes otherwise fitting text away.
@@ -319,26 +519,43 @@ fn blocks_with_leading<'a>(
                 blocks_with_leading(xml,content,figures,false,None,tail)?;
                 xml.flow_geometry=previous;
             }
-            Block::Paragraph { content } | Block::AnswerHeading { content } | Block::Caption { content } => {
+            Block::Paragraph { content }
+            | Block::CalcStep { content, .. }
+            | Block::AnswerHeading { content, .. }
+            | Block::AnswerKey { content, .. }
+            | Block::Caption { content } => {
                 xml.start("w:p", &[])?;
                 let leading=keep_leading&&index==0;
                 let tight=xml.tight_line_spacing&&matches!(block,Block::Paragraph{..})&&xml.flow_geometry.is_none()&&!xml.data_cell;
                 let right_answer=content.last().and_then(|i|if let Inline::AnswerSlot{right_align,..}=i{right_align.filter(|p|!p.follows_text())}else{None});
-                if xml.keep_body_lines || tight || right_answer.is_some() || xml.flow_geometry.is_some() || keep_next || matches!(block, Block::Caption { .. }) || leading || before_figure || xml.compact_spacing || xml.data_cell {
+                let emit_keep_next = keep_next && !xml.atomic_cell;
+                let emit_keep_lines = (xml.keep_body_lines || picture_choice_intro) && !xml.atomic_cell;
+                if emit_keep_lines || tight || calc_step || answer_heading || right_answer.is_some() || xml.flow_geometry.is_some() || emit_keep_next || matches!(block, Block::Caption { .. }) || leading || before_figure || xml.compact_spacing || xml.data_cell {
                     xml.start("w:pPr", &[])?;
                     if tight { xml.empty("w:pStyle", &[("w:val", "TightPrintBody")])?; }
+                    if let Block::CalcStep { indent_mm, .. } = block {
+                        let indent_twips = match indent_mm {
+                            Some(mm) => mm_twips(*mm),
+                            None => format!("{:.0}", (40.0 * xml.body_font_pt).round()),
+                        };
+                        xml.empty("w:ind", &[("w:left", &indent_twips)])?;
+                    }
                     if let Some(position)=right_answer{
+                        let anchor_width = position.column_width_mm.unwrap_or(xml.content_width_mm);
                         xml.start("w:tabs",&[])?;
-                        xml.empty("w:tab",&[("w:val","right"),("w:pos",&mm_twips((xml.content_width_mm-position.inset_mm).max(0.)))])?;
+                        xml.empty("w:tab",&[("w:val","right"),("w:pos",&mm_twips((anchor_width-position.inset_mm).max(0.)))])?;
                         xml.end("w:tabs")?;
                     }
-                    if keep_next && !xml.atomic_cell {
+                    if emit_keep_next {
                         xml.empty("w:keepNext", &[])?;
                     }
-                    if (xml.keep_body_lines || picture_choice_intro) && !xml.atomic_cell { xml.empty("w:keepLines", &[])?; }
+                    if emit_keep_lines { xml.empty("w:keepLines", &[])?; }
                     if leading{xml.empty("w:widowControl",&[])?;}
                     if answer_heading {
-                        xml.empty("w:spacing",&[("w:before","160"),("w:after","45")])?;
+                        let k = 1.0 - f64::from(xml.spacing_reduction.min(20)) / 100.0;
+                        let before = format!("{:.0}", (160.0 * k).round());
+                        let after = format!("{:.0}", (45.0 * k).round());
+                        xml.empty("w:spacing",&[("w:before",&before),("w:after",&after)])?;
                     } else if let Some((_,gap))=xml.flow_geometry {
                         // The box stores total measured height, not per-line leading.
                         xml.empty("w:spacing",&[("w:before",&mm_twips(gap)),("w:after","0"),("w:line","288"),("w:lineRule","auto")])?;
@@ -355,7 +572,28 @@ fn blocks_with_leading<'a>(
                     }
                     xml.end("w:pPr")?;
                 }
-                inlines(xml,content)?;
+                if matches!(block, Block::Paragraph { .. } | Block::CalcStep { .. })
+                    && let Some((formula, trailing_punct)) = sole_inline_formula(content)
+                {
+                    // Word/WPS implicitly centers any <w:p> containing only an
+                    // <m:oMath>. Emit an explicit left-aligned oMathPara so
+                    // standalone inline math lines (e.g., derivation chains)
+                    // stay flush-left and match HTML/PDF across every step.
+                    xml.start("m:oMathPara", &[])?;
+                    xml.start("m:oMathParaPr", &[])?;
+                    xml.empty("m:jc", &[("m:val", "left")])?;
+                    xml.end("m:oMathParaPr")?;
+                    xml.start("m:oMath", &[])?;
+                    if let Some(punct) = trailing_punct {
+                        formula.write_omml_with_trailing_punct(xml, punct)?;
+                    } else {
+                        formula.write_omml(xml)?;
+                    }
+                    xml.end("m:oMath")?;
+                    xml.end("m:oMathPara")?;
+                } else {
+                    inlines(xml, content)?;
+                }
                 xml.end("w:p")?;
             }
             Block::Formula { value } => {
@@ -513,9 +751,12 @@ fn table<'table>(
     for (row_index,row) in rows.into_iter().enumerate() {
         let inherited=xml.keep_with_next;
         let row_tail=(keep_tail||value.caption.is_some())&&row_index+1==row_count;
-        xml.keep_with_next=row_tail&&value.role!=crate::TableRole::Layout || row_index<header_count || value.role==crate::TableRole::FlowGrid&&row_index+1<row_count;
+        xml.keep_with_next=row_tail&&value.role!=crate::TableRole::Layout
+            || row_index<header_count && row_index+1<row_count
+            || value.role==crate::TableRole::FlowGrid&&row_index+1<row_count;
         if value.uses_figure_rows() && paired_figure_rows(xml,&row,value,figures)? {xml.keep_with_next=inherited;continue;}
         let row_height=value.figure_row_height_mm(row.iter().filter_map(|slot|match slot{GridCell::Start(cell)=>Some(cell.content.as_slice()),_=>None}));
+        let center_calc_prompt = crate::box_contract::is_centered_calculation_prompt_grid_row(value, &row);
         xml.start("w:tr", &[])?;
         if crate::box_contract::row_cant_split(value.role) {
             xml.start("w:trPr", &[])?;
@@ -541,7 +782,7 @@ fn table<'table>(
             if span > 1 {
                 xml.empty("w:gridSpan", &[("w:val", &span.to_string())])?;
             }
-            xml.empty("w:vAlign", &[("w:val", if value.table_figure_pair(){"center"}else{"top"})])?;
+            xml.empty("w:vAlign", &[("w:val", if value.table_figure_pair() || center_calc_prompt {"center"}else{"top"})])?;
             match slot {
                 GridCell::Start(cell) => {
                     if cell.row_span > 1 {
@@ -559,10 +800,22 @@ fn table<'table>(
                     let cell_leading=first_column&&(leading&&matches!(value.role,crate::TableRole::Layout|crate::TableRole::ShortFlow) || value.role==crate::TableRole::QuestionStack&&(leading||row_index>0));
                     // Later rows in this stack start separate questions with their normal spacing.
                     let outer_leading = xml.leading_gap_mm;
+                    let set_first_fig = !first_column
+                        && !cell.content.is_empty()
+                        && leading
+                        && row_index == 0
+                        && value.role == crate::TableRole::Layout;
+                    let outer_first_fig = set_first_fig.then(|| xml.first_figure_before_mm);
                     if value.role == crate::TableRole::QuestionStack && row_index > 0 {
                         xml.leading_gap_mm = None;
                     }
+                    if set_first_fig {
+                        xml.first_figure_before_mm = xml.right_figure_leading_mm.take();
+                    }
                     blocks_with_leading(xml, &cell.content, figures,cell_leading,row_height,row_tail&&value.role==crate::TableRole::Layout)?;
+                    if let Some(prev) = outer_first_fig {
+                        xml.first_figure_before_mm = prev;
+                    }
                     xml.leading_gap_mm = outer_leading;
                     xml.atomic_cell=inherited_atomic;
                     xml.data_cell=inherited_data_cell;
@@ -592,7 +845,7 @@ fn table<'table>(
     if let Some(content) = &value.caption {
         xml.start("w:p", &[])?;
         xml.start("w:pPr", &[])?;
-        if keep_tail { xml.empty("w:keepNext", &[])?; }
+        if keep_tail && !xml.atomic_cell { xml.empty("w:keepNext", &[])?; }
         xml.empty("w:keepLines", &[])?;
         xml.empty("w:jc", &[("w:val", "center")])?;
         // Standalone and nested tables have different text-inset origins in WPS.
@@ -729,6 +982,37 @@ fn can_coalesce_text(a: &str, b: &str, formatting: crate::TextFormatting) -> boo
         || (!a.chars().any(is_upright) && !b.chars().any(is_upright))
 }
 
+fn sole_inline_formula(content: &[Inline]) -> Option<(&crate::Math, Option<&str>)> {
+    let mut found: Option<&crate::Math> = None;
+    let mut trailing_punct: Option<&str> = None;
+    let mut index = 0;
+    while index < content.len() {
+        match &content[index] {
+            Inline::Formula { value } => {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(value);
+                if let Some(punct_len) =
+                    crate::box_contract::formula_trailing_punct_len(content, index)
+                    && let Some((next_text, _)) =
+                        content.get(index + 1).and_then(inline_text_formatting)
+                    && next_text[punct_len..].chars().all(char::is_whitespace)
+                {
+                    trailing_punct = Some(&next_text[..punct_len]);
+                    index += 2;
+                    continue;
+                }
+            }
+            Inline::Text { text, .. } | Inline::StyledText { text, .. }
+                if text.chars().all(char::is_whitespace) => {}
+            _ => return None,
+        }
+        index += 1;
+    }
+    found.map(|f| (f, trailing_punct))
+}
+
 fn inlines(xml:&mut Xml,content:&[Inline])->Result<()>{
     let body_sz = format!("{:.0}", xml.body_font_pt * 2.0);
     let mut index = 0;
@@ -742,8 +1026,25 @@ fn inlines(xml:&mut Xml,content:&[Inline])->Result<()>{
                     break;
                 }
             }
+            let unit_bind = index
+                .checked_sub(1)
+                .and_then(|prev| crate::box_contract::numeric_unit_binding_len(content, prev));
+            let upright = !formatting.italic && formatting.script == crate::TextScript::Normal;
             if end == index + 1 {
-                formatted_run(xml, first_text, formatting)?;
+                if let Some(bind_len) = unit_bind {
+                    let bound = crate::box_contract::replace_ascii_spaces_with_nbsp(first_text, bind_len);
+                    let bound = if upright {
+                        crate::box_contract::bind_plain_numeric_units(&bound)
+                    } else {
+                        std::borrow::Cow::Borrowed(bound.as_str())
+                    };
+                    formatted_run(xml, &bound, formatting)?;
+                } else if upright {
+                    let bound = crate::box_contract::bind_plain_numeric_units(first_text);
+                    formatted_run(xml, &bound, formatting)?;
+                } else {
+                    formatted_run(xml, first_text, formatting)?;
+                }
             } else {
                 let mut merged = String::with_capacity(
                     content[index..end]
@@ -751,12 +1052,23 @@ fn inlines(xml:&mut Xml,content:&[Inline])->Result<()>{
                         .filter_map(|i| inline_text_formatting(i).map(|(t, _)| t.len()))
                         .sum(),
                 );
-                for item in &content[index..end] {
+                for (offset, item) in content[index..end].iter().enumerate() {
                     if let Some((t, _)) = inline_text_formatting(item) {
-                        merged.push_str(t);
+                        if offset == 0
+                            && let Some(bind_len) = unit_bind
+                        {
+                            merged.push_str(&crate::box_contract::replace_ascii_spaces_with_nbsp(t, bind_len));
+                        } else {
+                            merged.push_str(t);
+                        }
                     }
                 }
-                formatted_run(xml, &merged, formatting)?;
+                if upright {
+                    let bound = crate::box_contract::bind_plain_numeric_units(&merged);
+                    formatted_run(xml, &bound, formatting)?;
+                } else {
+                    formatted_run(xml, &merged, formatting)?;
+                }
             }
             index = end;
             continue;
@@ -823,9 +1135,32 @@ fn inlines(xml:&mut Xml,content:&[Inline])->Result<()>{
             xml.end("w:r")?;
         }
         Inline::Formula { value } => {
-            xml.start("m:oMath", &[])?;
-            value.write_omml(xml)?;
-            xml.end("m:oMath")?;
+            if let Some(punct_len) =
+                crate::box_contract::formula_trailing_punct_len(content, index - 1)
+                && let Some((next_text, formatting)) =
+                    content.get(index).and_then(inline_text_formatting)
+            {
+                let punct = &next_text[..punct_len];
+                let tail = &next_text[punct_len..];
+                xml.start("m:oMath", &[])?;
+                value.write_omml_with_trailing_punct(xml, punct)?;
+                xml.end("m:oMath")?;
+                if !tail.is_empty() {
+                    let upright =
+                        !formatting.italic && formatting.script == crate::TextScript::Normal;
+                    if upright {
+                        let bound = crate::box_contract::bind_plain_numeric_units(tail);
+                        formatted_run(xml, &bound, formatting)?;
+                    } else {
+                        formatted_run(xml, tail, formatting)?;
+                    }
+                }
+                index += 1;
+            } else {
+                xml.start("m:oMath", &[])?;
+                value.write_omml(xml)?;
+                xml.end("m:oMath")?;
+            }
         }
     }
 }
@@ -922,10 +1257,24 @@ fn formatted_font_run(
 }
 
 fn paragraph(xml: &mut Xml, text: &str, style: Option<&str>) -> Result<()> {
+    paragraph_with_page_break(xml, text, style, false)
+}
+
+fn paragraph_with_page_break(
+    xml: &mut Xml,
+    text: &str,
+    style: Option<&str>,
+    page_break_before: bool,
+) -> Result<()> {
     xml.start("w:p", &[])?;
-    if let Some(style) = style {
+    if style.is_some() || page_break_before {
         xml.start("w:pPr", &[])?;
-        xml.empty("w:pStyle", &[("w:val", style)])?;
+        if let Some(style) = style {
+            xml.empty("w:pStyle", &[("w:val", style)])?;
+        }
+        if page_break_before {
+            xml.empty("w:pageBreakBefore", &[])?;
+        }
         xml.end("w:pPr")?;
     }
     if style == Some("Title") {
@@ -956,9 +1305,13 @@ fn figure(xml: &mut Xml, figure: &crate::Figure, index: usize,row_height:Option<
     if xml.keep_with_next && !xml.atomic_cell {
         xml.empty("w:keepNext", &[])?;
     }
+    let fig_before = xml
+        .first_figure_before_mm
+        .take()
+        .map_or(spacing.figure_before, |min_before| spacing.figure_before.max(min_before));
     xml.empty(
         "w:spacing",
-        &[("w:before", &mm_twips(spacing.figure_before+row_height.map_or(0.,|height|(height-figure.height_mm).max(0.)/2.))), ("w:after", &mm_twips(row_height.map_or(0.,|height|(height-figure.height_mm).max(0.)/2.)+if caption{spacing.caption_gap}else{xml.figure_after_mm.unwrap_or(spacing.figure_after)})),("w:line","240"),("w:lineRule","auto")],
+        &[("w:before", &mm_twips(fig_before+row_height.map_or(0.,|height|(height-figure.height_mm).max(0.)/2.))), ("w:after", &mm_twips(row_height.map_or(0.,|height|(height-figure.height_mm).max(0.)/2.)+if caption{spacing.caption_gap}else{xml.figure_after_mm.unwrap_or(spacing.figure_after)})),("w:line","240"),("w:lineRule","auto")],
     )?;
     xml.empty("w:jc", &[("w:val", if row_height.is_some(){"center"}else{"right"})])?;
     xml.end("w:pPr")?;
@@ -1494,5 +1847,54 @@ mod tests {
             hex::encode_upper(actual),
             "AE1F8E94A00AED90D54E608A982352470D103167A019DA1CD54A747690244848"
         );
+    }
+
+    #[test]
+    fn flatten_docx_png_composites_rgba_and_indexed_trns_onto_white_and_keeps_opaque() {
+        // 1. RGBA with transparent black (0,0,0,0), 50% black (0,0,0,128), and opaque white (255,255,255,255)
+        let mut rgba_png = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut rgba_png, 3, 1);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&[0, 0, 0, 0, 0, 0, 0, 128, 255, 255, 255, 255]).unwrap();
+        }
+        let flat = super::flatten_docx_png_on_white(&rgba_png).unwrap().expect("RGBA should flatten");
+        let dec = png::Decoder::new(std::io::Cursor::new(&flat));
+        let mut reader = dec.read_info().unwrap();
+        assert_eq!(reader.info().color_type, png::ColorType::Rgb);
+        assert!(reader.info().trns.is_none());
+        let mut buf = vec![0u8; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let px = &buf[..info.buffer_size()];
+        // Transparent black -> pure white (255,255,255)
+        assert_eq!(&px[0..3], &[255, 255, 255]);
+        // 50% black on white -> (0*128 + 255*127 + 127)/255 = 127
+        assert_eq!(&px[3..6], &[127, 127, 127]);
+        // Opaque white -> (255,255,255)
+        assert_eq!(&px[6..9], &[255, 255, 255]);
+
+        // 2. Indexed PNG with tRNS transparency
+        let mut idx_png = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut idx_png, 2, 1);
+            enc.set_color(png::ColorType::Indexed);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.set_palette(vec![0, 0, 0, 20, 40, 60]);
+            enc.set_trns(vec![0, 255]);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&[0, 1]).unwrap();
+        }
+        let flat_idx = super::flatten_docx_png_on_white(&idx_png).unwrap().expect("tRNS should flatten");
+        let mut r2 = png::Decoder::new(std::io::Cursor::new(&flat_idx)).read_info().unwrap();
+        assert_eq!(r2.info().color_type, png::ColorType::Rgb);
+        assert!(r2.info().trns.is_none());
+        let mut buf2 = vec![0u8; r2.output_buffer_size().unwrap()];
+        let info2 = r2.next_frame(&mut buf2).unwrap();
+        assert_eq!(&buf2[..info2.buffer_size()], &[255, 255, 255, 20, 40, 60]);
+
+        // 3. Already-opaque RGB PNG passes through without re-encoding
+        assert!(super::flatten_docx_png_on_white(&flat).unwrap().is_none());
     }
 }

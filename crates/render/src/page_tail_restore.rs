@@ -87,7 +87,7 @@ pub(super) fn restore_unused(d:&mut ExportDocument,original:&ExportDocument,m:&(
     let min_scale = d.layout_spec.auto_picture_scale_range.0;
     let Some(kept)=[SAFE_BOTTOM,PHYSICAL_BOTTOM].into_iter().map(|bottom|positions(d,&es,m,office,bottom)).collect::<Option<Vec<_>>>().and_then(|v|v.try_into().ok())else{return json!({"status":"fallback","reason":"unknown-output-geometry"});};
     let kept:[Positions;2]=kept;
-    let allowed=|e:Entry|!d.teacher&&!reserved.iter().any(|(first,end)|*first<e.end&&*end>e.first)&&!d.short_flows.iter().any(|f|f.first<e.end&&f.first+f.count>e.first)
+    let allowed=|e:Entry|d.student_front()&&!reserved.iter().any(|(first,end)|*first<e.end&&*end>e.first)&&!d.short_flows.iter().any(|f|f.first<e.end&&f.first+f.count>e.first)
         &&d.questions[e.first..e.end].iter().all(|q|q.tail_policy!=crate::TailPolicy::Protected&&!q.starts_new_page()&&safe_blocks(&q.blocks)&&!visible_heading(&q.blocks));
     let mut allowed=es.iter().copied().map(allowed).collect::<Vec<_>>();
     let mut natural=d.clone();

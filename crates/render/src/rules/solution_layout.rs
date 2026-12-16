@@ -18,7 +18,7 @@ pub(crate) fn recover_solutions(
     metrics: &(impl PrintMetrics + ?Sized),
 ) -> Value {
     let mut adjustments = Vec::new();
-    if document.teacher {
+    if document.inline_teacher() {
         return json!({"adjustments": adjustments});
     }
     let spec = document.layout_spec.clone();
@@ -32,6 +32,7 @@ pub(crate) fn recover_solutions(
             || q.spacing_reduction > 0
             || q.compact_spacing
             || q.starts_new_page()
+            || document.on_figure_answers.iter().any(|o| o.question == owner)
         {
             continue;
         }
@@ -165,7 +166,7 @@ pub(crate) fn page_side_candidates(
     document: &ExportDocument, owner: usize, metrics: &(impl PrintMetrics + ?Sized),
 ) -> Vec<ExportDocument> {
     let question = &document.questions[owner];
-    if !document.auto_solutions.iter().any(|s| s.question == owner) || document.teacher
+    if !document.auto_solutions.iter().any(|s| s.question == owner) || document.inline_teacher()
         || question.tail_policy == crate::TailPolicy::Protected || question.starts_new_page()
         || question.figure_group_start || question.figure_group_end
     { return Vec::new(); }
@@ -191,7 +192,7 @@ pub(crate) fn relax_solutions(
     office: bool,
 ) -> Value {
     let mut changes = Vec::new();
-    if document.teacher {
+    if document.inline_teacher() {
         return json!({"adjustments": changes});
     }
     let spec = document.layout_spec.clone();

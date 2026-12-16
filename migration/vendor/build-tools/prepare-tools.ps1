@@ -101,8 +101,8 @@ $webview = Join-Path $webviewRoot 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
 Assert-Input $cliZip '50a3ed1c43f75ea3b6e7233a52d8a7c994cfffd98d8545ff397db8b464338d9c' 7443301
 Assert-Input $nsisZip 'c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1' 2361546
 Assert-Input $plugin '5ba143b5db4a87d32d6e7802e033330aae56cbceabe0d1e3ba41948385ad4709' 34304
-Assert-Input $webview '1c401b327fbc7bb9731b4e350a2194f083cbc3ede46508d52e1cae6610a39bea' 214884560
-$expectedUrl = 'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/f699d81e-69ce-4b09-aa07-23ff2713045b/MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+Assert-Input $webview '00e9d4b9a1fc262393234092f4aa5ec565479caed2801d2df01634a7429674eb' 295406344
+$expectedUrl = 'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/43207df9-e138-4c66-b6d4-73b5f82d6702/MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
 $resolvedUrl = $null
 if ($VerifyWebviewRedirect) {
     $client = New-Object Net.Http.HttpClient
@@ -124,7 +124,7 @@ $nsisRoot = Join-Path $cacheRoot 'NSIS'
 Expand-Pinned $cliZip $cliRoot ''
 Expand-Pinned $nsisZip $nsisRoot 'nsis-3.11/'
 Copy-Pinned $plugin (Join-Path $nsisRoot 'Plugins\x86-unicode\additional\nsis_tauri_utils.dll')
-$webviewTarget = Join-Path $cacheRoot 'x64\f699d81e-69ce-4b09-aa07-23ff2713045b\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+$webviewTarget = Join-Path $cacheRoot 'x64\43207df9-e138-4c66-b6d4-73b5f82d6702\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
 Copy-Pinned $webview $webviewTarget
 [pscustomobject]@{
     cli = Join-Path $cliRoot 'cargo-tauri.exe'

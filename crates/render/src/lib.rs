@@ -17,6 +17,7 @@ mod layout_engine;
 mod page_fit;
 mod rules;
 mod answer_alignment;
+mod calc_alignment;
 mod solution_intro;
 #[path="flow_regions.rs"] mod short_flow;
 mod original_pdf;
@@ -39,8 +40,9 @@ pub use page_fit::measured_group_trials;
 pub use page_fit::{fit_print_pages,fit_print_pages_for_output,fit_print_pages_for_output_with_progress,LayoutProgress};
 pub use layout_engine::{LayoutEngine, LayoutReportLevel, LAYOUT_ENGINE_REVISION};
 pub use math::{Math, MathStyle, MathTokenKind, OperatorForm, parse_mathml, validate_formula_html};
+pub use math_bank_core::export_input::PrintMode;
 pub use model::{
-    AnswerAlignment, AutoFigure, AutoSolution, Block, ExportDocument, ExportQuestion, Figure, Inline, PngBytes, QuestionKind, ReviewedAnswer, ShortQuestionFlow, TailPolicy, TextStyle, Table, TableCell, TableRole,TextFormatting,TextScript,
+    AnswerAlignment, AutoFigure, AutoSolution, Block, ExportDocument, ExportQuestion, Figure, Inline, OnFigureAnswer, PngBytes, QuestionKind, ReviewedAnswer, ShortQuestionFlow, TailPolicy, TextStyle, Table, TableCell, TableRole,TextFormatting,TextScript,
 };
 pub use original_pdf::{PDFIUM_DLL_SHA256, PdfiumWorker, ValidatedOriginalPdf};
 pub use pdf::{

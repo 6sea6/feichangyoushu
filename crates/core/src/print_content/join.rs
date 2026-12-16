@@ -5,24 +5,281 @@ use super::{node,whitespace};
 use regex::Regex;
 use std::collections::{HashSet,HashMap,BTreeSet};
 
-fn context(source:Tree,seen:&mut HashSet<String>,lead:&str,continuation:bool)->Vec<Tree>{
-    let Tree::Element(mut current)=source else{return vec![source];};
+fn dedup_safe_inner(node: &Node, allow_answer_parentheses: bool) -> bool {
+    if !super::annotations::text_only(node) {
+        return false;
+    }
+    const PROTECTED_CLASSES: [&str; 9] = [
+        "blank",
+        "answer-parentheses",
+        "page-break",
+        "explicit-gap",
+        "anchored-figure",
+        "figure-group",
+        "figure-caption",
+        "source-panel",
+        "options",
+    ];
+    if PROTECTED_CLASSES.iter().any(|c| {
+        !(allow_answer_parentheses && *c == "answer-parentheses") && node.has_class(c)
+    }) {
+        return false;
+    }
+    node.children
+        .iter()
+        .filter_map(Tree::element)
+        .all(|child| dedup_safe_inner(child, allow_answer_parentheses))
+}
+
+fn dedup_safe(node: &Node) -> bool {
+    dedup_safe_inner(node, false)
+}
+
+fn is_empty_parens(s: &str) -> bool {
+    let trimmed = s.trim_matches(whitespace);
+    let inner = trimmed
+        .strip_prefix('（')
+        .and_then(|r| r.strip_suffix('）'))
+        .or_else(|| trimmed.strip_prefix('(').and_then(|r| r.strip_suffix(')')));
+    inner.is_some_and(|r| !r.is_empty() && r.chars().all(whitespace))
+}
+
+/// Produce a strict, structure-preserving comparison signature for a paragraph
+/// or continuation-summary node, normalizing only whitespace, equivalent empty
+/// answer-parentheses slots, sentence punctuation, and "上一页图" -> "图"
+/// while preserving MathML trees, numbers, operators, and slot counts/positions.
+fn summary_signature(node: &Node) -> (String, usize) {
+    fn visit(tree: &Tree, out: &mut String, slots: &mut usize) {
+        match tree {
+            Tree::Text(text) => {
+                let normalized = text
+                    .replace("在上一页所作的图形中", "在图中")
+                    .replace("上一页图", "图");
+                // Recognize bare empty answer parentheses in un-normalized trees too.
+                static BARE_SLOT: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+                let re = BARE_SLOT.get_or_init(|| {
+                    Regex::new(r"[（(][\s\u{3000}\u{00A0}]+[）)]").unwrap()
+                });
+                let mut pos = 0usize;
+                for m in re.find_iter(&normalized) {
+                    push_norm_prose(&normalized[pos..m.start()], out);
+                    out.push('\u{E000}');
+                    *slots += 1;
+                    pos = m.end();
+                }
+                push_norm_prose(&normalized[pos..], out);
+            }
+            Tree::Element(el) => {
+                if el.has_class("answer-parentheses") || (el.tag == "span" && is_empty_parens(&el.text())) {
+                    out.push('\u{E000}');
+                    *slots += 1;
+                    return;
+                }
+                if el.tag == "math" {
+                    out.push('\u{E001}');
+                    canonical_tree(&Tree::Element(el.clone()), out, true, false);
+                    out.push('\u{E002}');
+                    return;
+                }
+                for child in &el.children {
+                    visit(child, out, slots);
+                }
+            }
+        }
+    }
+    fn push_norm_prose(s: &str, out: &mut String) {
+        for ch in s.chars() {
+            if whitespace(ch) {
+                continue;
+            }
+            out.push(match ch {
+                '，' => ',',
+                '。' | '．' => '.',
+                '：' => ':',
+                '；' => ';',
+                '？' => '?',
+                '！' => '!',
+                '（' => '(',
+                '）' => ')',
+                other => other,
+            });
+        }
+    }
+    let mut sig = String::new();
+    let mut slots = 0usize;
+    for child in &node.children {
+        visit(child, &mut sig, &mut slots);
+    }
+    let trimmed = sig.trim_end_matches('.').to_owned();
+    (trimmed, slots)
+}
+
+fn summary_matches_prior_tail(node: &Node, prior_signatures: &[String]) -> bool {
+    let (sig, slots) = summary_signature(node);
+    if slots == 0 || sig.is_empty() {
+        return false;
+    }
+    prior_signatures.iter().any(|prior| {
+        if prior == &sig {
+            return true;
+        }
+        if let Some(prefix) = prior.strip_suffix(&sig) {
+            return prefix
+                .chars()
+                .last()
+                .is_some_and(|c| matches!(c, '.' | ';' | '?' | '!'));
+        }
+        false
+    })
+}
+
+fn collect_paragraph_signatures(node: &Node, out: &mut Vec<String>) {
+    if node.tag == "p" {
+        let (sig, _) = summary_signature(node);
+        if !sig.is_empty() {
+            out.push(sig);
+        }
+        return;
+    }
+    for child in node.children.iter().filter_map(Tree::element) {
+        collect_paragraph_signatures(child, out);
+    }
+}
+
+fn canonical_tree(tree: &Tree, out: &mut String, strip_markers: bool, in_math: bool) {
+    match tree {
+        Tree::Text(text) => {
+            if in_math && text.chars().all(whitespace) {
+                return;
+            }
+            for ch in text.chars() {
+                if ch == '\0' {
+                    out.push_str("\\0");
+                } else {
+                    out.push(ch);
+                }
+            }
+        }
+        Tree::Element(node) => {
+            let is_math = node.tag == "math";
+            let child_in_math = in_math || is_math;
+            out.push('\x01');
+            out.push_str(&node.tag);
+            let mut attrs: Vec<(String, Option<String>)> = Vec::with_capacity(node.attrs.len());
+            for (key, value) in &node.attrs {
+                if is_math
+                    && ((key == "xmlns" && value.as_deref() == Some("http://www.w3.org/1998/Math/MathML"))
+                        || (key == "display" && value.as_deref() == Some("inline")))
+                {
+                    continue;
+                }
+                if strip_markers && key == "class" {
+                    let filtered = value
+                        .as_deref()
+                        .unwrap_or("")
+                        .split_whitespace()
+                        .filter(|c| !matches!(*c, "continuation-context" | "continuation-summary"))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if filtered.is_empty() {
+                        continue;
+                    }
+                    attrs.push((key.clone(), Some(filtered)));
+                    continue;
+                }
+                attrs.push((key.clone(), value.clone()));
+            }
+            attrs.sort();
+            for (key, value) in attrs {
+                out.push('\x02');
+                out.push_str(&key);
+                if let Some(v) = value {
+                    out.push('=');
+                    out.push_str(&v);
+                }
+            }
+            out.push('\x03');
+            for child in &node.children {
+                canonical_tree(child, out, strip_markers, child_in_math);
+            }
+            out.push('\x04');
+        }
+    }
+}
+
+fn canonical_children(children: &[Tree], strip_markers: bool) -> String {
+    let mut out = String::new();
+    for child in children {
+        canonical_tree(child, &mut out, strip_markers, false);
+    }
+    out
+}
+
+fn canonical_node(node: &Node, strip_markers: bool) -> String {
+    let mut out = String::new();
+    canonical_tree(&Tree::Element(node.clone()), &mut out, strip_markers, false);
+    out
+}
+
+fn context(
+    source: Tree,
+    seen: &HashSet<String>,
+    page_seen: &mut HashSet<String>,
+    lead: &str,
+    prior_signatures: &[String],
+    continuation: bool,
+) -> Vec<Tree> {
+    let Tree::Element(mut current) = source else {
+        return vec![source];
+    };
     // A creator may explicitly mark a paraphrased classroom restatement. It
     // remains visible in classroom HTML; only later print pages omit it.
-    if continuation && current.has_class("continuation-summary") && super::annotations::text_only(&current) { return vec![]; }
+    // When the summary carries an answer-parentheses slot, remove it only if an
+    // earlier retained paragraph already ends with the exact equivalent clause
+    // and matching slot (never drop a unique answer slot).
+    if continuation && current.has_class("continuation-summary") {
+        if dedup_safe(&current) {
+            return vec![];
+        }
+        if dedup_safe_inner(&current, true) && summary_matches_prior_tail(&current, prior_signatures)
+        {
+            return vec![];
+        }
+    }
     // The original paragraph need not carry a continuation marker. Only an
     // explicitly marked later copy can be removed by this exact-content key.
-    if current.tag=="p"&&super::annotations::text_only(&current){
-        let key=format!("paragraph\0{}",current.children.iter().map(Tree::serialize).collect::<String>());
-        if continuation&&current.has_class("continuation-context")&&seen.contains(&key){return vec![];}
-        seen.insert(key);
+    if current.tag == "p" && dedup_safe(&current) {
+        let key = format!("paragraph\0{}", canonical_children(&current.children, true));
+        if continuation && current.has_class("continuation-context") && seen.contains(&key) {
+            return vec![];
+        }
+        page_seen.insert(key);
     }
-    if current.has_class("continuation-context") {
-        let content=current.children.iter().map(Tree::serialize).collect::<String>();
-        if continuation&&!content.is_empty()&&lead.starts_with(&content)||!seen.insert(current.serialize()){return vec![];}
+    if current.has_class("continuation-context") && dedup_safe(&current) {
+        let content = canonical_children(&current.children, true);
+        let container_key = format!("element\0{}", canonical_node(&current, false));
+        if continuation && ((!content.is_empty() && lead.starts_with(&content)) || seen.contains(&container_key)) {
+            return vec![];
+        }
+        page_seen.insert(container_key);
     }
-    let old=std::mem::take(&mut current.children);current.children=old.iter().cloned().flat_map(|child|context(child,seen,lead,continuation)).collect();
-    if old!=current.children&&["p","div"].contains(&current.tag.as_str())&&current.children.iter().all(|child|matches!(child,Tree::Text(text) if text.chars().all(whitespace))){vec![]}else{vec![current.into()]}
+    let old = std::mem::take(&mut current.children);
+    current.children = old
+        .iter()
+        .cloned()
+        .flat_map(|child| context(child, seen, page_seen, lead, prior_signatures, continuation))
+        .collect();
+    if old != current.children
+        && ["p", "div"].contains(&current.tag.as_str())
+        && current
+            .children
+            .iter()
+            .all(|child| matches!(child, Tree::Text(text) if text.chars().all(whitespace)))
+    {
+        vec![]
+    } else {
+        vec![current.into()]
+    }
 }
 fn bare_images(current:&mut Node,in_figure:bool,previous:&HashSet<String>,page:&mut HashSet<String>){
     let in_figure=in_figure||current.has_class("figure-group");let mut children=vec![];
@@ -99,6 +356,103 @@ fn join_reply_notes(root:&mut Node){
     }
     root.children=children;
 }
+/// Bind a page's unique empty `.model-figure-slot` table cell to a unique
+/// unattached ordinary `.figure-group` on the same classroom page (print copy only).
+fn bind_page_figure_slots(root: &mut Node) {
+    fn count_slots(node: &Node, in_table: bool, slots: &mut usize) {
+        let in_table = in_table || node.tag == "table";
+        if in_table
+            && node.has_class("model-figure-slot")
+            && node.text().trim().is_empty()
+            && find(node, &|n| ["img", "svg"].contains(&n.tag.as_str())).is_none()
+        {
+            *slots += 1;
+            return;
+        }
+        for child in node.children.iter().filter_map(Tree::element) {
+            count_slots(child, in_table, slots);
+        }
+    }
+    fn count_free_figures(node: &Node, protected: bool, figs: &mut usize) {
+        let protected = protected
+            || ["table", "math"].contains(&node.tag.as_str())
+            || ["options", "graphic-options", "source-panel", "anchored-figure", "anchored-figure-panel"]
+                .iter()
+                .any(|c| node.has_class(c));
+        if node.has_class("figure-group") {
+            if !protected && !node.has_class("option-figure") && node.attr("data-print-role") != Some("option") {
+                *figs += 1;
+            }
+            return;
+        }
+        for child in node.children.iter().filter_map(Tree::element) {
+            count_free_figures(child, protected, figs);
+        }
+    }
+    fn take_free_figure(node: &mut Node, protected: bool) -> Option<Node> {
+        let protected = protected
+            || ["table", "math"].contains(&node.tag.as_str())
+            || ["options", "graphic-options", "source-panel", "anchored-figure", "anchored-figure-panel"]
+                .iter()
+                .any(|c| node.has_class(c));
+        for i in 0..node.children.len() {
+            let is_free = node.children[i].element().is_some_and(|el| {
+                el.has_class("figure-group")
+                    && !protected
+                    && !el.has_class("option-figure")
+                    && el.attr("data-print-role") != Some("option")
+            });
+            if is_free {
+                if let Tree::Element(mut fig) = node.children.remove(i) {
+                    fig.attrs.retain(|(k, _)| k != "style");
+                    fig.set_attr("data-print-align", "center");
+                    return Some(fig);
+                }
+            }
+            if let Some(el) = node.children[i].element_mut()
+                && let Some(found) = take_free_figure(el, protected)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+    fn replace_slot(node: &mut Node, in_table: bool, replacement: &mut Option<Node>) {
+        let in_table = in_table || node.tag == "table";
+        for i in 0..node.children.len() {
+            let is_slot = in_table
+                && node.children[i].element().is_some_and(|el| {
+                    el.has_class("model-figure-slot")
+                        && el.text().trim().is_empty()
+                        && find(el, &|n| ["img", "svg"].contains(&n.tag.as_str())).is_none()
+                });
+            if is_slot {
+                if let Some(fig) = replacement.take() {
+                    node.children[i] = fig.into();
+                } else if let Some(el) = node.children[i].element_mut() {
+                    el.attrs.retain(|(k, _)| k != "style");
+                }
+                continue;
+            }
+            if let Some(el) = node.children[i].element_mut() {
+                replace_slot(el, in_table, replacement);
+            }
+        }
+    }
+    let (mut slots, mut figs) = (0usize, 0usize);
+    count_slots(root, false, &mut slots);
+    if slots == 0 {
+        return;
+    }
+    count_free_figures(root, false, &mut figs);
+    let mut moved = if slots == 1 && figs == 1 {
+        take_free_figure(root, false)
+    } else {
+        None
+    };
+    replace_slot(root, false, &mut moved);
+}
+
 pub fn join_print_pages(pages:&[Value])->Result<Vec<Value>,CoreError>{
     if pages.is_empty(){return Ok(vec![]);}
     let mut total=0usize;
@@ -118,12 +472,14 @@ pub fn join_print_pages(pages:&[Value])->Result<Vec<Value>,CoreError>{
     if pages[0]["html"].as_str().unwrap().contains("anchored-figure"){anchored(&homepage,&mut figure_keys);}
     for page in &pages[1..]{let html=page["html"].as_str().unwrap();if html.contains("anchored-figure"){anchored(&crate::export_tree::parse(html),&mut figure_keys);}}
     let aliases=caption_aliases(pages,&homepage);
-    let mut leads=HashSet::new();let mut previous_images=HashSet::new();let mut contexts=HashSet::new();let mut combined=vec![];
+    let mut leads=HashSet::new();let mut previous_images=HashSet::new();let mut contexts=HashSet::new();let mut prior_signatures=Vec::new();let mut combined=vec![];
     let score=first_score(&homepage);
     let mut first=homepage.clone();
     let mut homepage=Some(homepage);
     strip_repeated_score(&mut first,score.as_deref());
-    let initial=find(&first,&|n|n.tag=="p").map(|p|p.children.iter().map(Tree::serialize).collect::<String>()).unwrap_or_default();
+    let initial = find(&first, &|n| n.tag == "p")
+        .map(|p| canonical_children(&p.children, true))
+        .unwrap_or_default();
     static JOIN_PATTERNS:std::sync::OnceLock<(Regex,Regex)>=std::sync::OnceLock::new();
     let (task,continuation)=JOIN_PATTERNS.get_or_init(||(Regex::new(r"^\s*(?:[（(]\s*\d+\s*[）)]|[①②③④⑤⑥⑦⑧⑨⑩])").unwrap(),Regex::new(r"^在(?:上一页的条件下|本题给定的条件下)[，：:]?").unwrap()));
     for (index,page) in pages.iter().enumerate(){
@@ -131,7 +487,22 @@ pub fn join_print_pages(pages:&[Value])->Result<Vec<Value>,CoreError>{
         let mut root=homepage.take().unwrap_or_else(||crate::export_tree::parse(html));
         resolve_captions(&mut root,&aliases);
         if index>0 {strip_repeated_score(&mut root,score.as_deref());}
-        root.children=std::mem::take(&mut root.children).into_iter().flat_map(|child|context(child,&mut contexts,&initial,index>0)).collect();
+        let mut page_contexts = HashSet::new();
+        root.children = std::mem::take(&mut root.children)
+            .into_iter()
+            .flat_map(|child| {
+                context(
+                    child,
+                    &contexts,
+                    &mut page_contexts,
+                    &initial,
+                    &prior_signatures,
+                    index > 0,
+                )
+            })
+            .collect();
+        contexts.extend(page_contexts);
+        collect_paragraph_signatures(&root, &mut prior_signatures);
         let mut page_images=HashSet::new();bare_images(&mut root,false,&previous_images,&mut page_images);previous_images.extend(page_images);
         let mut prefix=vec![];
         for (position,child) in root.children.iter().enumerate(){if matches!(child,Tree::Text(text) if text.chars().all(whitespace)){continue;}if child.element().is_some_and(|node|node.tag=="p"){prefix.push(position);}else{break;}}
@@ -145,6 +516,7 @@ pub fn join_print_pages(pages:&[Value])->Result<Vec<Value>,CoreError>{
         for child_index in &prefix {leads.insert(leading_key(root.children[*child_index].element().unwrap(),score.as_deref()));}
         root.children=std::mem::take(&mut root.children).into_iter().enumerate().filter_map(|(index,child)|if removed.contains(&index){None}else{Some(child)}).collect();
         figures(&mut root,&mut figure_keys);
+        bind_page_figure_slots(&mut root);
         // A classroom page boundary is never a paper-layout constraint.
         // Explicit material/figure anchors and page breaks remain in the tree;
         // free diagrams and all subtasks are arranged by the common print rules.
@@ -155,9 +527,223 @@ pub fn join_print_pages(pages:&[Value])->Result<Vec<Value>,CoreError>{
     Ok(vec![json!({"id":pages[0].get("id").cloned().unwrap_or_else(||json!("print")),"html":merged.serialize()})])
 }
 
-fn leading_key(p:&Node,score:Option<&str>)->String{
-    let mut root=node("root",&[],vec![p.clone().into()]);strip_repeated_score(&mut root,score);
-    root.serialize().chars().filter(|c|!whitespace(*c)).collect()
+fn leading_key(p: &Node, score: Option<&str>) -> String {
+    let mut root = node("root", &[], vec![p.clone().into()]);
+    strip_repeated_score(&mut root, score);
+    canonical_node(&root, true)
+        .chars()
+        .filter(|c| !whitespace(*c))
+        .collect()
+}
+
+/// Read-only diagnostic for unmarked continuation-page repeats (inline prefix
+/// repeats or repeated trailing lead-in sentences). Never mutates question text.
+pub fn detect_unmarked_continuation_repeats(pages: &[Value]) -> Vec<Value> {
+    fn normalize_prose(text: &str) -> String {
+        text.chars()
+            .filter(|c| !whitespace(*c))
+            .map(|c| match c {
+                '，' => ',',
+                '。' | '．' => '.',
+                '：' => ':',
+                '；' => ';',
+                '（' => '(',
+                '）' => ')',
+                _ => c,
+            })
+            .collect()
+    }
+    fn collect_paragraphs<'a>(node: &'a Node, marked: bool, out: &mut Vec<(&'a Node, bool)>) {
+        let marked = marked
+            || node.has_class("continuation-context")
+            || node.has_class("continuation-summary");
+        if node.tag == "p" {
+            out.push((node, marked));
+            return;
+        }
+        for child in node.children.iter().filter_map(Tree::element) {
+            collect_paragraphs(child, marked, out);
+        }
+    }
+    fn trailing_clause(norm: &str) -> Option<&str> {
+        let trimmed = norm.trim();
+        let split = trimmed
+            .char_indices()
+            .rev()
+            .skip(1)
+            .find_map(|(i, c)| matches!(c, '.' | ',' | ';').then_some(i + c.len_utf8()))?;
+        let tail = &trimmed[split..];
+        (tail.chars().count() >= 8).then_some(tail)
+    }
+
+    let mut warnings = Vec::new();
+    let mut prior_full: Vec<String> = Vec::new();
+    let mut prev_tail_clause: Option<String> = None;
+
+    for (page_index, page) in pages.iter().enumerate() {
+        let Some(html) = page["html"].as_str() else {
+            continue;
+        };
+        let root = crate::export_tree::parse(html);
+        let mut paragraphs = Vec::new();
+        collect_paragraphs(&root, false, &mut paragraphs);
+
+        if page_index > 0 {
+            for (p_index, (p, marked)) in paragraphs.iter().enumerate() {
+                if *marked || !dedup_safe(p) {
+                    continue;
+                }
+                let raw = p.text();
+                let norm = normalize_prose(&raw);
+                if norm.is_empty() {
+                    continue;
+                }
+                if let Some(prefix) = prior_full
+                    .iter()
+                    .find(|prev| prev.chars().count() >= 12 && norm.starts_with(prev.as_str()) && norm.len() > prev.len())
+                {
+                    let suffix = &norm[prefix.len()..];
+                    let preview: String = suffix.chars().take(48).collect();
+                    warnings.push(json!({
+                        "kind": "unmarked-inline-prefix",
+                        "page_index": page_index,
+                        "page_id": page.get("id").cloned().unwrap_or(Value::Null),
+                        "paragraph_index": p_index,
+                        "matched_chars": prefix.chars().count(),
+                        "suffix_preview": preview,
+                    }));
+                } else if p_index == 0
+                    && let Some(tail) = prev_tail_clause.as_deref()
+                    && norm == tail
+                {
+                    warnings.push(json!({
+                        "kind": "unmarked-trailing-sentence-repeat",
+                        "page_index": page_index,
+                        "page_id": page.get("id").cloned().unwrap_or(Value::Null),
+                        "paragraph_index": p_index,
+                        "matched_text": raw.trim(),
+                    }));
+                }
+            }
+        }
+
+        prev_tail_clause = paragraphs
+            .last()
+            .and_then(|(p, _)| trailing_clause(&normalize_prose(&p.text())).map(str::to_owned));
+        for (p, marked) in paragraphs {
+            if !marked && dedup_safe(p) {
+                let norm = normalize_prose(&p.text());
+                if norm.chars().count() >= 12 && !prior_full.contains(&norm) {
+                    prior_full.push(norm);
+                }
+            }
+        }
+    }
+    warnings
+}
+
+/// Read-only, non-blocking pre-print content anomaly diagnostic.
+/// Reports remaining classroom navigation wording, standalone blank-only paragraphs,
+/// unmarked continuation repeats, and obvious type/slot mismatches without ever
+/// mutating source content or blocking export.
+pub fn detect_print_content_anomalies(pages: &[Value], question_type: &str) -> Vec<Value> {
+    static NAV_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let nav_re = NAV_RE.get_or_init(|| {
+        Regex::new(r"(?:进入选项页|选项页|本页图|接前页|见前页|如前页|承前页|根据前页|上一页|下一页|上页|下页|翻页|上一屏|下一屏)").unwrap()
+    });
+    fn has_blank_or_slot(node: &Node) -> bool {
+        if node.has_class("blank")
+            || node.has_class("answer-parentheses")
+            || node.attr("data-math-role") == Some("blank")
+        {
+            return true;
+        }
+        node.children.iter().any(|c| match c {
+            Tree::Text(t) => t.contains("___") || t.contains("＿＿＿"),
+            Tree::Element(e) => has_blank_or_slot(e),
+        })
+    }
+    fn has_image(node: &Node) -> bool {
+        matches!(node.tag.as_str(), "img" | "svg")
+            || node.children.iter().filter_map(Tree::element).any(has_image)
+    }
+    fn is_standalone_blank_paragraph(p: &Node) -> bool {
+        if !has_blank_or_slot(p) || has_image(p) {
+            return false;
+        }
+        fn non_blank_text(node: &Node, out: &mut String) {
+            if node.has_class("blank")
+                || node.has_class("answer-parentheses")
+                || node.attr("data-math-role") == Some("blank")
+            {
+                return;
+            }
+            for c in &node.children {
+                match c {
+                    Tree::Text(t) => out.push_str(t),
+                    Tree::Element(e) => non_blank_text(e, out),
+                }
+            }
+        }
+        let mut rest = String::new();
+        non_blank_text(p, &mut rest);
+        rest.chars().all(|c| {
+            whitespace(c) || matches!(c, '.' | '。' | ',' | '，' | ';' | '；' | ':' | '：' | '_' | '＿')
+        })
+    }
+    fn visit_paragraphs<'a>(node: &'a Node, out: &mut Vec<&'a Node>) {
+        if node.tag == "p" {
+            out.push(node);
+            return;
+        }
+        for c in node.children.iter().filter_map(Tree::element) {
+            visit_paragraphs(c, out);
+        }
+    }
+
+    let mut warnings = detect_unmarked_continuation_repeats(pages);
+    let joined = join_print_pages(pages).unwrap_or_else(|_| pages.to_vec());
+    let mut joined_has_slot = false;
+    let mut joined_has_image = false;
+    for (page_index, page) in joined.iter().enumerate() {
+        let Some(html) = page["html"].as_str() else {
+            continue;
+        };
+        let root = crate::export_tree::parse(html);
+        if has_blank_or_slot(&root) {
+            joined_has_slot = true;
+        }
+        if has_image(&root) {
+            joined_has_image = true;
+        }
+        let mut paragraphs = Vec::new();
+        visit_paragraphs(&root, &mut paragraphs);
+        for (p_index, p) in paragraphs.iter().enumerate() {
+            let text = p.text();
+            if let Some(found) = nav_re.find(&text) {
+                warnings.push(json!({
+                    "kind": "classroom-navigation-leak",
+                    "page_index": page_index,
+                    "paragraph_index": p_index,
+                    "matched": found.as_str(),
+                }));
+            }
+            if is_standalone_blank_paragraph(p) {
+                warnings.push(json!({
+                    "kind": "standalone-blank-paragraph",
+                    "page_index": page_index,
+                    "paragraph_index": p_index,
+                }));
+            }
+        }
+    }
+    if question_type == "填空题" && !joined_has_slot && !joined_has_image {
+        warnings.push(json!({
+            "kind": "fill-question-without-blank-slot",
+            "question_type": question_type,
+        }));
+    }
+    warnings
 }
 
 fn score_pattern()->&'static Regex { static SCORE:std::sync::OnceLock<Regex>=std::sync::OnceLock::new();SCORE.get_or_init(||Regex::new(r"^\s*[（(](?:本题满分|本小题(?:满分)?)\s*\d+(?:\.\d+)?\s*分[）)]\s*").unwrap()) }
@@ -199,6 +785,23 @@ fn strip_repeated_score(root:&mut Node,score:Option<&str>){
             assert!(html.contains(&format!("成立.{note}</p>")));
             assert_eq!(out,super::join_print_pages(&out).unwrap());
         }
+    }
+    #[test]fn print_content_anomalies_report_navigation_orphan_blanks_and_empty_fill_without_mutating(){
+        use serde_json::json;
+        let pages = vec![json!({
+            "id": "p1",
+            "html": "<p>先观察图形，再进入选项页.</p><p><span class=\"blank\"></span>.</p>"
+        })];
+        let before = pages.clone();
+        let warnings = super::detect_print_content_anomalies(&pages, "解答题");
+        assert_eq!(pages, before);
+        assert!(warnings.iter().any(|w| w["kind"] == "classroom-navigation-leak"), "{warnings:?}");
+        assert!(warnings.iter().any(|w| w["kind"] == "standalone-blank-paragraph"), "{warnings:?}");
+
+        let empty_fill = vec![json!({"id": "p1", "html": "<p>完全平方公式的特征如下.</p>"})];
+        let fill_warnings = super::detect_print_content_anomalies(&empty_fill, "填空题");
+        assert!(fill_warnings.iter().any(|w| w["kind"] == "fill-question-without-blank-slot"), "{fill_warnings:?}");
+        assert!(super::detect_print_content_anomalies(&empty_fill, "待判断").is_empty());
     }
     #[test]fn reply_notes_do_not_cross_structural_boundaries_or_consume_other_parentheses(){
         use serde_json::json;
@@ -249,5 +852,28 @@ fn strip_repeated_score(root:&mut Node,score:Option<&str>){
             assert_eq!(actual[0]["id"],case["expected"][0]["id"]);
             assert_eq!(semantic(actual[0]["html"].as_str().unwrap()),semantic(case["expected"][0]["html"].as_str().unwrap()));
         }
+    }
+
+    #[test]
+    fn model_figure_slot_binds_unique_same_page_figure_and_skips_ambiguous_pages() {
+        use serde_json::json;
+        let page = json!({
+            "id": "p2",
+            "html": "<div class=\"qtext\"><table><tr><td>模型构建</td><td><div class=\"model-figure-slot\" style=\"height:480px\"></div></td></tr></table></div><div class=\"figure-group\" style=\"left:100px;top:200px\"><img src=\"/assets/kite.svg\"></div>"
+        });
+        let out = super::join_print_pages(&[page]).unwrap();
+        let html = out[0]["html"].as_str().unwrap();
+        assert!(html.contains("<td") && html.contains("data-print-align=\"center\"") && html.contains("/assets/kite.svg"));
+        assert!(!html.contains("model-figure-slot"));
+        assert!(!html.contains("left:100px"));
+
+        // Ambiguous: two free figures on the same page -> must keep original slot and figures untouched
+        let ambig = json!({
+            "id": "p2",
+            "html": "<div class=\"qtext\"><table><tr><td>模型构建</td><td><div class=\"model-figure-slot\"></div></td></tr></table></div><div class=\"figure-group\"><img src=\"/assets/a.svg\"></div><div class=\"figure-group\"><img src=\"/assets/b.svg\"></div>"
+        });
+        let out_ambig = super::join_print_pages(&[ambig]).unwrap();
+        let html_ambig = out_ambig[0]["html"].as_str().unwrap();
+        assert!(html_ambig.contains("model-figure-slot"));
     }
 }

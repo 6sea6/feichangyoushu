@@ -1,4 +1,4 @@
-use crate::{Math, PrintLayoutSpec, RenderError, Result, layout_spec::f64_bits};
+use crate::{Math, PrintLayoutSpec, PrintMode, RenderError, Result, layout_spec::f64_bits};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::{
@@ -12,10 +12,14 @@ use std::{
 pub struct ExportDocument {
     pub title: String,
     pub generator_revision: String,
-    pub teacher: bool,
+    #[serde(default)]
+    pub mode: PrintMode,
     pub questions: Vec<ExportQuestion>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answer_appendix: Vec<Block>,
+    /// Independent spacing reduction for the tear-off appendix section (0..=max_reduction).
+    #[serde(default)]
+    pub answer_appendix_spacing_reduction: u8,
     /// Physical print groups only; saved question content remains independent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub short_flows: Vec<ShortQuestionFlow>,
@@ -25,6 +29,12 @@ pub struct ExportDocument {
     /// Export-only automatic working budget retained for final reader-aware layout.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub auto_solutions: Vec<AutoSolution>,
+    /// Export-only drawing-on-figure answer blocks with page-preserving minimums.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_figure_answers: Vec<OnFigureAnswer>,
+    /// Export-only single-figure short questions eligible for own-stem right placement in `InlineFull`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inline_short_single_figures: Vec<usize>,
     #[serde(default)]
     pub figure_choices_done: bool,
     /// Single source of paper geometry and layout rules; omitted in JSON when standard A4.
@@ -37,6 +47,9 @@ pub struct AutoFigure{pub question:usize,pub horizontal_units:usize}
 
 #[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
 pub struct AutoSolution{pub question:usize,pub target_lines:u8,pub logical_columns:usize}
+
+#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
+pub struct OnFigureAnswer{pub question:usize,pub min_top_mm:f64,pub min_bottom_mm:f64,pub min_width_mm:f64}
 
 /// Export-only eligibility, independent from borrowing neighbouring prose.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +79,8 @@ pub struct ShortQuestionFlow {
 pub struct ExportQuestion {
     pub stable_id: String,
     pub original_number: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_number: Option<usize>,
     #[serde(default)]
     pub number_embedded: bool,
     pub kind: QuestionKind,
@@ -74,6 +89,10 @@ pub struct ExportQuestion {
     pub section_heading: Option<String>,
     pub blocks: Vec<Block>,
     pub answer_lines: u8,
+    /// True only when `answer_lines` came from automatic export space calculation
+    /// (not manually specified per question or via `space_mode="manual"`).
+    #[serde(default)]
+    pub auto_answer_lines: bool,
     pub answer: Option<ReviewedAnswer>,
     #[serde(default)]
     pub figure_group_start: bool,
@@ -112,6 +131,15 @@ pub struct ExportQuestion {
     /// Working lines appended after the body paginate independently.
     #[serde(default)]
     pub keep_question_body: bool,
+    /// Bind the final question's automatic trailing working lines to its body
+    /// when near a page boundary so slight reader drift cannot emit a blank final page.
+    #[serde(default)]
+    pub keep_trailing_answer_space: bool,
+    /// Export-only pagination decision: allow a multi-row calculation or
+    /// multi-section long question to break at safe semantic segment boundaries
+    /// instead of locking the entire reading body onto one sheet.
+    #[serde(default)]
+    pub allow_body_split: bool,
 }
 
 pub(crate) fn contains_page_break(body: &[Block]) -> bool {
@@ -135,13 +163,13 @@ impl ExportQuestion {
         natural_mm * (1. + f64::from(self.extra_working_line_percent) / 100.)
     }
 
-    pub(crate) fn working_line_count(&self, teacher: bool) -> usize {
+    pub(crate) fn working_line_count(&self, inline_teacher: bool) -> usize {
         let (_, tail) = split_working_tail(self.body_blocks());
         let explicit = tail.iter().map(|block| match block {
             Block::AnswerSpace { lines } => usize::from(*lines),
             _ => 0,
         }).sum::<usize>();
-        explicit + if !teacher && self.kind == QuestionKind::Solution { usize::from(self.answer_lines) } else { 0 }
+        explicit + if !inline_teacher && self.kind == QuestionKind::Solution { usize::from(self.answer_lines) } else { 0 }
     }
     pub(crate) fn starts_new_page(&self) -> bool {
         matches!(self.blocks.first(), Some(Block::PageBreak))
@@ -154,7 +182,8 @@ impl ExportQuestion {
     /// Work on copies so classroom pages and saved question content stay intact.
     pub(crate) fn numbered_body_blocks(&self,number:usize)->Vec<Block>{
         if self.number_embedded{return self.body_blocks().to_vec();}
-        let prefix=Inline::StyledText{text:format!("{number}. {}",self.score.map_or(String::new(),|score|format!("（{score}分）"))),formatting:TextFormatting{bold:true,..Default::default()}};
+        let effective=self.display_number.unwrap_or(number);
+        let prefix=Inline::StyledText{text:format!("{effective}. {}",self.score.map_or(String::new(),|score|format!("（{score}分）"))),formatting:TextFormatting{bold:true,..Default::default()}};
         fn prepend(blocks:&mut Vec<Block>,prefix:&Inline)->bool{
             match blocks.first_mut(){
                 Some(Block::Paragraph{content})=>{content.insert(0,prefix.clone());true},
@@ -180,7 +209,13 @@ pub struct ReviewedAnswer {
     pub reviewed: bool,
     #[serde(default)]
     pub pending: bool,
+    #[serde(default)]
+    pub spacing_reduction: u8,
     pub blocks: Vec<Block>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -190,7 +225,24 @@ pub enum Block {
     /// lay out its content naturally; empty fragments reserve explicit space.
     FlowBox { content: Vec<Block>, height_mm: f64, gap_before_mm: f64 },
     Paragraph { content: Vec<Inline> },
-    AnswerHeading { content: Vec<Inline> },
+    /// Semantic left-indented calculation step inside a solution (defaults to 2em;
+    /// `indent_mm` holds optional measured anchor-equals alignment offset).
+    CalcStep {
+        content: Vec<Inline>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        indent_mm: Option<f64>,
+    },
+    AnswerHeading {
+        content: Vec<Inline>,
+        #[serde(default = "default_true")]
+        keep_next: bool,
+    },
+    /// Semantic answer-key paragraph (kept with the first solution block when `keep_next` is true).
+    AnswerKey {
+        content: Vec<Inline>,
+        #[serde(default)]
+        keep_next: bool,
+    },
     Caption { content: Vec<Inline> },
     Formula { value: Math },
     Figure { value: Figure },
@@ -246,7 +298,8 @@ impl Table {
         self.role==TableRole::Calculations&&self.caption.is_none()&&!self.rows.is_empty()
             &&self.rows.first().is_some_and(|row|row.iter().any(|cell|cell.content.iter().any(|b|matches!(b,Block::Paragraph{..}|Block::Formula{..}))))
             &&self.rows.iter().all(|row|row.iter().any(|cell|!cell.content.is_empty())
-                &&row.iter().all(|cell|!cell.header&&cell.column_span==1&&cell.row_span==1
+                &&row.iter().map(|c|usize::from(c.column_span)).sum::<usize>()==self.columns_mm.len()
+                &&row.iter().all(|cell|!cell.header&&cell.column_span>=1&&cell.row_span==1
                     &&cell.content.iter().all(|b|matches!(b,Block::Paragraph{..}|Block::Formula{..}|Block::AnswerSpace{..}))))
     }
     pub(crate) fn is_text_options(&self) -> bool {
@@ -385,6 +438,10 @@ pub struct AnswerAlignment {
     /// A shared local text column can anchor at its edge even with zero inset.
     #[serde(default, skip_serializing_if = "is_false")]
     pub shared_column: bool,
+    /// Optional explicit right-edge anchor width (mm from paragraph left) when a
+    /// choice stem in a local-flow prefix shares the narrow band's bracket axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column_width_mm: Option<f64>,
 }
 fn is_false(value: &bool) -> bool {
     !*value
@@ -395,6 +452,7 @@ impl Default for AnswerAlignment {
             inset_mm: 10.5 * 25.4 / 72. * 2.,
             new_line: false,
             shared_column: false,
+            column_width_mm: None,
         }
     }
 }
@@ -636,6 +694,22 @@ pub struct Figure {
 }
 
 impl ExportDocument {
+    pub fn includes_answers(&self) -> bool {
+        self.mode.includes_answers()
+    }
+
+    pub fn inline_teacher(&self) -> bool {
+        self.mode.inline_teacher()
+    }
+
+    pub fn has_appendix(&self) -> bool {
+        self.mode.has_appendix()
+    }
+
+    pub fn student_front(&self) -> bool {
+        self.mode.student_front()
+    }
+
     pub fn validate(&self) -> Result<()> {
         self.layout_spec.validate()?;
         if self.questions.is_empty() || self.questions.len() > 10_000 {
@@ -645,7 +719,7 @@ impl ExportDocument {
         validate_text(&self.generator_revision)?;
         let mut previous = None;
         for c in &self.auto_solutions {
-            if self.teacher
+            if self.inline_teacher()
                 || c.question >= self.questions.len()
                 || self.questions[c.question].kind != QuestionKind::Solution
                 || c.target_lines > 30
@@ -654,8 +728,21 @@ impl ExportDocument {
                 return Err(RenderError::Invalid("自动大题预算无效".into()));
             }
         }
+        for c in &self.on_figure_answers {
+            if self.inline_teacher()
+                || c.question >= self.questions.len()
+                || !c.min_top_mm.is_finite()
+                || c.min_top_mm < 0.
+                || !c.min_bottom_mm.is_finite()
+                || c.min_bottom_mm < 0.
+                || !c.min_width_mm.is_finite()
+                || c.min_width_mm <= 0.
+            {
+                return Err(RenderError::Invalid("图上作答底图参数无效".into()));
+            }
+        }
         for candidate in &self.auto_figures {
-            if self.teacher
+            if self.inline_teacher()
                 || candidate.question >= self.questions.len()
                 || candidate.horizontal_units == 0
                 || previous.is_some_and(|i| i >= candidate.question)
@@ -669,7 +756,7 @@ impl ExportDocument {
         }
         let mut previous_end = 0;
         for flow in &self.short_flows {
-            if self.teacher
+            if self.inline_teacher()
                 || flow.first < previous_end
                 || flow.count == 0
                 || flow.owner_offset >= flow.count
@@ -699,6 +786,11 @@ impl ExportDocument {
         }
         let mut grouped = false;
         let max_reduction = self.layout_spec.max_spacing_reduction_pct;
+        if self.answer_appendix_spacing_reduction > max_reduction {
+            return Err(RenderError::Invalid(format!(
+                "答案附录间距压缩不得超过{max_reduction}%"
+            )));
+        }
         for question in &self.questions {
             if question.figure_group_start {
                 if grouped {
@@ -721,7 +813,7 @@ impl ExportDocument {
                 )));
             }
             if question.trim_figure_tail
-                && (self.teacher
+                && (self.inline_teacher()
                     || question.kind == QuestionKind::Solution
                     || question.answer_lines > 0
                     || question.tail_policy != TailPolicy::AutoFigures
@@ -741,6 +833,11 @@ impl ExportDocument {
             }
             validate_blocks(&question.blocks, &self.layout_spec)?;
             if let Some(answer) = &question.answer {
+                if answer.spacing_reduction > max_reduction {
+                    return Err(RenderError::Invalid(format!(
+                        "题下答案间距压缩不得超过{max_reduction}%"
+                    )));
+                }
                 validate_blocks(&answer.blocks, &self.layout_spec)?;
             }
         }
@@ -748,13 +845,22 @@ impl ExportDocument {
             return Err(RenderError::Invalid("题图共排组未结束".into()));
         }
         validate_blocks(&self.answer_appendix, &self.layout_spec)?;
+        for &q_idx in &self.inline_short_single_figures {
+            if !self.inline_teacher() || q_idx >= self.questions.len() {
+                return Err(RenderError::Invalid("题下详析短题单图索引无效".into()));
+            }
+        }
         Ok(())
     }
 
     pub(crate) fn write_layout_hash(&self, hash: &mut Sha256) {
         hash_str(hash, &self.title);
         hash_str(hash, &self.generator_revision);
-        hash.update([u8::from(self.teacher), u8::from(self.figure_choices_done)]);
+        hash.update([
+            self.mode as u8,
+            u8::from(self.figure_choices_done),
+            self.answer_appendix_spacing_reduction,
+        ]);
         hash_blocks(hash, &self.answer_appendix);
         self.layout_spec.write_layout_hash(hash);
         hash.update((self.questions.len() as u64).to_le_bytes());
@@ -767,6 +873,7 @@ impl ExportDocument {
                 u8::from(q.number_embedded),
                 q.kind as u8,
                 q.answer_lines,
+                u8::from(q.auto_answer_lines),
                 u8::from(q.figure_group_start),
                 u8::from(q.figure_group_end),
                 u8::from(q.keep_figure_group),
@@ -780,6 +887,8 @@ impl ExportDocument {
                 q.tail_policy as u8,
                 u8::from(q.keep_short_intro),
                 u8::from(q.keep_question_body),
+                u8::from(q.keep_trailing_answer_space),
+                u8::from(q.allow_body_split),
                 u8::from(q.score.is_some()),
             ]);
             if let Some(score) = q.score {
@@ -788,7 +897,11 @@ impl ExportDocument {
             hash_blocks(hash, &q.blocks);
             hash.update([u8::from(q.answer.is_some())]);
             if let Some(answer) = &q.answer {
-                hash.update([u8::from(answer.reviewed),u8::from(answer.pending)]);
+                hash.update([
+                    u8::from(answer.reviewed),
+                    u8::from(answer.pending),
+                    answer.spacing_reduction,
+                ]);
                 hash_blocks(hash, &answer.blocks);
             }
         }
@@ -818,6 +931,17 @@ impl ExportDocument {
             hash.update((auto.question as u64).to_le_bytes());
             hash.update([auto.target_lines]);
             hash.update((auto.logical_columns as u64).to_le_bytes());
+        }
+        hash.update((self.on_figure_answers.len() as u64).to_le_bytes());
+        for on_fig in &self.on_figure_answers {
+            hash.update((on_fig.question as u64).to_le_bytes());
+            hash.update(f64_bits(on_fig.min_top_mm).to_le_bytes());
+            hash.update(f64_bits(on_fig.min_bottom_mm).to_le_bytes());
+            hash.update(f64_bits(on_fig.min_width_mm).to_le_bytes());
+        }
+        hash.update((self.inline_short_single_figures.len() as u64).to_le_bytes());
+        for &q_idx in &self.inline_short_single_figures {
+            hash.update((q_idx as u64).to_le_bytes());
         }
     }
 
@@ -901,7 +1025,24 @@ pub(crate) fn hash_blocks(hash: &mut Sha256, blocks: &[Block]) {
                 hash.update([1]);
                 hash_inlines(hash, content);
             }
-            Block::AnswerHeading { content } => { hash.update([8]); hash_inlines(hash,content); }
+            Block::CalcStep { content, indent_mm } => {
+                hash.update([9]);
+                if let Some(mm) = indent_mm {
+                    hash.update([1]);
+                    hash.update(mm.to_bits().to_le_bytes());
+                } else {
+                    hash.update([0]);
+                }
+                hash_inlines(hash, content);
+            }
+            Block::AnswerHeading { content, keep_next } => {
+                hash.update([8, u8::from(*keep_next)]);
+                hash_inlines(hash, content);
+            }
+            Block::AnswerKey { content, keep_next } => {
+                hash.update([10, u8::from(*keep_next)]);
+                hash_inlines(hash, content);
+            }
             Block::Caption { content } => {
                 hash.update([2]);
                 hash_inlines(hash, content);
@@ -1012,7 +1153,11 @@ fn blocks_bytes(blocks: &[Block], seen_pngs: &mut HashSet<usize>) -> usize {
     for block in blocks {
         match block {
             Block::FlowBox { content, .. } => bytes += blocks_bytes(content, seen_pngs),
-            Block::Paragraph { content } | Block::AnswerHeading { content } | Block::Caption { content } => {
+            Block::Paragraph { content }
+            | Block::CalcStep { content, .. }
+            | Block::AnswerHeading { content, .. }
+            | Block::AnswerKey { content, .. }
+            | Block::Caption { content } => {
                 bytes += std::mem::size_of_val(content.as_slice());
                 for item in content {
                     if let Inline::Text { text, .. } | Inline::StyledText { text, .. } = item {
@@ -1081,7 +1226,16 @@ fn validate_blocks_at(blocks: &[Block], depth: usize, spec: &PrintLayoutSpec) ->
                 }
                 validate_blocks_at(content, depth + 1, spec)?;
             }
-            Block::Paragraph { content } | Block::AnswerHeading { content } | Block::Caption { content } => {
+            Block::Paragraph { content }
+            | Block::CalcStep { content, .. }
+            | Block::AnswerHeading { content, .. }
+            | Block::AnswerKey { content, .. }
+            | Block::Caption { content } => {
+                if let Block::CalcStep { indent_mm: Some(mm), .. } = block
+                    && (!mm.is_finite() || *mm < 0.0 || *mm > body_width)
+                {
+                    return Err(RenderError::Invalid("递等式缩进偏移无效".into()));
+                }
                 for inline in content {
                     match inline {
                         Inline::Text { text, .. } => validate_text(text)?,

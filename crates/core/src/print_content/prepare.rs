@@ -241,6 +241,7 @@ pub fn prepare_print_questions_for_edition(
     let mut prepared = Vec::with_capacity(questions.len());
     let (mut converted, mut remaining) = (vec![], vec![]);
     let mut total = 0usize;
+    let mut question_number = 0usize;
     for (index, source) in questions.iter().enumerate() {
         progress(index,questions.len());
         if is_cancelled(){return Err(CoreError::Cancelled);}
@@ -269,8 +270,9 @@ pub fn prepare_print_questions_for_edition(
                 .pop()
                 .and_then(|tree| tree.element().cloned())
                 .expect("root retained");
-            // Keep continuation markers until join compares them with the first page.
-            let html = super::normalize_print_html(&transformed.serialize(), None)?;
+            // Keep continuation markers and bare numbered subitems until join
+            // merges multi-page semantics into one continuous document.
+            let html = super::normalize_print_html_page(&transformed.serialize(), None)?;
             let mut output = if page.is_object() {
                 page.clone()
             } else {
@@ -298,11 +300,24 @@ pub fn prepare_print_questions_for_edition(
                 strip_number(first, &question);
             }
             if !question["score"].is_null() { super::remove_leading_score(first); }
-            let original=question["number"].as_str().map(str::to_owned).unwrap_or_else(||question["number"].as_u64().map(|n|n.to_string()).unwrap_or_default());
-            let score = crate::export_input::question_number_score(&question).and_then(Value::as_f64);
-            if let Some(embedded)=super::source_number::prepare(first,&original,index+1,score,question["_print_score_in_heading"] == true,metrics,assets)?{question["_print_number_embedded"]=embedded.into();}
+        }
+        // Group numbered calculation exercises after multi-page joining so
+        // continuations like (1)(2) + (3)(4) form one unified calculation table.
+        for tree in &mut trees {
+            calculation_layout::normalize_numbered_exercises(tree);
         }
         let kind = crate::export_input::question_type(&question);
+        let knowledge_card = kind == "待判断";
+        if !knowledge_card {
+            question_number += 1;
+        }
+        if let Some(first)=trees.first_mut(){
+            if !knowledge_card {
+                let original=question["number"].as_str().map(str::to_owned).unwrap_or_else(||question["number"].as_u64().map(|n|n.to_string()).unwrap_or_default());
+                let score = crate::export_input::question_number_score(&question).and_then(Value::as_f64);
+                if let Some(embedded)=super::source_number::prepare(first,&original,question_number,score,question["_print_score_in_heading"] == true,metrics,assets)?{question["_print_number_embedded"]=embedded.into();}
+            }
+        }
         if kind=="选择题" {for tree in &mut trees {crate::choice_text::normalize_print(tree);}}
         // Measure the final print glyphs, including canonical choice fences.
         for tree in &mut trees {crate::answer_slots::prepare_tree(tree,placeholder,metrics);}
@@ -315,6 +330,7 @@ pub fn prepare_print_questions_for_edition(
         figure_size::prepare_auto_sizes(&mut trees, &kind, metrics).map_err(invalid)?;
         figure_size::size_figures_in(&mut trees, &kind, index + 1, metrics, area.width_mm).map_err(invalid)?;
         figure_flow::anchored_in(&mut trees,metrics, area.width_mm).map_err(invalid)?;
+        figure_flow::on_figure_in(&mut trees, metrics, area).map_err(invalid)?;
         for tree in &mut trees { crate::print_rules::table_layout::prepare_in(tree, metrics, area.width_mm); }
         figure_flow::question_in(&mut trees, &question, index + 1, metrics, area)
             .map_err(invalid)?;
@@ -329,18 +345,27 @@ pub fn prepare_print_questions_for_edition(
         let answer_lines = if short || inline_teacher {
             0
         } else if settings["space_mode"] == "auto" || question.get("answer_space").is_none() {
-            let target = lines(settings.get("answer_space"), 3)?;
-            if settings["space_mode"] == "auto" || settings.get("answer_space").is_none() {
-                question["_print_auto_solution_budget"]=target.into();
-                answer_space::answer_space_in(&trees, f64::from(target), metrics, area).lines
+            if knowledge_card {
+                0
             } else {
-                target
+                let target = lines(settings.get("answer_space"), 3)?;
+                if settings["space_mode"] == "auto" || settings.get("answer_space").is_none() {
+                    question["_print_auto_solution_budget"]=target.into();
+                    answer_space::answer_space_in(&trees, f64::from(target), metrics, area).lines
+                } else {
+                    target
+                }
             }
         } else {
             lines(question.get("answer_space"), 0)?
         };
         question["answer_space"] =
             if calculation_layout::configure_calculations_in(&mut trees, answer_lines, metrics, area.width_mm) {
+                0
+            } else if !short
+                && !inline_teacher
+                && figure_flow::center_trailing_wide_strip_in_blank(&mut trees, answer_lines, metrics, area)
+            {
                 0
             } else {
                 answer_lines
@@ -476,5 +501,32 @@ mod tests {
                 .contains("不确定转录")
         );
         assert_eq!(output.report["image_body_question_ids"], json!([1]));
+    }
+
+    #[test]
+    fn knowledge_card_defaults_to_zero_auto_lines_and_low_density_composite_scales_moderately() {
+        let card = json!({
+            "id": 1,
+            "question_type": "待判断",
+            "stem_html": "<p>【概念梳理】勾股定理逆定理的定义与判定方法。</p>"
+        });
+        let out = prepare(&[card], json!({"space_mode": "auto", "answer_space": 3}));
+        assert_eq!(out.questions[0]["answer_space"], json!(0));
+
+        // Low-density 1x3 composite vs standard 1x3 composite for solution
+        let (std_w, _) = crate::print_rules::figure_size::resolve_print_size_with_density_in(
+            (300.0, 100.0), "解答题", "composite", Some("standard"), None, Some((1, 3)), None, 175.0
+        ).unwrap();
+        let (low_w, _) = crate::print_rules::figure_size::resolve_print_size_with_density_in(
+            (300.0, 100.0), "解答题", "composite", Some("standard"), None, Some((1, 3)), Some("low"), 175.0
+        ).unwrap();
+        assert!((std_w - 120.0).abs() < 0.01, "Standard 1x3 composite = 40*3=120mm, got {std_w}");
+        assert!((low_w - 78.0).abs() < 0.01, "Low-density 1x3 composite = 26*3=78mm, got {low_w}");
+
+        // Low-density 2x2 composite for solution: 26*2 = 52mm height
+        let (_, low_h) = crate::print_rules::figure_size::resolve_print_size_with_density_in(
+            (160.0, 200.0), "解答题", "composite", Some("standard"), None, Some((2, 2)), Some("low"), 175.0
+        ).unwrap();
+        assert!((low_h - 52.0).abs() < 0.01, "Low-density 2x2 composite height = 26*2=52mm, got {low_h}");
     }
 }

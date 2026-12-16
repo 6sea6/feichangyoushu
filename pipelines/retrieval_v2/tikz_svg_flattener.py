@@ -52,8 +52,119 @@ SAFE_SVG_ATTRS = frozenset(
         "data-print-role",
         "data-print-complexity",
         "data-print-width-mm",
+        "data-print-panel-rows",
+        "data-print-panel-columns",
     }
 )
+VALID_PRINT_ROLES = frozenset({"diagram", "grid", "composite", "flowchart", "option"})
+VALID_PRINT_COMPLEXITIES = frozenset({"simple", "standard", "complex"})
+KIND_TO_DEFAULT_ROLE = {
+    "grid": "grid",
+    "coordinate": "diagram",
+    "construction": "diagram",
+    "auxiliary": "diagram",
+    "composite": "composite",
+    "flowchart": "flowchart",
+}
+
+
+def resolve_print_attrs(
+    figure_spec: dict | None,
+    existing_root_attrs: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Validate and resolve data-print-* attributes from a verified figure_spec.
+
+    Never guesses composite role or panel_grid from aspect ratio. Raises ValueError
+    on unknown role/complexity, half-axis panel specs, or composite without panel_grid.
+    """
+    existing = existing_root_attrs or {}
+    if figure_spec is None:
+        role = existing.get("data-print-role") or "diagram"
+        complexity = existing.get("data-print-complexity") or "standard"
+        rows = existing.get("data-print-panel-rows")
+        cols = existing.get("data-print-panel-columns")
+        width_mm = existing.get("data-print-width-mm")
+    else:
+        if not isinstance(figure_spec, dict):
+            raise ValueError(f"figure_spec must be a dict, got {type(figure_spec).__name__}")
+        raw_role = figure_spec.get("role")
+        if raw_role is None:
+            kind = str(figure_spec.get("kind") or "").strip().lower()
+            role = KIND_TO_DEFAULT_ROLE.get(kind, existing.get("data-print-role") or "diagram")
+        else:
+            role = str(raw_role).strip()
+        raw_complexity = figure_spec.get("complexity")
+        complexity = (
+            str(raw_complexity).strip()
+            if raw_complexity is not None
+            else (existing.get("data-print-complexity") or "standard")
+        )
+        grid = figure_spec.get("panel_grid")
+        if grid is not None:
+            if not isinstance(grid, dict):
+                raise ValueError("figure_spec.panel_grid must be an object with rows/columns")
+            rows = grid.get("rows")
+            cols = grid.get("columns")
+        else:
+            rows = figure_spec.get("panel_rows")
+            cols = figure_spec.get("panel_columns")
+            if rows is None and cols is None and role == "composite":
+                rows = existing.get("data-print-panel-rows")
+                cols = existing.get("data-print-panel-columns")
+        width_mm = figure_spec.get("width_mm")
+        if width_mm is None:
+            width_mm = existing.get("data-print-width-mm")
+
+    if role not in VALID_PRINT_ROLES:
+        raise ValueError(f"Invalid data-print-role {role!r}; expected one of {sorted(VALID_PRINT_ROLES)}")
+    if complexity not in VALID_PRINT_COMPLEXITIES:
+        raise ValueError(
+            f"Invalid data-print-complexity {complexity!r}; expected one of {sorted(VALID_PRINT_COMPLEXITIES)}"
+        )
+
+    attrs: dict[str, str] = {
+        "data-print-role": role,
+        "data-print-complexity": complexity,
+    }
+
+    def _parse_axis(val, name: str) -> int:
+        if isinstance(val, bool):
+            raise ValueError(f"{name} must be an integer 1..=16, got bool")
+        if isinstance(val, int):
+            n = val
+        elif isinstance(val, str) and val.strip().isdigit():
+            n = int(val.strip())
+        else:
+            raise ValueError(f"{name} must be an integer 1..=16, got {val!r}")
+        if not (1 <= n <= 16):
+            raise ValueError(f"{name} out of range 1..=16: {n}")
+        return n
+
+    if (rows is None) != (cols is None):
+        raise ValueError(f"Half-axis panel_grid rejected: rows={rows!r}, columns={cols!r}")
+    if rows is not None and cols is not None:
+        r_int = _parse_axis(rows, "panel_rows")
+        c_int = _parse_axis(cols, "panel_columns")
+        if role == "option":
+            raise ValueError("option figures must not declare panel_rows/panel_columns")
+        if role == "flowchart" and (r_int != 1 or c_int != 1):
+            raise ValueError(f"flowchart panel_grid must be 1x1, got {r_int}x{c_int}")
+        if role == "composite" and r_int * c_int < 2:
+            raise ValueError(f"composite panel_grid must contain at least 2 panels, got {r_int}x{c_int}")
+        attrs["data-print-panel-rows"] = str(r_int)
+        attrs["data-print-panel-columns"] = str(c_int)
+    elif role == "composite" and figure_spec is not None:
+        raise ValueError("composite figure_spec requires explicit panel_grid rows/columns (1..=16)")
+
+    if width_mm is not None and str(width_mm).strip() != "":
+        if isinstance(width_mm, bool):
+            raise ValueError("width_mm must be a finite number")
+        w = float(width_mm)
+        if not (5.0 <= w <= 175.0):
+            raise ValueError(f"width_mm out of range 5..=175: {w}")
+        attrs["data-print-width-mm"] = f"{w:g}"
+
+    return attrs
 
 
 def _local(tag: str) -> str:
@@ -165,6 +276,7 @@ def _inline_node(node: ET.Element, defs: dict[str, ET.Element], parent_out: ET.E
 def flatten_tikz_svg(
     raw_svg: str,
     *,
+    figure_spec: dict | None = None,
     pt_to_px: float = 1.3333,
     max_width_px: float = 340.0,
     min_width_px: float = 150.0,
@@ -206,17 +318,21 @@ def flatten_tikz_svg(
         disp_w *= scale
         disp_h *= scale
 
-    out_root = ET.Element(
-        "svg",
-        {
-            "xmlns": "http://www.w3.org/2000/svg",
-            "viewBox": vb,
-            "width": f"{round(disp_w)}",
-            "height": f"{round(disp_h)}",
-            "data-print-role": "diagram",
-            "data-print-complexity": "standard",
-        },
-    )
+    existing_root_attrs = {_local(k): v for k, v in root.attrib.items() if "}" not in k}
+    print_attrs = resolve_print_attrs(figure_spec, existing_root_attrs)
+    root_attrs = {
+        "xmlns": "http://www.w3.org/2000/svg",
+        "viewBox": vb,
+        "width": f"{round(disp_w)}",
+        "height": f"{round(disp_h)}",
+        **print_attrs,
+    }
+    if figure_spec and figure_spec.get("figure_id"):
+        root_attrs["data-figure-id"] = str(figure_spec["figure_id"]).strip()
+    elif "data-figure-id" in existing_root_attrs:
+        root_attrs["data-figure-id"] = existing_root_attrs["data-figure-id"]
+
+    out_root = ET.Element("svg", root_attrs)
 
     for ch in root:
         _inline_node(ch, defs, out_root)

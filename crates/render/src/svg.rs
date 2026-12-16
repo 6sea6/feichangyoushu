@@ -108,18 +108,25 @@ pub fn svg_to_vector(source:&[u8],fonts:&[Vec<u8>])->Result<Vec<u8>>{
 
 pub fn svg_to_png(source: &[u8], fonts: &[Vec<u8>]) -> Result<Vec<u8>> {
     let tree=parsed_tree(source,fonts)?;
-    rasterize(&tree, 1)
+    rasterize(&tree, 1, false)
+}
+
+pub(crate) fn svg_to_opaque_png(source: &[u8], fonts: &[Vec<u8>]) -> Result<Vec<u8>> {
+    let tree = parsed_tree(source, fonts)?;
+    rasterize(&tree, 1, true)
 }
 
 /// DOCX readers commonly use the PNG fallback. SVG viewport units must not
 /// limit its print resolution; original SVG bytes and physical size are kept.
 /// An integer scale preserves the intrinsic aspect ratio exactly. The existing
 /// 4096-edge / 16-Mpixel input bound also bounds this derived canvas.
+/// Print PNGs are composited onto opaque white RGB (no alpha/tRNS) so Word/WPS
+/// PDF export never splits transparent black backgrounds into dark SMask halos.
 pub fn svg_to_print_png(source: &[u8], fonts: &[Vec<u8>]) -> Result<Vec<u8>> {
     let tree = parsed_tree(source, fonts)?;
     let size = tree.size().to_int_size();
     let scale = 2048_u32.div_ceil(size.width().max(size.height())).max(1);
-    rasterize(&tree, scale)
+    rasterize(&tree, scale, true)
 }
 
 /// Tiny exact-dimension placeholder PNG tagged with the source SVG SHA-256 for PDF-only exports,
@@ -151,18 +158,47 @@ pub fn svg_pdf_placeholder_png(width: u32, height: u32, raw_svg_sha256: &[u8; 32
     Ok(out)
 }
 
-fn rasterize(tree: &usvg::Tree, scale: u32) -> Result<Vec<u8>> {
-    let size=tree.size().to_int_size();
-    let mut pixmap = tiny_skia::Pixmap::new(size.width() * scale, size.height() * scale)
+fn rasterize(tree: &usvg::Tree, scale: u32, opaque_white: bool) -> Result<Vec<u8>> {
+    let size = tree.size().to_int_size();
+    let width = size.width() * scale;
+    let height = size.height() * scale;
+    let mut pixmap = tiny_skia::Pixmap::new(width, height)
         .ok_or_else(|| RenderError::Invalid("SVG画布无法分配".into()))?;
+    if opaque_white {
+        pixmap.fill(tiny_skia::Color::WHITE);
+    }
     resvg::render(
         tree,
         tiny_skia::Transform::from_scale(scale as f32, scale as f32),
         &mut pixmap.as_mut(),
     );
-    pixmap
-        .encode_png()
-        .map_err(|error| RenderError::Invalid(error.to_string()))
+    if !opaque_white {
+        return pixmap
+            .encode_png()
+            .map_err(|error| RenderError::Invalid(error.to_string()));
+    }
+    // Every pixel is already composited over opaque white (alpha == 255), so
+    // copying RGB bytes directly emits an opaque 8-bit RGB PNG with no alpha/tRNS.
+    let rgba = pixmap.data();
+    let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
+    for px in rgba.chunks_exact(4) {
+        rgb.push(px[0]);
+        rgb.push(px[1]);
+        rgb.push(px[2]);
+    }
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder
+            .write_header()
+            .map_err(|error| RenderError::Invalid(error.to_string()))?;
+        writer
+            .write_image_data(&rgb)
+            .map_err(|error| RenderError::Invalid(error.to_string()))?;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

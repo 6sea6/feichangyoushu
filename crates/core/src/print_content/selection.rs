@@ -104,13 +104,19 @@ pub fn selected_print_pages(
                 grid["columns"].as_u64().unwrap_or(0) as u8,
             )
         });
-        let (width, _) = figure_size::figure_size_from_source(
+        let usage = spec["usage"].as_str();
+        let answer_mode = spec["answer_mode"].as_str();
+        let density = spec["density"].as_str();
+        let (width, _) = figure_size::figure_size_for_usage_from_source(
             src,
             &kind,
             role,
             spec["complexity"].as_str(),
             spec["width_mm"].as_f64(),
             panels,
+            usage,
+            answer_mode,
+            density,
             metrics,
         )
         .map_err(CoreError::InvalidInput)?;
@@ -142,6 +148,15 @@ pub fn selected_print_pages(
         if spec["width_mm"].is_null() { group.set_attr("data-print-auto-width", "true"); }
         if let Some(complexity) = spec["complexity"].as_str() {
             group.set_attr("data-print-complexity", complexity)
+        }
+        if let Some(usage) = usage {
+            group.set_attr("data-print-usage", usage);
+        }
+        if let Some(mode) = spec["answer_mode"].as_str() {
+            group.set_attr("data-print-answer-mode", mode);
+        }
+        if let Some(density) = density {
+            group.set_attr("data-print-density", density);
         }
         if let Some((rows, columns)) = panels {
             group.set_attr("data-print-panel-rows", rows.to_string());
@@ -241,7 +256,14 @@ pub fn selected_print_pages(
                 .children
                 .iter()
                 .any(|child| child.has_class("graphic-options")));
-    if pictures.len() == 1
+    if pictures
+        .iter()
+        .any(|p| p.attr("data-print-usage") == Some("on_figure"))
+    {
+        // Drawing-on-figure base diagrams must drop below full-width prose into the
+        // answering area (`on_figure_in`), never be squeezed into a side panel.
+        right = false;
+    } else if pictures.len() == 1
         && pictures[0]
             .attr("data-print-width-mm")
             .and_then(|width| width.parse::<f64>().ok())
@@ -344,5 +366,23 @@ mod tests {
             super::selected_print_pages(&legacy, &Metrics).unwrap()[0]["html"],
             legacy["stem_html"]
         );
+    }
+    #[test]
+    fn non_authored_on_figure_diagram_skips_side_layout_and_enters_answering_area() {
+        let mut q = question();
+        q["course_layout"][0]["layout"] = "right".into();
+        q["print_layout"] = json!({
+            "figures": [{
+                "id": "figure",
+                "role": "grid",
+                "complexity": "complex",
+                "usage": "on_figure",
+                "answer_mode": "draw_and_write"
+            }]
+        });
+        let pages = super::selected_print_pages(&q, &Metrics).unwrap();
+        let html = pages[0]["html"].as_str().unwrap();
+        assert!(!html.contains("print-layout-right"), "on_figure must not wrap in side column: {html}");
+        assert!(html.contains("data-print-usage=\"on_figure\""), "{html}");
     }
 }

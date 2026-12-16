@@ -216,7 +216,7 @@ fn explicit_alternative_materials_compete_with_vertical_and_picture_row_layouts(
     for boundary in ["manual","teacher","working","break"] {
         let mut protected=original.clone();match boundary {
             "manual"=>protected.questions[0].tail_policy=math_bank_render::TailPolicy::SpacingOnly,
-            "teacher"=>protected.teacher=true,
+            "teacher"=>protected.mode=math_bank_render::PrintMode::InlineFull,
             "working"=>protected.questions[0].answer_lines=2,
             _=>protected.questions[0].blocks.insert(0,Block::PageBreak),
         }
@@ -444,7 +444,7 @@ fn adjacent_sides_preserve_page_and_semantic_boundaries() {
             "page" => d.questions[1].blocks.insert(0, Block::PageBreak),
             "manual-space" => d.questions[1].answer_lines = 2,
             "manual-layout" => d.questions[1].allow_neighbour_flow = false,
-            "teacher" => d.teacher = true,
+            "teacher" => d.mode = math_bank_render::PrintMode::InlineFull,
             _ => {
                 let Block::Table { value } = &mut d.questions[1].blocks[0] else {
                     panic!()
@@ -857,7 +857,7 @@ fn multi_picture_neighbour_keeps_metadata_material_manual_page_and_working_budge
             "page"=>d.questions[1].blocks.insert(0,Block::PageBreak),
             "answer"=>d.questions[1].answer_lines=30,
             "permission"=>d.questions[1].allow_neighbour_flow=false,
-            "teacher"=>d.teacher=true,_=>unreachable!(),
+            "teacher"=>d.mode=math_bank_render::PrintMode::InlineFull,_=>unreachable!(),
         }
         let report=fit_print_pages(&mut d,&Metrics(true));
         assert!(!report["figure_layout"]["candidates"].as_array().is_some_and(|cs|cs.iter().any(|c|c["layout"]=="adjacent-sides"&&c["first_question"]==1&&c["last_question"]==2)),"{case}: {report}");
@@ -932,7 +932,7 @@ fn explicit_and_opaque_multi_picture_panels_are_not_rearranged(){
             "material"=>d.questions[0].tail_policy=math_bank_render::TailPolicy::Protected,
             "page"=>d.questions[0].blocks.insert(0,Block::PageBreak),
             "working"=>{d.questions[0].kind=QuestionKind::Solution;d.questions[0].answer_lines=30;},
-            "teacher"=>d.teacher=true,
+            "teacher"=>d.mode=math_bank_render::PrintMode::InlineFull,
             "caption-ambiguity"=>{let Block::Table{value}=&mut d.questions[0].blocks[0]else{panic!()};value.rows[0][2].content.insert(0,Block::Caption{content:vec![Inline::Text{text:"插入点说明".into(),style:TextStyle::Normal}]});},_=>unreachable!(),
         }
         let before=d.clone();let report=fit_print_pages(&mut d,&Metrics(true));
@@ -1021,7 +1021,7 @@ fn composing_a_side_band_with_a_shared_row_keeps_existing_protection_boundaries(
             "page"=>d.questions[1].blocks.insert(0,Block::PageBreak),
             "working"=>d.questions[1].answer_lines=3,
             "permission"=>d.questions[1].allow_neighbour_flow=false,
-            "teacher"=>d.teacher=true,_=>unreachable!(),
+            "teacher"=>d.mode=math_bank_render::PrintMode::InlineFull,_=>unreachable!(),
         }
         let report=fit_print_pages(&mut d,&Metrics(true));
         assert!(!report["figure_layout"]["candidates"].as_array().is_some_and(|cs|cs.iter().any(|c|c["layout"]=="side-to-shared-row")),"{case}: {report}");

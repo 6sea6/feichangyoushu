@@ -12,7 +12,7 @@ pub fn semantic_text(html:&str)->String { render(&export_tree::parse(html),false
 
 fn render(n:&Node, prose_only:bool)->String {
     if export_tree::SKIP_TAGS.contains(&n.tag.as_str()) || matches!(n.tag.as_str(),"img"|"svg") {return String::new();}
-    if prose_only && ["options","choices","option","choice"].iter().any(|c|n.has_class(c)){return String::new();}
+    if prose_only && ["options","choices","option","choice","figure-caption"].iter().any(|c|n.has_class(c)){return String::new();}
     if prose_only && (matches!(n.tag.as_str(),"math"|"sup"|"sub") || n.has_class("fraction")) {return "~".into();}
     let children=||n.children.iter().map(|t|match t{Tree::Text(t)=>t.clone(),Tree::Element(n)=>render(n,prose_only)}).collect::<String>();
     if !prose_only {
@@ -153,8 +153,11 @@ fn style_checks(html: &str, source: &str) -> BTreeMap<&'static str, (&'static st
         warn("proof_steps","请将证明条件与推论分别写成 ∵、∴ 段");
     }
     let src=semantic_text(source);
-    let rational = [&text,&src].iter().any(|s|s.contains("分式方程") || s.contains("最简公分母") ||
-        (s.contains("解方程") && s.contains(")/(") && s.split(")/(").skip(1).any(|d|d.split(')').next().unwrap_or("").chars().any(|c|c.is_ascii_lowercase()))));
+    let concept_only = (src.contains("下列") || src.contains("说法"))
+        && !["方程两边","解得","两边同乘"].iter().any(|k|text.contains(k));
+    let rational = !concept_only && [&text,&src].iter().any(|s|s.contains("分式方程")
+        || (s.contains("最简公分母") && [&text,&src].iter().any(|t|t.contains("方程") || t.contains("去分母") || t.contains("增根") || t.contains("无解")))
+        || (s.contains("解方程") && s.contains(")/(") && s.split(")/(").skip(1).any(|d|d.split(')').next().unwrap_or("").chars().any(|c|c.is_ascii_lowercase()))));
     if rational && !paragraphs.iter().any(|p|p.trim_start().starts_with("检验：") || p.trim_start().starts_with("检验:")) {
         warn("rational_check","解分式方程应另起检验段，核对分母及原方程");
     }
@@ -197,20 +200,50 @@ fn labels(html:&str)->Vec<(String,usize,usize)> {
     // Worked examples may themselves number their solving steps. Only an
     // explicit subsequent exercise directive changes the source task boundary.
     static EXERCISE:LazyLock<Regex>=LazyLock::new(||Regex::new(r"(?:仿照|模仿|尝试|应用|练习|请完成)[^。；\n]{0,80}[：:]").unwrap());
-    let start=if ["示例","阅读理解","阅读材料","解法示范"].iter().any(|s|plain.contains(s)) {
+    static AFTER_STEPS:LazyLock<Regex>=LazyLock::new(||Regex::new(r"(?:根据|按照|由)上述").unwrap());
+    let mut start=if ["示例","阅读理解","阅读材料","解法示范"].iter().any(|s|plain.contains(s)) {
         EXERCISE.find_iter(&plain).last().map(|m|m.end()).unwrap_or(0)
     }else{0};
+    if ["过程如下","步骤如下"].iter().any(|s|plain[start..].contains(s)) {
+        if let Some(m)=AFTER_STEPS.find(&plain[start..]) {
+            start += m.start();
+        } else if plain[start..].contains("步骤如下") {
+            // Declarative numbered procedure steps (e.g. "步骤如下：(1)...____ (2)...____ (3)...过程.")
+            // where at least one step has no blank and no question mark are a single whole-question fill/card.
+            let raw=labels_plain(&plain[start..]);
+            let has_declarative_step=raw.iter().enumerate().any(|(i,(_,_,end))|{
+                let next=raw.get(i+1).map(|m|m.1).unwrap_or(plain[start..].len());
+                let seg=&plain[start+*end..start+next];
+                !seg.contains('_') && !seg.contains('＿') && !seg.contains('?') && !seg.contains('？')
+                    && !["求值","求解","求证:","求证：","计算","请写出","请证明"].iter().any(|k|seg.contains(k))
+            });
+            if has_declarative_step { return vec![]; }
+        }
+    }
     labels_plain(&plain[start..])
 }
 fn labels_plain(plain:&str)->Vec<(String,usize,usize)> {
     static MARK:LazyLock<Regex>=LazyLock::new(||Regex::new(r"[（(]([1-9][0-9]?)[）)]|[①②③④⑤⑥⑦⑧⑨⑩]").unwrap());
-    let mut out=vec![];let mut parent=String::new();let mut seen=BTreeSet::new();
+    static FIG_REF:LazyLock<Regex>=LazyLock::new(||Regex::new(r"图(?:(?:[（(][1-9][0-9]?[)）]|[①②③④⑤⑥⑦⑧⑨⑩])[、和与或至到\-—～]?)*$").unwrap());
+    static CHOICE_LIST_CUE:LazyLock<Regex>=LazyLock::new(||Regex::new(r"填序号|选填|选择正确的|下列[^。\n]{0,12}(?:结论|说法|命题)|正确的结论|其中正确的").unwrap());
+    let mut out=vec![];let mut parent=String::new();let mut parent_start=0usize;let mut seen=BTreeSet::new();
     for c in MARK.captures_iter(plain){
         let m=c.get(0).unwrap();let prefix=plain[..m.start()].trim_end();
-        if ["由","根据","利用","第","问","见","结论","上述"].iter().any(|s|prefix.ends_with(s)){continue;}
-        if c.get(1).is_none() && (prefix.ends_with('图') || plain[m.end()..].split('\n').next().unwrap_or("").trim().is_empty()) {continue;}
-        let label=if let Some(n)=c.get(1){parent=format!("第（{}）问",n.as_str());parent.clone()}
-            else if !parent.is_empty(){format!("{parent}·{}",&c[0])}else{continue};
+        let prefix_clean=prefix.trim_end_matches(['：',':']).trim_end();
+        if ["由","根据","利用","第","问","见","结论","上述"].iter().any(|s|prefix_clean.ends_with(s)){continue;}
+        if FIG_REF.is_match(prefix_clean){continue;}
+        if c.get(1).is_none() && plain[m.end()..].split('\n').next().unwrap_or("").trim().is_empty() {continue;}
+        let label=if let Some(n)=c.get(1){
+            let opt_prefix=prefix.trim_end_matches(['.','．','、',':','：',' ']);
+            if prefix.ends_with([')','）'])
+                || (opt_prefix.ends_with(|ch:char|('A'..='H').contains(&ch)) && prefix!=opt_prefix)
+                || plain[m.end()..].split('\n').next().unwrap_or("").trim().is_empty()
+            {continue;}
+            parent=format!("第（{}）问",n.as_str());parent_start=m.end();parent.clone()
+        } else if !parent.is_empty(){
+            if CHOICE_LIST_CUE.is_match(&plain[parent_start..m.start()]) {continue;}
+            format!("{parent}·{}",&c[0])
+        } else {continue};
         if seen.insert(label.clone()){out.push((label,m.start(),m.end()));}
     }
     out
@@ -253,7 +286,8 @@ pub(super) fn bound(q:&Value,p:&Profile)->Result<(),CoreError>{
     let missing=required.difference(&declared).cloned().collect::<Vec<_>>();
     if !missing.is_empty(){return Err(invalid(format!("{}：检索骨架遗漏源题显式分问：{}（核对全部pages）",p.source_key,missing.join("、"))));}
     if let Some(d)=&p.solution_draft {
-        let solved=leaves(&labels(&d.html));
+        // Sub-case enumerations (①②③) inside a solved subquestion must not erase the parent scope.
+        let solved:BTreeSet<_>=labels(&d.html).into_iter().map(|(s,_,_)|s).collect();
         let missing=required.difference(&solved).cloned().collect::<Vec<_>>();
         if !missing.is_empty(){return Err(invalid(format!("{}：解析遗漏源题显式分问：{}（核对全部pages）",p.source_key,missing.join("、"))));}
         choices_by_scope(&html,&d.html).map_err(|e|invalid(format!("{}：{e}",p.source_key)))?;
@@ -385,6 +419,17 @@ fn close(a:f64,b:f64)->bool{(a-b).abs()<=1e-9*(1.+a.abs().max(b.abs()))}
 fn number(s:&str)->Option<f64>{
     let s=compact(s).replace('−',"-").replace('²',"^2").replace('³',"^3").replace('×',"*").replace('÷',"/");
     let s=s.trim_end_matches(['.','。','．',',','，',';','；']);
+    let s=if let Some(idx)=s.rfind(['(','（']){
+        let tail=&s[idx..];
+        let open=tail.chars().next().unwrap();
+        let close=tail.chars().last().unwrap();
+        if (open=='(' && close==')') || (open=='（' && close=='）') {
+            let unit=&tail[open.len_utf8()..tail.len()-close.len_utf8()];
+            if matches!(unit,"cm"|"mm"|"dm"|"m"|"km"|"cm^2"|"m^2"|"平方厘米"|"平方米"|"°"|"度"|"元"|"支"|"个"|"人"|"小时"|"h"|"min"|"s"|"秒"|"分钟"|"天"|"件") {
+                &s[..idx]
+            } else { s }
+        } else { s }
+    } else { s };
     let s=s.strip_suffix("平方厘米").or_else(||s.strip_suffix("cm^2")).or_else(||s.strip_suffix("cm")).or_else(||s.strip_suffix('°')).unwrap_or(s);
     let mut p=Number {s:s.chars().collect(),at:0};let n=p.sum()?;
     (p.at==p.s.len() && n.is_finite()).then_some(n)
@@ -429,6 +474,19 @@ mod tests{
         assert_eq!(leaves(&labels(&source_html(&q))),BTreeSet::from(["第（1）问·①".into(),"第（1）问·②".into(),"第（2）问".into()]));
         let example="<p>阅读理解：示例（1）方法。（2）①试算；②试算。</p><p>仿照以上方法，完成练习：</p><p>（1）求值，如图①。</p><p>①</p><p>（2）①求边长；②求面积。</p>";
         assert_eq!(leaves(&labels(example)),BTreeSet::from(["第（1）问".into(),"第（2）问·①".into(),"第（2）问·②".into()]));
+        // Consecutive figure references, captions, option pairs, candidate lists, and given steps
+        assert_eq!(leaves(&labels("<p>（1）设图①②的面积为S。</p><p>（2）写出等式。</p>")),BTreeSet::from(["第（1）问".into(),"第（2）问".into()]));
+        assert_eq!(leaves(&labels("<p>下列图形是轴对称的是（ ）</p><p>A.（1）（2）</p><div class=\"figure-caption\">（1）</div>")),BTreeSet::new());
+        assert_eq!(leaves(&labels("<p>(1)求证。</p><p>(2)下列两个结论：①a不变；②b不变，选择正确的结论求其值。</p>")),BTreeSet::from(["第（1）问".into(),"第（2）问".into()]));
+        assert_eq!(leaves(&labels("<p>(1)探究。</p><p>(2)猜想（填序号）：①x；②y；③z。</p>")),BTreeSet::from(["第（1）问".into(),"第（2）问".into()]));
+        assert_eq!(leaves(&labels("<p>作图过程如下：(1)画弧；(2)交点；(3)连线。根据上述作图过程，求角度。</p>")),BTreeSet::new());
+        assert_eq!(leaves(&labels("<p>证明一个命题的步骤如下：(1)明确____和____；(2)用____表示已知和求证；(3)经过分析，写出证明过程。</p>")),BTreeSet::new());
+        // Parenthesized unit in choice conclusion
+        assert!(choices("<p>斜边长为（ ）</p><p>A.2 cm</p><p>B.4 cm</p>","<p>直角边为2 cm，斜边长为2×2=4（cm）。故选B。</p>").is_ok());
+        // Pure LCD / concept-choice questions must not trigger rational_check
+        assert!(style_checks("<p>最简公分母是 15abx.</p>","<p>分式的最简公分母是（ ）</p>").is_empty());
+        assert!(style_checks("<p>选项C分母含x. 故选C.</p>","<p>下列方程是分式方程的为（ ）</p>").is_empty());
+        assert!(style_checks("<p>增根是去分母后整式方程的根. 故选B.</p>","<p>对于分式方程，下列说法正确的是（ ）</p>").is_empty());
     }
 }
 

@@ -234,7 +234,7 @@ impl ExportFonts {
             let source=if let Some(bytes)=&self.chinese.data{let mime=if bytes.starts_with(b"OTTO"){"font/otf"}else{"font/ttf"};format!("url(data:{mime};base64,{})",STANDARD.encode(bytes))}else{format!("local('{}')",self.chinese.family)};
             css.push_str(&format!("@font-face{{font-family:'MathBankNumberLabels';src:{source};unicode-range:U+2460-2473;font-display:block;}}"));
         }
-        css.push_str(&format!("body{{font-family:'MathBankGlyphFallback','MathBankNumberLabels','{}','{}',serif;}}math{{font-family:'MathBankGlyphFallback','MathBankNumberLabels','{}',math;}}",self.latin.family,self.chinese.family,self.math.family));css
+        css.push_str(&format!("body{{font-family:'MathBankGlyphFallback','MathBankNumberLabels','{}','{}',serif;}}math{{font-family:'MathBankGlyphFallback','MathBankNumberLabels','{}','{}',math;}}",self.latin.family,self.chinese.family,self.math.family,self.chinese.family));css
     }
 
     pub fn validate(&self) -> Result<()> {

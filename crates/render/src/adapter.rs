@@ -13,6 +13,23 @@ use serde_json::Value;
 fn invalid(message: &str) -> RenderError {
     RenderError::Invalid(message.into())
 }
+fn mark_answer_key_keep_next(blocks: &mut [Block]) {
+    let len = blocks.len();
+    for i in 0..len {
+        let followed_by_solution = matches!(
+            blocks.get(i + 1),
+            Some(next) if !matches!(next, Block::AnswerHeading { .. })
+        );
+        if let Block::AnswerKey { keep_next, .. } = &mut blocks[i] {
+            if *keep_next {
+                *keep_next = i + 1 < len;
+            } else {
+                *keep_next = followed_by_solution;
+            }
+        }
+    }
+}
+
 fn protected_figure_slot(node:&Node)->bool {
     ["anchored-figure","source-panel","option-figure"].iter().any(|c|node.has_class(c))
         || node.attr("data-print-role")==Some("option")
@@ -21,10 +38,93 @@ fn protected_figure_slot(node:&Node)->bool {
 type Assets<'a> = dyn FnMut(&str) -> Result<Vec<u8>> + 'a;
 type PngAssets<'a> = dyn FnMut(&str) -> Result<crate::PngBytes> + 'a;
 
-fn tail_policy(source:&Value,teacher:bool,answer_lines:u8)->crate::TailPolicy {
+fn eligible_inline_short_single_figure(source: &Value, prepared: &Value) -> bool {
+    let kind = math_bank_core::export_input::question_type(prepared);
+    if !matches!(kind.as_str(), "选择题" | "填空题") {
+        return false;
+    }
+    if tail_policy(source, false, 0) != crate::TailPolicy::AutoFigures {
+        return false;
+    }
+    if source
+        .get("pages")
+        .and_then(Value::as_array)
+        .is_some_and(|pages| pages.len() > 1)
+    {
+        return false;
+    }
+    if prepared["answer_space"].as_f64().unwrap_or(0.) > 0.
+        || source
+            .get("_print_source_answer_space")
+            .unwrap_or(&source["answer_space"])
+            .as_f64()
+            .unwrap_or(0.)
+            > 0.
+    {
+        return false;
+    }
+    if let Some(figs) = source["print_layout"]["figures"].as_array() {
+        for fig in figs {
+            if fig.get("width_mm").is_some_and(|v| !v.is_null())
+                || fig.get("panel_grid").is_some_and(|v| !v.is_null())
+                || fig.get("usage").and_then(Value::as_str) == Some("on_figure")
+                || fig.get("role").and_then(Value::as_str) == Some("option")
+            {
+                return false;
+            }
+        }
+    }
+    let Some(stem) = prepared["stem_html"].as_str() else {
+        return false;
+    };
+    if [
+        "print-layout-right",
+        "print-layout-side",
+        "print-on-figure-answer",
+        "anchored-figure",
+        "source-panel",
+        "graphic-options",
+        "option-figure",
+        "page-break",
+        "data-print-panel-rows",
+        "data-print-panel-columns",
+        "data-print-usage=\"on_figure\"",
+    ]
+    .iter()
+    .any(|kw| stem.contains(kw))
+    {
+        return false;
+    }
+    let tree = math_bank_core::export_tree::parse(stem);
+    let mut free_groups = 0usize;
+    let mut all_auto = true;
+    fn inspect(n: &Node, free_groups: &mut usize, all_auto: &mut bool) -> bool {
+        if matches!(n.tag.as_str(), "table") {
+            return false;
+        }
+        if n.has_class("figure-group") {
+            *free_groups += 1;
+            if n.attr("data-print-auto-width") != Some("true")
+                || n.attr("data-print-panel-rows").is_some()
+                || n.attr("data-print-panel-columns").is_some()
+                || n.attr("data-print-role") == Some("option")
+            {
+                *all_auto = false;
+            }
+            return true;
+        }
+        n.children
+            .iter()
+            .filter_map(Tree::element)
+            .all(|c| inspect(c, free_groups, all_auto))
+    }
+    inspect(&tree, &mut free_groups, &mut all_auto) && free_groups == 1 && all_auto
+}
+
+fn tail_policy(source:&Value,inline_teacher:bool,answer_lines:u8)->crate::TailPolicy {
     use crate::TailPolicy::*;
     let layout=&source["print_layout"];
-    if teacher || ["layout","figure_flow"].iter().any(|k|layout[*k].as_str().is_some_and(|v|v!="auto")) {return Protected;}
+    if inline_teacher || ["layout","figure_flow"].iter().any(|k|layout[*k].as_str().is_some_and(|v|v!="auto")) {return Protected;}
     let html = source["pages"].as_array().map(|pages| pages.iter()
         .filter_map(|p| p["html"].as_str().or_else(|| p.as_str())).collect::<String>())
         .filter(|html| !html.is_empty()).unwrap_or_else(|| source["stem_html"].as_str().unwrap_or("").to_owned());
@@ -169,8 +269,9 @@ impl ExportDocument {
             Ok(shared)
         };
         let mut result = vec![];
-        let mut appendix = crate::answer::Appendix::default();
-        let layout = input.settings["answer_layout"].as_str().unwrap_or("inline_full");
+        let mode = input.print_mode();
+        let mut appendix = crate::answer::Appendix::new(mode.is_compact_appendix());
+        let mut question_number = 0usize;
         for (index, (question, source)) in questions.iter().zip(&input.questions).enumerate() {
             if cancelled(){return Err(invalid("已取消"));}
             progress(index,questions.len());
@@ -180,6 +281,10 @@ impl ExportDocument {
                 return Err(invalid("打印整理改变了题目身份或选择顺序"));
             }
             let kind = math_bank_core::export_input::question_type(question);
+            let is_knowledge_card = kind == "待判断";
+            if !is_knowledge_card {
+                question_number += 1;
+            }
             let context=|error:RenderError| RenderError::Invalid(format!("导出第{}题（原题号 {}，身份 {}）转换失败：{error}",index+1,source["number"].as_str().unwrap_or("未标注"),source["source_key"].as_str().unwrap_or("未知")));
             let mut body = vec![];
             if let Some(pages) = question.get("pages").and_then(Value::as_array) {
@@ -222,23 +327,95 @@ impl ExportDocument {
             }
             // Export input resolves formal answers or explicitly marked pending drafts.
             // A student render never materializes answer blocks or their assets.
-            let answer = if input.request.teacher {
+            let answer = if mode.includes_answers() && !is_knowledge_card {
                 match question
                     .get("answer_html")
                     .and_then(Value::as_str)
                     .filter(|html| !html.trim().is_empty())
                 {
                     Some(html) => {
-                        let mut view=crate::answer::Answer::parse(html);
-                        crate::answer_figures::prepare(&mut view.root, layout_spec.figure_area(), metrics, &mut pooled_assets).map_err(context)?;
-                        if matches!(layout,"end_full"|"end_compact") {
-                            appendix.push(index+1,&kind,view,layout=="end_compact");
+                        let mut view = crate::answer::Answer::parse(html);
+                        if mode.is_compact_appendix() {
+                            if let Some(key) = view.classify_key(&kind, body_width, metrics) {
+                                match key {
+                                    crate::answer::CompactKey::Choice(letter) => {
+                                        appendix.push_choice(question_number, letter, view.pending);
+                                    }
+                                    crate::answer::CompactKey::Fill { html: key_html, width_mm } => {
+                                        appendix.push_fill(question_number, key_html, width_mm, view.pending);
+                                    }
+                                }
+                                None
+                            } else {
+                                let heading_prefix = format!("第 {} 题*　答案：", question_number);
+                                let merged_key = view.take_short_inline_key(&kind, 24, &heading_prefix, body_width, metrics);
+                                crate::answer_figures::prepare(&mut view.root, &kind, layout_spec.figure_area(), metrics, &mut pooled_assets).map_err(context)?;
+                                appendix.push_full(question_number, view, merged_key);
+                                None
+                            }
+                        } else if mode.has_appendix() {
+                            let heading_prefix = if view.pending {
+                                format!("第 {} 题{}　答案：", question_number, math_bank_core::retrieval::NOTE)
+                            } else {
+                                format!("第 {} 题　答案：", question_number)
+                            };
+                            let merged_key = view.take_short_inline_key(&kind, 24, &heading_prefix, body_width, metrics);
+                            crate::answer_figures::prepare(&mut view.root, &kind, layout_spec.figure_area(), metrics, &mut pooled_assets).map_err(context)?;
+                            appendix.push_full(question_number, view, merged_key);
                             None
                         } else {
-                            Some(ReviewedAnswer{reviewed:true,pending:view.pending,blocks:markup(&view.root.serialize(),&kind,body_width,Default::default(),&mut pooled_assets).map_err(context)?})
+                            let heading_prefix = if view.pending {
+                                format!("{}　答案：", view.heading())
+                            } else {
+                                view.heading().to_owned()
+                            };
+                            let merged_key = view.take_short_inline_key(&kind, 24, &heading_prefix, body_width, metrics);
+                            crate::answer_figures::prepare(&mut view.root, &kind, layout_spec.figure_area(), metrics, &mut pooled_assets).map_err(context)?;
+                            let mut blocks = markup(&view.root.serialize(), &kind, body_width, Default::default(), &mut pooled_assets).map_err(context)?;
+                            mark_answer_key_keep_next(&mut blocks);
+                            let has_body = !blocks.is_empty();
+                            let heading_html = match &merged_key {
+                                Some(key_node) => {
+                                    let inner = crate::answer::inline_key_html(key_node);
+                                    if view.pending {
+                                        format!("<p class=\"appendix-heading{}\"><strong>{}</strong>　<strong>答案：</strong>{inner}</p>", if has_body { "" } else { " appendix-heading-leaf" }, view.heading())
+                                    } else {
+                                        format!("<p class=\"appendix-heading{}\"><strong>{}</strong>{inner}</p>", if has_body { "" } else { " appendix-heading-leaf" }, view.heading())
+                                    }
+                                }
+                                None => format!("<p class=\"appendix-heading{}\"><strong>{}</strong></p>", if has_body { "" } else { " appendix-heading-leaf" }, view.heading()),
+                            };
+                            let mut heading_blocks = markup(&heading_html, &kind, body_width, Default::default(), &mut pooled_assets).map_err(context)?;
+                            heading_blocks.append(&mut blocks);
+                            Some(ReviewedAnswer {
+                                reviewed: true,
+                                pending: view.pending,
+                                spacing_reduction: 0,
+                                blocks: heading_blocks,
+                            })
                         }
                     }
-                    None => None,
+                    None => {
+                        if is_knowledge_card {
+                            None
+                        } else if mode.has_appendix() {
+                            appendix.push_missing(question_number);
+                            None
+                        } else {
+                            Some(ReviewedAnswer {
+                                reviewed: true,
+                                pending: false,
+                                spacing_reduction: 0,
+                                blocks: vec![Block::AnswerHeading {
+                                    content: vec![Inline::StyledText {
+                                        text: crate::answer::MISSING_INLINE_NOTICE.into(),
+                                        formatting: TextFormatting { bold: true, ..Default::default() },
+                                    }],
+                                    keep_next: false,
+                                }],
+                            })
+                        }
+                    }
                 }
             } else {
                 None
@@ -266,6 +443,16 @@ impl ExportDocument {
                     .transpose()?
                     .unwrap_or(0) as u8
             };
+            let explicit_source_space = source
+                .get("_print_source_answer_space")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0)
+                > 0.0;
+            let auto_answer_lines = mode.student_front()
+                && lines > 0
+                && input.settings["space_mode"].as_str().unwrap_or("auto") == "auto"
+                && !explicit_source_space
+                && crate::model::split_working_tail(&body).1.is_empty();
             result.push(ExportQuestion {
                 stable_id: question["source_key"]
                     .as_str()
@@ -273,8 +460,9 @@ impl ExportDocument {
                     .unwrap_or_else(|| question["id"].to_string()),
                 original_number: math_bank_core::classroom_catalog::label(
                     question,
-                    &(index + 1).to_string(),
+                    &if is_knowledge_card { String::new() } else { question_number.to_string() },
                 ),
+                display_number: (!is_knowledge_card).then_some(question_number),
                 kind: match kind.as_str() {
                     "选择题" => QuestionKind::Choice,
                     "填空题" => QuestionKind::Fill,
@@ -282,9 +470,10 @@ impl ExportDocument {
                 },
                 score,
                 section_heading: source["_print_section_heading"].as_str().map(str::to_owned),
-                number_embedded:question["_print_number_embedded"]==true,
+                number_embedded: question["_print_number_embedded"] == true || is_knowledge_card,
                 blocks: body,
                 answer_lines: lines,
+                auto_answer_lines,
                 answer,
                 figure_group_start: question["_figure_batch_start"] == true,
                 figure_group_end: question["_figure_batch_end"] == true,
@@ -297,8 +486,10 @@ impl ExportDocument {
                 tight_line_spacing: false,
                 keep_short_intro: false,
                 keep_question_body: false,
-                tail_policy: tail_policy(source,input.request.teacher,lines),
-                allow_neighbour_flow: !input.request.teacher && ["选择题","填空题"].contains(&kind.as_str())
+                keep_trailing_answer_space: false,
+                allow_body_split: false,
+                tail_policy: tail_policy(source,mode.inline_teacher(),lines),
+                allow_neighbour_flow: mode.student_front() && ["选择题","填空题"].contains(&kind.as_str())
                     && question["pages"].as_array().is_some_and(|pages|pages.len()==1)
                     && question["print_layout"]["figure_flow"].as_str().unwrap_or("auto")=="auto"
                     && question["print_layout"]["layout"].as_str().unwrap_or("auto")=="auto"
@@ -308,16 +499,20 @@ impl ExportDocument {
             });
             progress(index+1,questions.len());
         }
+        let mut answer_appendix = markup(&appendix.html(body_width),"解答题",body_width,Default::default(),&mut pooled_assets)?;
+        mark_answer_key_keep_next(&mut answer_appendix);
         let document = Self {
             title: input.title.clone(),
             generator_revision: revision.into(),
-            teacher: input.request.teacher,
+            mode,
             questions: result,
-            answer_appendix: markup(&appendix.html(),"解答题",body_width,Default::default(),&mut pooled_assets)?,
+            answer_appendix,
+            answer_appendix_spacing_reduction: 0,
             short_flows: vec![],
             auto_figures: questions.iter().enumerate().filter_map(|(i,q)|q["_print_auto_figure_units"].as_u64().map(|units|crate::AutoFigure{question:i,horizontal_units:units as usize})).collect(),
             auto_solutions: questions.iter().zip(&input.questions).enumerate().filter_map(|(i,(q,source))|{
-                if math_bank_core::export_input::question_type(q)!="解答题"||tail_policy(source,input.request.teacher,0)!=crate::TailPolicy::AutoFigures{return None;}
+                if math_bank_core::export_input::question_type(q)!="解答题"||tail_policy(source,mode.inline_teacher(),0)!=crate::TailPolicy::AutoFigures{return None;}
+                if q["stem_html"].as_str().is_some_and(|s| s.contains("print-on-figure-answer")) { return None; }
                 let target=q["_print_auto_solution_budget"].as_u64().filter(|n|*n<=30)?;
                 let tree=math_bank_core::export_tree::parse(q["stem_html"].as_str()?);
                 fn find(n:&Node,out:&mut Vec<usize>)->Option<()>{
@@ -330,6 +525,46 @@ impl ExportDocument {
                 let mut cols=vec![];find(&tree,&mut cols)?;
                 (cols.len()==1).then(||crate::AutoSolution{question:i,target_lines:target as u8,logical_columns:cols[0]})
             }).collect(),
+            on_figure_answers: questions.iter().enumerate().filter_map(|(i, q)| {
+                if mode.inline_teacher() {
+                    return None;
+                }
+                let html = q["stem_html"].as_str()?;
+                if !html.contains("print-on-figure-answer") {
+                    return None;
+                }
+                let tree = math_bank_core::export_tree::parse(html);
+                fn find_on_fig(n: &Node) -> Option<crate::OnFigureAnswer> {
+                    if n.has_class("print-on-figure-answer") {
+                        let min_top = n.attr("data-print-min-top-clearance-mm").and_then(|v| v.parse::<f64>().ok()).unwrap_or(4.0);
+                        let min_bottom = n.attr("data-print-min-bottom-clearance-mm").and_then(|v| v.parse::<f64>().ok()).unwrap_or(4.0);
+                        let min_width = n.attr("data-print-min-width-mm").and_then(|v| v.parse::<f64>().ok()).unwrap_or(58.0);
+                        return Some(crate::OnFigureAnswer {
+                            question: 0,
+                            min_top_mm: min_top,
+                            min_bottom_mm: min_bottom,
+                            min_width_mm: min_width,
+                        });
+                    }
+                    n.children.iter().filter_map(Tree::element).find_map(find_on_fig)
+                }
+                find_on_fig(&tree).map(|mut meta| {
+                    meta.question = i;
+                    meta
+                })
+            }).collect(),
+            inline_short_single_figures: if mode.inline_teacher() {
+                questions
+                    .iter()
+                    .zip(&input.questions)
+                    .enumerate()
+                    .filter_map(|(i, (q, source))| {
+                        eligible_inline_short_single_figure(source, q).then_some(i)
+                    })
+                    .collect()
+            } else {
+                vec![]
+            },
             figure_choices_done:false,
             layout_spec,
         };
@@ -373,16 +608,45 @@ fn children(
 ) -> Result<Vec<Block>> {
     let mut output = vec![];
     let mut inline = vec![];
+    let mut skip_until = 0usize;
     for (index, child) in source.iter().enumerate() {
+        if index < skip_until {
+            continue;
+        }
         if let Some(n) = child.element().filter(|n| n.tag == "math" && n.attr("display") == Some("block")) {
-            let next = source[index+1..].iter().find(|t| !matches!(t,Tree::Text(s) if s.trim().is_empty()));
             let starts_block = |n: &Node| math_bank_core::export_tree::BLOCK_TAGS.contains(&n.tag.as_str())
                 || matches!(n.tag.as_str(),"table"|"ol"|"ul"|"svg") || n.tag=="math" && n.attr("display")==Some("block");
-            if inline.iter().all(|i| matches!(i,Inline::StyledText{text,..} if text.trim().is_empty()))
-                && next.is_none_or(|t| t.element().is_some_and(starts_block)) {
-                inline.clear();
-                output.push(Block::Formula { value: crate::parse_mathml(&n.serialize())? });
-                continue;
+            let next_pos = source[index + 1..]
+                .iter()
+                .position(|t| !matches!(t, Tree::Text(s) if s.trim().is_empty()))
+                .map(|off| index + 1 + off);
+            let leading_empty = inline.iter().all(|i| matches!(i, Inline::StyledText { text, .. } if text.trim().is_empty()));
+            if leading_empty {
+                if next_pos.is_none_or(|p| source[p].element().is_some_and(starts_block)) {
+                    inline.clear();
+                    output.push(Block::Formula { value: crate::parse_mathml(&n.serialize())? });
+                    continue;
+                }
+                if let Some(p) = next_pos
+                    && let Tree::Text(punct) = &source[p]
+                    && let trimmed = punct.trim()
+                    && matches!(trimmed, "." | "。" | "．" | "," | "，" | ";" | "；")
+                {
+                    let after_punct = source[p + 1..]
+                        .iter()
+                        .find(|t| !matches!(t, Tree::Text(s) if s.trim().is_empty()));
+                    if after_punct.is_none_or(|t| t.element().is_some_and(starts_block)) {
+                        inline.clear();
+                        let formula = crate::parse_mathml(&n.serialize())?;
+                        output.push(Block::Formula {
+                            value: crate::Math::Row {
+                                children: vec![formula, crate::Math::upright(trimmed)],
+                            },
+                        });
+                        skip_until = p + 1;
+                        continue;
+                    }
+                }
             }
         }
         visit(
@@ -450,15 +714,66 @@ fn visit(
     }
     if node.has_class("appendix-heading") {
         flush(inline,output);
+        let keep_next = !node.has_class("appendix-heading-leaf");
         for item in children(&node.children,kind,width,formatting,assets)? {
             match item {
-                Block::Paragraph{content} => output.push(Block::AnswerHeading{content}),
+                Block::Paragraph{content} => output.push(Block::AnswerHeading{content, keep_next}),
                 other => output.push(other),
             }
         }
         return Ok(());
     }
-    if node.has_class("answer-key") { formatting.bold = true; }
+    if node.has_class("appendix-notice") {
+        flush(inline, output);
+        for item in children(&node.children, kind, width, formatting, assets)? {
+            match item {
+                Block::Paragraph { content } => output.push(Block::AnswerKey { content, keep_next: true }),
+                other => output.push(other),
+            }
+        }
+        return Ok(());
+    }
+    if node.has_class("appendix-missing-after-table") {
+        flush(inline, output);
+        let content = children(&node.children, kind, width, formatting, assets)?;
+        if !content.is_empty() {
+            output.push(Block::FlowBox {
+                content,
+                height_mm: 1.0,
+                gap_before_mm: 2.0,
+            });
+        }
+        return Ok(());
+    }
+    if node.has_class("answer-key") {
+        flush(inline, output);
+        let mut prefixed = false;
+        let label_fmt = TextFormatting {
+            bold: true,
+            ..formatting
+        };
+        for item in children(&node.children, kind, width, formatting, assets)? {
+            match item {
+                Block::Paragraph { mut content } => {
+                    if !prefixed {
+                        if !starts_with_answer_label(&content) {
+                            content.insert(
+                                0,
+                                Inline::StyledText {
+                                    text: "答案：".into(),
+                                    formatting: label_fmt,
+                                },
+                            );
+                        }
+                        prefixed = true;
+                    }
+                    output.push(Block::AnswerKey { content, keep_next: false });
+                }
+                other => output.push(other),
+            }
+        }
+        return Ok(());
+    }
     if node.has_class("score-point") { formatting.size_pt = Some(9.); }
     if node.has_class("figure-caption") {
         formatting.size_pt = Some(9.);
@@ -533,9 +848,14 @@ fn visit(
     }
     if node.has_class("calc-step") {
         flush(inline,output);
-        let mut body=children(&node.children,kind,width,formatting,assets)?;
-        if let Some(Block::Paragraph{content})=body.first_mut() { content.insert(0,Inline::StyledText{text:"　　".into(), formatting}); }
-        output.extend(body);
+        let body=children(&node.children,kind,width,formatting,assets)?;
+        for item in body {
+            match item {
+                Block::Paragraph { content } => output.push(Block::CalcStep { content, indent_mm: None }),
+                Block::Formula { value } => output.push(Block::CalcStep { content: vec![Inline::Formula { value }], indent_mm: None }),
+                other => output.push(other),
+            }
+        }
         return Ok(());
     }
     if node.tag == "img" {
@@ -607,6 +927,65 @@ fn visit(
         });
         return Ok(());
     }
+    if node.has_class("print-on-figure-answer") {
+        flush(inline, output);
+        let right = node.attr("data-print-align") == Some("right");
+        let top_mm = node
+            .attr("data-print-top-clearance-mm")
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.)
+            .unwrap_or(0.);
+        let bottom_mm = node
+            .attr("data-print-bottom-clearance-mm")
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.)
+            .unwrap_or(0.);
+        let mut inner = vec![];
+        let mut right_width = 0.0_f64;
+        for child in node.children.iter().filter_map(Tree::element) {
+            if child.has_class("figure-group") {
+                let physical = number(child, "data-print-width-mm")?
+                    .unwrap_or(width)
+                    .min(width);
+                right_width = right_width.max(physical);
+                inner.extend(children(&child.children, kind, physical, formatting, assets)?);
+            } else {
+                inner.extend(children(std::slice::from_ref(&Tree::Element(child.clone())), kind, width, formatting, assets)?);
+            }
+        }
+        if !inner.is_empty() {
+            let mut content = Vec::with_capacity(inner.len() + 2);
+            if top_mm > 0. {
+                content.push(Block::FlowBox {
+                    content: vec![],
+                    height_mm: top_mm,
+                    gap_before_mm: 0.,
+                });
+            }
+            content.extend(inner);
+            if bottom_mm > 0. {
+                content.push(Block::FlowBox {
+                    content: vec![],
+                    height_mm: bottom_mm,
+                    gap_before_mm: 0.,
+                });
+            }
+            let column_width = if right && right_width > 0. {
+                right_width.min(width)
+            } else {
+                width
+            };
+            output.push(Block::Table {
+                value: Table {
+                    role: TableRole::Figures,
+                    caption: None,
+                    columns_mm: vec![column_width],
+                    rows: vec![vec![cell(content)]],
+                },
+            });
+        }
+        return Ok(());
+    }
     if node.has_class("figure-group") {
         flush(inline, output);
         let physical = number(node, "data-print-width-mm")?
@@ -617,8 +996,16 @@ fn visit(
         // short-question bitmap (including a composite) needs a full-width
         // slot; side panels still pass only their own column width here.
         let independent=matches!(content.as_slice(),[Block::Figure{..}]|[Block::Figure{..},Block::Caption{..}]);
-        let slot=if ["选择题","填空题"].contains(&kind)&&node.attr("data-print-align").is_none()
-            && independent&&!protected_figure_slot(node){width}else{physical};
+        let slot = if node.attr("data-print-align") == Some("center")
+            || (["选择题", "填空题"].contains(&kind)
+                && node.attr("data-print-align").is_none()
+                && independent
+                && !protected_figure_slot(node))
+        {
+            width
+        } else {
+            physical
+        };
         if !content.is_empty() {
             output.push(Block::Table {
                 value: Table {
@@ -687,6 +1074,22 @@ fn visit(
     }
     Ok(())
 }
+fn starts_with_answer_label(content: &[Inline]) -> bool {
+    let mut text = String::new();
+    for item in content {
+        match item {
+            Inline::Text { text: t, .. } | Inline::StyledText { text: t, .. } => {
+                text.push_str(t);
+                if text.trim_start().chars().count() >= 3 {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    let s = text.trim_start();
+    s.starts_with("答案：") || s.starts_with("答案:")
+}
 fn table_rows<'a>(node: &'a Node, rows: &mut Vec<&'a Node>) {
     for child in node.children.iter().filter_map(Tree::element) {
         if child.tag == "tr" {
@@ -726,8 +1129,39 @@ fn data_table(
     if columns == 0 || columns > 32 {
         return Err(invalid("表格列数无效"));
     }
-    let widths = math_bank_core::print_rules::table_layout::widths(node,width)
-        .filter(|values|values.len()==columns).unwrap_or_else(||vec![width / columns as f64; columns]);
+    let compact_choice_widths = if node.has_class("choice-answer-table") && (2..=9).contains(&columns) {
+        let max_chars = source_rows
+            .iter()
+            .flat_map(|row| {
+                row.children
+                    .iter()
+                    .filter_map(Tree::element)
+                    .filter(|c| matches!(c.tag.as_str(), "td" | "th"))
+                    .skip(1)
+            })
+            .map(|cell| cell.text().trim().chars().count())
+            .max()
+            .unwrap_or(1);
+        let label_w = 16.0f64.min(width * 0.25);
+        let col_w = (max_chars as f64 * 2.4 + 9.0).clamp(15.5, 22.0);
+        let total = label_w + col_w * (columns - 1) as f64;
+        if total < width - 1.0 {
+            let mut v = Vec::with_capacity(columns);
+            v.push(label_w);
+            v.resize(columns, col_w);
+            Some(v)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let widths = compact_choice_widths
+        .or_else(|| {
+            math_bank_core::print_rules::table_layout::widths(node, width)
+                .filter(|values| values.len() == columns)
+        })
+        .unwrap_or_else(|| vec![width / columns as f64; columns]);
     let caption = node.children.iter().filter_map(Tree::element).find(|child| child.tag == "caption")
         .map(|node| {
             let mut style = formatting;
@@ -816,39 +1250,101 @@ fn group_table(
         return Err(invalid("打印列数无效"));
     }
     let widths = vec![width / columns as f64; columns];
+    let has_spanned_calc = role == TableRole::Calculations
+        && columns == 2
+        && items.iter().any(|item| {
+            item.element()
+                .and_then(|el| el.attr("data-print-span"))
+                .and_then(|v| v.parse::<u16>().ok())
+                .is_some_and(|span| span >= 2)
+        });
     let mut rows = vec![];
-    for group in items.chunks(columns) {
-        let mut row = vec![];
-        for item in group {
-            let padding = if matches!(role, TableRole::Figures | TableRole::Calculations) { 0. } else { 4. };
+    if has_spanned_calc {
+        let mut current: Vec<TableCell> = vec![];
+        for item in items {
+            let span = item
+                .element()
+                .and_then(|el| el.attr("data-print-span"))
+                .and_then(|v| v.parse::<u16>().ok())
+                .filter(|&s| s >= 2)
+                .map(|_| 2u16)
+                .unwrap_or(1u16);
+            if span == 2 && !current.is_empty() {
+                while current.len() < columns {
+                    current.push(TableCell {
+                        content: vec![],
+                        column_span: 1,
+                        row_span: 1,
+                        header: false,
+                    });
+                }
+                rows.push(std::mem::take(&mut current));
+            }
+            let cell_width = if span == 2 { width } else { width / columns as f64 };
             let mut inline = vec![];
             let mut content = vec![];
-            visit(
-                item,
-                kind,
-                width / columns as f64 - padding,
-                formatting,
-                assets,
-                &mut inline,
-                &mut content,
-            )?;
+            visit(item, kind, cell_width, formatting, assets, &mut inline, &mut content)?;
             flush(&mut inline, &mut content);
-            row.push(TableCell {
+            let cell = TableCell {
                 content,
-                column_span: 1,
+                column_span: span,
                 row_span: 1,
                 header: false,
-            });
+            };
+            if span == 2 {
+                rows.push(vec![cell]);
+            } else {
+                current.push(cell);
+                if current.len() == columns {
+                    rows.push(std::mem::take(&mut current));
+                }
+            }
         }
-        while row.len() < columns {
-            row.push(TableCell {
-                content: vec![],
-                column_span: 1,
-                row_span: 1,
-                header: false,
-            });
+        if !current.is_empty() {
+            while current.len() < columns {
+                current.push(TableCell {
+                    content: vec![],
+                    column_span: 1,
+                    row_span: 1,
+                    header: false,
+                });
+            }
+            rows.push(current);
         }
-        rows.push(row);
+    } else {
+        for group in items.chunks(columns) {
+            let mut row = vec![];
+            for item in group {
+                let padding = if matches!(role, TableRole::Figures | TableRole::Calculations) { 0. } else { 4. };
+                let mut inline = vec![];
+                let mut content = vec![];
+                visit(
+                    item,
+                    kind,
+                    width / columns as f64 - padding,
+                    formatting,
+                    assets,
+                    &mut inline,
+                    &mut content,
+                )?;
+                flush(&mut inline, &mut content);
+                row.push(TableCell {
+                    content,
+                    column_span: 1,
+                    row_span: 1,
+                    header: false,
+                });
+            }
+            while row.len() < columns {
+                row.push(TableCell {
+                    content: vec![],
+                    column_span: 1,
+                    row_span: 1,
+                    header: false,
+                });
+            }
+            rows.push(row);
+        }
     }
     let graphic_rows=role==TableRole::Options&&node.has_class("graphic-options")&&rows.iter().flatten().all(|cell|{
         let content=match cell.content.as_slice(){
@@ -1004,7 +1500,8 @@ fn figure_row(node: &Node, figures: &[&Node], sizes: Vec<f64>, kind: &str, width
     let units=figures.iter().map(|figure|figure_size::figure_horizontal_units(figure)).collect::<Vec<_>>();
     let available=if matches!(node.attr("data-print-align"),Some("right"|"left")){total}else{width};
     let columns=if figures.len()>1{figure_size::spread_figure_columns_mm(&sizes,&units,available)}
-        else if ["选择题","填空题"].contains(&kind)&&node.attr("data-print-align").is_none()&&!protected_figure_slot(node){Some(vec![width])}
+        else if node.attr("data-print-align")==Some("center")
+            ||(["选择题","填空题"].contains(&kind)&&node.attr("data-print-align").is_none()&&!protected_figure_slot(node)){Some(vec![width])}
         else{None};
     let (mut widths, mut row) = (vec![], vec![]);
     for (index, (figure, figure_width)) in figures.into_iter().zip(sizes).enumerate() {

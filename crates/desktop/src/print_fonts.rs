@@ -40,6 +40,9 @@ fn wide(text: &str) -> Vec<u16> {
 fn chinese(character: char) -> bool {
     matches!(character as u32,0x2e80..=0x9fff|0xf900..=0xfaff|0xff00..=0xffef|0x20000..=0x323af)
 }
+fn han_ideograph(character: char) -> bool {
+    matches!(character as u32,0x3400..=0x4dbf|0x4e00..=0x9fff|0xf900..=0xfaff|0x20000..=0x323af)
+}
 fn circled_number(character: char) -> bool {
     ('①'..='⑳').contains(&character)
 }
@@ -340,7 +343,7 @@ impl PrintFonts {
                 self.fonts.glyph_fallbacks.insert(character, data.clone());
                 continue;
             }
-            let index = if relation.is_some() {
+            let index = if relation.is_some() || han_ideograph(character) {
                 0
             } else if math {
                 2
@@ -356,10 +359,23 @@ impl PrintFonts {
                 self.covered_primary[index].insert(character);
                 continue;
             }
-            let order = if relation.is_some() {
+            if math && chinese(character) && index != 0 {
+                if self.covered_primary[0].contains(&character) {
+                    continue;
+                }
+                if covers(&self.primary[0], character) {
+                    self.covered_primary[0].insert(character);
+                    continue;
+                }
+            }
+            let order = if relation.is_some() || han_ideograph(character) {
                 [0, 1, 2]
             } else if math {
-                [2, 1, 0]
+                if chinese(character) {
+                    [0, 2, 1]
+                } else {
+                    [2, 1, 0]
+                }
             } else if chinese(character) {
                 [0, 1, 2]
             } else {
@@ -423,15 +439,24 @@ impl PrintFonts {
                 return face;
             }
         }
-        &self.primary[if math_bank_render::relation_glyph(character).is_some() {
+        let primary = if math_bank_render::relation_glyph(character).is_some() || han_ideograph(character) {
             0
         } else if math {
-            2
+            if chinese(character)
+                && !self.covered_primary[2].contains(&character)
+                && (self.covered_primary[0].contains(&character)
+                    || (!covers(&self.primary[2], character) && covers(&self.primary[0], character)))
+            {
+                0
+            } else {
+                2
+            }
         } else if chinese(character) {
             0
         } else {
             1
-        }]
+        };
+        &self.primary[primary]
     }
 
     fn measure_utf16_slice(
@@ -736,6 +761,7 @@ impl PrintFonts {
                     match text.as_str() {
                         "=" | "<" | ">" | "≤" | "≥" | "≠" | "≌" | "≅" | "∥" | "⊥" => 10. / 18.,
                         "+" | "−" | "-" | "×" | "÷" | "·" | "±" => 8. / 18.,
+                        "," | ";" => 4. / 18.,
                         _ => 0.,
                     }
                 } else {
@@ -778,9 +804,16 @@ impl PrintFonts {
                     .as_ref()
                     .map(|degree| self.measure_math_with_mode(degree, font * 0.6, office, inline_office))
                     .transpose_option()?;
+                // Cambria Math / Word OMML radicals wrapping a tall vertical structure
+                // (e.g. `√(a/b)`) add extra vinculum and clearance beyond a flat radical (`√2`).
+                let rad_extra_h = if office && size.1 > font * 1.5 {
+                    font * 0.36
+                } else {
+                    font * 0.2
+                };
                 (
                     size.0 + font * 0.7 + degree.map(|size| size.0 * 0.5).unwrap_or(0.),
-                    size.1 + font * 0.2,
+                    size.1 + rad_extra_h,
                 )
             }
             Math::Script {
@@ -792,6 +825,7 @@ impl PrintFonts {
                     base.as_ref(),
                     Math::Row { children } if matches!(children.last(), Some(Math::Token { .. }))
                 );
+                let has_script = subscript.is_some() || superscript.is_some();
                 let base = self.measure_math_with_mode(base, font, office, inline_office)?;
                 let mut extra = (0.0_f64, 0.0_f64);
                 for value in [subscript, superscript].into_iter().flatten() {
@@ -805,7 +839,10 @@ impl PrintFonts {
                 } else {
                     base.1 + extra.1
                 };
-                (base.0 + extra.0, height)
+                // MathML/OMML scripts carry italic-overhang and post-script sidebearing
+                // advance in Cambria Math / MathJax beyond `base + 0.7 * script`.
+                let script_gap = if has_script { font * 0.12 } else { 0.0 };
+                (base.0 + extra.0 + script_gap, height)
             }
             Math::Fenced {
                 children,
@@ -968,12 +1005,20 @@ mod tests {
         use math_bank_render::{Math, MathStyle, MathTokenKind};
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts");
         let fonts = super::PrintFonts::new(&root).unwrap();
-        for (symbol, em) in [("=", 10. / 18.), ("+", 8. / 18.), ("−", 8. / 18.), ("(", 0.)] {
+        for (symbol, em) in [
+            ("=", 10. / 18.),
+            ("+", 8. / 18.),
+            ("−", 8. / 18.),
+            (",", 4. / 18.),
+            (";", 4. / 18.),
+            ("(", 0.),
+        ] {
             let token = |role| Math::Token {
                 text: symbol.into(),
                 style: MathStyle::Upright,
                 role,
                 form: None,
+                stretchy: None,
             };
             let plain = fonts.measure_math(&token(MathTokenKind::Text), 10.5, false).unwrap().0;
             let measured = fonts
@@ -1060,6 +1105,27 @@ mod tests {
         assert!(fonts.check_text("\u{10ffff}", false).is_err());
     }
     #[test]
+    fn chinese_text_inside_math_uses_primary_chinese_font_without_embedding_noto_fallback() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts");
+        let mut a = super::PrintFonts::new(&root).unwrap();
+        a.check_html("<p>分子的积作为积的分子。</p><p><math><mfrac><mtext>花种数量</mtext><mtext>撒播面积</mtext></mfrac></math></p>").unwrap();
+        let mut b = super::PrintFonts::new(&root).unwrap();
+        b.check_html("<p><math><mfrac><mtext>花种数量</mtext><mtext>撒播面积</mtext></mfrac></math></p><p>分子的积作为积的分子。</p>").unwrap();
+        for fonts in [&a, &b] {
+            assert!(
+                !fonts.fonts.glyph_fallbacks.contains_key(&'积'),
+                "Standard Han glyphs inside <math> must hit primary Chinese font, not embed Noto Serif SC"
+            );
+            assert!(
+                fonts.fonts.faces().iter().all(|f| f.family != "Noto Serif SC"),
+                "Primary-covered CJK in math must not trigger bundled Noto Serif SC embedding"
+            );
+            assert_eq!(fonts.selected('积', false).family, fonts.fonts.chinese.family);
+            assert_eq!(fonts.selected('积', true).family, fonts.fonts.chinese.family);
+            assert_eq!(fonts.selected('x', true).family, fonts.fonts.math.family);
+        }
+    }
+    #[test]
     fn inline_office_scripted_fractions_and_tall_base_powers_avoid_display_stacking_inflation() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts");
         let fonts = super::PrintFonts::new(&root).unwrap();
@@ -1115,6 +1181,47 @@ mod tests {
             fonts.office_inline_math_size(&nested, font),
             fonts.office_math_size(&nested, font),
             "Nested vertical fractions must retain full conservative height"
+        );
+    }
+
+    #[test]
+    fn scripts_include_sidebearing_and_office_radical_fractions_include_vinculum_clearance() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/fonts");
+        let fonts = super::PrintFonts::new(&root).unwrap();
+        let font = 10.5;
+        let parse = |body: &str| {
+            math_bank_core::export_tree::parse(&format!("<math>{body}</math>"))
+                .children[0]
+                .element()
+                .unwrap()
+                .clone()
+        };
+
+        let plain_a = parse("<mi>A</mi>");
+        let sub_1 = parse("<mn>1</mn>");
+        let sub_a1 = parse("<msub><mi>A</mi><mn>1</mn></msub>");
+        let w_base = fonts.math_size(&plain_a, font).unwrap().0;
+        let w_sub = fonts.math_size(&sub_1, font * 0.7).unwrap().0;
+        let w_script = fonts.math_size(&sub_a1, font).unwrap().0;
+        assert!(
+            w_script > w_base + w_sub + font * 0.10,
+            "Script width should include italic/sidebearing gap: script={w_script}, base+sub={}",
+            w_base + w_sub
+        );
+
+        let rad_frac = parse("<msqrt><mfrac><mn>9</mn><mn>20</mn></mfrac></msqrt>");
+        let rf_office = fonts.office_math_size(&rad_frac, font).unwrap();
+        assert!(
+            (rf_office.1 - font * 2.19).abs() < 0.05,
+            "Office √(simple frac) height should be ~2.19 em (got {:.4} pt)",
+            rf_office.1
+        );
+        let flat_rad = parse("<msqrt><mn>2</mn></msqrt>");
+        let flat_office = fonts.office_math_size(&flat_rad, font).unwrap();
+        assert!(
+            (flat_office.1 - font * 1.40).abs() < 0.05,
+            "Flat radical height must remain 1.40 em (got {:.4} pt)",
+            flat_office.1
         );
     }
 }

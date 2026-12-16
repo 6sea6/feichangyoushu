@@ -92,7 +92,7 @@ ${commonPreviewCss}
 .answer-body .answer-key{font-weight:bold;padding:.25em .6em;margin-bottom:.6em;border-inline-start:3px solid currentColor}
 .answer-body .answer-key p{margin:0}
 .answer-body .answer-solution p{margin:0 0 .3em}
-.answer-body .calc-step{padding-inline-start:2em}
+.answer-body .calc-step:not([style*="margin-inline-start"]){padding-inline-start:2em}
 .answer-body .score-point{font-size:.85em;color:#535353;margin-inline-start:.8em}
 .answer-body math[display="block"]{display:block math;width:fit-content;max-width:100%;margin:.35em 0;text-align:left}
 .answer-body mtable{math-style:normal}

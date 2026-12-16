@@ -1,5 +1,7 @@
 # V3 混合流水线 SOP（脚本接管机械活 + 网页端 Gemini 主力推理）
 
+> **新课程包 / 存量单包补边入口**：全新或修订课程 v3 ZIP 与存量单包补边（`--mode edges-only`）请直接使用通用总控 [run_package_v2.py](run_package_v2.py)（详见 [README.md](README.md)），其 `web_runner.py` 沿用本规范的 `.build/.gemini_web.lock` 单通道锁、9 秒节流、`wait_seconds=90` 与 `blocked=true` 退出码 `10` 硬熔断红线。以下正文为历史 2,160 题 7 波冻结留档。
+
 本规范记录 2,160 题分波升级方式。确定性处理交给脚本，网页任务负责批量推理，本机负责制图和实图复核。环境及初次运行顺序见[分波入口](README.md)。S0 依赖 01 生成的选题和导出材料。源题 PNG 复绘另见[独立闭环](../png2svg/README.md)。
 
 ## 一、职责划分总表

@@ -21,7 +21,7 @@ fn automatic_flowchart_long_edge_is_capped_at_twice_the_ordinary_reference(){
  }
  // A confirmed manual width keeps precedence; physical paper limits remain.
  assert_eq!(resolve_print_size((1600.,150.),"填空题","flowchart",None,Some(100.),None).unwrap(),(100.,9.375));
- assert_eq!(resolve_print_size((1600.,150.),"填空题","diagram",None,None,None).unwrap(),(47.6,4.4625));
+ assert_eq!(resolve_print_size((1600.,150.),"填空题","diagram",None,None,None).unwrap(),(48.0,4.5));
  assert_eq!(resolve_print_size((1600.,150.),"填空题","option",None,None,None).unwrap(),(34.,3.1875));
  assert_eq!(resolve_print_size((1600.,150.),"解答题","composite",None,None,Some((1,2))).unwrap(),(80.,7.5));
  assert_eq!(figure_size_from_source("unknown","填空题","flowchart",None,None,None,&Metrics).unwrap(),(34.,None));

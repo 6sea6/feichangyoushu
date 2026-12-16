@@ -3,7 +3,7 @@ use super::*;
 use std::collections::HashMap;
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-struct View{pages:usize,questions:Vec<[usize;3]>,body_clearance:Vec<f64>,pictures:Vec<usize>,blank:Vec<(usize,f64,bool)>}
+struct View{pages:usize,questions:Vec<[usize;3]>,body_clearance:Vec<f64>,pictures:Vec<usize>,blank:Vec<(usize,f64,bool)>,last_used_mm:f64}
 pub(super) struct InlineMetrics<'a, M: PrintMetrics + ?Sized>(pub(super) &'a M);
 impl<M: PrintMetrics + ?Sized> PrintMetrics for InlineMetrics<'_, M> {
     fn text_width_pt(&self, text: &str, font: f64) -> Option<f64> { self.0.text_width_pt(text, font) }
@@ -58,18 +58,337 @@ pub(super) fn audit(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized))->Value{
     let m = &metrics;
     let target_mm = d.layout_spec.page_tail_target_mm;
     let profiles = [true, false].map(|office| view(d, m, office, SAFE_BOTTOM).map(|v| {
+        let app = measure_appendix_section(d, m, office, SAFE_BOTTOM, d.answer_appendix_spacing_reduction, true);
+        let appendix_pages = app.as_ref().map_or(0, |a| a.pages);
         let mut result = json!({"profile": if office {"wps-font-budget"} else {"pdf-css-budget"},
-            "estimated_pages":v.pages,"body_split_count":v.questions.iter().filter(|q| q[0] != q[1]).count(),
-            "picture_count":v.pictures.len()});
+            "front_pages": v.pages,
+            "appendix_pages": appendix_pages,
+            "estimated_pages": v.pages + appendix_pages,
+            "body_split_count": v.questions.iter().filter(|q| q[0] != q[1]).count(),
+            "picture_count": v.pictures.len()});
+        if let Some(a) = &app {
+            result["appendix_last_used_mm"] = a.last_used_mm.into();
+            result["appendix_spacing_reduction"] = d.answer_appendix_spacing_reduction.into();
+        }
         if crate::layout_engine::detailed_report() {
             result["question_pages"] = v.questions.into();
             result["question_body_clearance_mm"] = v.body_clearance.into();
             result["picture_pages"] = v.pictures.into();
             result["nonfinal_page_tails"] = v.blank.iter().map(|(page,blank,short)|json!({"page":page,"blank_mm":blank,"short_question_tail":short,"review":*short&&*blank>target_mm})).collect::<Vec<_>>().into();
+            if let Some(a) = &app {
+                result["appendix_nonfinal_blanks"] = a.nonfinal_blanks.iter().map(|(page, blank)| json!({"page": page, "blank_mm": blank})).collect::<Vec<_>>().into();
+            }
         }
         result
     }));
     json!({"estimated_geometry":true,"actual_render_verified":false,"profiles":profiles})
+}
+
+struct AppendixView {
+    pages: usize,
+    last_used_mm: f64,
+    nonfinal_blanks: Vec<(usize, f64)>,
+}
+
+fn is_splittable_appendix_layout(table: &crate::Table) -> bool {
+    if table.role != TableRole::Layout
+        || table.caption.is_some()
+        || crate::box_contract::row_cant_split(table.role)
+        || table.columns_mm.len() != 3
+        || table.rows.len() != 1
+        || table.rows[0].len() != 3
+        || !table.rows[0][1].content.is_empty()
+        || !table.rows[0]
+            .iter()
+            .all(|c| c.row_span == 1 && c.column_span == 1)
+    {
+        return false;
+    }
+    let left = &table.rows[0][0].content;
+    let right = &table.rows[0][2].content;
+    if left.len() < 2 || right.is_empty() {
+        return false;
+    }
+    let left_pure = left
+        .iter()
+        .all(|b| matches!(b, Block::Paragraph { .. } | Block::CalcStep { .. } | Block::Formula { .. }));
+    let right_pure_panel = right.iter().all(|b| match b {
+        Block::Figure { .. } | Block::Caption { .. } => true,
+        Block::Table { value } => value.role == TableRole::Figures && value.caption.is_none(),
+        _ => false,
+    });
+    left_pure && right_pure_panel
+}
+
+fn measure_splittable_layout_units(
+    table: &crate::Table,
+    reduction: u8,
+    m: &(impl PrintMetrics + ?Sized),
+    spec: &PrintLayoutSpec,
+) -> Option<Vec<Unit>> {
+    let spacing = Spacing::reduced(reduction, true);
+    let cell_spacing = Spacing {
+        side_panel: true,
+        right_figure_leading: 0.,
+        ..spacing
+    };
+    let padding = measured_cell_horizontal_inset_mm(table, true);
+    let left_w = table.columns_mm[0] - padding;
+    let right_w = table.columns_mm[2] - padding;
+    let reader = Reader(m, true);
+
+    // Measure right figure panel height & picture count identically to page_fit.rs.
+    let right_cell = &table.rows[0][2].content;
+    let right_units = blocks_with_cell_leading_and_spec(
+        right_cell,
+        right_w,
+        cell_spacing,
+        1.0,
+        &reader,
+        false,
+        0.,
+        spec,
+        None,
+    )?;
+    if right_units.iter().any(|u| u.page_break) {
+        return None;
+    }
+    let (mut right_h, mut rgap) = (0.0f64, 0.0f64);
+    for u in &right_units {
+        if u.space {
+            rgap = rgap.max(u.height);
+        } else {
+            right_h += rgap + u.height;
+            rgap = 0.;
+        }
+    }
+    if office_cell_retains_trailing_gap(table, 0) {
+        right_h += rgap;
+    }
+    if right_cell
+        .last()
+        .is_some_and(|b| matches!(b, Block::Table { value } if value.role != TableRole::Options))
+    {
+        right_h += PT_MM / 20.;
+    }
+    let right_pics: usize = right_units.iter().map(|u| u.pictures).sum();
+
+    // Measure each left block cleanly, preserving inter-block gap collapse and final trailing gap.
+    let left_cell = &table.rows[0][0].content;
+    let mut left_parts: Vec<(f64, f64, bool)> = Vec::with_capacity(left_cell.len());
+    for block in left_cell {
+        let bu = blocks_with_cell_leading_and_spec(
+            std::slice::from_ref(block),
+            left_w,
+            cell_spacing,
+            1.0,
+            &reader,
+            false,
+            0.,
+            spec,
+            None,
+        )?;
+        if bu.iter().any(|u| u.page_break) {
+            return None;
+        }
+        let (mut bh, mut bgap) = (0.0f64, 0.0f64);
+        let mut has_keep = false;
+        for u in &bu {
+            if u.space {
+                bgap = bgap.max(u.height);
+            } else {
+                bh += bgap + u.height;
+                bgap = 0.;
+                has_keep |= u.keep_next;
+            }
+        }
+        left_parts.push((bh, bgap, has_keep));
+    }
+
+    // First indivisible slice covers at least the right figure panel height (and any keep_next chain).
+    let mut first_end = 0usize;
+    let mut acc_h = 0.0f64;
+    let mut pending_gap = 0.0f64;
+    while first_end < left_parts.len() {
+        let (bh, bgap, has_keep) = left_parts[first_end];
+        acc_h += pending_gap + bh;
+        pending_gap = bgap;
+        first_end += 1;
+        if acc_h >= right_h && !has_keep {
+            break;
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut first_h = acc_h.max(right_h) + data_row_vertical_padding_mm(table.role);
+    if first_end == left_parts.len() && office_cell_retains_trailing_gap(table, 0) {
+        first_h += pending_gap;
+    }
+    if first_h > 0. {
+        out.push(Unit::with_pictures(first_h, right_pics));
+    }
+    for idx in first_end..left_parts.len() {
+        let (bh, bgap, _) = left_parts[idx];
+        let mut h = pending_gap + bh;
+        pending_gap = bgap;
+        if idx + 1 == left_parts.len() && office_cell_retains_trailing_gap(table, 0) {
+            h += pending_gap;
+        }
+        if h > 0. {
+            out.push(Unit::body(h, false));
+        }
+    }
+    Some(out)
+}
+
+fn measure_appendix_section_inner(
+    d: &ExportDocument,
+    m: &(impl PrintMetrics + ?Sized),
+    office: bool,
+    bottom: f64,
+    reduction: u8,
+    allow_split_layout: bool,
+) -> Option<AppendixView> {
+    if !d.has_appendix() || d.answer_appendix.is_empty() {
+        return None;
+    }
+    let spec = &d.layout_spec;
+    let usable = spec.usable_height_mm();
+    let body_width = spec.body_width_mm();
+    let heading_inlines = [Inline::StyledText {
+        text: "参考答案".into(),
+        formatting: crate::TextFormatting { bold: true, ..Default::default() },
+    }];
+    let heading_h: f64 = reader_lines(
+        &heading_inlines,
+        body_width,
+        spec.body_font_pt,
+        &Reader(m, office),
+        false,
+        office,
+    )?
+    .iter()
+    .sum();
+    let mut heading_unit = Unit::body(heading_h, false);
+    heading_unit.keep_next = true;
+    let after_gap = Unit::space(f64::from(crate::layout_spec::SECTION_AFTER_PT) * PT_MM);
+    let body_units = if allow_split_layout && office {
+        let mut units = Vec::new();
+        let blocks = &d.answer_appendix;
+        let mut i = 0;
+        while i < blocks.len() {
+            if let Block::Table { value } = &blocks[i]
+                && is_splittable_appendix_layout(value)
+            {
+                units.extend(measure_splittable_layout_units(value, reduction, m, spec)?);
+                i += 1;
+            } else {
+                let start = i;
+                while i < blocks.len()
+                    && !matches!(&blocks[i], Block::Table { value } if is_splittable_appendix_layout(value))
+                {
+                    i += 1;
+                }
+                units.extend(measured_blocks_with_spec(
+                    &blocks[start..i],
+                    body_width,
+                    reduction,
+                    1.0,
+                    office,
+                    m,
+                    0.,
+                    false,
+                    spec,
+                )?);
+            }
+        }
+        units
+    } else {
+        measured_blocks_with_spec(
+            &d.answer_appendix,
+            body_width,
+            reduction,
+            1.0,
+            office,
+            m,
+            0.,
+            false,
+            spec,
+        )?
+    };
+    let mut all_units = Vec::with_capacity(body_units.len() + 2);
+    all_units.push(heading_unit);
+    all_units.push(after_gap);
+    all_units.extend(body_units);
+    coalesce_keep_next(&mut all_units, usable - SAFE_BOTTOM);
+    let mut c = Cursor { page: 1, used: 0., space: 0., known: true };
+    let mut nonfinal_blanks = Vec::new();
+    for u in all_units {
+        let before = c;
+        c.advance_in_page(&[u], usable, bottom)?;
+        if c.page > before.page && !u.page_break {
+            nonfinal_blanks.push((before.page, (usable - bottom - before.used).max(0.)));
+        }
+    }
+    Some(AppendixView {
+        pages: c.page,
+        last_used_mm: c.used,
+        nonfinal_blanks,
+    })
+}
+
+fn office_body_line_pitch_mm(
+    spec: &PrintLayoutSpec,
+    m: &(impl PrintMetrics + ?Sized),
+) -> f64 {
+    let sample = [crate::Inline::Text {
+        text: "正文".into(),
+        style: crate::TextStyle::Normal,
+    }];
+    let line_h = crate::page_fit::reader_lines_with_spacing(
+        &sample,
+        spec.body_width_mm(),
+        spec.body_font_pt,
+        &Reader(m, true),
+        false,
+        true,
+        spec.normal_line_spacing,
+    )
+    .and_then(|lines| lines.into_iter().next())
+    .unwrap_or_else(|| {
+        m.text_height_pt("国Ag", spec.body_font_pt)
+            .unwrap_or(spec.body_font_pt)
+            * spec.normal_line_spacing
+            * PT_MM
+    });
+    line_h + Spacing::reduced(0, true).paragraph_mm
+}
+
+fn measure_appendix_section(
+    d: &ExportDocument,
+    m: &(impl PrintMetrics + ?Sized),
+    office: bool,
+    bottom: f64,
+    reduction: u8,
+    allow_split_guard: bool,
+) -> Option<AppendixView> {
+    let base = measure_appendix_section_inner(d, m, office, bottom, reduction, false)?;
+    if !allow_split_guard || !office {
+        return Some(base);
+    }
+    if let Some(split) = measure_appendix_section_inner(d, m, office, bottom, reduction, true)
+        && split.pages < base.pages
+    {
+        let spec = &d.layout_spec;
+        let usable = spec.usable_height_mm();
+        let line_mm = office_body_line_pitch_mm(spec, m);
+        let margin_left = usable - bottom - split.last_used_mm;
+        let needed_margin = f64::from(split.pages.saturating_sub(1) as u32) * line_mm;
+        if margin_left >= needed_margin {
+            return Some(split);
+        }
+    }
+    Some(base)
 }
 fn view(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool,bottom:f64)->Option<View>{
     replay(d,m,office,bottom,&Fragments::new(d),None,None,&mut 0)
@@ -107,7 +426,7 @@ fn replay(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool,bottom:f
     fragments:&Fragments, resume:Option<(usize, &View, Checkpoint)>,
     mut capture:Option<(usize, &mut Option<Checkpoint>)>, count:&mut usize)->Option<View>{
     let usable = d.layout_spec.usable_height_mm();
-    let mut v=View{pages:0,questions:vec![[0;3];d.questions.len()],body_clearance:vec![0.;d.questions.len()],pictures:vec![],blank:vec![]};
+    let mut v=View{pages:0,questions:vec![[0;3];d.questions.len()],body_clearance:vec![0.;d.questions.len()],pictures:vec![],blank:vec![],last_used_mm:0.};
     let (offset,mut c,mut last_short,mut trailing_after) = if let Some((offset,base,state)) = resume {
         let end = fragments.items[offset].first;
         v.questions[..end].copy_from_slice(&base.questions[..end]);
@@ -142,7 +461,7 @@ fn replay(d:&ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool,bottom:f
             trailing_after = Spacing::reduced(last.spacing_reduction, office).figure_after;
         }
     }
-    v.pages=c.page;Some(v)
+    v.pages=c.page;v.last_used_mm=c.used;Some(v)
 }
 /// Compare near-boundary placements in both readers. The last page and
 /// intentional solution work space carry no decorative whitespace penalty.
@@ -191,7 +510,7 @@ impl BoundaryViews {
 fn moving_an_equal_page_count_hole_to_the_next_sheet_is_rejected() {
     let views = |gaps: [f64; 2]| BoundaryViews(std::array::from_fn(|_| View {
         pages: 3, questions: vec![[1,1,1]], body_clearance: vec![0.], pictures: vec![1],
-        blank: vec![(1,gaps[0],true),(2,gaps[1],true)],
+        blank: vec![(1,gaps[0],true),(2,gaps[1],true)], last_used_mm: 0.,
     }));
     let before = views([25.,8.]);
     assert!(views([8.,35.]).score(&before,0,[1,1],5.,100,0,false).is_none());
@@ -214,7 +533,7 @@ fn shared_group_guard(a:&View,b:&View,e:Entry)->bool {
 pub(super) fn keep_shared_groups(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),office:bool)->Value {
     let mut groups=vec![];let mut rejected=vec![];
     let mut rejection_count = 0;
-    if d.teacher{return json!({"groups":groups});}
+    if d.inline_teacher(){return json!({"groups":groups});}
     for e in entries(d) {
         let first=&d.questions[e.first];
         if !(2..=math_bank_core::print_rules::short_figure_rows::MAX_SHARED_SPAN).contains(&(e.end-e.first))||!first.figure_group_start||first.keep_figure_group||!d.questions[e.end-1].figure_group_end
@@ -286,7 +605,7 @@ fn tail_cost_excluding(view: &View, target_mm: f64, excluded_page: Option<usize>
 fn solution_tail_space_does_not_outweigh_a_short_question_page() {
     let pages = |first, second| View {
         pages: 3, questions: Vec::new(), body_clearance: Vec::new(), pictures: Vec::new(),
-        blank: vec![(1, first, true), (2, second, false)],
+        blank: vec![(1, first, true), (2, second, false)], last_used_mm: 0.,
     };
     assert!(tail_cost(&pages(4.7, 36.22)) < tail_cost(&pages(6.59, 17.29)));
     assert_eq!(tail_cost(&pages(4.7, 36.22)), tail_cost(&pages(4.7, 17.29)));
@@ -296,7 +615,7 @@ fn solution_tail_space_does_not_outweigh_a_short_question_page() {
 fn rounding_clearance_at_a_solution_entrance_does_not_displace_the_next_page_hole() {
     let budget = |current, following| View {
         pages: 3, questions: vec![[1,1,1],[2,2,2],[3,3,3]], body_clearance: vec![],
-        pictures: vec![1], blank: vec![(1, current, false), (2, following, false)],
+        pictures: vec![1], blank: vec![(1, current, false), (2, following, false)], last_used_mm: 0.,
     };
     let nominal = budget(0.3, 4.);
     let real_clearance = budget(6., 4.);
@@ -325,7 +644,7 @@ fn can_adjust(d:&ExportDocument,e:Entry,automatic:&HashSet<usize>)->bool{
     (e.end == e.first + 1 || group_allows_picture_scaling(d, e)) && can_adjust_content(d,e,automatic,false)
 }
 fn can_adjust_content(d:&ExportDocument,e:Entry,automatic:&HashSet<usize>,allow_compacted:bool)->bool{
-    !d.teacher&&d.questions[e.first..e.end].iter().all(|q|q.kind!=crate::QuestionKind::Solution&&q.tail_policy!=crate::TailPolicy::Protected&&q.answer_lines==0&&(allow_compacted||q.spacing_reduction==0&&!q.compact_spacing)&&!q.starts_new_page()&&safe_blocks(&q.blocks)&&!visible_heading(&q.blocks))
+    d.student_front()&&d.questions[e.first..e.end].iter().all(|q|q.kind!=crate::QuestionKind::Solution&&q.tail_policy!=crate::TailPolicy::Protected&&q.answer_lines==0&&(allow_compacted||q.spacing_reduction==0&&!q.compact_spacing)&&!q.starts_new_page()&&safe_blocks(&q.blocks)&&!visible_heading(&q.blocks))
     &&d.short_flows.iter().filter(|f|f.first<e.end&&f.first+f.count>e.first).all(|f|
         f.first>=e.first&&f.first+f.count<=e.end&&(physical_count(f)==0||automatic.contains(&(f.first+f.owner_offset))&&physical_count(f)==1))
 }
@@ -491,7 +810,7 @@ fn invalidate_joint_prefix(d: &ExportDocument, first: usize, es: &mut Vec<Entry>
 pub(super) fn recover(d:&mut ExportDocument,m:&(impl PrintMetrics + ?Sized),automatic:&HashSet<usize>,original:Option<&ExportDocument>,progress:&mut dyn FnMut(usize,usize))->JointPass{
     let mut reserved = Vec::new();
     let mut changes=vec![];let mut rejected=vec![];
-    if d.teacher{return JointPass { report: json!({"adjustments":changes,"replayed_items":0,"candidate_clones":0,"full_reviews":0}), reserved };}
+    if d.inline_teacher(){return JointPass { report: json!({"adjustments":changes,"replayed_items":0,"candidate_clones":0,"full_reviews":0}), reserved };}
     let min_prose = d.layout_spec.min_side_prose_mm;
     let max_red = d.layout_spec.max_spacing_reduction_pct;
     let min_scale = d.layout_spec.auto_picture_scale_range.0;
@@ -662,16 +981,16 @@ mod tests{
     }
     #[test]
     fn a_split_shared_stem_may_join_its_image_without_delaying_other_content(){
-        let before=View{pages:3,questions:vec![[1,1,1],[1,1,1],[2,2,2],[3,3,3]],body_clearance:vec![],pictures:vec![2,2,3],blank:vec![]};
-        let mut after=View{pages:3,questions:vec![[1,1,1],[2,2,2],[2,2,2],[3,3,3]],body_clearance:vec![],pictures:vec![2,2,3],blank:vec![]};
+        let before=View{pages:3,questions:vec![[1,1,1],[1,1,1],[2,2,2],[3,3,3]],body_clearance:vec![],pictures:vec![2,2,3],blank:vec![],last_used_mm:0.};
+        let mut after=View{pages:3,questions:vec![[1,1,1],[2,2,2],[2,2,2],[3,3,3]],body_clearance:vec![],pictures:vec![2,2,3],blank:vec![],last_used_mm:0.};
         let e=Entry{first:1,end:3};assert!(shared_group_guard(&after,&before,e));
         after.questions[3]=[4,4,4];assert!(!shared_group_guard(&after,&before,e));after.questions[3]=[3,3,3];
         after.pictures[1]=3;assert!(!shared_group_guard(&after,&before,e));
     }
     #[test]
     fn moving_only_a_stem_earlier_cannot_create_a_new_picture_separation(){
-        let before=View{pages:2,questions:vec![[2,2,2]],body_clearance:vec![],pictures:vec![2],blank:vec![]};
-        let mut after=View{pages:2,questions:vec![[1,1,1]],body_clearance:vec![],pictures:vec![2],blank:vec![]};
+        let before=View{pages:2,questions:vec![[2,2,2]],body_clearance:vec![],pictures:vec![2],blank:vec![],last_used_mm:0.};
+        let mut after=View{pages:2,questions:vec![[1,1,1]],body_clearance:vec![],pictures:vec![2],blank:vec![],last_used_mm:0.};
         assert!(!reading_guard(&after,&before,&[Some(0)]));assert!(reading_guard(&after,&before,&[None]),"Do not bind an entire long protected sequence to its later picture");after.pictures[0]=1;assert!(reading_guard(&after,&before,&[Some(0)]));
     }
 }
@@ -817,7 +1136,11 @@ pub(super) fn balance_tail(
         let current = physical(document);
         let old_complete = complete_on_page(&before, page);
         let mut best: Option<TailChoice> = None;
-        let mut consider = |candidate: ExportDocument, entry: Entry, row: bool, percent: u8| {
+        let mut consider = |mut candidate: ExportDocument, entry: Entry, row: bool, percent: u8| {
+            let reflows_prose = row || candidate.questions[entry.first..entry.end].iter().any(|q| has_text_columns(&q.blocks));
+            if reflows_prose {
+                crate::answer_alignment::plan_range(&mut candidate, entry.first..entry.end, metrics);
+            }
             let Some(after) = view(&candidate, metrics, office, PHYSICAL_BOTTOM) else { return; };
             let complete = complete_on_page(&after, page);
             let trim = candidate.questions[entry.end - 1].trim_figure_tail;
@@ -848,7 +1171,6 @@ pub(super) fn balance_tail(
             let choice = TailChoice { document: candidate, entry, row, percent, blank, complete, largest_growth, total_growth };
             if best.as_ref().is_some_and(|old| !choice.preferred_to(old, target_mm)) { return; }
             let Some(after_safe) = view(&choice.document, metrics, office, SAFE_BOTTOM) else { return; };
-            let reflows_prose = row || choice.document.questions[entry.first..entry.end].iter().any(|q| has_text_columns(&q.blocks));
             if reflows_prose && ![SAFE_BOTTOM, PHYSICAL_BOTTOM].into_iter().zip(&conservative).all(|(bottom, before)|
                 view(&choice.document, guarded_metrics, office, bottom).is_some_and(|after| reading_guard(&after, before, &owners))) {
                 return;
@@ -942,14 +1264,702 @@ pub(super) fn balance_tail(
     }
     json!({"profile":if office{"word"}else{"pdf"},"target_blank_mm":target_mm,"adjustments":adjustments})
 }
+/// Extract a leading sub-item index `(1)` / `（1）` from an inline paragraph.
+fn leading_subitem_number(content: &[crate::Inline]) -> Option<usize> {
+    let mut text = String::new();
+    for inline in content {
+        match inline {
+            crate::Inline::Text { text: t, .. } | crate::Inline::StyledText { text: t, .. } => {
+                text.push_str(t);
+                if text.chars().count() >= 8 {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    let trimmed = text.trim_start();
+    let rest = trimmed.strip_prefix('(').or_else(|| trimmed.strip_prefix('（'))?;
+    let end = rest.find([')', '）'])?;
+    if end == 0 || end > 2 {
+        return None;
+    }
+    rest[..end].parse::<usize>().ok()
+}
+
+/// Build a 2-column compact candidate for short colon-separated fill subitems
+/// such as `(1) ax^3y + ... : _____; (2) m(x-y)+n(y-x) : _____.`.
+/// Returns `None` unless every subitem is short enough to fit single-line in
+/// half column width without prose or breaks.
+fn compact_colon_fill_candidate(
+    q: &ExportQuestion,
+    body_width: f64,
+    font_pt: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
+) -> Option<Vec<Block>> {
+    if q.answer_lines != 0
+        || q.tail_policy == crate::TailPolicy::Protected
+        || q.starts_new_page()
+        || q.kind == crate::QuestionKind::Solution
+    {
+        return None;
+    }
+    let body = q.body_blocks();
+    if body.len() < 3 {
+        return None;
+    }
+    let Block::Paragraph { content: intro } = &body[0] else {
+        return None;
+    };
+    if intro.is_empty() {
+        return None;
+    }
+    let half_width = body_width / 2.0;
+    let max_item_width = half_width - 4.0;
+    if max_item_width <= 20.0 {
+        return None;
+    }
+    let mut items: Vec<&Vec<crate::Inline>> = Vec::with_capacity(body.len() - 1);
+    for (offset, block) in body[1..].iter().enumerate() {
+        let Block::Paragraph { content } = block else {
+            return None;
+        };
+        if leading_subitem_number(content) != Some(offset + 1) {
+            return None;
+        }
+        let mut saw_colon_before_blank = false;
+        let mut saw_blank = false;
+        let mut cjk_count = 0usize;
+        for inline in content {
+            match inline {
+                crate::Inline::Break => return None,
+                crate::Inline::AnswerSlot {
+                    right_align: Some(_),
+                    ..
+                } => return None,
+                crate::Inline::Blank { .. } => {
+                    saw_blank = true;
+                }
+                crate::Inline::Text { text, .. } | crate::Inline::StyledText { text, .. } => {
+                    if !saw_blank && text.contains([':', '：']) {
+                        saw_colon_before_blank = true;
+                    }
+                    cjk_count += text
+                        .chars()
+                        .filter(|c| ('\u{4E00}'..='\u{9FFF}').contains(c))
+                        .count();
+                }
+                _ => {}
+            }
+        }
+        if !saw_blank || !saw_colon_before_blank || cjk_count > 6 {
+            return None;
+        }
+        // Require single-line fit in half column width on both readers.
+        let office_lines = crate::page_fit::reader_lines(content, max_item_width, font_pt, metrics, false, true)?;
+        let css_lines = crate::page_fit::reader_lines(content, max_item_width, font_pt, metrics, false, false)?;
+        if office_lines.len() != 1 || css_lines.len() != 1 {
+            return None;
+        }
+        items.push(content);
+    }
+    let mut rows = Vec::new();
+    for pair in items.chunks(2) {
+        let mut row = Vec::with_capacity(2);
+        for content in pair {
+            row.push(crate::TableCell {
+                content: vec![Block::Paragraph {
+                    content: (*content).clone(),
+                }],
+                column_span: 1,
+                row_span: 1,
+                header: false,
+            });
+        }
+        while row.len() < 2 {
+            row.push(crate::TableCell {
+                content: vec![],
+                column_span: 1,
+                row_span: 1,
+                header: false,
+            });
+        }
+        rows.push(row);
+    }
+    Some(vec![
+        body[0].clone(),
+        Block::Table {
+            value: crate::Table {
+                role: TableRole::Calculations,
+                caption: None,
+                columns_mm: vec![half_width, half_width],
+                rows,
+            },
+        },
+    ])
+}
+
+/// Conditionally pair eligible colon-style short fill subitems into 2 columns
+/// ONLY when pairing delivers a proven structural layout gain (fewer pages,
+/// pulling the next complete question onto the current page without worsening
+/// page tails, or removing a blank-only tail page). Ties keep single-column.
+pub(super) fn recover_conditional_fill_pairs(
+    document: &mut ExportDocument,
+    metrics: &(impl PrintMetrics + ?Sized),
+    office: bool,
+) -> Value {
+    if document.inline_teacher() {
+        return json!({"adjustments": [], "rejected": []});
+    }
+    let inline = InlineMetrics(metrics);
+    let body_width = document.layout_spec.body_width_mm();
+    let font_pt = document.layout_spec.body_font_pt;
+    let target_mm = document.layout_spec.page_tail_target_mm;
+    let mut adjustments = Vec::new();
+    let mut rejected = Vec::new();
+    for idx in 0..document.questions.len() {
+        if document
+            .short_flows
+            .iter()
+            .any(|f| idx >= f.first && idx < f.first + f.count)
+        {
+            continue;
+        }
+        let Some(compact) =
+            compact_colon_fill_candidate(&document.questions[idx], body_width, font_pt, &inline)
+        else {
+            continue;
+        };
+        let Some(before) = view(document, &inline, office, SAFE_BOTTOM) else {
+            continue;
+        };
+        let Some(phys_before) = view(document, &inline, office, PHYSICAL_BOTTOM) else {
+            continue;
+        };
+        let Some(other_before) = view(document, &inline, !office, SAFE_BOTTOM) else {
+            continue;
+        };
+        let mut trial = document.clone();
+        trial.questions[idx].blocks = compact;
+        let Some(after) = view(&trial, &inline, office, SAFE_BOTTOM) else {
+            continue;
+        };
+        let Some(phys_after) = view(&trial, &inline, office, PHYSICAL_BOTTOM) else {
+            continue;
+        };
+        let Some(other_after) = view(&trial, &inline, !office, SAFE_BOTTOM) else {
+            continue;
+        };
+        let splits = |v: &View| v.questions.iter().filter(|q| q[0] != q[1]).count();
+        let no_regression = after.pages <= before.pages
+            && phys_after.pages <= phys_before.pages
+            && other_after.pages <= other_before.pages
+            && splits(&after) <= splits(&before)
+            && splits(&other_after) <= splits(&other_before)
+            && after.pictures.len() == before.pictures.len()
+            && after
+                .pictures
+                .iter()
+                .zip(&before.pictures)
+                .all(|(a, b)| a <= b)
+            && !(blank_tail_question(&trial, &after).is_some()
+                && blank_tail_question(document, &before).is_none());
+        if !no_regression {
+            rejected.push(json!({"question": idx + 1, "reason": "regression-guard"}));
+            continue;
+        }
+        let saves_page = after.pages < before.pages || other_after.pages < other_before.pages;
+        let removes_blank_tail = blank_tail_question(document, &before).is_some()
+            && blank_tail_question(&trial, &after).is_none();
+        let pulls_next = idx + 1 < document.questions.len()
+            && after.questions[idx + 1][1] < before.questions[idx + 1][1]
+            && tail_cost_with_target(&after, target_mm)
+                <= tail_cost_with_target(&before, target_mm) + 0.01
+            && nonfinal_space_cost(&after, target_mm, None)
+                <= nonfinal_space_cost(&before, target_mm, None) + 0.01;
+        if saves_page || removes_blank_tail || pulls_next {
+            *document = trial;
+            adjustments.push(json!({
+                "question": idx + 1,
+                "reason": if saves_page { "saves-page" } else if removes_blank_tail { "removes-blank-tail" } else { "pulls-next-question" },
+                "before_pages": before.pages,
+                "after_pages": after.pages
+            }));
+        } else {
+            rejected.push(json!({"question": idx + 1, "reason": "no-structural-gain"}));
+        }
+    }
+    json!({"adjustments": adjustments, "rejected": rejected})
+}
+
+/// Identify a completely blank final page caused exclusively by trailing
+/// working-space (`AnswerSpace`) lines spilling from the last question's body.
+fn blank_tail_question(document: &ExportDocument, v: &View) -> Option<usize> {
+    if document.inline_teacher() || v.pages < 2 || document.questions.is_empty() {
+        return None;
+    }
+    let last_page = v.pages;
+    if v.questions
+        .iter()
+        .any(|pages| pages[0] >= last_page || pages[1] >= last_page)
+        || v.pictures.iter().any(|&p| p >= last_page)
+    {
+        return None;
+    }
+    let last_idx = document.questions.len() - 1;
+    if v.questions[..last_idx]
+        .iter()
+        .any(|pages| pages[2] >= last_page)
+    {
+        return None;
+    }
+    let last = &document.questions[last_idx];
+    if v.questions[last_idx][1] != last_page - 1
+        || v.questions[last_idx][2] != last_page
+        || last.answer_lines == 0
+        || last.tail_policy == crate::TailPolicy::Protected
+        || last.starts_new_page()
+    {
+        return None;
+    }
+    Some(last_idx)
+}
+
+/// Eliminate a completely blank final page created solely by trailing blank
+/// working lines spilling off the penultimate page:
+/// 1. First try bounded `1..=max_red` spacing-only reduction on the penultimate
+///    page suffix so all writing lines fit without cutting a single line.
+/// 2. If spacing alone cannot recover and the lines are automatic (`auto_answer_lines`),
+///    trim only the spilled lines when the penultimate page still leaves at least
+///    2 writing lines of usable space below the question body (paper-saving mode).
+/// 3. Otherwise keep every writing line intact and move the final question onto
+///    the final page (if doing so adds no extra page) so the prompt and its
+///    writing area stay together instead of emitting an empty ghost page.
+pub(super) fn recover_blank_tail_page(
+    document: &mut ExportDocument,
+    metrics: &(impl PrintMetrics + ?Sized),
+    office: bool,
+) -> Value {
+    if document.inline_teacher() {
+        return json!({"status": "skipped", "reason": "teacher"});
+    }
+    let inline = InlineMetrics(metrics);
+    let Some(before) = view(document, &inline, office, SAFE_BOTTOM) else {
+        return json!({"status": "skipped", "reason": "unknown-geometry"});
+    };
+    let Some(last_idx) = blank_tail_question(document, &before) else {
+        return json!({"status": "none"});
+    };
+    let target_pages = before.pages - 1;
+    let prev_page = target_pages;
+    let max_red = document.layout_spec.max_spacing_reduction_pct;
+    let recovery_bottom = SAFE_BOTTOM + 4. * PT_MM;
+    let Some(other_before) = view(document, &inline, !office, SAFE_BOTTOM) else {
+        return json!({"status": "skipped", "reason": "unknown-other-reader"});
+    };
+    let before_splits = before.questions.iter().filter(|q| q[0] != q[1]).count();
+    let other_splits_before = other_before.questions.iter().filter(|q| q[0] != q[1]).count();
+
+    // Stage 1: spacing-only reduction (`1..=max_red`), then optional tight line
+    // spacing on non-solution short questions on the penultimate page, keeping
+    // every single student writing line intact.
+    if max_red > 0 {
+        let allow_tight = document.layout_spec.allow_tight_line_spacing;
+        let mut adjustable = Vec::new();
+        for idx in (0..=last_idx).rev() {
+            let q = &document.questions[idx];
+            if before.questions[idx][0] < prev_page {
+                break;
+            }
+            if q.tail_policy == crate::TailPolicy::Protected
+                || q.starts_new_page()
+                || q.section_heading.is_some()
+                || !spacing_context(q, &document.questions[last_idx])
+                || document
+                    .short_flows
+                    .iter()
+                    .any(|f| idx >= f.first && idx < f.first + f.count)
+            {
+                break;
+            }
+            adjustable.push(idx);
+        }
+        if !adjustable.is_empty() {
+            let check_spacing = |reduction: u8, tight: bool| -> Option<ExportDocument> {
+                let mut trial = document.clone();
+                let mut changed = false;
+                for &idx in &adjustable {
+                    if trial.questions[idx].spacing_reduction < reduction {
+                        trial.questions[idx].spacing_reduction = reduction;
+                        changed = true;
+                    }
+                    if tight
+                        && allow_tight
+                        && trial.questions[idx].kind != crate::QuestionKind::Solution
+                        && !trial.questions[idx].tight_line_spacing
+                    {
+                        trial.questions[idx].tight_line_spacing = true;
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    return None;
+                }
+                let after_safe = view(&trial, &inline, office, SAFE_BOTTOM)?;
+                if after_safe.pages > target_pages
+                    || after_safe.questions.iter().filter(|q| q[0] != q[1]).count() > before_splits
+                {
+                    return None;
+                }
+                let after_phys = view(&trial, &inline, office, PHYSICAL_BOTTOM)?;
+                if after_phys.pages > target_pages {
+                    return None;
+                }
+                let after_other = view(&trial, &inline, !office, SAFE_BOTTOM)?;
+                if after_other.pages > other_before.pages
+                    || after_other.questions.iter().filter(|q| q[0] != q[1]).count()
+                        > other_splits_before
+                {
+                    return None;
+                }
+                Some(trial)
+            };
+            let tight_modes: &[bool] = if allow_tight { &[false, true] } else { &[false] };
+            for &tight in tight_modes {
+                if check_spacing(max_red, tight).is_some() {
+                    let start_red = if tight { 0 } else { 1 };
+                    for reduction in start_red..=max_red {
+                        if let Some(trial) = check_spacing(reduction, tight) {
+                            *document = trial;
+                            return json!({
+                                "status": "recovered-spacing",
+                                "question": last_idx + 1,
+                                "before_pages": before.pages,
+                                "after_pages": target_pages,
+                                "spacing_reduction_percent": reduction,
+                                "tight_line_spacing": tight,
+                                "adjusted_questions": adjustable.iter().rev().map(|i| i + 1).collect::<Vec<_>>()
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Stage 2 (Option B): trim only spilled automatic writing lines when the
+    // penultimate page still retains at least 2 full writing lines of space.
+    let q = &document.questions[last_idx];
+    let line_mm = q.working_line_height(document.layout_spec.answer_line_height_mm);
+    let usable_below_mm = (before.body_clearance[last_idx] - SAFE_BOTTOM).max(0.0);
+    if q.auto_answer_lines && q.answer_lines > 2 && usable_below_mm >= 2.0 * line_mm {
+        for kept_lines in (2..q.answer_lines).rev() {
+            let mut trial = document.clone();
+            trial.questions[last_idx].answer_lines = kept_lines;
+            let Some(after_safe) = view(&trial, &inline, office, recovery_bottom) else {
+                continue;
+            };
+            if after_safe.pages > target_pages
+                || after_safe.questions.iter().filter(|q| q[0] != q[1]).count() > before_splits
+            {
+                continue;
+            }
+            let Some(after_phys) = view(&trial, &inline, office, PHYSICAL_BOTTOM) else {
+                continue;
+            };
+            if after_phys.pages > target_pages {
+                continue;
+            }
+            let Some(after_other) = view(&trial, &inline, !office, SAFE_BOTTOM) else {
+                continue;
+            };
+            if after_other.pages > other_before.pages
+                || after_other.questions.iter().filter(|q| q[0] != q[1]).count()
+                    > other_splits_before
+            {
+                continue;
+            }
+            let before_lines = document.questions[last_idx].answer_lines;
+            *document = trial;
+            return json!({
+                "status": "trimmed-auto-lines",
+                "question": last_idx + 1,
+                "before_pages": before.pages,
+                "after_pages": target_pages,
+                "before_lines": before_lines,
+                "after_lines": kept_lines,
+                "remaining_clearance_mm": usable_below_mm
+            });
+        }
+    }
+
+    // Stage 3: insufficient writing room on penultimate page (or explicit lines).
+    // Move the final question together with all of its writing lines onto the
+    // final page so no blank ghost page is ever emitted.
+    if last_idx > 0 {
+        let mut trial = document.clone();
+        trial.questions[last_idx].blocks.insert(0, Block::PageBreak);
+        if let Some(after_safe) = view(&trial, &inline, office, SAFE_BOTTOM)
+            && let Some(after_phys) = view(&trial, &inline, office, PHYSICAL_BOTTOM)
+            && after_safe.pages == before.pages
+            && after_phys.pages == before.pages
+            && blank_tail_question(&trial, &after_safe).is_none()
+        {
+            *document = trial;
+            return json!({
+                "status": "moved-last-question",
+                "question": last_idx + 1,
+                "pages": before.pages,
+                "remaining_clearance_mm": usable_below_mm
+            });
+        }
+    }
+
+    json!({
+        "status": "unresolved",
+        "question": last_idx + 1,
+        "pages": before.pages,
+        "remaining_clearance_mm": usable_below_mm
+    })
+}
+
+/// Near-boundary blank-tail guard: after final spacing/expansion, if the final
+/// short solution question with automatic working lines sits near a page boundary
+/// (either tight at the bottom of its page or alone near the top of the final page
+/// where slight Word/WPS metric drift could leave only its blank lines on an empty
+/// trailing page), bind the question body and its automatic working lines into one
+/// atomic non-splitting tail unit (`keep_trailing_answer_space = true`).
+pub(super) fn guard_blank_tail_boundary(
+    document: &mut ExportDocument,
+    metrics: &(impl PrintMetrics + ?Sized),
+    office: bool,
+) -> Value {
+    if document.inline_teacher() || document.questions.is_empty() {
+        return json!({"status": "skipped"});
+    }
+    let last_idx = document.questions.len() - 1;
+    let last = &document.questions[last_idx];
+    if last.kind != crate::QuestionKind::Solution
+        || last.answer_lines == 0
+        || !last.auto_answer_lines
+        || last.allow_body_split
+        || last.keep_figure_group
+        || last.tail_policy == crate::TailPolicy::Protected
+        || last.starts_new_page()
+    {
+        return json!({"status": "none"});
+    }
+    let inline = InlineMetrics(metrics);
+    let Some(before) = view(document, &inline, office, SAFE_BOTTOM) else {
+        return json!({"status": "skipped", "reason": "unknown-geometry"});
+    };
+    let usable = document.layout_spec.usable_height_mm();
+    let q_pages = before.questions[last_idx];
+    let near_bottom = q_pages == [before.pages, before.pages, before.pages]
+        && (usable - before.last_used_mm) <= 35.0;
+    let multi_page_tail = before.pages >= 2;
+    let already_spilled_blank = blank_tail_question(document, &before) == Some(last_idx);
+    if !near_bottom && !multi_page_tail && !already_spilled_blank {
+        return json!({"status": "none"});
+    }
+    let Some(body_units) = measured_question_body_with_spec(
+        last,
+        last_idx + 1,
+        !crate::short_flow::joins_after_flow(document, last_idx),
+        office,
+        &inline,
+        false,
+        &document.layout_spec,
+        true,
+    ) else {
+        return json!({"status": "skipped", "reason": "unmeasured-last"});
+    };
+    let body_h: f64 = body_units.iter().filter(|u| !u.space).map(|u| u.height).sum();
+    let work_h = f64::from(last.answer_lines)
+        * last.working_line_height(document.layout_spec.answer_line_height_mm);
+    if body_h + work_h > usable * 0.45 {
+        return json!({"status": "skipped", "reason": "tall-last-question"});
+    }
+    document.questions[last_idx].keep_question_body = true;
+    document.questions[last_idx].keep_trailing_answer_space = true;
+    json!({
+        "status": "bound-last-answer-space",
+        "question": last_idx + 1,
+        "pages": before.pages,
+        "last_used_mm": before.last_used_mm,
+        "reason": if already_spilled_blank {
+            "spilled-blank"
+        } else if near_bottom {
+            "near-bottom"
+        } else {
+            "multi-page-tail"
+        }
+    })
+}
+
+/// Identify a lone complete question whose body sits on the final page (not a
+/// forced break, not a visible section heading, and within the same paper as
+/// the preceding question). Blank trailing answer lines from the preceding
+/// question may spill onto the top of the final page without disqualifying it.
+fn orphan_tail_question(document: &ExportDocument, v: &View) -> Option<usize> {
+    if v.pages < 2 || document.questions.len() < 2 {
+        return None;
+    }
+    let last_page = v.pages;
+    let body_on_last: Vec<usize> = v
+        .questions
+        .iter()
+        .enumerate()
+        .filter_map(|(i, pages)| (pages[1] == last_page).then_some(i))
+        .collect();
+    if body_on_last.len() != 1 {
+        return None;
+    }
+    let idx = body_on_last[0];
+    if idx == 0 || v.questions[idx] != [last_page; 3] {
+        return None;
+    }
+    let q = &document.questions[idx];
+    let prev = &document.questions[idx - 1];
+    if q.starts_new_page() || q.section_heading.is_some() || !spacing_context(prev, q) {
+        return None;
+    }
+    Some(idx)
+}
+
+/// Conservative spacing-only orphan-tail reduction: when a single lightweight
+/// question (`<= 1/3` usable page height including all writing space) sits
+/// alone on the final page, try bounded paragraph-spacing reduction (`<= 20%`)
+/// on the trailing adjustable suffix of the penultimate page + final question
+/// without ever shrinking student writing lines or pictures.
+pub(super) fn recover_orphan_tail(
+    document: &mut ExportDocument,
+    metrics: &(impl PrintMetrics + ?Sized),
+    office: bool,
+) -> Value {
+    if document.inline_teacher() {
+        return json!({"status": "skipped", "reason": "teacher"});
+    }
+    let inline = InlineMetrics(metrics);
+    let Some(before) = view(document, &inline, office, SAFE_BOTTOM) else {
+        return json!({"status": "skipped", "reason": "unknown-geometry"});
+    };
+    let Some(orphan_idx) = orphan_tail_question(document, &before) else {
+        return json!({"status": "none"});
+    };
+    let usable = document.layout_spec.usable_height_mm();
+    if before.last_used_mm > usable / 3.0 {
+        return json!({
+            "status": "skipped",
+            "reason": "tall-last-question",
+            "question": orphan_idx + 1,
+            "last_used_mm": before.last_used_mm
+        });
+    }
+    let max_red = document.layout_spec.max_spacing_reduction_pct;
+    if max_red == 0 {
+        return json!({"status": "skipped", "reason": "zero-budget"});
+    }
+    let target_pages = before.pages - 1;
+    let prev_page = target_pages;
+    let mut adjustable = Vec::new();
+    for idx in (0..=orphan_idx).rev() {
+        let q = &document.questions[idx];
+        if idx < orphan_idx && before.questions[idx][0] < prev_page {
+            break;
+        }
+        if q.tail_policy == crate::TailPolicy::Protected
+            || q.starts_new_page()
+            || q.section_heading.is_some()
+            || !spacing_context(q, &document.questions[orphan_idx])
+            || document.short_flows.iter().any(|f| idx >= f.first && idx < f.first + f.count)
+        {
+            break;
+        }
+        adjustable.push(idx);
+    }
+    if adjustable.is_empty() {
+        return json!({"status": "skipped", "reason": "no-adjustable-suffix", "question": orphan_idx + 1});
+    }
+    let recovery_bottom = SAFE_BOTTOM + 4. * PT_MM;
+    let Some(other_before) = view(document, &inline, !office, SAFE_BOTTOM) else {
+        return json!({"status": "skipped", "reason": "unknown-other-reader"});
+    };
+    let other_splits_before = other_before.questions.iter().filter(|q| q[0] != q[1]).count();
+    let check = |reduction: u8| -> Option<ExportDocument> {
+        let mut trial = document.clone();
+        let mut changed = false;
+        for &idx in &adjustable {
+            if trial.questions[idx].spacing_reduction < reduction {
+                trial.questions[idx].spacing_reduction = reduction;
+                changed = true;
+            }
+        }
+        if !changed {
+            return None;
+        }
+        let after_safe = view(&trial, &inline, office, recovery_bottom)?;
+        if after_safe.pages > target_pages {
+            return None;
+        }
+        if after_safe.questions.iter().filter(|q| q[0] != q[1]).count()
+            > before.questions.iter().filter(|q| q[0] != q[1]).count()
+        {
+            return None;
+        }
+        let after_phys = view(&trial, &inline, office, PHYSICAL_BOTTOM)?;
+        if after_phys.pages > target_pages {
+            return None;
+        }
+        let after_other = view(&trial, &inline, !office, SAFE_BOTTOM)?;
+        if after_other.pages > other_before.pages
+            || after_other.questions.iter().filter(|q| q[0] != q[1]).count() > other_splits_before
+        {
+            return None;
+        }
+        Some(trial)
+    };
+    if check(max_red).is_none() {
+        return json!({
+            "status": "not-feasible",
+            "question": orphan_idx + 1,
+            "last_used_mm": before.last_used_mm,
+            "max_spacing_reduction_percent": max_red
+        });
+    }
+    for reduction in 1..=max_red {
+        if let Some(trial) = check(reduction) {
+            *document = trial;
+            return json!({
+                "status": "recovered",
+                "question": orphan_idx + 1,
+                "before_pages": before.pages,
+                "after_pages": target_pages,
+                "spacing_reduction_percent": reduction,
+                "adjusted_questions": adjustable.iter().rev().map(|i| i + 1).collect::<Vec<_>>()
+            });
+        }
+    }
+    json!({"status": "not-feasible", "question": orphan_idx + 1})
+}
+
 /// Once the next complete body cannot be recovered, return some of the unused
 /// paper to existing writing areas. On pages without writing space, widen only
 /// the ordinary gaps between separate questions.
 pub(super) fn expand_output_tail(document: &mut ExportDocument, metrics: &(impl PrintMetrics + ?Sized), office: bool) -> Value {
     let inline = InlineMetrics(metrics);
     let mut changes = Vec::new();
-    if document.teacher { return json!(changes); }
+    if document.inline_teacher() { return json!(changes); }
     let Some(initial) = view(document, &inline, office, SAFE_BOTTOM) else {return json!(changes);};
+    let usable = document.layout_spec.usable_height_mm();
+    if let Some(orphan_idx) = orphan_tail_question(document, &initial)
+        && (usable - initial.body_clearance[orphan_idx]) <= usable * 0.5
+        && document.questions[orphan_idx].tail_policy != crate::TailPolicy::Protected
+    {
+        // Do not decoratively stretch earlier writing space when the paper
+        // still ends on a sparse single-question orphan page.
+        return json!(changes);
+    }
     let target = document.layout_spec.page_tail_target_mm;
     let line_height = document.layout_spec.answer_line_height_mm;
     let reserve = target + document.layout_spec.body_font_pt * PT_MM;
@@ -1180,7 +2190,7 @@ pub(super) fn recover_output_tail(
     let inline_metrics = InlineMetrics(metrics);
     let metrics = &inline_metrics;
     let mut attempts = Vec::new();
-    if document.teacher {
+    if document.inline_teacher() {
         return json!(attempts);
     }
     let body_width = document.layout_spec.body_width_mm();
@@ -1190,9 +2200,9 @@ pub(super) fn recover_output_tail(
     let min_scale = document.layout_spec.auto_picture_scale_range.0;
     let allow_tight = document.layout_spec.allow_tight_line_spacing;
     let body_font_pt = document.layout_spec.body_font_pt;
-    // A recovered unit needs a small margin beyond the normal 1mm reserve.
-    // A marginal fit in the looser model is not proof of an actual page fit.
-    let recovery_bottom = SAFE_BOTTOM + if office { 2. } else { 4. } * PT_MM;
+    // A recovered unit needs a real margin beyond the normal 1mm reserve in both
+    // Office and PDF readers so single-line OMML/CJK drift never spills the unit.
+    let recovery_bottom = SAFE_BOTTOM + 4. * PT_MM;
     let automatic = resizable_owners(original);
     let owners = movable_picture_owners(original);
     let fixed = fixed_pictures(original);
@@ -1339,12 +2349,33 @@ pub(super) fn recover_output_tail(
             let restores_separation = owners.iter().enumerate().any(|(index, owner)| owner.is_some_and(|owner|
                 after.pictures[index].saturating_sub(after.questions[owner][0])
                     < before.pictures[index].saturating_sub(before.questions[owner][0])));
+            let remaining = after.blank.iter().find(|(number, _, _)| *number == page).map_or(0., |(_, gap, _)| *gap);
             // A complete calculation row entering earlier is a strict reading
             // improvement: the guards already forbid later text/pictures or
             // extra pages. A different later table break must not veto it by
             // decorative white-space cost alone.
+            let breaks_shared_row = target.end > target.first + 1;
+            let severe_hole_mm = document.layout_spec.usable_height_mm() * 0.20;
             let tail_cost_ok = if solution && !short && split.is_none() {
                 accepts_solution_tail_cost(&before, &after, target_mm, page, marginal)
+            } else if !solution && !short && split.is_none() {
+                // Moving a short question onto a solution-ending page flips
+                // `short` from false to true on `page`, which would falsely
+                // charge `page` from 0 to (gap-target)^2 under short-only cost.
+                // Guard non-target pages under both short and physical budgets,
+                // and require a genuine severe-hole reduction before splitting
+                // a shared short-question figure row.
+                let other_short_ok = tail_cost_excluding(&after, target_mm, Some(page))
+                    <= tail_cost_excluding(&before, target_mm, Some(page)) + 0.01;
+                let other_physical_ok = nonfinal_space_cost(&after, target_mm, Some(page))
+                    <= nonfinal_space_cost(&before, target_mm, Some(page)) + 0.01;
+                let target_ok = if breaks_shared_row {
+                    *gap >= severe_hole_mm && (*gap - remaining) >= 11.0
+                } else {
+                    nonfinal_space_cost(&after, target_mm, None)
+                        <= nonfinal_space_cost(&before, target_mm, None) + 0.01
+                };
+                other_short_ok && other_physical_ok && target_ok
             } else if split.is_some() {
                 tail_cost_excluding(&after, target_mm, Some(page))
                     <= tail_cost_excluding(&before, target_mm, Some(page)) + 0.01
@@ -1356,10 +2387,17 @@ pub(super) fn recover_output_tail(
                 reject(RecoveryRejection::OtherTails,Some(&after));
                 return None;
             }
-            let remaining = after.blank.iter().find(|(number, _, _)| *number == page).map_or(0., |(_, gap, _)| *gap);
-            if calculation_entry && remaining + SAFE_BOTTOM < candidate_bottom {
-                reject(RecoveryRejection::Rounding,Some(&after));
-                return None;
+            if calculation_entry {
+                let whole_on_page = after.questions[target.first][1] == page;
+                let clearance = if whole_on_page {
+                    after.body_clearance[target.first]
+                } else {
+                    remaining + SAFE_BOTTOM
+                };
+                if clearance < candidate_bottom {
+                    reject(RecoveryRejection::Rounding, Some(&after));
+                    return None;
+                }
             }
             // Maximum tightening is only a feasibility seed. It can leave more
             // white space even after a complete row moves up; rejecting it here
@@ -1397,6 +2435,7 @@ pub(super) fn recover_output_tail(
                         return None;
                     }
                 }
+                crate::answer_alignment::plan_range(&mut candidate, target.first..finish, metrics);
             }
             let remaining = verify(&candidate)?;
             Some((candidate, remaining))
@@ -1527,6 +2566,72 @@ pub(super) fn recover_output_tail(
                 return Some(trial);
             }
             None
+        }).or_else(|| {
+            // When whole-question placement cannot enter the open space, try safe
+            // semantic-segment splitting:
+            // 1. Multi-row plain calculation tables (split between logical prompt+working rows).
+            // 2. Severe voids (>= 85 mm) before tall multi-section solution questions with
+            //    clean structural boundaries (never detaching prose from deferred figures).
+            if marginal || split.is_some() || !solution || target.end != target.first + 1 {
+                return None;
+            }
+            let target_q = &source.questions[target.first];
+            if target_q.allow_body_split
+                || target_q.starts_new_page()
+                || target_q.tail_policy == crate::TailPolicy::Protected
+            {
+                return None;
+            }
+            let reading_target = crate::model::split_working_tail(target_q.body_blocks()).0;
+            crate::box_contract::semantic_body_segments(reading_target)?;
+            let mut split_source = source.clone();
+            split_source.questions[target.first].allow_body_split = true;
+            if calculation_entry {
+                return search(&split_source, false);
+            }
+            if *gap < 85.0 {
+                return None;
+            }
+            let split_recovery = RecoveryTarget {
+                first: target.first,
+                end: finish,
+                page,
+                goal: RecoveryGoal::CalculationEntrance,
+            };
+            for reduction in 0..=max_red {
+                let mut candidate = split_source.clone();
+                for idx in prefix.iter().flat_map(|e| e.first..e.end).chain(target.first..finish) {
+                    candidate.questions[idx].spacing_reduction =
+                        candidate.questions[idx].spacing_reduction.max(reduction);
+                }
+                evaluated.set(evaluated.get() + 1);
+                let Some(after) = baseline.evaluate(&split_recovery, &candidate, metrics, reject) else {
+                    continue;
+                };
+                let remaining = after
+                    .blank
+                    .iter()
+                    .find(|(number, _, _)| *number == page)
+                    .map_or(0., |(_, g, _)| *g);
+                let whole_on_page = after.questions[target.first][1] == page;
+                let clearance = if whole_on_page {
+                    after.body_clearance[target.first]
+                } else {
+                    remaining + SAFE_BOTTOM
+                };
+                if clearance < candidate_bottom {
+                    reject(RecoveryRejection::Rounding, Some(&after));
+                    continue;
+                }
+                if !whole_on_page && (*gap - remaining) < 30.0 {
+                    reject(RecoveryRejection::NoGain, Some(&after));
+                    continue;
+                }
+                if remaining < *gap {
+                    return Some((candidate, 100, reduction, remaining));
+                }
+            }
+            None
         });
         if let Some((mut candidate, scale, reduction, mut remaining)) = selected {
             let mut restored_lines = Vec::new();
@@ -1600,13 +2705,14 @@ pub(super) fn recover_following_solutions(document: &mut ExportDocument, origina
     let automatic = document.questions.iter().enumerate()
         .filter_map(|(index, q)| (q.tail_policy == crate::TailPolicy::AutoFigures).then_some(index)).collect();
     let mut changes = Vec::new();
-    if document.teacher { return json!(changes); }
+    if document.inline_teacher() { return json!(changes); }
     let min_prose = document.layout_spec.min_side_prose_mm;
     let min_scale = document.layout_spec.auto_picture_scale_range.0;
     let allow_tight = document.layout_spec.allow_tight_line_spacing;
     let pending = document.questions.iter().enumerate().filter_map(|(index, q)| {
         (q.kind == crate::QuestionKind::Solution && q.tail_policy == crate::TailPolicy::AutoFigures
             && q.answer_lines == 0 && q.spacing_reduction == 0 && !q.compact_spacing && !q.starts_new_page()
+            && !document.on_figure_answers.iter().any(|o| o.question == index)
             && safe_blocks(&q.blocks) && !visible_heading(&q.blocks) && figures(&q.blocks) > 0).then_some(index)
     }).collect::<Vec<_>>();
     let tight_modes: &[bool] = if allow_tight { &[false, true] } else { &[false] };
@@ -1662,4 +2768,667 @@ pub(super) fn recover_following_solutions(document: &mut ExportDocument, origina
         }
     }
     json!(changes)
+}
+
+fn adjust_on_figure_blocks(
+    blocks: &mut [Block],
+    meta: &crate::OnFigureAnswer,
+    clearance_factor: f64,
+    width_factor: f64,
+) -> bool {
+    let mut changed = false;
+    for block in blocks {
+        if let Block::Table { value } = block
+            && value.role == TableRole::Figures
+            && value.rows.len() == 1
+            && value.rows[0].len() == 1
+        {
+            let content = &mut value.rows[0][0].content;
+            let has_top = matches!(content.first(), Some(Block::FlowBox { content: c, .. }) if c.is_empty());
+            let has_bottom = content.len() >= 2
+                && matches!(content.last(), Some(Block::FlowBox { content: c, .. }) if c.is_empty());
+            let has_fig = content.iter().any(|b| matches!(b, Block::Figure { .. }));
+            if (has_top || has_bottom) && has_fig {
+                if has_top
+                    && let Some(Block::FlowBox { height_mm, .. }) = content.first_mut()
+                {
+                    let min_h = meta.min_top_mm.min(*height_mm);
+                    *height_mm = min_h + (*height_mm - min_h) * clearance_factor;
+                    changed = true;
+                }
+                if has_bottom
+                    && let Some(Block::FlowBox { height_mm, .. }) = content.last_mut()
+                {
+                    let min_h = meta.min_bottom_mm.min(*height_mm);
+                    *height_mm = min_h + (*height_mm - min_h) * clearance_factor;
+                    changed = true;
+                }
+                if width_factor < 1.0 - 1e-9 {
+                    let mut tight_col: Option<f64> = None;
+                    for item in content.iter_mut() {
+                        if let Block::Figure { value: fig } = item
+                            && fig.width_mm > meta.min_width_mm + 1e-6
+                        {
+                            let old_w = fig.width_mm;
+                            let target_w =
+                                meta.min_width_mm + (old_w - meta.min_width_mm) * width_factor;
+                            let ratio = target_w / old_w;
+                            fig.width_mm = target_w;
+                            fig.height_mm *= ratio;
+                            if value.columns_mm.len() == 1
+                                && (value.columns_mm[0] - old_w).abs() < 1.0
+                            {
+                                tight_col = Some(target_w);
+                            }
+                            changed = true;
+                        }
+                    }
+                    if let Some(new_col) = tight_col {
+                        value.columns_mm[0] = new_col;
+                    }
+                }
+            }
+        }
+    }
+    changed
+}
+
+/// Page-preserving adaptation for drawing-on-figure base blocks (`usage="on_figure"`):
+/// keep full enlarged size and compass/arc clearance when it adds no extra page;
+/// if it would increase total page count, first trim only the extra clearance
+/// toward `[min_top_mm, min_bottom_mm]`, then moderate width toward `min_width_mm`
+/// while preserving exact aspect ratio. If even minimums require the extra page,
+/// retain full generous dimensions without needless shrinkage.
+pub(super) fn adapt_on_figure_answers(
+    document: &mut ExportDocument,
+    metrics: &(impl PrintMetrics + ?Sized),
+    office: bool,
+) -> Value {
+    let mut adjustments = Vec::new();
+    if document.inline_teacher() || document.on_figure_answers.is_empty() {
+        return json!({"adjustments": adjustments});
+    }
+    let inline_metrics = InlineMetrics(metrics);
+    let metrics = &inline_metrics;
+    let Some(before) = view(document, metrics, office, SAFE_BOTTOM) else {
+        return json!({"adjustments": adjustments});
+    };
+    let mut min_doc = document.clone();
+    let mut touched = false;
+    for meta in &document.on_figure_answers {
+        if let Some(q) = min_doc.questions.get_mut(meta.question) {
+            touched |= adjust_on_figure_blocks(&mut q.blocks, meta, 0.0, 0.0);
+        }
+    }
+    if !touched {
+        return json!({"adjustments": adjustments});
+    }
+    let Some(min_view) = view(&min_doc, metrics, office, SAFE_BOTTOM) else {
+        return json!({"adjustments": adjustments});
+    };
+    if min_view.pages >= before.pages {
+        return json!({"adjustments": adjustments});
+    }
+    let target_pages = min_view.pages;
+    // Stage 1: trim clearance only while preserving 100% enlarged figure size.
+    for step in (0..=9).rev() {
+        let cf = f64::from(step) / 10.0;
+        let mut trial = document.clone();
+        for meta in &document.on_figure_answers {
+            if let Some(q) = trial.questions.get_mut(meta.question) {
+                adjust_on_figure_blocks(&mut q.blocks, meta, cf, 1.0);
+            }
+        }
+        if view(&trial, metrics, office, SAFE_BOTTOM).is_some_and(|v| v.pages <= target_pages) {
+            for meta in &document.on_figure_answers {
+                adjustments.push(json!({
+                    "question": meta.question + 1,
+                    "pages_before": before.pages,
+                    "pages_after": target_pages,
+                    "clearance_factor": cf,
+                    "width_factor": 1.0,
+                }));
+            }
+            *document = trial;
+            return json!({"adjustments": adjustments});
+        }
+    }
+    // Stage 2: clearance at minimum, moderate figure width toward readable floor.
+    for step in (0..=19).rev() {
+        let wf = f64::from(step) / 20.0;
+        let mut trial = document.clone();
+        for meta in &document.on_figure_answers {
+            if let Some(q) = trial.questions.get_mut(meta.question) {
+                adjust_on_figure_blocks(&mut q.blocks, meta, 0.0, wf);
+            }
+        }
+        if view(&trial, metrics, office, SAFE_BOTTOM).is_some_and(|v| v.pages <= target_pages) {
+            for meta in &document.on_figure_answers {
+                adjustments.push(json!({
+                    "question": meta.question + 1,
+                    "pages_before": before.pages,
+                    "pages_after": target_pages,
+                    "clearance_factor": 0.0,
+                    "width_factor": wf,
+                }));
+            }
+            *document = trial;
+            return json!({"adjustments": adjustments});
+        }
+    }
+    json!({"adjustments": adjustments})
+}
+
+/// Bounded sparse-tail page recovery for teacher-edition answer sections:
+/// - In `EndFull` / `EndCompact`, adjusts ONLY `answer_appendix_spacing_reduction`
+///   without touching front questions, font sizes, or figure dimensions.
+/// - In `InlineFull`, tries answers-only spacing reduction first, then bounded
+///   question+answer spacing reduction (<= max_spacing_reduction_pct), accepting
+///   only candidates that strictly reduce page count on the output reader without
+///   worsening the companion reader.
+pub(super) fn recover_answer_sections(
+    d: &mut ExportDocument,
+    m: &(impl PrintMetrics + ?Sized),
+    office: bool,
+) -> Value {
+    const SPARSE_TAIL_MM: f64 = 65.0;
+    let inline_metrics = InlineMetrics(m);
+    let m = &inline_metrics;
+    let max_red = d.layout_spec.max_spacing_reduction_pct.min(20);
+    if max_red == 0 {
+        return json!({"applied": false, "reason": "zero_budget"});
+    }
+    let mut steps: Vec<u8> = (2..=max_red).step_by(2).collect();
+    if steps.last().copied() != Some(max_red) {
+        steps.push(max_red);
+    }
+
+    let usable = d.layout_spec.usable_height_mm();
+    let line_mm = office_body_line_pitch_mm(&d.layout_spec, m);
+
+    if d.has_appendix() && !d.answer_appendix.is_empty() && d.answer_appendix_spacing_reduction == 0 {
+        let Some(base_out) = measure_appendix_section(d, m, office, SAFE_BOTTOM, 0, false) else {
+            return json!({"applied": false, "mode": "appendix", "reason": "unmeasured"});
+        };
+        let base_other = measure_appendix_section(d, m, !office, SAFE_BOTTOM, 0, false);
+        if base_out.pages >= 2 && base_out.last_used_mm <= SPARSE_TAIL_MM {
+            for &red in &steps {
+                let Some(cand_out) = measure_appendix_section(d, m, office, SAFE_BOTTOM, red, false) else {
+                    continue;
+                };
+                if cand_out.pages >= base_out.pages {
+                    continue;
+                }
+                let margin_left = usable - SAFE_BOTTOM - cand_out.last_used_mm;
+                if margin_left < line_mm {
+                    continue;
+                }
+                let Some(guarded_out) =
+                    measure_appendix_section(d, m, office, SAFE_BOTTOM + line_mm, red, false)
+                else {
+                    continue;
+                };
+                if guarded_out.pages >= base_out.pages {
+                    continue;
+                }
+                let other_ok = match (&base_other, measure_appendix_section(d, m, !office, SAFE_BOTTOM, red, false)) {
+                    (Some(b), Some(c)) => c.pages <= b.pages,
+                    (Some(_), None) => false,
+                    (None, _) => true,
+                };
+                if !other_ok {
+                    continue;
+                }
+                d.answer_appendix_spacing_reduction = red;
+                return json!({
+                    "applied": true,
+                    "mode": "appendix",
+                    "pages_before": base_out.pages,
+                    "pages_after": cand_out.pages,
+                    "spacing_reduction": red,
+                    "last_used_mm_before": base_out.last_used_mm,
+                    "last_used_mm_after": cand_out.last_used_mm,
+                    "margin_left_mm": margin_left,
+                });
+            }
+        }
+        // Route B: when rigid appendix measurement masks a real 1-line splittable-layout tail
+        // (e.g., rigid = split + 1, split margin insufficient at 0% reduction), try bounded
+        // reduction until the splittable appendix meets the full cumulative `(pages - 1) * line_mm`
+        // safety margin without worsening either rigid Office pages or PDF pages.
+        if office
+            && base_out.pages >= 2
+            && let Some(split_base) =
+                measure_appendix_section_inner(d, m, true, SAFE_BOTTOM, 0, true)
+            && split_base.pages + 1 == base_out.pages
+        {
+            let needed_base_margin =
+                f64::from(split_base.pages.max(1) as u32) * line_mm;
+            let base_split_margin = usable - SAFE_BOTTOM - split_base.last_used_mm;
+            if base_split_margin < needed_base_margin {
+                for &red in &steps {
+                    let (Some(cand_rigid), Some(cand_split)) = (
+                        measure_appendix_section_inner(d, m, true, SAFE_BOTTOM, red, false),
+                        measure_appendix_section_inner(d, m, true, SAFE_BOTTOM, red, true),
+                    ) else {
+                        continue;
+                    };
+                    if cand_rigid.pages > base_out.pages || cand_split.pages > split_base.pages {
+                        continue;
+                    }
+                    let needed_margin =
+                        f64::from(cand_split.pages.max(1) as u32) * line_mm;
+                    let margin_left = usable - SAFE_BOTTOM - cand_split.last_used_mm;
+                    if margin_left < needed_margin {
+                        continue;
+                    }
+                    let Some(guarded_split) = measure_appendix_section_inner(
+                        d,
+                        m,
+                        true,
+                        SAFE_BOTTOM + line_mm,
+                        red,
+                        true,
+                    ) else {
+                        continue;
+                    };
+                    if guarded_split.pages > split_base.pages {
+                        continue;
+                    }
+                    let other_ok = match (&base_other, measure_appendix_section(d, m, false, SAFE_BOTTOM, red, false)) {
+                        (Some(b), Some(c)) => c.pages <= b.pages,
+                        (Some(_), None) => false,
+                        (None, _) => true,
+                    };
+                    if !other_ok {
+                        continue;
+                    }
+                    d.answer_appendix_spacing_reduction = red;
+                    return json!({
+                        "applied": true,
+                        "mode": "appendix_splittable_tail",
+                        "pages_before": base_out.pages,
+                        "pages_after": cand_split.pages,
+                        "spacing_reduction": red,
+                        "last_used_mm_before": split_base.last_used_mm,
+                        "last_used_mm_after": cand_split.last_used_mm,
+                        "margin_left_mm": margin_left,
+                    });
+                }
+            }
+        }
+        return json!({
+            "applied": false,
+            "mode": "appendix",
+            "pages": base_out.pages,
+            "last_used_mm": base_out.last_used_mm,
+            "reason": if base_out.pages < 2 || base_out.last_used_mm > SPARSE_TAIL_MM {
+                "not_sparse"
+            } else {
+                "unrecoverable_within_budget"
+            },
+        });
+    }
+
+    if d.inline_teacher()
+        && d.questions
+            .iter()
+            .all(|q| q.answer.as_ref().is_none_or(|a| a.spacing_reduction == 0))
+    {
+        let Some(base_out) = view(d, m, office, SAFE_BOTTOM) else {
+            return json!({"applied": false, "mode": "inline", "reason": "unmeasured"});
+        };
+        if base_out.pages < 2 || base_out.last_used_mm > SPARSE_TAIL_MM {
+            return json!({
+                "applied": false,
+                "mode": "inline",
+                "pages": base_out.pages,
+                "last_used_mm": base_out.last_used_mm,
+            });
+        }
+        let base_other = view(d, m, !office, SAFE_BOTTOM);
+        for (stage_name, touch_questions) in [
+            ("inline_answers_only", false),
+            ("inline_question_and_answer_spacing", true),
+        ] {
+            for &red in &steps {
+                let mut trial = d.clone();
+                let mut changed = false;
+                for q in &mut trial.questions {
+                    if touch_questions && q.tail_policy != crate::TailPolicy::Protected {
+                        let next_red = q.spacing_reduction.max(red);
+                        if next_red != q.spacing_reduction {
+                            q.spacing_reduction = next_red;
+                            changed = true;
+                        }
+                    }
+                    if let Some(a) = q.answer.as_mut().filter(|a| a.reviewed) {
+                        let next_red = a.spacing_reduction.max(red);
+                        if next_red != a.spacing_reduction {
+                            a.spacing_reduction = next_red;
+                            changed = true;
+                        }
+                    }
+                }
+                if !changed {
+                    continue;
+                }
+                let Some(cand_out) = view(&trial, m, office, SAFE_BOTTOM) else {
+                    continue;
+                };
+                if cand_out.pages >= base_out.pages {
+                    continue;
+                }
+                let margin_left = usable - SAFE_BOTTOM - cand_out.last_used_mm;
+                if margin_left < line_mm {
+                    continue;
+                }
+                let Some(guarded_out) = view(&trial, m, office, SAFE_BOTTOM + line_mm) else {
+                    continue;
+                };
+                if guarded_out.pages >= base_out.pages {
+                    continue;
+                }
+                let other_ok = match (&base_other, view(&trial, m, !office, SAFE_BOTTOM)) {
+                    (Some(b), Some(c)) => c.pages <= b.pages,
+                    (Some(_), None) => false,
+                    (None, _) => true,
+                };
+                if !other_ok {
+                    continue;
+                }
+                *d = trial;
+                return json!({
+                    "applied": true,
+                    "mode": stage_name,
+                    "pages_before": base_out.pages,
+                    "pages_after": cand_out.pages,
+                    "spacing_reduction": red,
+                    "last_used_mm_before": base_out.last_used_mm,
+                    "last_used_mm_after": cand_out.last_used_mm,
+                    "margin_left_mm": margin_left,
+                });
+            }
+        }
+        return json!({
+            "applied": false,
+            "mode": "inline",
+            "pages": base_out.pages,
+            "last_used_mm": base_out.last_used_mm,
+            "reason": "unrecoverable_within_budget",
+        });
+    }
+
+    json!({"applied": false, "reason": "not_applicable"})
+}
+
+fn option_row_profile(blocks: &[Block]) -> Option<Vec<usize>> {
+    let mut rows = Vec::new();
+    fn visit(blocks: &[Block], rows: &mut Vec<usize>) -> bool {
+        for b in blocks {
+            match b {
+                Block::Table { value } if value.role == TableRole::Options => {
+                    if value.is_picture_options()
+                        || value.rows.iter().flatten().any(|c| c.column_span > 1 || c.row_span > 1)
+                    {
+                        return false;
+                    }
+                    rows.push(value.rows.len());
+                }
+                Block::Table { value } => {
+                    for cell in value.rows.iter().flatten() {
+                        if !visit(&cell.content, rows) {
+                            return false;
+                        }
+                    }
+                }
+                Block::FlowBox { content, .. } => {
+                    if !visit(content, rows) {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+    visit(blocks, &mut rows).then_some(rows)
+}
+
+fn terminal_slot_states(blocks: &[Block]) -> Vec<bool> {
+    let mut out = Vec::new();
+    fn visit(blocks: &[Block], out: &mut Vec<bool>) {
+        for b in blocks {
+            match b {
+                Block::Paragraph { content } => {
+                    if let Some(Inline::AnswerSlot {
+                        right_align: Some(a),
+                        ..
+                    }) = content.last()
+                    {
+                        out.push(a.new_line);
+                    }
+                }
+                Block::FlowBox { content, .. } => visit(content, out),
+                Block::Table { value } => {
+                    for cell in value.rows.iter().flatten() {
+                        visit(&cell.content, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    visit(blocks, &mut out);
+    out
+}
+
+fn sum_unit_height(units: &[Unit]) -> f64 {
+    let (mut h, mut gap) = (0.0f64, 0.0f64);
+    for u in units {
+        if u.space {
+            gap = gap.max(u.height);
+        } else {
+            h += gap + u.height;
+            gap = 0.;
+        }
+    }
+    h
+}
+
+/// Conservative single-question own-stem right placement for eligible single-figure
+/// short questions (`Choice` / `Fill`) in `InlineFull` ("题下详析").
+/// Never shares figures across questions, never shrinks figures, and never runs in
+/// `Student` / `EndFull` / `EndCompact`.
+pub(super) fn place_inline_short_single_figures(
+    d: &mut ExportDocument,
+    m: &(impl PrintMetrics + ?Sized),
+    _office: bool,
+) -> Value {
+    let mut placed = Vec::new();
+    if !d.inline_teacher() || d.inline_short_single_figures.is_empty() {
+        return json!({"placed": placed});
+    }
+    crate::answer_alignment::plan(d, m);
+    let inline_metrics = InlineMetrics(m);
+    let m_inline = &inline_metrics;
+    let spec = d.layout_spec.clone();
+    let line_mm = office_body_line_pitch_mm(&spec, m_inline);
+    let max_overhang_mm = 2.0 * line_mm;
+    let candidates = d.inline_short_single_figures.clone();
+
+    for i in candidates {
+        if i >= d.questions.len() {
+            continue;
+        }
+        let kind = d.questions[i].kind;
+        if !matches!(kind, crate::QuestionKind::Choice | crate::QuestionKind::Fill) {
+            continue;
+        }
+        if d.questions[i]
+            .blocks
+            .iter()
+            .any(|b| matches!(b, Block::Table { value } if value.role == TableRole::Layout))
+        {
+            continue;
+        }
+        let Some(base_opt_rows) = option_row_profile(&d.questions[i].blocks) else {
+            continue;
+        };
+        let base_slots = terminal_slot_states(&d.questions[i].blocks);
+        if kind == crate::QuestionKind::Choice && base_slots.is_empty() {
+            continue;
+        }
+        let Some(parts) = crate::anatomy::SingleFigureAnatomy::parse(&d.questions[i]) else {
+            continue;
+        };
+        let Some(side_blocks) =
+            crate::rules::single_figure::materialize_side(&d.questions[i], &parts, false, &spec, m_inline)
+        else {
+            continue;
+        };
+        let Some(cand_opt_rows) = option_row_profile(&side_blocks) else {
+            continue;
+        };
+        if cand_opt_rows.len() != base_opt_rows.len()
+            || cand_opt_rows
+                .iter()
+                .zip(&base_opt_rows)
+                .any(|(c, b)| c > b)
+        {
+            continue;
+        }
+
+        let mut trial = d.clone();
+        trial.questions[i].blocks = side_blocks;
+        crate::answer_alignment::plan_range(&mut trial, i..i + 1, m);
+
+        let cand_slots = terminal_slot_states(&trial.questions[i].blocks);
+        if cand_slots.len() != base_slots.len()
+            || cand_slots
+                .iter()
+                .zip(&base_slots)
+                .any(|(&c_new, &b_new)| c_new && !b_new)
+        {
+            continue;
+        }
+
+        // Measure single-question height gain in BOTH Word and PDF budgets, plus overhang cap.
+        let mut geom_ok = true;
+        for prof in [true, false] {
+            let Some(base_u) = measured_question_body_with_spec(
+                &d.questions[i],
+                i + 1,
+                false,
+                prof,
+                m_inline,
+                false,
+                &spec,
+                true,
+            ) else {
+                geom_ok = false;
+                break;
+            };
+            let Some(cand_u) = measured_question_body_with_spec(
+                &trial.questions[i],
+                i + 1,
+                false,
+                prof,
+                m_inline,
+                false,
+                &spec,
+                true,
+            ) else {
+                geom_ok = false;
+                break;
+            };
+            if sum_unit_height(&cand_u) + 0.5 >= sum_unit_height(&base_u) {
+                geom_ok = false;
+                break;
+            }
+            if prof {
+                let numbered = trial.questions[i].numbered_body_blocks(i + 1);
+                let Some(Block::Table { value: tbl }) = numbered.last() else {
+                    geom_ok = false;
+                    break;
+                };
+                if tbl.role != TableRole::Layout || tbl.columns_mm.len() != 3 || tbl.rows.len() != 1 {
+                    geom_ok = false;
+                    break;
+                }
+                let inset = measured_cell_horizontal_inset_mm(tbl, true);
+                let cell_spacing = Spacing {
+                    side_panel: true,
+                    right_figure_leading: 0.,
+                    ..Spacing::reduced(0, true)
+                };
+                let reader = Reader(m_inline, true);
+                let Some(lu) = blocks_with_cell_leading_and_spec(
+                    &tbl.rows[0][0].content,
+                    tbl.columns_mm[0] - inset,
+                    cell_spacing,
+                    1.0,
+                    &reader,
+                    false,
+                    0.,
+                    &spec,
+                    None,
+                ) else {
+                    geom_ok = false;
+                    break;
+                };
+                let Some(ru) = blocks_with_cell_leading_and_spec(
+                    &tbl.rows[0][2].content,
+                    tbl.columns_mm[2] - inset,
+                    cell_spacing,
+                    1.0,
+                    &reader,
+                    false,
+                    0.,
+                    &spec,
+                    None,
+                ) else {
+                    geom_ok = false;
+                    break;
+                };
+                let left_h = sum_unit_height(&lu);
+                let right_h = sum_unit_height(&ru);
+                if right_h - left_h > max_overhang_mm {
+                    geom_ok = false;
+                    break;
+                }
+            }
+        }
+        if !geom_ok {
+            continue;
+        }
+
+        // Whole-document pagination safety (including immediately following ReviewedAnswer).
+        let mut page_ok = true;
+        for prof in [true, false] {
+            let (Some(bv), Some(cv)) = (
+                view(d, m_inline, prof, SAFE_BOTTOM),
+                view(&trial, m_inline, prof, SAFE_BOTTOM),
+            ) else {
+                page_ok = false;
+                break;
+            };
+            if cv.pages > bv.pages {
+                page_ok = false;
+                break;
+            }
+            if bv.questions[i][0] == bv.questions[i][1] && cv.questions[i][0] != cv.questions[i][1] {
+                page_ok = false;
+                break;
+            }
+        }
+        if !page_ok {
+            continue;
+        }
+
+        d.questions[i] = trial.questions[i].clone();
+        placed.push(i + 1);
+    }
+
+    json!({"placed": placed})
 }

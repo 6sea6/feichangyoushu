@@ -1,11 +1,14 @@
 # V2 极简模型归属（Classification）作业规范
 
+> **新课程包动态词表说明**：通用制包流水线 [run_package_v2.py](run_package_v2.py)（`package_content.py`）会直接从克隆工作库动态导出全六册全部 333 个 `curriculum_nodes`、63 个核心模型（`content/retrieval.models.seed.json`）和 14 个教材锚点（`content/retrieval.anchors.seed.json`）生成 `classify_catalog_dynamic.md`，支持 `domain` 取 `geometry | algebra | mixed` 与 `status` 取 `usable | needs_review | abstained`，且严格禁止静默过滤非法节点、截断摘要或折叠多小问。下方八上/八下子表与 `ro_ws` 路径仅作历史 2,160 题分波留档。
+
 本规范用于将已通过原生校验的题库答案归属为 **V2 极简检索描述（`version: 2`, `semantic_version: 2`, `quality_version: 1`）**，输出将直接合并进 累积题库并经 `feichang-math.exe retrieval validate --data-dir D:\Lab\1\qa\v2_full_2160\work\ro_ws` 全量校验。
 
 ## 1. 严格禁止事项
 - **严禁修改 `answer_html`（`solution_draft.html`）**，除非原题存在明确硬错误且你在报告中单独列明；原则上原封不动拷贝分片输入里的 `answer_html` 与所有绑定字段（`source_key`, `expected_revision`, `content_digest`, `asset_hashes`, `answer_digest`）。
 - **严禁修改项目源代码或正式数据库**；只向你被指派的输出路径写入 JSON 结果文件。
-- **凡 `approved_images` 非空的几何/拼图题，必须真实查看全部批准原题图后再归属模型**，不得只凭文字猜测。
+- **凡 `approved_images` 非空的几何/拼图/图标题，必须真实查看全部批准原题图（PNG）后再归属模型与写 `solution_summary`**，严禁凭文字猜测或沿用未在实图中核实的性质（如将非中心对称图标误称“中心对称干扰项”）。
+- **教材节点须核准人教版实际节次**：如八下“最简二次根式”概念与化简归属 `pep:8b:19.2`（若兼考 $\sqrt{a^2}=|a|$ 可并标 `pep:8b:19.1`），八上十字相乘法 $x^2+(p+q)x+pq$ 可补标 `pep:8a:ch17:reading0`。
 - 严禁把 `self_checked` 谎称为教师审核（`provenance` 须明确注明为离线 AI 归属自检，非教师审核）。
 
 ## 2. 每题输出结构（严格对齐 Rust `Profile` + `#[serde(deny_unknown_fields)]`）

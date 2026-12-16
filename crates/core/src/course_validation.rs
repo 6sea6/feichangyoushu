@@ -433,6 +433,9 @@ pub fn validate_print_layout(plan: &Value, pages: &[Value]) -> Result<(), CoreEr
                 "panel_grid",
                 "reuse_of",
                 "label",
+                "usage",
+                "answer_mode",
+                "density",
             ],
             "打印题图",
         )?;
@@ -471,7 +474,7 @@ pub fn validate_print_layout(plan: &Value, pages: &[Value]) -> Result<(), CoreEr
             if sources.len()>1||sources.iter().any(|item|item.get("reuse_of").is_some()) {
                 return Err(invalid("打印复用只允许直接引用唯一的非复用实例"));
             }
-            if ["width_mm","role","complexity","panel_grid"].iter().any(|field|spec.get(*field).is_some()) {
+            if ["width_mm","role","complexity","panel_grid","density"].iter().any(|field|spec.get(*field).is_some()) {
                 return Err(invalid("复用实例继承来源图尺寸和属性，不接受独立尺寸参数"));
             }
         }
@@ -481,6 +484,33 @@ pub fn validate_print_layout(plan: &Value, pages: &[Value]) -> Result<(), CoreEr
                 .is_none_or(|number| !number.is_finite() || number <= 0.)
             {
                 return Err(invalid("打印宽度须为有限正数"));
+            }
+        }
+        if let Some(usage) = spec.get("usage") {
+            let usage = text(usage, "作答用途")?;
+            if !["reference", "on_figure"].contains(&usage) {
+                return Err(invalid("打印题图作答用途无效"));
+            }
+            if usage == "on_figure" && role == "option" {
+                return Err(invalid("图形选项不支持图上作答用途"));
+            }
+        }
+        if let Some(mode) = spec.get("answer_mode") {
+            let mode = text(mode, "图上作答模式")?;
+            if !["draw_only", "draw_and_write"].contains(&mode) {
+                return Err(invalid("图上作答模式无效"));
+            }
+            if spec.get("usage").and_then(Value::as_str) != Some("on_figure") {
+                return Err(invalid("图上作答模式仅适用于usage为on_figure的底图"));
+            }
+        }
+        if let Some(density) = spec.get("density") {
+            let density = text(density, "组合图密度")?;
+            if !["normal", "low"].contains(&density) {
+                return Err(invalid("组合图密度无效"));
+            }
+            if density == "low" && role != "composite" {
+                return Err(invalid("低密度尺度仅适用于composite组合图"));
             }
         }
         if let Some(complexity) = spec.get("complexity") {
@@ -850,7 +880,7 @@ pub fn validate_authored_html(html:&str)->Result<(),CoreError>{
     fn visit(node:&crate::export_tree::Node)->Result<(),CoreError>{
         if node.tag!="root" && node.tag!="img" && node.tag!="figure" && node.tag!="figcaption" && !BODY_TAGS.split_whitespace().any(|tag|tag==node.tag){return Err(invalid("确认版正文含不允许的标签"));}
         for (key,value) in &node.attrs {
-            let allowed=BODY_ATTRIBUTES.split_whitespace().any(|name|name==key) || ["style","src","alt","title","draggable","data-figure-id","data-original","data-layout-revision","data-asset-id","data-text-gap","data-print-role","data-print-complexity","data-print-panel-rows","data-print-panel-columns"].contains(&key.as_str()) || key.starts_with("data-auto-") || key.starts_with("data-base-");
+            let allowed=BODY_ATTRIBUTES.split_whitespace().any(|name|name==key) || ["style","src","alt","title","draggable","data-figure-id","data-original","data-layout-revision","data-asset-id","data-text-gap","data-print-role","data-print-complexity","data-print-panel-rows","data-print-panel-columns","data-print-usage","data-print-answer-mode","data-print-density"].contains(&key.as_str()) || key.starts_with("data-auto-") || key.starts_with("data-base-");
             if !allowed{return Err(invalid(format!("确认版正文属性不允许：{key}")));}
             if key=="style"{let css=value.as_deref().unwrap_or("").to_ascii_lowercase();let compact:String=css.chars().filter(|c|!c.is_whitespace()).collect();if ["url(","expression","@import","javascript:","\\","/*","*/"].iter().any(|token|compact.contains(token)){return Err(invalid("确认版正文样式不安全"));}}
         }

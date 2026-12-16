@@ -156,7 +156,7 @@ fn page_side_candidate_with_form(
     metrics: &(impl PrintMetrics + ?Sized),
     side_form: CandidateForm,
 ) -> Option<ExportDocument> {
-    if document.teacher
+    if document.inline_teacher()
         || !(1..=4).contains(&(end - first))
         || document
             .short_flows

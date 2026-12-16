@@ -1,6 +1,6 @@
 use crate::{
     Block, ExportDocument, ExportQuestion, Figure, Inline, Math, QuestionKind, ReviewedAnswer,
-    TextStyle, parse_mathml, print_html, svg_to_png,
+    TextStyle, parse_mathml, print_html,
 };
 
 fn paragraph(text: &str) -> Block {
@@ -62,7 +62,7 @@ pub fn prototype_document() -> ExportDocument {
         ],
     });
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240" viewBox="0 0 480 240"><defs><path id="triangle" d="M 20 210 L 220 30 L 440 210 Z"/></defs><use href="#triangle" fill="#eee" stroke="#000" stroke-width="3"/><path d="M 220 30 L 220 210" stroke="#000" stroke-width="2" stroke-dasharray="8 4"/><circle cx="220" cy="210" r="5" fill="#000"/></svg>"##;
-    let png = svg_to_png(svg, &[]).expect("static prototype SVG");
+    let png = crate::svg::svg_to_opaque_png(svg, &[]).expect("static prototype SVG");
     content.push(Block::Figure {
         value: Figure {
             png: png.into(),
@@ -96,42 +96,48 @@ pub fn prototype_document() -> ExportDocument {
         });
     }
     ExportDocument {
-        auto_figures:vec![],auto_solutions:vec![],figure_choices_done:false,
+        auto_figures:vec![],auto_solutions:vec![],on_figure_answers:vec![],inline_short_single_figures:vec![],figure_choices_done:false,
         layout_spec: Default::default(),
         short_flows: vec![],
         answer_appendix: vec![],
+        answer_appendix_spacing_reduction: 0,
         title: "Rust 数学导出技术原型".into(),
         generator_revision: option_env!("MATH_BANK_BUILD_REVISION")
             .unwrap_or("prototype-unversioned")
             .into(),
-        teacher: false,
+        mode: crate::PrintMode::Student,
         questions: vec![
             ExportQuestion {
                 stable_id: "prototype-complex".into(),
-                figure_group_start:false,figure_group_end:false,keep_figure_group:false,trim_figure_tail:false,compact_spacing:false,spacing_reduction:0,extra_leading_pt:0,extra_working_line_percent:0,tight_line_spacing:false,allow_neighbour_flow:false,tail_policy:crate::TailPolicy::Protected,flow_context:String::new(),keep_short_intro:false,keep_question_body:false,
+                figure_group_start:false,figure_group_end:false,keep_figure_group:false,trim_figure_tail:false,compact_spacing:false,spacing_reduction:0,extra_leading_pt:0,extra_working_line_percent:0,tight_line_spacing:false,allow_neighbour_flow:false,tail_policy:crate::TailPolicy::Protected,flow_context:String::new(),keep_short_intro:false,keep_question_body:false,keep_trailing_answer_space:false,allow_body_split:false,
                 original_number: "17".into(),
+                display_number: None,
                 number_embedded:false,
                 section_heading:None,
                 kind: QuestionKind::Solution,
                 score: Some(8.0),
                 blocks: content,
                 answer_lines: 2,
+                auto_answer_lines: false,
                 answer: Some(ReviewedAnswer {
                     reviewed: false,
                     pending: false,
+                    spacing_reduction: 0,
                     blocks: vec![paragraph("未审核答案不得输出")],
                 }),
             },
             ExportQuestion {
                 stable_id: "prototype-multipage".into(),
-                figure_group_start:false,figure_group_end:false,keep_figure_group:false,trim_figure_tail:false,compact_spacing:false,spacing_reduction:0,extra_leading_pt:0,extra_working_line_percent:0,tight_line_spacing:false,allow_neighbour_flow:false,tail_policy:crate::TailPolicy::Protected,flow_context:String::new(),keep_short_intro:false,keep_question_body:false,
+                figure_group_start:false,figure_group_end:false,keep_figure_group:false,trim_figure_tail:false,compact_spacing:false,spacing_reduction:0,extra_leading_pt:0,extra_working_line_percent:0,tight_line_spacing:false,allow_neighbour_flow:false,tail_policy:crate::TailPolicy::Protected,flow_context:String::new(),keep_short_intro:false,keep_question_body:false,keep_trailing_answer_space:false,allow_body_split:false,
                 original_number: "18".into(),
+                display_number: None,
                 number_embedded:false,
                 section_heading:None,
                 kind: QuestionKind::Solution,
                 score: None,
                 blocks: continuation,
                 answer_lines: 0,
+                auto_answer_lines: false,
                 answer: None,
             },
         ],

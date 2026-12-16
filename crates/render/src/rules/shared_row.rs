@@ -101,7 +101,7 @@ pub(crate) fn linked_shared(
     end: usize,
     owners: &[usize],
 ) -> Option<CandidateForm> {
-    if doc.teacher
+    if doc.inline_teacher()
         || !doc.layout_spec.allow_neighbour_borrowing
         || owners.len() < 2
         || owners.first().copied() != Some(first + 1)
@@ -219,7 +219,7 @@ pub(crate) fn page_row_candidate(
     end: usize,
     metrics: &(impl PrintMetrics + ?Sized),
 ) -> Option<(ExportDocument, u8)> {
-    if !(2..=MAX_SHARED_SPAN).contains(&(end - first)) || document.teacher {
+    if !(2..=MAX_SHARED_SPAN).contains(&(end - first)) || document.inline_teacher() {
         return None;
     }
     let (mut start, mut stop) = (first, end);

@@ -94,5 +94,5 @@ fn answer_budget_can_paginate_by_line_without_pulling_the_prompt(){
     let mut doc=prototype_document();doc.questions.truncate(1);let q=&mut doc.questions[0];q.kind=math_bank_render::QuestionKind::Solution;q.answer_lines=3;q.blocks=vec![Block::Paragraph{content:vec![Inline::Text{text:"最后一个小问，请写出过程.".into(),style:math_bank_render::TextStyle::Normal}]}];
     let html=print_html(&doc).unwrap();assert!(!html.contains("answer-tail"));assert_eq!(html.matches("<div class=\"answer-line\"></div>").count(),3);
     let bytes=docx_bytes(&doc).unwrap();let mut zip=zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();let mut xml=String::new();zip.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();assert_eq!(xml.matches("w:line=\"312\" w:lineRule=\"exact\"").count(),3);assert!(!xml.contains("w:line=\"935\""));assert!(!xml.contains("<w:keepNext"));
-    doc.teacher=true;assert!(!print_html(&doc).unwrap().contains("<div class=\"answer-space\">"));
+    doc.mode=math_bank_render::PrintMode::InlineFull;assert!(!print_html(&doc).unwrap().contains("<div class=\"answer-space\">"));
 }

@@ -154,7 +154,7 @@ fn student_teacher_answers_manual_space_and_identity_independence() {
     }
     assert_eq!(before, docx_bytes(&document).unwrap());
     assert_eq!(html_before, print_html(&document).unwrap());
-    document.teacher = true;
+    document.mode = math_bank_render::PrintMode::InlineFull;
     assert!(
         !print_html(&document)
             .unwrap()
@@ -164,7 +164,7 @@ fn student_teacher_answers_manual_space_and_identity_independence() {
     let teacher = print_html(&document).unwrap();
     assert!(teacher.contains("未审核答案不得输出"));
     assert!(!teacher.contains("<div class=\"answer-space\">"));
-    document.teacher = false;
+    document.mode = math_bank_render::PrintMode::Student;
     document.questions[0].kind = QuestionKind::Choice;
     assert!(!print_html(&document).unwrap().contains("<div class=\"answer-space\">"));
     document.questions[0].kind = QuestionKind::Solution;

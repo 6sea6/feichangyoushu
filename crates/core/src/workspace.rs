@@ -261,7 +261,7 @@ impl ReadOnlySnapshot {
 }
 
 #[derive(Clone,Copy)]
-enum Maintenance { Pages(fn(&mut Value,&Map<String,Value>)->Result<(),CoreError>), FigureCaptions, FigureCaptionAssets, FigureSplits, ClassroomPagination }
+enum Maintenance { Pages(fn(&mut Value,&Map<String,Value>)->Result<(),CoreError>), FigureCaptions, FigureCaptionAssets, FigureSplits, ClassroomPagination, VerifiedSourceRepair }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct QuestionPatch {
@@ -796,6 +796,11 @@ impl Workspace {
     pub fn questions_annotate_print_context(&self,patches:&[QuestionPatch])->Result<Vec<Value>,CoreError>{
         self.questions_update_checked(patches,None,None,true,Some(Maintenance::Pages(crate::print_content::annotations::apply)))
     }
+    /// Verified source-data & print-metadata repair (preserves authored classroom geometry,
+    /// source_pages, baselines and runs full validation + search/catalog projection updates).
+    pub fn questions_apply_verified_source_repairs(&self, patches: &[QuestionPatch]) -> Result<Vec<Value>, CoreError> {
+        self.questions_update_checked(patches, None, None, true, Some(Maintenance::VerifiedSourceRepair))
+    }
     /// Source-verified caption-only repair, retaining authored geometry/review.
     pub fn questions_repair_figure_captions(&self,patches:&[QuestionPatch])->Result<Vec<Value>,CoreError>{
         self.questions_update_checked(patches,None,None,true,Some(Maintenance::FigureCaptions))
@@ -881,6 +886,7 @@ impl Workspace {
                     Maintenance::FigureCaptionAssets => crate::figure_caption_assets::apply(&mut cleaned,&changes,&self.config.assets_path())?,
                     Maintenance::FigureSplits => crate::figure_splits::apply(&mut cleaned,&changes,&self.config.assets_path())?,
                     Maintenance::ClassroomPagination => crate::question_edit::repaginate_classroom(&mut cleaned,&changes,&self.config.assets_path())?,
+                    Maintenance::VerifiedSourceRepair => apply_verified_source_repair(&mut cleaned, &changes)?,
                 }
                 if matches!(normalize,Maintenance::Pages(_)) && (changes.len()!=1||changes.get("pages")!=cleaned.get("pages")) {
                     return Err(CoreError::InvalidInput("正文维护只能保存公共规则生成的正文页".into()));
@@ -969,4 +975,86 @@ impl Workspace {
             .map_err(|error| CoreError::Io(error.error))?;
         Ok(())
     }
+}
+
+fn apply_verified_source_repair(record: &mut Value, changes: &Map<String, Value>) -> Result<(), CoreError> {
+    if changes.is_empty()
+        || !changes
+            .keys()
+            .all(|k| ["pages", "course_layout", "question_type", "print_layout"].contains(&k.as_str()))
+    {
+        return Err(CoreError::InvalidInput(
+            "源题修复仅允许修改 pages、course_layout、question_type 或 print_layout".into(),
+        ));
+    }
+    if let Some(pages_val) = changes.get("pages") {
+        let previous = record["pages"]
+            .as_array()
+            .ok_or_else(|| CoreError::InvalidInput("原题缺少 pages".into()))?
+            .clone();
+        let pages = pages_val
+            .as_array()
+            .ok_or_else(|| CoreError::InvalidInput("pages 必须为数组".into()))?;
+        if pages.len() != previous.len() {
+            return Err(CoreError::InvalidInput("源题修复不得增删页数".into()));
+        }
+        for (old, new) in previous.iter().zip(pages) {
+            if old["id"] != new["id"] {
+                return Err(CoreError::InvalidInput("源题修复不得更改页 ID".into()));
+            }
+            if new["html"].as_str().is_none() {
+                return Err(CoreError::InvalidInput("页 HTML 无效".into()));
+            }
+        }
+        if let Some(layouts) = record.get_mut("course_layout").and_then(Value::as_array_mut) {
+            if !changes.contains_key("course_layout") {
+                for (old, new) in previous.iter().zip(pages) {
+                    for layout in layouts.iter_mut() {
+                        if layout["id"] == old["id"] && layout["html"] == old["html"] {
+                            layout["html"] = new["html"].clone();
+                        }
+                    }
+                }
+            }
+        }
+        record["pages"] = pages_val.clone();
+        record["stem_html"] = crate::reconstruct_stem_html(&record["pages"])
+            .ok_or_else(|| CoreError::InvalidInput("无法重建 stem_html".into()))?
+            .into();
+    }
+    if let Some(layouts_val) = changes.get("course_layout") {
+        let previous = record["course_layout"]
+            .as_array()
+            .ok_or_else(|| CoreError::InvalidInput("原题缺少 course_layout".into()))?;
+        let layouts = layouts_val
+            .as_array()
+            .ok_or_else(|| CoreError::InvalidInput("course_layout 必须为数组".into()))?;
+        if layouts.len() != previous.len() {
+            return Err(CoreError::InvalidInput("course_layout 页数不能改变".into()));
+        }
+        for (old, new) in previous.iter().zip(layouts) {
+            if old["id"] != new["id"] || old["layout"] != new["layout"] || old["figures"] != new["figures"] {
+                return Err(CoreError::InvalidInput(
+                    "源题修复必须保留 course_layout 的页 ID、布局模式和题图定位".into(),
+                ));
+            }
+        }
+        record["course_layout"] = layouts_val.clone();
+    }
+    if let Some(qt) = changes.get("question_type") {
+        let qts = qt
+            .as_str()
+            .ok_or_else(|| CoreError::InvalidInput("题型必须为字符串".into()))?;
+        if !["选择题", "填空题", "解答题", "综合题", "待判断"].contains(&qts) {
+            return Err(CoreError::InvalidInput(format!("无效题型：{qts}")));
+        }
+        record["question_type"] = qt.clone();
+    }
+    if let Some(pl) = changes.get("print_layout") {
+        if let Some(layouts) = record.get("course_layout").and_then(Value::as_array) {
+            crate::course_validation::validate_print_layout(pl, layouts)?;
+        }
+        record["print_layout"] = pl.clone();
+    }
+    Ok(())
 }

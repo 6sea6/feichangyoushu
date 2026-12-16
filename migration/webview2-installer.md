@@ -1,10 +1,10 @@
 # WebView2 离线安装器构建输入
 
-2026-10-28 微软官方 x64 Evergreen Standalone 滚动链接已变化，重新解析到固定 Microsoft HTTPS 地址、下载并核验 Microsoft 签名后更新构建输入。官方链接为 `linkid=2124701`；没有使用第三方镜像。来源、签名、原许可、字节数见 `webview2-installer.json`。2026-10-24 的旧输入与清单保留在 `.build/webview2-input-20261024/`。
+2026-12-16 微软官方 x64 Evergreen Standalone 滚动链接已变化，重新解析到固定 Microsoft HTTPS 地址（`43207df9-e138-4c66-b6d4-73b5f82d6702`）、核验 Microsoft 有效代码签名后更新构建输入。官方链接为 `linkid=2124701`；没有使用第三方镜像。来源、签名、原许可、字节数见 `webview2-installer.json`。2026-10-28 的旧输入保留在 `.build/webview2-input-20261028/`。
 
-- 当前文件为 214,884,560 字节，SHA256 `1c401b327fbc7bb9731b4e350a2194f083cbc3ede46508d52e1cae6610a39bea`。
+- 当前文件为 295,406,344 字节，SHA256 `00e9d4b9a1fc262393234092f4aa5ec565479caed2801d2df01634a7429674eb`。
 - 下载后及再次复核，Windows Authenticode 均为 `Valid`，签名人为 Microsoft Corporation；签名证书和时间戳指纹已记录。
-- 安装器 PE `FileVersion` 是 **1.3.303.7**，不能把它当作内部 WebView2 Runtime 版本。未执行或解包安装器，内部 Runtime 版本与最低版本保持未知。已有原型实际运行的共享 Runtime 是 **150.0.4078.65**，不能因此宣布这个新安装器的运行结果通过。
+- 安装器 PE `FileVersion` 是 **1.3.327.23**，不能把它当作内部 WebView2 Runtime 版本。未执行或解包安装器，内部 Runtime 版本与最低版本保持未知。已有原型实际运行的共享 Runtime 是 **150.0.4078.65**，不能因此宣布这个新安装器的运行结果通过。
 - 完整原许可 API 响应及其中 Evergreen HTML 保存于 `vendor/webview2`。这仅保留许可证据，不等于应用安装协议、用户通知及所有再分发义务均已完成。
 - 文件放在**构建输入**目录，不在 `crates/desktop/resources`。不会由当前 `build.rs` 复制进应用目录，避免把完整离线安装器同时装进应用、又嵌入 NSIS 导致重复体积。
 

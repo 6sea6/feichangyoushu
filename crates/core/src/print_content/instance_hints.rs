@@ -23,7 +23,7 @@ fn geometry(question: &Value, id: &str) -> Value {
         .find(|s| s["id"] == id)
     {
         let spec = super::figure_reuse::effective_spec(question, spec);
-        for key in ["role", "complexity", "width_mm", "panel_grid"] {
+        for key in ["role", "complexity", "width_mm", "panel_grid", "usage", "answer_mode", "density"] {
             if let Some(v) = spec.get(key) {
                 hints[key] = v.clone();
             }
@@ -106,6 +106,15 @@ fn visit(
             }
             if let Some(level) = hints["complexity"].as_str() {
                 node.set_attr("data-print-complexity", level);
+            }
+            if let Some(usage) = hints["usage"].as_str() {
+                node.set_attr("data-print-usage", usage);
+            }
+            if let Some(mode) = hints["answer_mode"].as_str() {
+                node.set_attr("data-print-answer-mode", mode);
+            }
+            if let Some(density) = hints["density"].as_str() {
+                node.set_attr("data-print-density", density);
             }
             for (key, attr) in [
                 ("rows", "data-print-panel-rows"),

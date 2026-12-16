@@ -345,3 +345,353 @@ fn flowing_options_already_separate_adjacent_real_tables(){
     assert!(!out.contains("w:line=\"1\" w:lineRule=\"exact\""));
     assert!(out.find("BEFORE_OPTIONS")<out.find("FLOWING_OPTION")&&out.find("FLOWING_OPTION")<out.find("AFTER_OPTIONS"));
 }
+
+#[test]
+fn atomic_question_rows_suppress_inner_keep_next_and_separate_paragraph_followers() {
+    let base = prototype_document();
+    let picture = base.questions[0].blocks.iter().find_map(|b| match b {
+        Block::Figure { value } => Some(value.clone()),
+        _ => None,
+    }).unwrap();
+    let plain_follower = || {
+        let mut q = base.questions[0].clone();
+        q.stable_id = "plain-follower".into();
+        q.kind = QuestionKind::Fill;
+        q.answer = None;
+        q.answer_lines = 0;
+        q.keep_question_body = true;
+        q.blocks = vec![p("PLAIN_START"), p("(1) PLAIN_MID"), p("(2) PLAIN_END")];
+        q
+    };
+    let make_choice = || {
+        let mut q = base.questions[0].clone();
+        q.stable_id = "choice-row".into();
+        q.kind = QuestionKind::Choice;
+        q.answer = None;
+        q.answer_lines = 0;
+        q.keep_question_body = true;
+        q.blocks = vec![
+            p("CHOICE_STEM"),
+            Block::Table {
+                value: Table {
+                    role: TableRole::Options,
+                    caption: None,
+                    columns_mm: vec![87.5, 87.5],
+                    rows: vec![vec![cell(vec![p("A. 1")]), cell(vec![p("B. 2")])]],
+                },
+            },
+        ];
+        q
+    };
+    let make_calc = || {
+        let mut q = base.questions[0].clone();
+        q.stable_id = "calc-row".into();
+        q.kind = QuestionKind::Solution;
+        q.answer = None;
+        q.answer_lines = 0;
+        q.keep_question_body = true;
+        q.blocks = vec![
+            p("CALC_STEM"),
+            Block::Table {
+                value: Table {
+                    role: TableRole::Calculations,
+                    caption: None,
+                    columns_mm: vec![87.5, 87.5],
+                    rows: vec![vec![
+                        cell(vec![p("(1) a"), Block::AnswerSpace { lines: 2 }]),
+                        cell(vec![p("(2) b"), Block::AnswerSpace { lines: 2 }]),
+                    ]],
+                },
+            },
+        ];
+        q
+    };
+    let make_solution_fig = || {
+        let mut q = base.questions[0].clone();
+        q.stable_id = "sol-fig-row".into();
+        q.kind = QuestionKind::Solution;
+        q.answer = None;
+        q.answer_lines = 0;
+        q.keep_question_body = true;
+        q.keep_short_intro = true;
+        q.blocks = vec![
+            p("SOL_FIG_STEM"),
+            p("(1) SUB_ONE"),
+            p("(2) SUB_TWO"),
+            Block::Table {
+                value: Table {
+                    role: TableRole::Figures,
+                    caption: None,
+                    columns_mm: vec![74.87],
+                    rows: vec![vec![cell(vec![Block::Figure { value: picture.clone() }])]],
+                },
+            },
+        ];
+        q
+    };
+
+    for (name, mut first_q) in [
+        ("choice", make_choice()),
+        ("calc", make_calc()),
+        ("solution-fig", make_solution_fig()),
+    ] {
+        for identity in ["orig", "renamed"] {
+            first_q.stable_id = format!("{name}-{identity}");
+            first_q.original_number = if identity == "orig" { "18".into() } else { "901".into() };
+            let mut follower = plain_follower();
+            follower.stable_id = format!("plain-{identity}");
+            let mut doc = base.clone();
+            doc.questions = vec![first_q.clone(), follower];
+            let before = doc.questions.clone();
+            let out = xml(&doc);
+            assert_eq!(doc.questions, before);
+            let follower_at = out.find("PLAIN_START").unwrap();
+            let first_tbl_start = out.find("<w:tbl>").unwrap();
+            let first_tbl_end = out[..follower_at].rfind("</w:tbl>").unwrap() + "</w:tbl>".len();
+            let first_tbl = &out[first_tbl_start..first_tbl_end];
+            assert!(first_tbl.contains("<w:cantSplit"), "{name}: question row must stay atomic");
+            assert!(!first_tbl.contains("w:keepNext/>"), "{name}: atomic question row must not emit inner keepNext");
+            let boundary = &out[first_tbl_end..follower_at];
+            assert!(
+                boundary.contains("w:keepNext w:val=\"0\"") && boundary.contains("w:line=\"1\" w:lineRule=\"exact\""),
+                "{name}: table question must be separated from following paragraph question"
+            );
+            assert!(paragraph(&out, "PLAIN_START").contains("w:keepNext"));
+            assert!(paragraph(&out, "PLAIN_MID").contains("w:keepNext"));
+            assert!(!paragraph(&out, "PLAIN_END").contains("w:keepNext"));
+        }
+    }
+
+    // Shared figure group wrapped inside one start_question_row must suppress inner keepNext across ALL members.
+    let mut g1 = base.questions[0].clone();
+    g1.kind = QuestionKind::Choice;
+    g1.answer = None;
+    g1.answer_lines = 0;
+    g1.keep_question_body = true;
+    g1.figure_group_start = true;
+    g1.keep_figure_group = true;
+    g1.blocks = vec![p("GROUP_FIRST_STEM")];
+    let mut g2 = g1.clone();
+    g2.figure_group_start = false;
+    g2.keep_figure_group = false;
+    g2.figure_group_end = true;
+    g2.blocks = vec![
+        p("GROUP_SECOND_STEM"),
+        Block::Table {
+            value: Table {
+                role: TableRole::Figures,
+                caption: None,
+                columns_mm: vec![87.5, 87.5],
+                rows: vec![vec![
+                    cell(vec![Block::Figure { value: picture.clone() }]),
+                    cell(vec![Block::Figure { value: picture }]),
+                ]],
+            },
+        },
+    ];
+    let mut doc = base.clone();
+    doc.questions = vec![g1, g2, plain_follower()];
+    let out = xml(&doc);
+    let follower_at = out.find("PLAIN_START").unwrap();
+    let group_tbl_start = out.find("<w:tbl>").unwrap();
+    let group_tbl_end = out[..follower_at].rfind("</w:tbl>").unwrap() + "</w:tbl>".len();
+    assert!(!out[group_tbl_start..group_tbl_end].contains("w:keepNext/>"));
+    assert!(out[group_tbl_end..follower_at].contains("w:keepNext w:val=\"0\""));
+}
+
+#[test]
+fn unwrapped_tables_separate_from_paragraph_questions_headings_and_teacher_answers() {
+    let base = prototype_document();
+    let picture = base.questions[0].blocks.iter().find_map(|b| match b {
+        Block::Figure { value } => Some(value.clone()),
+        _ => None,
+    }).unwrap();
+
+    // 1. Unwrapped Layout table with legitimate keep_short_intro keepNext inside cell 0 p0,
+    //    followed by a section heading + plain-paragraph question.
+    let mut q_layout = base.questions[0].clone();
+    q_layout.kind = QuestionKind::Solution;
+    q_layout.answer = None;
+    q_layout.answer_lines = 0;
+    q_layout.keep_question_body = false;
+    q_layout.keep_short_intro = true;
+    q_layout.blocks = vec![Block::Table {
+        value: Table {
+            role: TableRole::Layout,
+            caption: None,
+            columns_mm: vec![130., 3., 42.],
+            rows: vec![vec![
+                cell(vec![p("LAYOUT_INTRO"), p("(1) LAYOUT_TASK")]),
+                cell(vec![]),
+                cell(vec![Block::Figure { value: picture.clone() }]),
+            ]],
+        },
+    }];
+    let mut q_sec = base.questions[0].clone();
+    q_sec.kind = QuestionKind::Fill;
+    q_sec.answer = None;
+    q_sec.answer_lines = 0;
+    q_sec.keep_question_body = true;
+    q_sec.section_heading = Some("二、解答题".into());
+    q_sec.blocks = vec![p("AFTER_SEC_START"), p("AFTER_SEC_END")];
+    let mut doc = base.clone();
+    doc.questions = vec![q_layout.clone(), q_sec];
+    let out = xml(&doc);
+    assert!(paragraph(&out, "LAYOUT_INTRO").contains("w:keepNext"));
+    let tbl_end = out.rfind("</w:tbl>").unwrap() + "</w:tbl>".len();
+    let sec_at = out.find("二、解答题").unwrap();
+    assert!(
+        out[tbl_end..sec_at].contains("w:keepNext w:val=\"0\"") && out[tbl_end..sec_at].contains("w:line=\"1\""),
+        "Unwrapped table must be separated from a following PaperSection heading"
+    );
+
+    // 2. Teacher mode: table-ended question before 【参考答案】, and table-ended answer before next question,
+    //    plus table before AnswerHeading inside answer_appendix.
+    let mut tdoc = base.clone();
+    tdoc.mode = math_bank_render::PrintMode::InlineFull;
+    let mut tq1 = q_layout.clone();
+    tq1.answer = Some(math_bank_render::ReviewedAnswer {
+        blocks: vec![Block::Table {
+            value: Table {
+                role: TableRole::Figures,
+                caption: None,
+                columns_mm: vec![42.],
+                rows: vec![vec![cell(vec![Block::Figure { value: picture.clone() }])]],
+            },
+        }],
+        reviewed: true,
+        pending: false,
+        spacing_reduction: 0,
+    });
+    let mut tq2 = base.questions[0].clone();
+    tq2.answer = None;
+    tq2.answer_lines = 0;
+    tq2.keep_question_body = true;
+    tq2.blocks = vec![p("TEACHER_NEXT_START"), p("TEACHER_NEXT_END")];
+    tdoc.questions = vec![tq1, tq2];
+    let tout = xml(&tdoc);
+    let ans_head = tout.find("【参考答案】").unwrap();
+    let q1_tbl_end = tout[..ans_head].rfind("</w:tbl>").unwrap() + "</w:tbl>".len();
+    assert!(tout[q1_tbl_end..ans_head].contains("w:keepNext w:val=\"0\""));
+    let next_q = tout.find("TEACHER_NEXT_START").unwrap();
+    let ans_tbl_end = tout[..next_q].rfind("</w:tbl>").unwrap() + "</w:tbl>".len();
+    assert!(tout[ans_tbl_end..next_q].contains("w:keepNext w:val=\"0\""));
+    let mut adoc = base.clone();
+    adoc.mode = math_bank_render::PrintMode::EndFull;
+    adoc.answer_appendix = vec![
+        Block::AnswerHeading { content: vec![Inline::Text { text: "APP_HEAD_1".into(), style: TextStyle::Normal }], keep_next: true },
+        Block::Table {
+            value: Table {
+                role: TableRole::Figures,
+                caption: None,
+                columns_mm: vec![42.],
+                rows: vec![vec![cell(vec![Block::Figure { value: picture }])]],
+            },
+        },
+        Block::AnswerHeading { content: vec![Inline::Text { text: "APP_HEAD_2".into(), style: TextStyle::Normal }], keep_next: false },
+    ];
+    let aout = xml(&adoc);
+    let app2 = aout.find("APP_HEAD_2").unwrap();
+    let app_tbl_end = aout[..app2].rfind("</w:tbl>").unwrap() + "</w:tbl>".len();
+    assert!(aout[app_tbl_end..app2].contains("w:keepNext w:val=\"0\""));
+
+    // 3. Header-only Data table must not leak keepNext on its last/only row,
+    //    while multi-row Data table still keeps header row with body row.
+    let mut header_cell = cell(vec![p("HEADER_ONLY")]);
+    header_cell.header = true;
+    let mut d_hdr = base.clone();
+    d_hdr.questions.truncate(1);
+    d_hdr.questions[0].answer = None;
+    d_hdr.questions[0].answer_lines = 0;
+    d_hdr.questions[0].blocks = vec![Block::Table {
+        value: Table {
+            role: TableRole::Data,
+            caption: None,
+            columns_mm: vec![175.],
+            rows: vec![vec![header_cell.clone()]],
+        },
+    }];
+    let out_hdr = xml(&d_hdr);
+    assert!(!paragraph(&out_hdr, "HEADER_ONLY").contains("w:keepNext"));
+    d_hdr.questions[0].blocks = vec![Block::Table {
+        value: Table {
+            role: TableRole::Data,
+            caption: None,
+            columns_mm: vec![175.],
+            rows: vec![vec![header_cell], vec![cell(vec![p("BODY_CELL")])]],
+        },
+    }];
+    let out_two = xml(&d_hdr);
+    assert!(paragraph(&out_two, "HEADER_ONLY").contains("w:keepNext"));
+    assert!(!paragraph(&out_two, "BODY_CELL").contains("w:keepNext"));
+
+    // Optional real-WPS E2E artifact dump when MATH_BANK_TABLE_BOUNDARY_QA_DIR is set.
+    if let Some(root) = std::env::var_os("MATH_BANK_TABLE_BOUNDARY_QA_DIR") {
+        let root = std::path::PathBuf::from(root);
+        assert!(root.is_absolute());
+        std::fs::create_dir_all(&root).unwrap();
+        // Build a synthetic 2-page fixture: filler (~195mm) + atomic question row (~55mm, fits Page 1!) +
+        // 8-paragraph keep_question_body=true plain question (~55mm, must start Page 2, NOT drag Q_table!).
+        let mut qa = base.clone();
+        let fig = base.questions[0].blocks.iter().find_map(|b| match b {
+            Block::Figure { value } => {
+                let mut f = value.clone();
+                f.width_mm = 74.87;
+                f.height_mm = 44.0;
+                Some(f)
+            }
+            _ => None,
+        }).unwrap();
+        let mut filler_q = base.questions[0].clone();
+        filler_q.stable_id = "qa-filler".into();
+        filler_q.kind = QuestionKind::Solution;
+        filler_q.answer = None;
+        filler_q.answer_lines = 0;
+        filler_q.keep_question_body = false;
+        filler_q.blocks = vec![p("FILLER_TOP"), Block::AnswerSpace { lines: 13 }, Block::AnswerSpace { lines: 13 }]; // ~168mm -> leaves ~97mm for ~67mm Q2 (< 97mm), while Q2+Q3 (~119mm) > 97mm
+        let mut table_q = base.questions[0].clone();
+        table_q.stable_id = "qa-table-fig".into();
+        table_q.kind = QuestionKind::Solution;
+        table_q.answer = None;
+        table_q.answer_lines = 0;
+        table_q.keep_question_body = true;
+        table_q.keep_short_intro = true;
+        table_q.blocks = vec![
+            p("TARGET_TABLE_QUESTION 如图，规定上方相邻两个整式之和等于下方整式。"),
+            p("(1) 求整式 M, P；"),
+            p("(2) 将整式 P 因式分解。"),
+            Block::Table {
+                value: Table {
+                    role: TableRole::Figures,
+                    caption: None,
+                    columns_mm: vec![74.87],
+                    rows: vec![vec![cell(vec![Block::Figure { value: fig.clone() }])]],
+                },
+            },
+        ];
+        let mut plain_q = base.questions[0].clone();
+        plain_q.stable_id = "qa-plain-follower".into();
+        plain_q.kind = QuestionKind::Solution;
+        plain_q.answer = None;
+        plain_q.answer_lines = 0;
+        plain_q.keep_question_body = true;
+        plain_q.blocks = (0..8).map(|i| p(&format!("FOLLOW_PLAIN_LINE_{i} 整体思想分解因式示例段落内容。"))).collect();
+        qa.questions = vec![filler_q.clone(), table_q, plain_q.clone()];
+        std::fs::write(root.join("atomic_row_before_plain.docx"), docx_bytes(&qa).unwrap()).unwrap();
+
+        // Case 2: unwrapped Layout table (keep_question_body=false, keep_short_intro=true -> keepNext on cell 0 p0)
+        //         followed by PaperSection + plain_q.
+        let mut layout_q = q_layout;
+        layout_q.stable_id = "qa-unwrapped-layout".into();
+        let mut sec_plain = plain_q;
+        sec_plain.section_heading = Some("二、综合拓展题".into());
+        let mut qa2 = base.clone();
+        let mut filler2 = filler_q;
+        filler2.blocks = vec![p("FILLER_TOP"), Block::AnswerSpace { lines: 18 }, Block::AnswerSpace { lines: 18 }]; // ~202mm -> leaves ~60mm
+        qa2.questions = vec![filler2, layout_q, sec_plain];
+        std::fs::write(root.join("unwrapped_layout_before_section.docx"), docx_bytes(&qa2).unwrap()).unwrap();
+
+        // Case 3: Teacher mode table-question + reviewed answer + next question.
+        std::fs::write(root.join("teacher_table_boundaries.docx"), docx_bytes(&tdoc).unwrap()).unwrap();
+    }
+}

@@ -196,9 +196,27 @@ pub(crate) fn materialize_questions(
     let spec = &doc.layout_spec;
     match form {
         CandidateForm::Keep
-        | CandidateForm::Local(_)
         | CandidateForm::Adjacent(_)
         | CandidateForm::CompactText(_) => {}
+        CandidateForm::Local(flow) => {
+            let owner = first + flow.owner_offset;
+            if owner < end
+                && !crate::short_flow::has_side_layout(&result[flow.owner_offset].blocks)
+                && anatomy.single.contains_key(&owner)
+            {
+                result[flow.owner_offset] = materialize_questions(
+                    doc,
+                    anatomy,
+                    metrics,
+                    owner,
+                    owner + 1,
+                    &CandidateForm::Whole,
+                    false,
+                    false,
+                )?
+                .remove(0);
+            }
+        }
         CandidateForm::Custom { questions, .. } => {
             if questions.len() != end - first {
                 return None;

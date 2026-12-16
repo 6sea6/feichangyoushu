@@ -66,7 +66,7 @@ fn terminal_choice_field_uses_normal_inset_or_follows_text_at_local_width(){
         (45,175.,AnswerAlignment{new_line:true,..Default::default()}),
         (20,90.,AnswerAlignment{inset_mm:0.,new_line:false,..Default::default()}),
     ]{
-        let mut doc=prototype_document();doc.questions.truncate(1);doc.teacher=false;
+        let mut doc=prototype_document();doc.questions.truncate(1);doc.mode=math_bank_render::PrintMode::Student;
         let q=&mut doc.questions[0];q.stable_id=identity.into();q.original_number="991".into();q.number_embedded=true;q.answer_lines=0;q.answer=None;q.allow_neighbour_flow=false;
         q.blocks=vec![Block::Paragraph{content:vec![Inline::Text{text:"字".repeat(count),style:TextStyle::Normal},Inline::AnswerSlot{width_mm:8.,fence_width_mm:2.,parentheses:Some("()".into()),marker_width_mm:0.,right_align:Some(Default::default())}]}];
         if width<175.{q.blocks=vec![Block::Table{value:Table{role:TableRole::Layout,caption:None,columns_mm:vec![width,175.-width],rows:vec![vec![TableCell{content:q.blocks.clone(),column_span:1,row_span:1,header:false},TableCell{content:vec![],column_span:1,row_span:1,header:false}]]}}];}

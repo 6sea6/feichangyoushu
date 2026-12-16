@@ -37,11 +37,11 @@ h1 {{ font-size:{}pt; text-align:center; margin:0 0 5mm; }} p {{ margin:0 0 2mm;
 .question p:has(+figure),.question p:has(+.table-layout),.question p:has(+.table-data-row) {{ break-after:avoid; }}
 .paper-section {{ font-size:inherit; margin:{SECTION_BEFORE_PT}pt 0 {SECTION_AFTER_PT}pt; break-after:avoid; }}
 .figure-batch {{ break-inside:auto; }}
-.question-body-keep,.question[data-keep-body] {{ break-inside:avoid; }}
+.question-body-keep,.question[data-keep-body] {{ break-inside:avoid; page-break-inside:avoid; }}
 .figure-batch-same-page {{ break-inside:avoid; overflow:clip; }}
 .question.trim-figure-tail>.table-figures:last-child,.question.trim-figure-tail>.table-figures:last-child .figure-caption {{ margin-bottom:0; }}
 .print-table.table-figures {{ margin-left:auto; margin-right:0; }} .table-figures figure {{ text-align:center; }} .figure-caption {{ text-align:center; font-size:{}pt; }} figure:has(+ .figure-caption) {{ break-after:avoid; }}
-.student {{ margin-bottom:5mm; }} .question {{ margin-bottom:3mm; }} .heading {{ break-after:avoid; }} .flow-short p {{ break-after:auto; orphans:1; widows:1; }} math {{ font-family:"Cambria Math",math; font-size:{}pt; }}
+.student {{ margin-bottom:5mm; }} .question {{ margin-bottom:3mm; }} .heading {{ break-after:avoid; }} .flow-short p {{ break-after:auto; orphans:1; widows:1; }} .question p.heading.keep-next,.question p.answer-key.keep-next,p.heading.keep-next,p.answer-key.keep-next {{ break-after:avoid; page-break-after:avoid; }} p.calc-step {{ margin-inline-start:2em; }} math {{ font-family:"Cambria Math","SimSun",math; font-size:{}pt; }}
 mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"] {{ text-align:-webkit-left; text-align:left; }} mtable[columnalign="right"]>mtr>mtd,mtd[columnalign="right"] {{ text-align:-webkit-right; text-align:right; }}
 .question.flow-short>p:first-child {{ break-after:auto; orphans:2; }}
 .question.picture-choice-panel {{ break-inside:avoid; }}
@@ -81,6 +81,7 @@ mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"] {{ text-align:-webkit
 .table-layout>tbody>tr>td>.table-figures+.table-figures {{ margin-top:var(--tail-before,1mm); }}
 .table-layout>tbody>tr>td>.table-figures:has(+.figure-caption) {{ margin-bottom:var(--tail-gap,1mm); }}
 .table-table-figure>tbody>tr>td {{ vertical-align:middle; }}
+.table-calculations>tbody>tr.calc-prompt-center>td {{ vertical-align:middle; }}
 </style></head><body><h1>{}</h1>"#,
         spec.caption_font_pt,
         spec.normal_line_spacing,
@@ -108,8 +109,8 @@ mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"] {{ text-align:-webkit
         }
     }
     font_css.push_str(&format!(
-        "body{{font-family:'{}','{}',serif;}}math{{font-family:'{}',math;}}",
-        fonts.latin.family, fonts.chinese.family, fonts.math.family,
+        "body{{font-family:'{}','{}',serif;}}math{{font-family:'{}','{}',math;}}",
+        fonts.latin.family, fonts.chinese.family, fonts.math.family, fonts.chinese.family,
     ));
     font_css.push_str(&format!(".answer-right>.answer-fence{{font-family:'{}',serif;font-size:{}pt;font-weight:normal;font-style:normal;}}",fonts.latin.family,spec.body_font_pt));
     html.push_str(&format!("<style>{font_css}</style>"));
@@ -123,7 +124,7 @@ mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"] {{ text-align:-webkit
             escape(&font_licenses)
         ));
     }
-    if !document.teacher {
+    if document.student_front() {
         html.push_str("<p class=\"student\">姓名：____________　班级：____________　日期：____________</p>");
     }
     for (index, end, body) in crate::short_flow::groups(document) {
@@ -157,23 +158,56 @@ mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"] {{ text-align:-webkit
         if !style.is_empty() {
             let at=html.rfind('>').unwrap(); html.insert_str(at,&format!(" style=\"{style}\""));
         }
-        let (reading, working) = crate::model::split_working_tail(&body);
-        let outside_body = !working.is_empty() || document.teacher && question.answer.as_ref().is_some_and(|a| a.reviewed);
-        let wrap_body = question.keep_question_body && outside_body;
-        if question.keep_question_body && !outside_body {
-            let end = html.rfind('>').unwrap();
-            html.insert_str(end, " data-keep-body");
+        let (reading, working) = if question.keep_trailing_answer_space {
+            (body.as_slice(), &[][..])
+        } else {
+            crate::model::split_working_tail(&body)
+        };
+        let segments = if question.allow_body_split && !question.keep_trailing_answer_space {
+            crate::box_contract::semantic_body_segments(reading)
+        } else {
+            None
+        };
+        if let Some(segments) = segments {
+            for seg in &segments {
+                html.push_str("<div class=\"question-body-keep\">");
+                blocks(&mut html, seg, vectors, spec.body_font_pt)?;
+                html.push_str("</div>");
+            }
+        } else {
+            let keep_unit = question.keep_question_body || question.keep_trailing_answer_space;
+            let outside_body = !working.is_empty() || document.inline_teacher() && question.answer.as_ref().is_some_and(|a| a.reviewed);
+            let wrap_body = keep_unit && outside_body;
+            if keep_unit && !outside_body {
+                let end = html.rfind('>').unwrap();
+                html.insert_str(end, " data-keep-body");
+            }
+            if wrap_body {
+                html.push_str("<div class=\"question-body-keep\">");
+            }
+            blocks(&mut html, reading,vectors,spec.body_font_pt)?;
+            if wrap_body { html.push_str("</div>"); }
         }
-        if wrap_body {
-            html.push_str("<div class=\"question-body-keep\">");
-        }
-        blocks(&mut html, reading,vectors,spec.body_font_pt)?;
-        if wrap_body { html.push_str("</div>"); }
         blocks(&mut html, working,vectors,spec.body_font_pt)?;
-        if document.teacher {
+        if document.inline_teacher() {
             if let Some(answer) = question.answer.as_ref().filter(|answer| answer.reviewed) {
-                html.push_str(&format!("<p class=\"heading\"><strong>{}</strong></p>",if answer.pending {math_bank_core::retrieval::NOTE} else {"【参考答案】"}));
+                let ans_red = answer.spacing_reduction.max(reduction);
+                let (ans_cls, ans_style) = if ans_red > 0 {
+                    let s = crate::page_fit::Spacing::reduced(ans_red, false);
+                    let k = 1.0 - f64::from(ans_red.min(20)) / 100.0;
+                    (
+                        " inline-answer compact-print",
+                        format!(" style=\"--tail-paragraph:{}mm;--tail-before:{}mm;--tail-gap:{}mm;--tail-after:{}mm;--ans-head-before:{}pt;--ans-head-after:{}pt\"", s.paragraph_mm, s.figure_before, s.caption_gap, s.figure_after, 8.0 * k, 2.25 * k),
+                    )
+                } else {
+                    (" inline-answer", String::new())
+                };
+                html.push_str(&format!("<div class=\"{ans_cls}\"{ans_style}>"));
+                if !matches!(answer.blocks.first(), Some(Block::AnswerHeading { .. })) {
+                    html.push_str(&format!("<p class=\"heading keep-next\"><strong>{}</strong></p>",if answer.pending {math_bank_core::retrieval::NOTE} else {"【参考答案】"}));
+                }
                 blocks(&mut html, &answer.blocks,vectors,spec.body_font_pt)?;
+                html.push_str("</div>");
             }
         }
         html.push_str("</section>");
@@ -181,8 +215,19 @@ mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"] {{ text-align:-webkit
             html.push_str("</div>");
         }
     }
-    if document.teacher && !document.answer_appendix.is_empty() {
-        html.push_str("<section class=\"page-break\"><h2>参考答案</h2>");
+    if document.has_appendix() && !document.answer_appendix.is_empty() {
+        let app_red = document.answer_appendix_spacing_reduction;
+        let (app_cls, app_style) = if app_red > 0 {
+            let s = crate::page_fit::Spacing::reduced(app_red, false);
+            let k = 1.0 - f64::from(app_red.min(20)) / 100.0;
+            (
+                "page-break appendix-section compact-print",
+                format!(" style=\"--tail-paragraph:{}mm;--tail-before:{}mm;--tail-gap:{}mm;--tail-after:{}mm;--ans-head-before:{}pt;--ans-head-after:{}pt\"", s.paragraph_mm, s.figure_before, s.caption_gap, s.figure_after, 8.0 * k, 2.25 * k),
+            )
+        } else {
+            ("page-break appendix-section", String::new())
+        };
+        html.push_str(&format!("<section class=\"{app_cls}\"{app_style}><h2 class=\"paper-section\">参考答案</h2>"));
         blocks(&mut html,&document.answer_appendix,vectors,spec.body_font_pt)?;
         html.push_str("</section>");
     }
@@ -194,17 +239,18 @@ mtable[columnalign="left"]>mtr>mtd,mtd[columnalign="left"] {{ text-align:-webkit
 // Keep the natural box for wrapping, baseline and paragraph height. Its visible
 // copy uses the paragraph's right edge but retains the inline static position.
 const answerSlots=Array.from(document.querySelectorAll('.answer-right')),sharedColumns=new Map(),sharedInsets=new Map();
-for(const slot of answerSlots){if(slot.dataset.sharedColumn!=='1')continue;const table=slot.closest('table.table-flow-grid,table.table-question-stack');if(!table)continue;if(!sharedColumns.has(table))sharedColumns.set(table,[]);sharedColumns.get(table).push(slot);}
+const slotAnchorRight=(slot,line)=>slot.dataset.columnWidthMm?Math.min(line.right,line.left+Number(slot.dataset.columnWidthMm)*96/25.4):line.right;
+for(const slot of answerSlots){if(slot.dataset.sharedColumn!=='1')continue;let group=slot.closest('table.table-flow-grid,table.table-question-stack');if(!group&&slot.dataset.columnWidthMm){let el=slot.closest('.flow-box')??slot.closest('p');while(el&&el.nextElementSibling&&!el.nextElementSibling.matches('table.table-flow-grid')){el=el.nextElementSibling;}if(el&&el.nextElementSibling&&el.nextElementSibling.matches('table.table-flow-grid'))group=el.nextElementSibling;}if(!group)continue;if(!sharedColumns.has(group))sharedColumns.set(group,[]);sharedColumns.get(group).push(slot);}
 for(const slots of sharedColumns.values()){
 if(slots.length<2)continue;let inset=Infinity,valid=true;
-for(const slot of slots){const p=slot.closest('p');if(!p){valid=false;break;}const room=p.getBoundingClientRect().right-slot.getBoundingClientRect().right;if(room<-.02){valid=false;break;}inset=Math.min(inset,Math.max(0,room),Number(slot.dataset.sharedInsetMm)*96/25.4);}
+for(const slot of slots){const p=slot.closest('p');if(!p){valid=false;break;}const anchor=slotAnchorRight(slot,p.getBoundingClientRect());const room=anchor-slot.getBoundingClientRect().right;if(room<-.02){valid=false;break;}inset=Math.min(inset,Math.max(0,room),Number(slot.dataset.sharedInsetMm)*96/25.4);}
 if(valid&&Number.isFinite(inset))for(const slot of slots)sharedInsets.set(slot,inset);
 }
 for(const slot of answerSlots){
-const p=slot.closest('p');if(!p)continue;const field=slot.getBoundingClientRect(),line=p.getBoundingClientRect(),preferred=2*parseFloat(getComputedStyle(p).fontSize);
-const inset=sharedInsets.get(slot)??preferred,room=Math.max(0,line.right-field.right),aligned=sharedInsets.has(slot)||room+0.02>=preferred;
+const p=slot.closest('p');if(!p)continue;const field=slot.getBoundingClientRect(),line=p.getBoundingClientRect(),anchor=slotAnchorRight(slot,line),extraRight=Math.max(0,line.right-anchor),preferred=2*parseFloat(getComputedStyle(p).fontSize);
+const inset=sharedInsets.get(slot)??preferred,room=Math.max(0,anchor-field.right),aligned=sharedInsets.has(slot)||room+0.02>=preferred;
 if(aligned){
-const printed=slot.cloneNode(true);printed.style.position='absolute';printed.style.right=`${inset}px`;printed.style.visibility='visible';
+const printed=slot.cloneNode(true);printed.style.position='absolute';printed.style.right=`${extraRight+inset}px`;printed.style.visibility='visible';
 p.style.position='relative';slot.style.visibility='hidden';slot.prepend(printed);
 }
 slot.dataset.answerPlacement=aligned?'right':'inline';
@@ -224,9 +270,29 @@ fn blocks_in_figure_row(html:&mut String,content:&[Block],row_height:Option<f64>
                 html.push_str(&format!("<div class=\"flow-box\" style=\"{minimum}padding-top:{gap_before_mm}mm\">"));
                 blocks(html,content,vectors,body_font_pt)?;html.push_str("</div>");
             }
-            Block::AnswerHeading { content } => {
-                html.push_str("<p class=\"heading\" style=\"margin:8pt 0 2.25pt;break-after:avoid;page-break-after:avoid\">");
+            Block::AnswerHeading { content, keep_next } => {
+                let cls = if *keep_next { "heading keep-next" } else { "heading" };
+                let brk = if *keep_next { ";break-after:avoid;page-break-after:avoid" } else { "" };
+                html.push_str(&format!("<p class=\"{cls}\" style=\"margin:var(--ans-head-before,8pt) 0 var(--ans-head-after,2.25pt){brk}\">"));
                 inlines(html,content,body_font_pt)?;
+                html.push_str("</p>");
+            }
+            Block::AnswerKey { content, keep_next } => {
+                if *keep_next {
+                    html.push_str("<p class=\"answer-key keep-next\" style=\"break-after:avoid;page-break-after:avoid\">");
+                } else {
+                    html.push_str("<p class=\"answer-key\">");
+                }
+                inlines(html, content, body_font_pt)?;
+                html.push_str("</p>");
+            }
+            Block::CalcStep { content, indent_mm } => {
+                if let Some(mm) = indent_mm {
+                    html.push_str(&format!("<p class=\"calc-step\" style=\"margin-inline-start:{mm:.2}mm\">"));
+                } else {
+                    html.push_str("<p class=\"calc-step\">");
+                }
+                inlines(html, content, body_font_pt)?;
                 html.push_str("</p>");
             }
             Block::Paragraph { content }|Block::Caption{content} => {
@@ -257,7 +323,8 @@ fn blocks_in_figure_row(html:&mut String,content:&[Block],row_height:Option<f64>
                 for (row_index,row) in value.rows.iter().enumerate(){
                     if headers>0&&row_index==headers{html.push_str("</thead><tbody>");}
                     let row_height=value.figure_row_height_mm(row.iter().map(|cell|cell.content.as_slice()));
-                    html.push_str("<tr>");for cell in row{let tag=if cell.header{"th"}else{"td"};html.push_str(&format!("<{tag} colspan=\"{}\" rowspan=\"{}\">",cell.column_span,cell.row_span));blocks_in_figure_row(html,&cell.content,row_height,vectors,body_font_pt)?;html.push_str(&format!("</{tag}>"));}html.push_str("</tr>");
+                    let tr_class = if crate::box_contract::is_centered_calculation_prompt_row(value, row) { " class=\"calc-prompt-center\"" } else { "" };
+                    html.push_str(&format!("<tr{tr_class}>"));for cell in row{let tag=if cell.header{"th"}else{"td"};html.push_str(&format!("<{tag} colspan=\"{}\" rowspan=\"{}\">",cell.column_span,cell.row_span));blocks_in_figure_row(html,&cell.content,row_height,vectors,body_font_pt)?;html.push_str(&format!("</{tag}>"));}html.push_str("</tr>");
                 }
                 html.push_str(if headers==value.rows.len(){"</thead></table>"}else{"</tbody></table>"});
             },
@@ -290,9 +357,96 @@ fn punctuation(value:&crate::Math)->Option<&str>{
 }
 fn fill_marker(value:&Inline)->bool{matches!(value,Inline::Text{text,..}|Inline::StyledText{text,..} if text.trim_start().starts_with('▲')&&text.chars().count()<=4)}
 
+fn write_text_inline(html: &mut String, inline: &Inline, text: &str, body_font_pt: f64) {
+    match inline {
+        Inline::Text { style, .. } => {
+            let (open, close) = match style {
+                TextStyle::Normal => ("<span>", "</span>"),
+                TextStyle::Variable => ("<span class=\"variable\">", "</span>"),
+                TextStyle::Unit => ("<span class=\"unit\">", "</span>"),
+                TextStyle::Subscript => ("<sub>", "</sub>"),
+                TextStyle::Superscript => ("<sup>", "</sup>"),
+            };
+            let rendered = if matches!(style, TextStyle::Normal | TextStyle::Unit) {
+                crate::box_contract::bind_plain_numeric_units(text)
+            } else {
+                std::borrow::Cow::Borrowed(text)
+            };
+            html.push_str(open);
+            html.push_str(&inline_text(&rendered));
+            html.push_str(close);
+        }
+        Inline::StyledText { formatting, .. } => {
+            let tag = match formatting.script {
+                crate::TextScript::Normal => "span",
+                crate::TextScript::Subscript => "sub",
+                crate::TextScript::Superscript => "sup",
+            };
+            let rendered = if !formatting.italic && formatting.script == crate::TextScript::Normal {
+                crate::box_contract::bind_plain_numeric_units(text)
+            } else {
+                std::borrow::Cow::Borrowed(text)
+            };
+            html.push_str(&format!(
+                "<{tag} style=\"font-weight:{};font-style:{};text-decoration:{};font-size:{}pt\">{}</{tag}>",
+                if formatting.bold { "bold" } else { "normal" },
+                if formatting.italic { "italic" } else { "normal" },
+                if formatting.underline { "underline" } else { "none" },
+                formatting.size_pt.unwrap_or(body_font_pt),
+                inline_text(&rendered)
+            ));
+        }
+        _ => {}
+    }
+}
+
 fn inlines(html: &mut String, content: &[Inline], body_font_pt: f64) -> Result<()> {
     let fill_stop = matches!(content, [.., Inline::Blank { .. }, Inline::Text { text, .. } | Inline::StyledText { text, .. }] if text == ".");
-    for (index,inline) in content.iter().enumerate() {
+    let mut index = 0;
+    while index < content.len() {
+        let inline = &content[index];
+        if let Inline::Formula { value } = inline
+            && punctuation(value).is_none()
+            && let Some(bind_len) = crate::box_contract::numeric_unit_binding_len(content, index)
+        {
+            let next_inline = &content[index + 1];
+            let next_text = match next_inline {
+                Inline::Text { text, .. } | Inline::StyledText { text, .. } => text.as_str(),
+                _ => "",
+            };
+            let prefix = crate::box_contract::replace_ascii_spaces_with_nbsp(
+                &next_text[..bind_len],
+                bind_len,
+            );
+            let tail = &next_text[bind_len..];
+            html.push_str("<span class=\"math-unit\" style=\"white-space:nowrap\">");
+            html.push_str(&value.to_mathml()?);
+            write_text_inline(html, next_inline, &prefix, body_font_pt);
+            html.push_str("</span>");
+            if !tail.is_empty() {
+                write_text_inline(html, next_inline, tail, body_font_pt);
+            }
+            index += 2;
+            continue;
+        }
+        if let Inline::Formula { value } = inline
+            && punctuation(value).is_none()
+            && let Some(punct_len) = crate::box_contract::formula_trailing_punct_len(content, index)
+        {
+            let next_inline = &content[index + 1];
+            let next_text = match next_inline {
+                Inline::Text { text, .. } | Inline::StyledText { text, .. } => text.as_str(),
+                _ => "",
+            };
+            let punct = &next_text[..punct_len];
+            let tail = &next_text[punct_len..];
+            html.push_str(&value.to_mathml_with_trailing_punct(punct)?);
+            if !tail.is_empty() {
+                write_text_inline(html, next_inline, tail, body_font_pt);
+            }
+            index += 2;
+            continue;
+        }
         if matches!(inline,Inline::Blank{..})&&content.get(index+1).is_some_and(fill_marker){html.push_str("<span class=\"fill-token\" style=\"white-space:nowrap\">");}
         if fill_stop && index + 2 == content.len() {
             html.push_str("<span class=\"fill-stop\">");
@@ -301,22 +455,14 @@ fn inlines(html: &mut String, content: &[Inline], body_font_pt: f64) -> Result<(
             html.push_str("<span class=\"fill-stop-mark\">");
         }
         match inline {
-            Inline::Text { text, style } => {
-                let (open, close) = match style {
-                    TextStyle::Normal => ("<span>", "</span>"), TextStyle::Variable => ("<span class=\"variable\">", "</span>"), TextStyle::Unit => ("<span class=\"unit\">", "</span>"),
-                    TextStyle::Subscript => ("<sub>", "</sub>"), TextStyle::Superscript => ("<sup>", "</sup>"),
-                };
-                html.push_str(open); html.push_str(&inline_text(text)); html.push_str(close);
+            Inline::Text { text, .. } | Inline::StyledText { text, .. } => {
+                write_text_inline(html, inline, text, body_font_pt);
             }
             Inline::Formula { value } => if let Some(text)=punctuation(value){html.push_str(&escape(text))}else{html.push_str(&value.to_mathml()?)},
-            Inline::StyledText{text,formatting}=>{
-                let tag=match formatting.script{crate::TextScript::Normal=>"span",crate::TextScript::Subscript=>"sub",crate::TextScript::Superscript=>"sup"};
-                html.push_str(&format!("<{tag} style=\"font-weight:{};font-style:{};text-decoration:{};font-size:{}pt\">{}</{tag}>",if formatting.bold{"bold"}else{"normal"},if formatting.italic{"italic"}else{"normal"},if formatting.underline{"underline"}else{"none"},formatting.size_pt.unwrap_or(body_font_pt),inline_text(text)));
-            },
             Inline::Break=>html.push_str("<br>"),
             Inline::Blank{width_mm}=>html.push_str(&format!("<span class=\"blank\" style=\"display:inline-block;width:{width_mm}mm;height:var(--answer-blank-height,1em);border-bottom:.5pt solid #000;vertical-align:baseline\"></span>")),
             Inline::AnswerSlot{width_mm,parentheses,marker_width_mm,right_align,..}=>{
-                if let Some(position)=right_align{html.push_str(&format!("<span class=\"answer-slot answer-right\" data-follow-text=\"{}\"{} style=\"display:inline-block;white-space:nowrap\">",u8::from(position.follows_text()),if position.shared_column{format!(" data-shared-column=\"1\" data-shared-inset-mm=\"{}\"",position.inset_mm)}else{String::new()}));}
+                if let Some(position)=right_align{let col_attr=position.column_width_mm.map_or(String::new(),|w|format!(" data-column-width-mm=\"{w}\""));html.push_str(&format!("<span class=\"answer-slot answer-right\" data-follow-text=\"{}\"{}{col_attr} style=\"display:inline-block;white-space:nowrap\">",u8::from(position.follows_text()),if position.shared_column{format!(" data-shared-column=\"1\" data-shared-inset-mm=\"{}\"",position.inset_mm)}else{String::new()}));}
                 else{html.push_str("<span class=\"answer-slot\" style=\"white-space:nowrap\">");}
                 let fence=|html:&mut String,character:char|{if right_align.is_some(){html.push_str("<span class=\"answer-fence\">");}html.push(character);if right_align.is_some(){html.push_str("</span>");}};
                 if let Some(fences)=parentheses{fence(html,fences.chars().next().unwrap());}
@@ -328,6 +474,7 @@ fn inlines(html: &mut String, content: &[Inline], body_font_pt: f64) -> Result<(
         if fill_stop && index + 1 == content.len() {
             html.push_str("</span></span>");
         }
+        index += 1;
     }
     Ok(())
 }

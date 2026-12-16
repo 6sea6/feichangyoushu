@@ -54,20 +54,92 @@ impl PrintMetrics for AnswerMetrics<'_> {
     }
 }
 
+/// Detect a pure filled-glyph / symbol SVG (1..=4 non-stroked contours, no `<line>`,
+/// `<polyline>`, or `<text>`), such as mirrored numeral/letter answers in short fill-in questions.
+fn is_simple_glyph_svg(svg: &Node) -> bool {
+    let mut contours = 0usize;
+    let mut valid = true;
+    fn walk(n: &Node, contours: &mut usize, valid: &mut bool) {
+        if !*valid {
+            return;
+        }
+        match n.tag.as_str() {
+            "line" | "polyline" | "text" | "tspan" => {
+                *valid = false;
+                return;
+            }
+            "path" | "rect" | "circle" | "ellipse" | "polygon" => {
+                // Any visible stroke marks geometric linework / grid / axes rather than a glyph.
+                if let Some(stroke) = n.attr("stroke") {
+                    let s = stroke.trim();
+                    if !s.is_empty() && !s.eq_ignore_ascii_case("none") {
+                        *valid = false;
+                        return;
+                    }
+                }
+                if n.attr("stroke-dasharray").is_some() {
+                    *valid = false;
+                    return;
+                }
+                if let Some(fill) = n.attr("fill") {
+                    if fill.trim().eq_ignore_ascii_case("none") {
+                        *valid = false;
+                        return;
+                    }
+                }
+                *contours += 1;
+            }
+            _ => {}
+        }
+        for c in n.children.iter().filter_map(Tree::element) {
+            walk(c, contours, valid);
+        }
+    }
+    walk(svg, &mut contours, &mut valid);
+    valid && (1..=4).contains(&contours)
+}
+
 pub(crate) fn prepare(
     root: &mut Node,
+    kind: &str,
     area: FigureArea,
     fonts: Option<&dyn PrintMetrics>,
     assets: &mut dyn FnMut(&str) -> Result<PngBytes>,
 ) -> Result<()> {
+    let short_answer = matches!(kind, "填空题" | "选择题");
+    fn count_drawings(n: &Node) -> usize {
+        if matches!(n.tag.as_str(), "svg" | "img") {
+            return 1;
+        }
+        n.children.iter().filter_map(Tree::element).map(count_drawings).sum()
+    }
+    let single_drawing = count_drawings(root) == 1;
     fn visit(
         node: &mut Node,
         inside_group: bool,
+        allow_simple_glyph: bool,
         metrics: &mut AnswerMetrics<'_>,
         assets: &mut dyn FnMut(&str) -> Result<PngBytes>,
     ) -> Result<()> {
+        let mut simple_glyph = false;
         if node.tag == "svg" {
+            let role = node.attr("data-print-role").unwrap_or("diagram");
+            let has_explicit_width = node.attr("data-print-width-mm").is_some();
+            let has_panels = node.attr("data-print-panel-rows").is_some()
+                || node.attr("data-print-panel-columns").is_some();
+            if allow_simple_glyph
+                && role == "diagram"
+                && !has_explicit_width
+                && !has_panels
+                && !node.has_class("anchored-figure")
+                && is_simple_glyph_svg(node)
+            {
+                simple_glyph = true;
+            }
             *node = as_image(node)?;
+            if simple_glyph {
+                node.set_attr("data-print-simple-glyph", "true");
+            }
         }
         if node.tag == "img" {
             if let Some(src) = node.attr("src") {
@@ -99,6 +171,9 @@ pub(crate) fn prepare(
                     if let Some(id) = node.attr("data-figure-id") {
                         group.set_attr("data-figure-id", id);
                     }
+                    if node.attr("data-print-simple-glyph") == Some("true") {
+                        group.set_attr("data-print-simple-glyph", "true");
+                    }
                     for key in PRINT_ATTRS {
                         if let Some(v) = node.attr(key) {
                             group.set_attr(key, v);
@@ -112,7 +187,7 @@ pub(crate) fn prepare(
         }
         let grouped = inside_group || node.has_class("figure-group");
         for child in node.children.iter_mut().filter_map(Tree::element_mut) {
-            visit(child, grouped, metrics, assets)?;
+            visit(child, grouped, allow_simple_glyph, metrics, assets)?;
         }
         Ok(())
     }
@@ -120,7 +195,7 @@ pub(crate) fn prepare(
         fonts,
         images: HashMap::new(),
     };
-    visit(root, false, &mut metrics, assets)?;
+    visit(root, false, short_answer && single_drawing, &mut metrics, assets)?;
     let anchors = math_bank_core::figure_anchors::references(root)
         .map_err(|e| crate::RenderError::Invalid(e.to_string()))?;
     if !anchors.is_empty() {
@@ -209,7 +284,7 @@ mod tests {
                 let original = format!("<div class='figure-group' data-print-role='composite' data-print-complexity='standard' data-print-panel-rows='2' data-print-panel-columns='2' {attr}>{graphic}</div>");
                 let source = parse(&original);
                 let mut copy = source.clone();
-                prepare(&mut copy, FigureArea::default(), Some(&Metrics), &mut |_| panic!("measured")).unwrap();
+                prepare(&mut copy, "解答题", FigureArea::default(), Some(&Metrics), &mut |_| panic!("measured")).unwrap();
                 let mut groups = vec![];
                 nodes(&copy, "figure-group", &mut groups);
                 let width: f64 = groups[0].attr("data-print-width-mm").unwrap().parse().unwrap();
@@ -237,6 +312,7 @@ mod tests {
                 let mut root = parse(&html);
                 prepare(
                     &mut root,
+                    "解答题",
                     FigureArea::default(),
                     Some(&Metrics),
                     &mut |_| panic!("measured"),
@@ -260,6 +336,7 @@ mod tests {
             ));
             prepare(
                 &mut root,
+                "解答题",
                 FigureArea::default(),
                 Some(&Metrics),
                 &mut |_| panic!("measured"),
@@ -274,6 +351,7 @@ mod tests {
             ));
             prepare(
                 &mut anchored,
+                "解答题",
                 FigureArea::default(),
                 Some(&Metrics),
                 &mut |_| panic!("measured"),
@@ -290,6 +368,7 @@ mod tests {
             ));
             prepare(
                 &mut repeated,
+                "解答题",
                 FigureArea::default(),
                 Some(&Metrics),
                 &mut |_| panic!("measured"),

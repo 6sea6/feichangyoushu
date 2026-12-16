@@ -244,10 +244,11 @@ pub(super) fn project(db: &Connection, id: i64, record: &Value) -> Result<(), Co
     let reprint = (!doc.exact.is_empty()).then(|| hash(doc.exact.as_bytes()));
     // Classify only explicit expository material. Mixed examples with an exercise
     // prompt remain eligible. Use the body, never a chapter title or a question ID.
-    static EXPLAINS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"知识梳理|知识讲解|概念讲解|知识点拨|步骤如下|结构特点[：:]|变形技巧[：:]|也就是说").unwrap());
-    static RESPONSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[?？＿_]|求|请|填空|填写|选择|下列|计算|判断|写出|作出|画出|证明|试说明").unwrap());
+    static EXPLAINS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"知识梳理|知识讲解|概念讲解|知识点拨|步骤如下|结构特点[：:]|变形技巧[：:]|公式的特征[：:]|特征[：:]|解决实际问题的检验|在数轴上表示无理数[：:]|公因式可以是|也就是说").unwrap());
+    static RESPONSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[?？＿_]|请|填空|填写|选择|下列|计算|判断|写出|作出|画出|证明|试说明").unwrap());
     db.execute("DELETE FROM practice_materials WHERE question_id=?", [id])?;
-    if EXPLAINS.is_match(&doc.text) && !RESPONSE.is_match(&doc.text) {
+    let without_passive_qiu = doc.text.replace("所求", "");
+    if EXPLAINS.is_match(&doc.text) && !RESPONSE.is_match(&doc.text) && !without_passive_qiu.contains('求') {
         db.execute("INSERT INTO practice_materials VALUES (?)", [id])?;
     }
     let profile=crate::geometry_evidence::analyze(&doc.text,record);

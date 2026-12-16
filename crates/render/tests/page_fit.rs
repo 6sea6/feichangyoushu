@@ -26,7 +26,7 @@ impl PrintMetrics for Metrics{
     fn image_size_px(&self,_:&str)->Option<(f64,f64)>{None}
 }
 fn fixture(height:f64,caption:&str)->ExportDocument{
-    let mut doc=prototype_document();doc.questions.truncate(1);doc.teacher=false;doc.title="Independent print test".into();
+    let mut doc=prototype_document();doc.questions.truncate(1);doc.mode=math_bank_render::PrintMode::Student;doc.title="Independent print test".into();
     let mut picture=doc.questions[0].blocks.iter().find_map(|b|if let Block::Figure{value}=b{Some(value.clone())}else{None}).unwrap();
     picture.width_mm=20.;picture.height_mm=height;
     let mut last=doc.questions[0].clone();last.stable_id="another-identity".into();last.answer=None;last.answer_lines=0;

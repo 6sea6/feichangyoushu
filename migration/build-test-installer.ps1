@@ -13,7 +13,7 @@ foreach ($name in @('PATH','CARGO_TARGET_DIR','RUSTUP_TOOLCHAIN','TAURI_CONFIG')
 $target = Join-Path $project '.build\cargo-gnu'
 $tools = Join-Path $project '.build\installer-tools'
 $cli = Join-Path $tools 'cli-v2.10.1\cargo-tauri.exe'
-$expectedWebview = '1c401b327fbc7bb9731b4e350a2194f083cbc3ede46508d52e1cae6610a39bea'
+$expectedWebview = '00e9d4b9a1fc262393234092f4aa5ec565479caed2801d2df01634a7429674eb'
 $loader = Join-Path $project 'crates\desktop\resources\webview2-loader\WebView2Loader.dll'
 $expectedLoader = '8427b1fc58ec707813e5c0a51eb5d69397bb333250a7b891be4d3b123f1e0f1c'
 $started = [DateTime]::UtcNow
@@ -85,7 +85,7 @@ try {
     $match = [regex]::Match($script, '(?m)^!define WEBVIEW2INSTALLERPATH "([^"]+)"')
     if (-not $match.Success) { throw 'No pinned offline Runtime reference in generated installer.' }
     $runtimeFile = [IO.Path]::GetFullPath($match.Groups[1].Value)
-    $expectedRuntimePath = Join-Path $destinationCache 'x64\f699d81e-69ce-4b09-aa07-23ff2713045b\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+    $expectedRuntimePath = Join-Path $destinationCache 'x64\43207df9-e138-4c66-b6d4-73b5f82d6702\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
     if ($runtimeFile -ne $expectedRuntimePath -or
         (Get-FileHash -LiteralPath $runtimeFile).Hash.ToLowerInvariant() -ne $expectedWebview) {
         throw 'Bundler selected an unrecorded Runtime payload. Do not install this output.'

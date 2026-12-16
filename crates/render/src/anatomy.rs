@@ -363,7 +363,7 @@ impl DocumentAnatomy {
         mut solution_separated: impl FnMut(usize) -> bool,
     ) -> Self {
         let in_scope = |i: usize| scope.is_none_or(|(first, end)| i >= first && i < end);
-        let multi = if document.teacher {
+        let multi = if document.inline_teacher() {
             HashMap::new()
         } else {
             document
@@ -390,7 +390,7 @@ impl DocumentAnatomy {
                 SingleFigureAnatomy::parse(&document.questions[a.question]).map(|p| (a.question, p))
             })
             .collect();
-        let multi_side = if document.teacher {
+        let multi_side = if document.inline_teacher() {
             HashMap::new()
         } else {
             document

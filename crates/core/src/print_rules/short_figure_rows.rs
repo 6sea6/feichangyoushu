@@ -25,9 +25,10 @@ fn inspect(
 ) {
     let protected = protected
         || ["table", "math"].contains(&node.tag.as_str())
-        || ["options", "source-panel", "anchored-figure", "anchored-figure-panel"]
+        || ["options", "source-panel", "anchored-figure", "anchored-figure-panel", "print-on-figure-answer"]
             .iter()
             .any(|class| node.has_class(class))
+        || node.attr("data-print-usage") == Some("on_figure")
         || node.tag == "p"
             && !node.text().trim().is_empty()
             && node

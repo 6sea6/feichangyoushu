@@ -293,7 +293,7 @@ fn build_variant(
         && flow.is_some_and(|f| {
             if linked {
                 crate::short_flow::can_follow_parts(
-                    doc.teacher,
+                    doc.inline_teacher(),
                     f,
                     &questions[f.owner_offset],
                     questions.get(f.count),
@@ -407,17 +407,17 @@ fn build_variant(
                         pictures,
                     });
                 }
-                result.extend((0..q.working_line_count(doc.teacher)).map(|_| Step {
+                result.extend((0..q.working_line_count(doc.inline_teacher())).map(|_| Step {
                     unit: Unit::body(answer_line_mm, false),
                     start: None,
                     pictures: vec![],
                 }));
-                if doc.teacher {
+                if doc.inline_teacher() {
                     if let Some(answer) = q.answer.as_ref().filter(|a| a.reviewed) {
                         for u in page_tail::selection_blocks_with_spec(
                             &answer.blocks,
                             body_width,
-                            0,
+                            answer.spacing_reduction,
                             1.0,
                             conservative,
                             metrics,
@@ -572,7 +572,7 @@ fn build_variant(
     } else {
         None
     };
-    let sparse_rows = if doc.teacher {
+    let sparse_rows = if doc.inline_teacher() {
         0
     } else {
         questions

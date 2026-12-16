@@ -12,6 +12,9 @@ const GEOMETRY: &[&str] = &[
     "data-print-complexity",
     "data-print-panel-rows",
     "data-print-panel-columns",
+    "data-print-usage",
+    "data-print-answer-mode",
+    "data-print-density",
 ];
 fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::InvalidInput(message.into())
@@ -43,7 +46,7 @@ pub(crate) fn effective_spec(question: &Value, spec: &Value) -> Value {
     let mut output = spec.clone();
     if let Some(source) = spec["reuse_of"].as_str() {
         if let Some(base) = specs(question).iter().find(|s| s["id"] == source) {
-            for key in ["width_mm", "role", "complexity", "panel_grid"] {
+            for key in ["width_mm", "role", "complexity", "panel_grid", "usage", "answer_mode", "density"] {
                 if let Some(value) = base.get(key) {
                     output[key] = value.clone();
                 }

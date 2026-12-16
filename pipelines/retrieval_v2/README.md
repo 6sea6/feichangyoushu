@@ -1,10 +1,42 @@
-# 全题库 V2 分波运行
+# Retrieval V2 离线增强流水线（新包总控 & 历史分波）
 
-命令从 `D:\Lab\1\pipelines\retrieval_v2` 运行。默认 Python 已安装 Pillow。网页运行器按需切换到本机 gemini-web-mcp 的 Python 环境。工作区根目录可通过 `RETRIEVAL_V2_ROOT` 指定（默认 `qa/v2_full_2160`），选择和导出使用 `work/ro_ws`，基线及后续分类、边只导入 `work/ws_current`。
+命令从 `D:\Lab\1\pipelines\retrieval_v2` 运行。默认 Python 已安装 Pillow。
+
+## 一、通用新课程包与存量补边入口（推荐：`run_package_v2.py`）
+
+针对任意全新/修订课程 v3 ZIP（以及存量已分类课程只补双向推荐边），统一使用 [run_package_v2.py](run_package_v2.py)。该入口默认在 F 盘独立目录安全克隆当前全库（`B0` 冻结快照 + 带标记可写克隆 `W`），绝不修改原始库，也不依赖历史 2,160 题波次目录或 `qa/v2_full_2160`：
+
+```powershell
+# 1. 全新或修订课程 ZIP：克隆、课程合并三方摘要对账、盲解封存、动态节点导出
+python -B run_package_v2.py plan --mode package --zip <绝对课程.zip> --batch-dir <F盘独立目录> [--base-data-dir <基线库>]
+
+# 2. 存量课程仅补双向推荐边（如 g8-term1-week15 25 题，绝不改写题目/profile/草稿）
+python -B run_package_v2.py plan --mode edges-only --course-id g8-term1-week15 --batch-dir <F盘独立目录>
+
+# 3. 执行与续跑（默认离线 replay；联网推理须显式传 --provider web --web-scope new,old,ref）
+python -B run_package_v2.py run --batch-dir <目录> --provider replay --replay-dir <回放目录> [--local-compare-only] [--require-reference-resolution] [--until <阶段>]
+python -B run_package_v2.py approve-figures --batch-dir <目录> --review <逐图审批patch.json>
+python -B run_package_v2.py resume --batch-dir <目录> [--ack-blocked <event_id>] [--manual-compare <manual_compare.json>]
+python -B run_package_v2.py status --batch-dir <目录>
+python -B run_package_v2.py verify --batch-dir <目录>
+```
+
+### 核心契约与退出码
+- **模块架构（单向无环 DAG）**：`run_package_v2.py`（总控状态机）、`package_store.py`（隔离克隆、EXE 新鲜度/能力探针、UTF-16 命令行分块、只读 gzip/profile 读取、双次幂等导入）、`package_content.py`（盲解封存、白名单确定性对照与疑难二次核对、动态 333 节点/63 模型/14 锚点严校验分类）、`package_edges.py`（全库一次 `candidates --top-k 12` 拆分 `N→All`/`O→N`、保守对称镜像、概念防火墙与双文件边交付）、`web_runner.py`（延迟加载的网页传输适配器，共用 `.build/.gemini_web.lock`）。
+- **零导入副作用**：`import common` 不再自动创建 `qa/v2_full_2160/work/tmp` 或改写全局 `TEMP`；仅在显式调用 `init_runtime()` 或历史 `--wave` 入口时初始化。
+- **双边包交付（二选一导入）**：发布目录同时输出 `package_edges_v1.json`（全库双向增量 `N→N + N→O + O→N`，导入已含外部老题端点的同源库）、`package_edges_internal_v1.json`（仅包内子集，导入空白/独立库）及 `package_edges_dependencies.json`（外部端点依赖说明，非 Rust sidecar，禁止传给 `edges-import`）。
+- **单图哈希审批（20 退 2 保 18）**：每幅答案图按独立编译键 `C` 与审阅键 `V` 缓存与签收；修改并重编被退回的少量 `.tex` 不会失效其他已批图的审批。
+- **退出码**：`0` 完成/no-op；`1` 源库保护或数据完整性错误；`2` 参数/模型结构/质量校验失败；`3` EXE 过旧/缺依赖/模型不可用；`10` `blocked=true` 硬熔断（必须人工恢复并 `--ack-blocked <event_id>` 才允许续跑）；`20` `WAIT_TEX`/`WAIT_VISUAL` 等待 `.tex` 或逐图目检；`21` 需人工裁决（课程冲突、教师已采纳/拒绝保护态、严格参考未决、未授权覆盖已有边 `K`）。
+
+---
+
+## 二、历史全题库 2,160 题分波运行（冻结保留）
+
+工作区根目录可通过 `RETRIEVAL_V2_ROOT` 指定（默认 `qa/v2_full_2160`），选择和导出使用 `work/ro_ws`，基线及后续分类、边只导入 `work/ws_current`。
 
 [混合流水线](README_V3_HYBRID.md)列出 03b、05a、06 与 07 的实际调用和分工。源题 PNG 复绘另见[独立闭环](../png2svg/README.md)。两者共用开发根目录 `.build/.gemini_web.lock` 账号锁。
 
-[common.py](common.py) 优先从开发根目录的 `dev-runtime/feichang-math.exe`（回退 `.build/cargo-gnu/debug/feichang-math.exe`）调用原生命令，SVG 预览渲染器为 `.build/cargo-gnu/debug/examples/svg_previews.exe`。导入 common 就会创建 `work/tmp` 并重定向临时目录。历史脚本依赖原 492 题基线与固定波次，不能直接套用新库。首次初始化先运行 01，再用 `python -B 00_preflight_source_audit.py --wave all` 检查生成的 selected.json 和导出题面，然后才进入 02。
+[common.py](common.py) 历史入口优先从开发根目录的 `dev-runtime/feichang-math.exe`（回退 `.build/cargo-gnu/debug/feichang-math.exe`）调用原生命令，SVG 预览渲染器为 `.build/cargo-gnu/debug/examples/svg_previews.exe`。历史脚本（`00`–`08`、`apply_closure_patch.py`）依赖原 492 题基线与固定波次，已冻结保留仅用于历史回放，新包请一律使用上方 `run_package_v2.py`。首次初始化历史波次先运行 01，再用 `python -B 00_preflight_source_audit.py --wave all` 检查生成的 selected.json 和导出题面，然后才进入 02。
 
 ## Wave 1 启动与续跑
 

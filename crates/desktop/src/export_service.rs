@@ -946,7 +946,7 @@ mod restore_print_tests {
         // 159.5 mm. The former 160..225 mm sweep only exercised scaling.
         // Keep two physical fixtures, with an explicit expectation per path.
         for (expected,height) in [("spacing",157.),("scaled",160.)]{
-            let mut doc=math_bank_render::prototype_document();doc.questions.truncate(1);doc.teacher=false;doc.title="Independent print test".into();
+            let mut doc=math_bank_render::prototype_document();doc.questions.truncate(1);doc.mode=math_bank_render::PrintMode::Student;doc.title="Independent print test".into();
             let mut image=doc.questions[0].blocks.iter().find_map(|block|if let Block::Figure{value}=block{Some(value.clone())}else{None}).unwrap();
             image.width_mm=20.;image.height_mm=height;
             doc.questions[0].answer=None;doc.questions[0].answer_lines=0;
@@ -1406,7 +1406,7 @@ impl ExportService {
                 2 * 1024 * 1024,
             );
             let layout_spec = math_bank_render::PrintLayoutSpec::from_export_settings(&input.settings).map_err(invalid)?;
-            let inline_teacher = input.request.teacher && !matches!(input.settings["answer_layout"].as_str(),Some("end_full"|"end_compact"));
+            let inline_teacher = input.print_mode().inline_teacher();
             let mut prepared = math_bank_core::print_content::prepare_print_questions_for_edition(
                 &input.questions,
                 &input.settings,
@@ -1446,7 +1446,7 @@ impl ExportService {
             math_bank_core::print_rules::short_figure_rows::defer_auto_figure_rows_in(
                 &mut prepared.questions,
                 &input.questions,
-                input.request.teacher,
+                inline_teacher,
                 layout_spec.figure_area(),
             )?;
             let t_prepare = t_prepare_start.elapsed();

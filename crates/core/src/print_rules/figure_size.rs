@@ -17,14 +17,41 @@ pub fn default_width(kind:&str,role:&str,complexity:Option<&str>)->Result<f64,St
 }
 fn round_six(value:f64)->f64 {format!("{value:.6}").parse().expect("finite fixed decimal")}
 pub fn resolve_print_size(pixels:(f64,f64),kind:&str,role:&str,complexity:Option<&str>,width_mm:Option<f64>,panels:Option<(u8,u8)>)->Result<(f64,f64),String>{
-    resolve_print_size_in(pixels, kind, role, complexity, width_mm, panels, super::PAGE_WIDTH_MM)
+    resolve_print_size_with_density_in(pixels, kind, role, complexity, width_mm, panels, None, super::PAGE_WIDTH_MM)
 }
 pub fn resolve_print_size_in(pixels:(f64,f64),kind:&str,role:&str,complexity:Option<&str>,width_mm:Option<f64>,panels:Option<(u8,u8)>,available:f64)->Result<(f64,f64),String>{
+    resolve_print_size_with_density_in(pixels, kind, role, complexity, width_mm, panels, None, available)
+}
+pub(crate) fn resolve_print_size_with_density_in(pixels:(f64,f64),kind:&str,role:&str,complexity:Option<&str>,width_mm:Option<f64>,panels:Option<(u8,u8)>,density:Option<&str>,available:f64)->Result<(f64,f64),String>{
     let (w,h)=pixels;if ![w,h].iter().all(|v|v.is_finite()&&*v>0.){return Err("题图尺寸无效".into())}
-    let reference=default_width(kind,role,complexity)?;
+    let reference=if role=="composite"&&density==Some("low")&&width_mm.is_none(){
+        let short_question=["选择题","填空题"].contains(&kind);
+        if short_question { 22.0 } else { 26.0 }
+    }else{
+        default_width(kind,role,complexity)?
+    };
     // Enlarge the automatic reference of elongated ordinary diagrams once.
+    // Ultra-wide horizontal diagrams (e.g. number lines with w/h >= 3.5) get a
+    // legible short-edge floor so tick labels remain readable without crushing.
     // Explicit/inherited widths and other semantic roles keep their own rules.
-    let reference=if role=="diagram"&&width_mm.is_none(){let extra=(w.max(h)/w.min(h)/1.25).max(1.).sqrt()-1.;let(weight,cap)=if ["选择题","填空题"].contains(&kind){(0.90,1.40)}else{(0.60,1.15)};reference*(1.+weight*extra).min(cap)}else{reference};
+    let reference = if role == "diagram" && width_mm.is_none() {
+        let short_question = ["选择题", "填空题"].contains(&kind);
+        let extra = (w.max(h) / w.min(h) / 1.25).max(1.).sqrt() - 1.;
+        let (weight, cap) = if short_question {
+            (0.90, 1.40)
+        } else {
+            (0.60, 1.15)
+        };
+        let mut enlarged = reference * (1. + weight * extra).min(cap);
+        if w > h && w / h >= 3.5 {
+            let min_short = if short_question { 4.5 } else { 5.6 };
+            let max_wide = available.min(if short_question { 110.0 } else { 115.0 });
+            enlarged = enlarged.max((min_short * (w / h)).min(max_wide));
+        }
+        enlarged
+    } else {
+        reference
+    };
     let scale=if let Some(width)=width_mm{if !width.is_finite()||width<=0.{return Err("题图宽度无效".into())}width/w}else{let denominator=if role=="composite"&&panels.is_some(){let(rows,columns)=panels.unwrap();if rows==0||columns==0{return Err("题图尺寸无效".into())}(w/columns as f64).max(h/rows as f64)}else if ["composite","flowchart"].contains(&role){w.min(h)}else{w.max(h)};reference/denominator};
     // Automatic flowcharts may use at most twice an ordinary figure's long
     // edge. A confirmed manual width keeps precedence, within paper limits.
@@ -177,11 +204,76 @@ pub(crate) fn prepare_auto_sizes(pages:&mut[crate::export_tree::Node],kind:&str,
     let mut fixed=std::collections::HashSet::new();for page in pages.iter(){reused(page,&mut fixed);}
     for page in pages{mark(page,None,&fixed);visit(page,kind,metrics)?;}Ok(())
 }
-pub fn figure_size_from_source(source:&str,kind:&str,role:&str,complexity:Option<&str>,width_mm:Option<f64>,panels:Option<(u8,u8)>,metrics:&impl super::PrintMetrics)->Result<(f64,Option<f64>),String>{
-    figure_size_from_source_in(source,kind,role,complexity,width_mm,panels,metrics,super::PAGE_WIDTH_MM)
+pub fn resolve_on_figure_size_in(
+    pixels: (f64, f64),
+    kind: &str,
+    role: &str,
+    complexity: Option<&str>,
+    width_mm: Option<f64>,
+    panels: Option<(u8, u8)>,
+    answer_mode: Option<&str>,
+    available: f64,
+) -> Result<(f64, f64), String> {
+    let (w, h) = pixels;
+    if ![w, h].iter().all(|v| v.is_finite() && *v > 0.) {
+        return Err("题图尺寸无效".into());
+    }
+    if let Some(width) = width_mm {
+        if !width.is_finite() || width <= 0. {
+            return Err("题图宽度无效".into());
+        }
+        let scale = (width / w).min(available / w).min(95.0 / h);
+        return Ok((round_six(w * scale), round_six(h * scale)));
+    }
+    if w > h && w / h >= 3.5 {
+        let aspect = w / h;
+        let target_w = (6.0 * aspect).clamp(85.0, available.min(112.0));
+        let scale = (target_w / w).min(available / w).min(95.0 / h);
+        return Ok((round_six(w * scale), round_six(h * scale)));
+    }
+    let _ = (kind, panels);
+    // Multi-part draw-and-write base diagrams sit right-aligned inside the blank
+    // answering area below full-width prose (leaving >=114 mm on the left for
+    // written subquestions). Pure draw-only diagrams center in the answering area.
+    let draw_only = answer_mode == Some("draw_only");
+    let target_long = if draw_only {
+        if role == "grid" || complexity == Some("complex") {
+            60.0
+        } else {
+            54.0
+        }
+    } else if role == "grid" || complexity == Some("complex") {
+        56.0
+    } else {
+        50.0
+    };
+    let max_w = if draw_only {
+        available.min(64.0)
+    } else {
+        available.min(58.0)
+    };
+    let scale = (target_long / w.max(h)).min(max_w / w).min(64.0 / h);
+    Ok((round_six(w * scale), round_six(h * scale)))
 }
-fn figure_size_from_source_in(source:&str,kind:&str,role:&str,complexity:Option<&str>,width_mm:Option<f64>,panels:Option<(u8,u8)>,metrics:&impl super::PrintMetrics,available:f64)->Result<(f64,Option<f64>),String>{
- if let Some(pixels)=metrics.image_size_px(source){let(width,height)=resolve_print_size_in(pixels,kind,role,complexity,width_mm,panels,available)?;Ok((width,Some(height)))}else{let width=match width_mm{Some(width)=>width,None=>default_width(kind,role,complexity.filter(|value|!value.is_empty()))?};Ok((width.min(available),None))}
+
+pub fn figure_size_from_source(source:&str,kind:&str,role:&str,complexity:Option<&str>,width_mm:Option<f64>,panels:Option<(u8,u8)>,metrics:&impl super::PrintMetrics)->Result<(f64,Option<f64>),String>{
+    figure_size_for_usage_from_source_in(source,kind,role,complexity,width_mm,panels,None,None,None,metrics,super::PAGE_WIDTH_MM)
+}
+pub(crate) fn figure_size_for_usage_from_source(source:&str,kind:&str,role:&str,complexity:Option<&str>,width_mm:Option<f64>,panels:Option<(u8,u8)>,usage:Option<&str>,answer_mode:Option<&str>,density:Option<&str>,metrics:&impl super::PrintMetrics)->Result<(f64,Option<f64>),String>{
+    figure_size_for_usage_from_source_in(source,kind,role,complexity,width_mm,panels,usage,answer_mode,density,metrics,super::PAGE_WIDTH_MM)
+}
+fn figure_size_for_usage_from_source_in(source:&str,kind:&str,role:&str,complexity:Option<&str>,width_mm:Option<f64>,panels:Option<(u8,u8)>,usage:Option<&str>,answer_mode:Option<&str>,density:Option<&str>,metrics:&impl super::PrintMetrics,available:f64)->Result<(f64,Option<f64>),String>{
+ if let Some(pixels)=metrics.image_size_px(source){
+  let(width,height)=if usage==Some("on_figure")&&role!="option"{
+   resolve_on_figure_size_in(pixels,kind,role,complexity,width_mm,panels,answer_mode,available)?
+  }else{
+   resolve_print_size_with_density_in(pixels,kind,role,complexity,width_mm,panels,density,available)?
+  };
+  Ok((width,Some(height)))
+ }else{
+  let width=match width_mm{Some(width)=>width,None=>if usage==Some("on_figure"){if answer_mode==Some("draw_only"){60.0}else{52.0}}else{default_width(kind,role,complexity.filter(|value|!value.is_empty()))?}};
+  Ok((width.min(available),None))
+ }
 }
 pub fn figure_rows_mm(sizes:&[(f64,f64)],available_mm:f64)->Result<Vec<Vec<(f64,f64)>>,String>{let mut rows=Vec::new();let mut row=Vec::new();let mut width=0.;for &size in sizes{if size.0>available_mm{return Err("image wider than column".into())}if !row.is_empty()&&(row.len()==4||width+FIGURE_GAP_MM+size.0>available_mm+1e-9){rows.push(std::mem::take(&mut row));width=0.;}width+=if row.is_empty(){size.0}else{FIGURE_GAP_MM+size.0};row.push(size);}if !row.is_empty(){rows.push(row)}Ok(rows)}
 /// A composite retains its pixels and contributes one logical unit per annotated column.
@@ -239,6 +331,22 @@ pub fn spread_figure_rows_mm(sizes:&[(f64,f64)],units:&[usize],available_mm:f64)
             end+=1;
         }
         rows.push(sizes[start..end].to_vec());start=end;
+    }
+    // For exactly 4 figures that greedily split into an unbalanced 3+1, prefer a
+    // balanced 2+2 when both pairs fit and total vertical height does not grow.
+    if sizes.len() == 4
+        && rows.len() == 2
+        && rows[0].len() == 3
+        && rows[1].len() == 1
+        && spread_figure_columns_mm(&[sizes[0].0, sizes[1].0], &units[0..2], available_mm).is_some()
+        && spread_figure_columns_mm(&[sizes[2].0, sizes[3].0], &units[2..4], available_mm).is_some()
+    {
+        let h_3_1 = rows[0].iter().map(|s| s.1).fold(0.0_f64, f64::max)
+            + rows[1].iter().map(|s| s.1).fold(0.0_f64, f64::max);
+        let h_2_2 = sizes[0].1.max(sizes[1].1) + sizes[2].1.max(sizes[3].1);
+        if h_2_2 <= h_3_1 + 0.5 {
+            return Ok(vec![sizes[0..2].to_vec(), sizes[2..4].to_vec()]);
+        }
     }
     Ok(rows)
 }
@@ -374,22 +482,22 @@ pub(crate) fn size_figures_in(pages:&mut[crate::export_tree::Node],kind:&str,num
  use crate::export_tree::{Node,Tree};
  fn first_image(node:&Node)->Option<&Node>{if node.tag=="img"{Some(node)}else{node.children.iter().filter_map(Tree::element).find_map(first_image)}}
  fn numeric(value:Option<&str>)->Result<Option<f64>,String>{value.map(|v|v.trim().parse::<f64>().map_err(|_|"题图宽度无效".into())).transpose()}
- fn visit(node:&mut Node,mut width:Option<f64>,mut role:String,mut option:bool,mut complexity:Option<String>,mut panels:Option<(u8,u8)>,kind:&str,number:usize,metrics:&impl super::PrintMetrics,available:f64)->Result<(),String>{
+ fn visit(node:&mut Node,mut width:Option<f64>,mut role:String,mut option:bool,mut complexity:Option<String>,mut panels:Option<(u8,u8)>,mut usage:Option<String>,mut answer_mode:Option<String>,mut density:Option<String>,kind:&str,number:usize,metrics:&impl super::PrintMetrics,available:f64)->Result<(),String>{
   restore_option_width(node);
   option=option||["options","graphic-options","option-figure"].iter().any(|class|node.has_class(class));if node.has_class("source-panel"){return Ok(())}
   if node.has_class("figure-group")||node.tag=="img"{
-   let inherited=width.is_some();if option{role="option".into()}else if !inherited{role=node.attr("data-print-role").unwrap_or(&role).to_owned()};if !inherited{complexity=node.attr("data-print-complexity").map(str::to_owned).or(complexity);}
+   let inherited=width.is_some();if option{role="option".into()}else if !inherited{role=node.attr("data-print-role").unwrap_or(&role).to_owned()};if !inherited{complexity=node.attr("data-print-complexity").map(str::to_owned).or(complexity);usage=node.attr("data-print-usage").map(str::to_owned).or(usage);answer_mode=node.attr("data-print-answer-mode").map(str::to_owned).or(answer_mode);density=node.attr("data-print-density").map(str::to_owned).or(density);}
    let image=first_image(node);
-   if !inherited{if let Some(image)=image{role=if option{"option".into()}else{image.attr("data-print-role").unwrap_or(node.attr("data-print-role").unwrap_or(&role)).to_owned()};complexity=image.attr("data-print-complexity").or(node.attr("data-print-complexity")).map(str::to_owned).or(complexity);panels=panel_grid_from_attrs(image).or_else(||panel_grid_from_attrs(node));}}
+   if !inherited{if let Some(image)=image{role=if option{"option".into()}else{image.attr("data-print-role").unwrap_or(node.attr("data-print-role").unwrap_or(&role)).to_owned()};complexity=image.attr("data-print-complexity").or(node.attr("data-print-complexity")).map(str::to_owned).or(complexity);panels=panel_grid_from_attrs(image).or_else(||panel_grid_from_attrs(node));usage=image.attr("data-print-usage").or(node.attr("data-print-usage")).map(str::to_owned).or(usage);answer_mode=image.attr("data-print-answer-mode").or(node.attr("data-print-answer-mode")).map(str::to_owned).or(answer_mode);density=image.attr("data-print-density").or(node.attr("data-print-density")).map(str::to_owned).or(density);}}
    let mut requested=if inherited{width}else{numeric(node.attr("data-print-width-mm"))?};if requested.is_none(){requested=numeric(image.and_then(|image|image.attr("data-print-width-mm")))?;}
-   width=Some(if let Some(image)=image{figure_size_from_source_in(image.attr("src").unwrap_or(""),kind,&role,complexity.as_deref(),requested,panels,metrics,available)?.0}else{match requested{Some(value)=>value,None=>default_width(kind,&role,complexity.as_deref().filter(|v|!v.is_empty()))?}});
-   node.set_attr("data-print-width-mm",general_six(width.unwrap()));if let Some(complexity)=&complexity{node.set_attr("data-print-complexity",complexity)}node.set_attr("data-print-role",&role);if let Some((rows,columns))=panels{node.set_attr("data-print-panel-rows",rows.to_string());node.set_attr("data-print-panel-columns",columns.to_string());}
+   width=Some(if let Some(image)=image{figure_size_for_usage_from_source_in(image.attr("src").unwrap_or(""),kind,&role,complexity.as_deref(),requested,panels,usage.as_deref(),answer_mode.as_deref(),density.as_deref(),metrics,available)?.0}else{match requested{Some(value)=>value,None=>default_width(kind,&role,complexity.as_deref().filter(|v|!v.is_empty()))?}});
+   node.set_attr("data-print-width-mm",general_six(width.unwrap()));if let Some(complexity)=&complexity{node.set_attr("data-print-complexity",complexity)}node.set_attr("data-print-role",&role);if let Some((rows,columns))=panels{node.set_attr("data-print-panel-rows",rows.to_string());node.set_attr("data-print-panel-columns",columns.to_string());}if let Some(u)=&usage{node.set_attr("data-print-usage",u);}if let Some(m)=&answer_mode{node.set_attr("data-print-answer-mode",m);}if let Some(d)=&density{node.set_attr("data-print-density",d);}
    if number != 0 && node.has_class("figure-group")&&role!="option"{let index=node.children.iter().position(|child|child.has_class("figure-caption")).unwrap_or_else(||{let mut caption=Node::new("div");caption.set_attr("class","figure-caption");node.children.push(caption.into());node.children.len()-1});let label=figure_caption(&node.children[index].text(),kind,number);if label.is_empty(){node.children.remove(index);}else{node.children[index].element_mut().unwrap().children=vec![Tree::Text(label)];}}
   }
-  for child in node.children.iter_mut().filter_map(Tree::element_mut){visit(child,width,role.clone(),option,complexity.clone(),panels,kind,number,metrics,available)?}
+  for child in node.children.iter_mut().filter_map(Tree::element_mut){visit(child,width,role.clone(),option,complexity.clone(),panels,usage.clone(),answer_mode.clone(),density.clone(),kind,number,metrics,available)?}
   if (node.has_class("graphic-options")||node.has_class("options"))&&!node.has_class("shared-figure-row"){finish_graphic_options(node,available)?;}Ok(())
  }
- for page in pages{visit(page,None,"diagram".into(),false,None,None,kind,number,metrics,available)?}Ok(())
+ for page in pages{visit(page,None,"diagram".into(),false,None,None,None,None,None,kind,number,metrics,available)?}Ok(())
 }
 #[cfg(test)]mod writeback_tests{
  #[test]fn paper_figure_attributes_match_python(){let data:serde_json::Value=serde_json::from_str(include_str!("fixtures/legacy_rules.json")).unwrap();for case in data["sized_figures"].as_array().unwrap(){let mut pages=vec![crate::export_tree::parse(case["source"].as_str().unwrap())];super::size_figures(&mut pages,case["kind"].as_str().unwrap(),7,&crate::print_rules::answer_space::tests::Metrics).unwrap();assert_eq!(pages[0].serialize(),case["expected"].as_str().unwrap(),"{case}");}}

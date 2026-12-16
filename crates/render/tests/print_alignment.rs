@@ -151,3 +151,168 @@ fn table_figure_pairs_grow_only_automatic_pictures_and_center_both_outputs(){
         assert_eq!(input.questions,before);
     }}
 }
+
+#[test]
+fn two_column_calculation_prompt_rows_center_only_paired_single_paragraph_rows() {
+    use math_bank_render::{Inline, Table, TableCell, TableRole, TextStyle, prototype_document};
+    let cell = |content| TableCell {
+        content,
+        column_span: 1,
+        row_span: 1,
+        header: false,
+    };
+    let mut doc = prototype_document();
+    doc.questions.truncate(1);
+    doc.questions[0].number_embedded = true;
+    doc.questions[0].blocks = vec![Block::Table {
+        value: Table {
+            role: TableRole::Calculations,
+            caption: None,
+            columns_mm: vec![87.5, 87.5],
+            rows: vec![
+                // Row 0: paired prompt row -> MUST center (2 cells)
+                vec![
+                    cell(vec![Block::Paragraph {
+                        content: vec![Inline::Text { text: "(1)x".into(), style: TextStyle::Normal }],
+                    }]),
+                    cell(vec![Block::Paragraph {
+                        content: vec![Inline::Text { text: "(2)y".into(), style: TextStyle::Normal }],
+                    }]),
+                ],
+                // Row 1: answer-space band -> MUST stay top
+                vec![
+                    cell(vec![Block::AnswerSpace { lines: 1 }]),
+                    cell(vec![Block::AnswerSpace { lines: 1 }]),
+                ],
+                // Row 2: odd trailing item (right cell empty) -> MUST stay top
+                vec![
+                    cell(vec![Block::Paragraph {
+                        content: vec![Inline::Text { text: "(3)z".into(), style: TextStyle::Normal }],
+                    }]),
+                    cell(vec![]),
+                ],
+                // Row 3: unsplit [Paragraph, AnswerSpace] -> MUST stay top
+                vec![
+                    cell(vec![
+                        Block::Paragraph {
+                            content: vec![Inline::Text { text: "(4)a".into(), style: TextStyle::Normal }],
+                        },
+                        Block::AnswerSpace { lines: 2 },
+                    ]),
+                    cell(vec![
+                        Block::Paragraph {
+                            content: vec![Inline::Text { text: "(5)b".into(), style: TextStyle::Normal }],
+                        },
+                        Block::AnswerSpace { lines: 2 },
+                    ]),
+                ],
+                // Row 4: explicit Break inside one cell -> MUST stay top
+                vec![
+                    cell(vec![Block::Paragraph {
+                        content: vec![
+                            Inline::Text { text: "(6)a".into(), style: TextStyle::Normal },
+                            Inline::Break,
+                            Inline::Text { text: "b".into(), style: TextStyle::Normal },
+                        ],
+                    }]),
+                    cell(vec![Block::Paragraph {
+                        content: vec![Inline::Text { text: "(7)c".into(), style: TextStyle::Normal }],
+                    }]),
+                ],
+            ],
+        },
+    }];
+    let doc_xml = xml(&doc);
+    assert_eq!(doc_xml.matches("<w:vAlign w:val=\"center\"/>").count(), 2, "{doc_xml}");
+    assert_eq!(doc_xml.matches("<w:vAlign w:val=\"top\"/>").count(), 8, "{doc_xml}");
+    let html = math_bank_render::print_html(&doc).unwrap();
+    assert_eq!(html.matches("class=\"calc-prompt-center\"").count(), 1);
+    assert!(html.contains(".table-calculations>tbody>tr.calc-prompt-center>td { vertical-align:middle; }"));
+}
+
+#[test]
+fn numeric_math_unit_binding_and_mixed_calculation_span_emit_consistently_in_docx_and_html() {
+    use math_bank_render::{Inline, Table, TableCell, TextStyle};
+    let mut doc = math_bank_render::prototype_document();
+    doc.questions.truncate(1);
+    let q = &mut doc.questions[0];
+    q.answer_lines = 0;
+    let formula = math_bank_render::parse_mathml(
+        "<math><mrow><mi>A</mi><mi>D</mi><mo>=</mo><mn>3</mn></mrow></math>",
+    )
+    .unwrap();
+    let cell = |content: Vec<Block>, span: u16| TableCell {
+        content,
+        column_span: span,
+        row_span: 1,
+        header: false,
+    };
+    q.blocks = vec![
+        Block::Paragraph {
+            content: vec![
+                Inline::Text {
+                    text: "测得".into(),
+                    style: TextStyle::Normal,
+                },
+                Inline::Formula { value: formula },
+                Inline::Text {
+                    text: " m，求面积.".into(),
+                    style: TextStyle::Normal,
+                },
+            ],
+        },
+        Block::Table {
+            value: Table {
+                role: TableRole::Calculations,
+                caption: None,
+                columns_mm: vec![87.5, 87.5],
+                rows: vec![
+                    vec![
+                        cell(
+                            vec![Block::Paragraph {
+                                content: vec![Inline::Text {
+                                    text: "(1)x".into(),
+                                    style: TextStyle::Normal,
+                                }],
+                            }],
+                            1,
+                        ),
+                        cell(
+                            vec![Block::Paragraph {
+                                content: vec![Inline::Text {
+                                    text: "(2)y".into(),
+                                    style: TextStyle::Normal,
+                                }],
+                            }],
+                            1,
+                        ),
+                    ],
+                    vec![
+                        cell(vec![Block::AnswerSpace { lines: 1 }], 1),
+                        cell(vec![Block::AnswerSpace { lines: 1 }], 1),
+                    ],
+                    vec![cell(
+                        vec![Block::Paragraph {
+                            content: vec![Inline::Text {
+                                text: "(3)较长混合计算式".into(),
+                                style: TextStyle::Normal,
+                            }],
+                        }],
+                        2,
+                    )],
+                    vec![cell(vec![Block::AnswerSpace { lines: 1 }], 2)],
+                ],
+            },
+        },
+    ];
+    doc.validate().unwrap();
+    let doc_xml = xml(&doc);
+    assert!(doc_xml.contains("\u{00A0}m，求面积."), "DOCX must bind numeric formula and unit with NBSP: {doc_xml}");
+    assert_eq!(doc_xml.matches("<w:gridSpan w:val=\"2\"/>").count(), 2, "{doc_xml}");
+    assert_eq!(doc_xml.matches("<w:vAlign w:val=\"center\"/>").count(), 2, "Only paired row centers: {doc_xml}");
+    let html = math_bank_render::print_html(&doc).unwrap();
+    assert!(html.contains("<span class=\"math-unit\" style=\"white-space:nowrap\">"), "{html}");
+    assert!(html.contains("\u{00A0}m</span>"), "{html}");
+    assert_eq!(html.matches("colspan=\"2\"").count(), 2, "{html}");
+    assert_eq!(html.matches("class=\"calc-prompt-center\"").count(), 1, "{html}");
+}

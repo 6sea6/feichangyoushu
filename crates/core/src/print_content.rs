@@ -6,7 +6,7 @@ use regex::Regex;
 #[path="print_content/options.rs"]mod options;
 #[path="print_content/page_references.rs"]mod page_references;
 #[path="print_content/join.rs"]mod join;
-pub use join::join_print_pages;
+pub use join::{detect_print_content_anomalies,detect_unmarked_continuation_repeats,join_print_pages};
 #[path="print_content/selection.rs"]mod selection;
 #[path="print_content/figure_reuse.rs"]mod figure_reuse;
 #[path="print_content/instance_hints.rs"]mod instance_hints;
@@ -68,16 +68,60 @@ fn remove_leading_score(root: &mut Node) {
     }
 }
 
-pub fn normalize_print_html(markup:&str,score:Option<&Value>)->Result<String,CoreError>{
-    if markup.len()>16*1024*1024{return Err(CoreError::InvalidInput("打印正文超过输入预算".into()));}
-    let normalized=crate::prose::normalize_html(markup);let markup=normalized.html.as_str();
-    let mut root=crate::export_tree::parse(markup);crate::export_tree::normalize_sentence_periods(&mut root);root.children=std::mem::take(&mut root.children).into_iter().flat_map(|child|clean(child,false)).collect();
+fn normalize_print_html_inner(
+    markup: &str,
+    score: Option<&Value>,
+    group_exercises: bool,
+) -> Result<String, CoreError> {
+    if markup.len() > 16 * 1024 * 1024 {
+        return Err(CoreError::InvalidInput("打印正文超过输入预算".into()));
+    }
+    let normalized = crate::prose::normalize_html(markup);
+    let markup = normalized.html.as_str();
+    let mut root = crate::export_tree::parse(markup);
+    crate::export_tree::normalize_sentence_periods(&mut root);
+    root.children = std::mem::take(&mut root.children)
+        .into_iter()
+        .flat_map(|child| clean(child, false))
+        .collect();
     page_references::normalize(&mut root);
-    crate::print_rules::calculation_layout::normalize_numbered_exercises(&mut root);
-    if score.is_some() { remove_leading_score(&mut root); }
-    options::group_inline(&mut root);options::group_explicit(&mut root);options::group_graphics(&mut root);
-    fn roles(root:&mut Node){if root.has_class("figure-group")&&!root.has_attr("data-print-role"){root.set_attr("data-print-role",if root.has_class("option-figure"){"option"}else{"diagram"});}for child in root.children.iter_mut().filter_map(Tree::element_mut){roles(child);}}
-    roles(&mut root);Ok(root.serialize())
+    if group_exercises {
+        crate::print_rules::calculation_layout::normalize_numbered_exercises(&mut root);
+    }
+    if score.is_some() {
+        remove_leading_score(&mut root);
+    }
+    options::group_inline(&mut root);
+    options::group_explicit(&mut root);
+    options::group_graphics(&mut root);
+    fn roles(root: &mut Node) {
+        if root.has_class("figure-group") && !root.has_attr("data-print-role") {
+            root.set_attr(
+                "data-print-role",
+                if root.has_class("option-figure") {
+                    "option"
+                } else {
+                    "diagram"
+                },
+            );
+        }
+        for child in root.children.iter_mut().filter_map(Tree::element_mut) {
+            roles(child);
+        }
+    }
+    roles(&mut root);
+    Ok(root.serialize())
+}
+
+pub(crate) fn normalize_print_html_page(
+    markup: &str,
+    score: Option<&Value>,
+) -> Result<String, CoreError> {
+    normalize_print_html_inner(markup, score, false)
+}
+
+pub fn normalize_print_html(markup: &str, score: Option<&Value>) -> Result<String, CoreError> {
+    normalize_print_html_inner(markup, score, true)
 }
 #[cfg(test)]mod tests {
     #[test]

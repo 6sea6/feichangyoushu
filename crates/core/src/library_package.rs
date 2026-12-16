@@ -72,7 +72,7 @@ fn print_hints(question:&Value,pages:&Value)->Result<Option<Value>,CoreError>{
     let mut by_source=HashMap::<String,Value>::new();
     fn visit(node:&Node,inherited:&Value,result:&mut HashMap<String,Value>)->Result<(),CoreError>{
         let mut hints=inherited.clone();
-        for (attr,key) in [("data-print-role","role"),("data-print-complexity","complexity")] {
+        for (attr,key) in [("data-print-role","role"),("data-print-complexity","complexity"),("data-print-usage","usage"),("data-print-answer-mode","answer_mode"),("data-print-density","density")] {
             if let Some(value)=node.attr(attr){hints[key]=value.into();}
         }
         for (attr,key) in [("data-print-panel-rows","rows"),("data-print-panel-columns","columns")] {

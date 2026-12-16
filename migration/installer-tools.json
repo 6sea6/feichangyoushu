@@ -78,16 +78,16 @@
       "sha256": "5ba143b5db4a87d32d6e7802e033330aae56cbceabe0d1e3ba41948385ad4709"
     },
     {
-      "relative_file": ".tauri/x64/f699d81e-69ce-4b09-aa07-23ff2713045b/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
-      "bytes": 214884560,
-      "sha256": "1c401b327fbc7bb9731b4e350a2194f083cbc3ede46508d52e1cae6610a39bea"
+      "relative_file": ".tauri/x64/43207df9-e138-4c66-b6d4-73b5f82d6702/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+      "bytes": 295406344,
+      "sha256": "00e9d4b9a1fc262393234092f4aa5ec565479caed2801d2df01634a7429674eb"
     }
   ],
   "cache": {
     "prepared_root": "C:/codex_tmp/math-bank-installer-tools/.tauri",
     "nsis_relative_directory": "NSIS",
     "plugin_relative_file": "NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll",
-    "webview2_relative_file": "x64/f699d81e-69ce-4b09-aa07-23ff2713045b/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+    "webview2_relative_file": "x64/43207df9-e138-4c66-b6d4-73b5f82d6702/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
     "webview2_manifest": "webview2-installer.json",
     "supported_local_configuration": "bundle.useLocalToolsDir=true",
     "local_directory_rule": "cargo metadata target_directory/.tauri",

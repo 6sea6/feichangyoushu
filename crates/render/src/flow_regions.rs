@@ -86,6 +86,7 @@ struct Atom {
     inline: Inline,
     width: f64,
     height: f64,
+    join_with_prev: bool,
 }
 #[derive(Clone)]
 enum PieceKind {
@@ -185,28 +186,33 @@ fn atom_with_base(
     metrics: &(impl PrintMetrics + ?Sized),
 ) -> Option<Atom> {
     let (width, height) = match &inline {
-        Inline::Text { text, .. } | Inline::StyledText { text, .. } => {
-            let size = if let Inline::StyledText { formatting, .. } = &inline {
-                formatting.size_pt.unwrap_or(10.5)
-            } else {
-                10.5
-            };
+        Inline::Text { text, style } => {
+            let italic = *style == crate::TextStyle::Variable;
             (
-                metrics.text_width_pt(text, size)? * PT_MM,
+                metrics.styled_text_width_pt(text, 10.5, false, italic)? * PT_MM,
+                metrics.text_height_with_baseline_pt(text, 10.5)?.max(10.5) * 1.2 * PT_MM,
+            )
+        }
+        Inline::StyledText { text, formatting } => {
+            let size = formatting.size_pt.unwrap_or(10.5);
+            (
+                metrics.styled_text_width_pt(text, size, formatting.bold, formatting.italic)?
+                    * PT_MM,
                 metrics.text_height_with_baseline_pt(text, size)?.max(size) * 1.2 * PT_MM,
             )
         }
         Inline::Blank { width_mm } => (*width_mm, base),
         Inline::AnswerSlot{width_mm,fence_width_mm,..}=>(width_mm+fence_width_mm,base),
         Inline::Formula { value } => {
-            let (w, h) = metrics.math_ast_size_pt(
-                value.ast_hash64(),
-                &mut || {
-                    let tree = export_tree::parse(&value.to_mathml().ok()?);
-                    tree.children.iter().find_map(|c| c.element()).cloned()
-                },
-                10.5,
-            )?;
+            let hash = value.ast_hash64();
+            let mut build = || {
+                let tree = export_tree::parse(&value.to_mathml().ok()?);
+                tree.children.iter().find_map(|c| c.element()).cloned()
+            };
+            let (mut w, h) = metrics.math_ast_size_pt(hash, &mut build, 10.5)?;
+            if let Some((ow, _)) = metrics.office_math_ast_size_pt(hash, &mut build, 10.5) {
+                w = w.max(ow);
+            }
             (w * PT_MM, (h * PT_MM).max(base))
         }
         Inline::Break => (0., base),
@@ -215,50 +221,219 @@ fn atom_with_base(
         inline,
         width,
         height: height.max(base),
+        join_with_prev: false,
     })
 }
 fn atom(inline: Inline, metrics: &(impl PrintMetrics + ?Sized)) -> Option<Atom> {
     atom_with_base(inline, base_line_mm(metrics)?, metrics)
 }
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LastLineMeasure {
+    pub used_mm: f64,
+    pub formulas: usize,
+    pub styled_symbols: usize,
+    pub scripts: usize,
+}
+
+pub(crate) fn math_script_count(math: &crate::Math) -> usize {
+    use crate::Math;
+    match math {
+        Math::Token { .. } | Math::Space { .. } => 0,
+        Math::Row { children } | Math::Fenced { children, .. } => {
+            children.iter().map(math_script_count).sum()
+        }
+        Math::Fraction {
+            numerator,
+            denominator,
+        } => math_script_count(numerator) + math_script_count(denominator),
+        Math::Radical { value, degree } => {
+            math_script_count(value) + degree.as_deref().map_or(0, math_script_count)
+        }
+        Math::Script {
+            base,
+            subscript,
+            superscript,
+        } => {
+            usize::from(subscript.is_some() || superscript.is_some())
+                + math_script_count(base)
+                + subscript.as_deref().map_or(0, math_script_count)
+                + superscript.as_deref().map_or(0, math_script_count)
+        }
+        Math::Matrix { rows, .. } => rows
+            .iter()
+            .flatten()
+            .map(math_script_count)
+            .sum(),
+        Math::Bar { value, .. } | Math::Accent { value, .. } => math_script_count(value),
+        Math::Limit { value, label, .. } => math_script_count(value) + math_script_count(label),
+    }
+}
+
+#[inline]
+pub(crate) fn is_fallback_math_symbol(ch: char) -> bool {
+    matches!(
+        ch,
+        '△' | '▲' | '▽' | '≌' | '≅' | '∠' | '⊥' | '∥' | '°' | '±' | '×' | '÷' | '≤' | '≥'
+            | '≠' | '≈' | '√' | '∵' | '∴' | '∽' | '⊙' | 'π'
+    )
+}
+
+#[inline]
+fn atom_styled_symbols(inline: &Inline) -> usize {
+    match inline {
+        Inline::Text { text, style } => {
+            let syms = text.chars().filter(|&c| is_fallback_math_symbol(c)).count();
+            syms + usize::from(*style == crate::TextStyle::Variable && syms == 0)
+        }
+        Inline::StyledText { text, formatting } => {
+            let syms = text.chars().filter(|&c| is_fallback_math_symbol(c)).count();
+            syms + usize::from(formatting.italic && syms == 0)
+        }
+        _ => 0,
+    }
+}
+
+/// Conservative horizontal width uncertainty (in mm) when deciding whether a
+/// right-anchored choice slot can safely drop its right tab (`follows_text`).
+/// Pure prose advances are exact; inline OMML/MathML zones, dense consecutive
+/// scripts, and fallback math symbols or italic runs incur small reader variance.
+#[inline]
+pub(crate) fn terminal_slot_uncertainty_mm(
+    formulas: usize,
+    styled_symbols: usize,
+    scripts: usize,
+) -> f64 {
+    let base = if formulas == 0 && styled_symbols == 0 {
+        0.0
+    } else if formulas > 0 {
+        (formulas as f64 * 0.35 + styled_symbols as f64 * 0.15).min(2.0)
+    } else {
+        (styled_symbols as f64 * 0.15).min(1.0)
+    };
+    let script_extra = (scripts.saturating_sub(2) as f64 * 0.12).min(1.5);
+    base + script_extra
+}
+
 /// Last naturally filled line before a terminal field, using the same atoms as
 /// local figure bands. No extra right margin is reserved while wrapping prose.
-pub(crate) fn last_line_width(content:&[Inline],width:f64,metrics:&(impl PrintMetrics + ?Sized))->Option<f64>{
-    let source=atoms(content,metrics)?;let(mut start,mut used)=(0,0.);
-    while start<source.len(){
-        let(end,_)=line_at_width(&source,start,width)?;
-        used=source[start..end].iter().map(|a|a.width).sum();
-        if matches!(source[end-1].inline,Inline::Break){used=0.;}
-        start=end;
+pub(crate) fn last_line_measure(
+    content: &[Inline],
+    width: f64,
+    metrics: &(impl PrintMetrics + ?Sized),
+) -> Option<LastLineMeasure> {
+    let source = atoms(content, metrics)?;
+    let (mut start, mut used, mut formulas, mut styled_symbols, mut scripts) = (0, 0., 0, 0, 0);
+    while start < source.len() {
+        let (end, _) = line_at_width(&source, start, width)?;
+        used = source[start..end].iter().map(|a| a.width).sum();
+        formulas = source[start..end]
+            .iter()
+            .filter(|a| matches!(a.inline, Inline::Formula { .. }))
+            .count();
+        styled_symbols = source[start..end]
+            .iter()
+            .map(|a| atom_styled_symbols(&a.inline))
+            .sum();
+        scripts = source[start..end]
+            .iter()
+            .map(|a| match &a.inline {
+                Inline::Formula { value } => math_script_count(value),
+                _ => 0,
+            })
+            .sum();
+        if matches!(source[end - 1].inline, Inline::Break) {
+            used = 0.;
+            formulas = 0;
+            styled_symbols = 0;
+            scripts = 0;
+        }
+        start = end;
     }
-    Some(used)
+    Some(LastLineMeasure {
+        used_mm: used,
+        formulas,
+        styled_symbols,
+        scripts,
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn last_line_width(content:&[Inline],width:f64,metrics:&(impl PrintMetrics + ?Sized))->Option<f64>{
+    last_line_measure(content, width, metrics).map(|m| m.used_mm)
 }
 fn atoms(content: &[Inline], metrics: &(impl PrintMetrics + ?Sized)) -> Option<Vec<Atom>> {
     let base = base_line_mm(metrics)?;
     let mut result = Vec::with_capacity(content.len() * 4);
-    for inline in content {
+    for (idx, inline) in content.iter().enumerate() {
+        let unit_bind = idx
+            .checked_sub(1)
+            .and_then(|prev| crate::box_contract::numeric_unit_binding_len(content, prev));
         match inline {
             Inline::Text { text, .. } | Inline::StyledText { text, .. } => {
+                let upright = matches!(
+                    inline,
+                    Inline::Text {
+                        style: crate::TextStyle::Normal | crate::TextStyle::Unit,
+                        ..
+                    }
+                ) || matches!(
+                    inline,
+                    Inline::StyledText { formatting, .. }
+                        if !formatting.italic && formatting.script == crate::TextScript::Normal
+                );
+                let bound = if upright {
+                    crate::box_contract::bind_plain_numeric_units(text)
+                } else {
+                    std::borrow::Cow::Borrowed(text.as_str())
+                };
                 let mut word = String::new();
-                for c in text.chars() {
+                let mut byte_pos = 0usize;
+                let mut word_start = 0usize;
+                let mut join_next = false;
+                for c in bound.chars() {
                     if c.is_ascii_alphanumeric() || c == '_' {
+                        if word.is_empty() {
+                            word_start = byte_pos;
+                        }
                         word.push(c);
+                        byte_pos += c.len_utf8();
                         continue;
                     }
                     if !word.is_empty() {
-                        result.push(atom_with_base(
+                        let mut a = atom_with_base(
                             text_atom(inline, std::mem::take(&mut word)),
                             base,
                             metrics,
-                        )?);
+                        )?;
+                        if join_next || unit_bind.is_some_and(|bind| word_start < bind) {
+                            a.join_with_prev = true;
+                        }
+                        join_next = false;
+                        result.push(a);
                     }
-                    result.push(atom_with_base(
+                    let mut a = atom_with_base(
                         text_atom(inline, c.to_string()),
                         base,
                         metrics,
-                    )?);
+                    )?;
+                    if c == '\u{00A0}' {
+                        a.join_with_prev = true;
+                        join_next = true;
+                    } else {
+                        if join_next || unit_bind.is_some_and(|bind| byte_pos < bind) {
+                            a.join_with_prev = true;
+                        }
+                        join_next = false;
+                    }
+                    result.push(a);
+                    byte_pos += c.len_utf8();
                 }
                 if !word.is_empty() {
-                    result.push(atom_with_base(text_atom(inline, word), base, metrics)?);
+                    let mut a = atom_with_base(text_atom(inline, word), base, metrics)?;
+                    if join_next || unit_bind.is_some_and(|bind| word_start < bind) {
+                        a.join_with_prev = true;
+                    }
+                    result.push(a);
                 }
             }
             _ => result.push(atom_with_base(inline.clone(), base, metrics)?),
@@ -416,7 +591,9 @@ fn line_at_width(source: &[Atom], start: usize, width: f64) -> Option<(usize, f6
     }
     while end < source.len()
         && end > start + 1
-        && (closes(&source[end].inline) || opens(&source[end - 1].inline))
+        && (closes(&source[end].inline)
+            || opens(&source[end - 1].inline)
+            || source[end].join_with_prev)
     {
         end -= 1;
         height = source[start..end]
@@ -556,6 +733,10 @@ fn better(a: &Candidate, b: &Candidate) -> bool {
         .then_with(|| a.distance.total_cmp(&b.distance))
         .is_lt()
 }
+pub(crate) fn has_side_layout(blocks: &[Block]) -> bool {
+    side(blocks).is_some()
+}
+
 pub(crate) fn candidate(
     document: &ExportDocument,
     owner: usize,
@@ -563,12 +744,33 @@ pub(crate) fn candidate(
     end: usize,
     metrics: &(impl PrintMetrics + ?Sized),
 ) -> Option<ShortQuestionFlow> {
-    candidate_including(document,owner,first,end,owner+1,metrics)
+    candidate_with_options(document, owner, first, end, owner + 1, false, metrics)
 }
+
+/// Ordinary local borrowing covering at least `required_end`, while preserving
+/// all ordinary local-flow guards (drawing overlap and full-line net saving).
+pub(crate) fn candidate_covering_neighbour(
+    document: &ExportDocument,
+    owner: usize,
+    first: usize,
+    end: usize,
+    required_end: usize,
+    metrics: &(impl PrintMetrics + ?Sized),
+) -> Option<ShortQuestionFlow> {
+    candidate_with_options(document, owner, first, end, required_end, false, metrics)
+}
+
 /// A composed layout may need a neighbouring question in the actual band.
 /// Preserve the ordinary caller's preference for owner-only reflow.
 pub(crate) fn candidate_including(
     document:&ExportDocument,owner:usize,first:usize,end:usize,required_end:usize,
+    metrics:&(impl PrintMetrics + ?Sized),
+) -> Option<ShortQuestionFlow> {
+    candidate_with_options(document, owner, first, end, required_end, required_end > owner + 1, metrics)
+}
+
+fn candidate_with_options(
+    document:&ExportDocument,owner:usize,first:usize,end:usize,required_end:usize,composed:bool,
     metrics:&(impl PrintMetrics + ?Sized),
 ) -> Option<ShortQuestionFlow> {
     if !document.layout_spec.allow_neighbour_borrowing {
@@ -707,7 +909,7 @@ pub(crate) fn candidate_including(
             matches!(b,Block::Paragraph{content}if matches!(content.last(),Some(Inline::AnswerSlot{right_align:Some(_),..})))));
         // Captions and panel padding alone do not justify absorbing the next
         // question into a frozen band. Its text must share the drawing itself.
-        if required_end <= owner + 1 && affected_end > affected_first + 1 && above == 0 && below == 0
+        if !composed && affected_end > affected_first + 1 && above == 0 && below == 0
             && !rows[a..b].iter().any(|r| r.question != owner && r.key != usize::MAX
                 && r.top + r.gap < top + 1. + photo_height && r.bottom() > top + 1.)
         {
@@ -719,7 +921,7 @@ pub(crate) fn candidate_including(
         // candidate is judged together with its deferred shared picture row;
         // this prose-only prefix must not grow, but need not earn that gain
         // independently of the rest of the complete layout.
-        if !known || last - origin > before + clearance + 0.1 || required_end<=owner+1 && !existing && !answer_recovery && before - (last - origin) < 5.5 {
+        if !known || last - origin > before + clearance + 0.1 || !composed && !existing && !answer_recovery && before - (last - origin) < 5.5 {
             continue;
         }
         if rows[b - 1].bottom() - rows[a].top > 80. {
@@ -801,7 +1003,7 @@ fn eligible(q: &crate::ExportQuestion) -> bool {
         && q.answer_lines == 0
 }
 pub(crate) fn arrange(document: &mut ExportDocument, metrics: &(impl PrintMetrics + ?Sized)) {
-    if document.teacher
+    if document.inline_teacher()
         || !document.layout_spec.allow_neighbour_borrowing
         || !document.short_flows.is_empty()
     {
@@ -948,10 +1150,10 @@ pub(crate) fn end_clearance_mm(flow: &ShortQuestionFlow) -> f64 {
 
 pub(crate) fn can_follow_flow(document:&ExportDocument,flow:&ShortQuestionFlow)->bool {
     let owner=&document.questions[flow.first+flow.owner_offset];
-    can_follow_parts(document.teacher,flow,owner,document.questions.get(flow.first+flow.count))
+    can_follow_parts(document.inline_teacher(),flow,owner,document.questions.get(flow.first+flow.count))
 }
-pub(crate) fn can_follow_parts(teacher:bool,flow:&ShortQuestionFlow,owner:&crate::ExportQuestion,next:Option<&crate::ExportQuestion>)->bool {
-    if teacher || end_clearance_mm(flow) + 1e-6 < QUESTION_GAP {return false;}
+pub(crate) fn can_follow_parts(inline_teacher:bool,flow:&ShortQuestionFlow,owner:&crate::ExportQuestion,next:Option<&crate::ExportQuestion>)->bool {
+    if inline_teacher || end_clearance_mm(flow) + 1e-6 < QUESTION_GAP {return false;}
     let Some(next)=next else{return false;};
     next.kind!=QuestionKind::Solution && next.kind==owner.kind && next.flow_context==owner.flow_context
         && next.allow_neighbour_flow && next.answer_lines==0 && !next.starts_new_page()
@@ -991,7 +1193,7 @@ pub(crate) fn groups(document: &ExportDocument) -> Vec<(usize, usize, Vec<Block>
         } else {
             let q = &document.questions[first];
             let mut body = q.numbered_body_blocks(first + 1);
-            if !document.teacher && q.kind == QuestionKind::Solution && q.answer_lines > 0 {
+            if document.student_front() && q.kind == QuestionKind::Solution && q.answer_lines > 0 {
                 body.push(Block::AnswerSpace {
                     lines: q.answer_lines,
                 });

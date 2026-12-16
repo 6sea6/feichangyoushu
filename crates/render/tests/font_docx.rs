@@ -26,6 +26,28 @@ fn per_character_bundled_fallback_is_embedded_in_word_and_applied_to_pdf_html(){
     let bytes=docx_bytes_with_fonts(&document,&fonts).unwrap();let xml=text_part(&bytes,"word/document.xml");assert!(xml.contains("w:ascii=\"Liberation Serif\""));assert_eq!(font_keys(&text_part(&bytes,"word/fontTable.xml")).len(),1);assert!(xml.contains("<m:t xml:space=\"preserve\">ᵢ</m:t>"));let html=math_bank_render::print_html_with_fonts(&document,&fonts).unwrap();assert!(html.contains("unicode-range:U+1D62"));assert!(html.contains("MathBankGlyphFallback"));
 }
 
+#[test]
+fn chinese_text_inside_math_emits_upright_normal_omml_runs_and_html_cjk_math_stack() {
+    let mut document = prototype_document();
+    document.questions[0].blocks = vec![math_bank_render::Block::Paragraph {
+        content: vec![math_bank_render::Inline::Formula {
+            value: math_bank_render::parse_mathml(
+                "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mfrac><mtext>花种数量</mtext><mrow><mi>x</mi><mtext>面积</mtext></mrow></mfrac></math>",
+            )
+            .unwrap(),
+        }],
+    }];
+    let bytes = docx_bytes_with_fonts(&document, &ExportFonts::default()).unwrap();
+    let xml = text_part(&bytes, "word/document.xml");
+    assert!(xml.contains("<m:nor/><m:sty m:val=\"p\"/></m:rPr><w:rPr><w:rFonts w:ascii=\"宋体\" w:hAnsi=\"宋体\" w:eastAsia=\"宋体\"/>"));
+    assert!(xml.contains("<m:t xml:space=\"preserve\">花种数量</m:t>"));
+    assert!(xml.contains("<m:sty m:val=\"i\"/></m:rPr><w:rPr><w:rFonts w:ascii=\"Cambria Math\" w:hAnsi=\"Cambria Math\" w:eastAsia=\"宋体\"/>"));
+    assert!(xml.contains("<m:t xml:space=\"preserve\">x</m:t>"));
+    assert!(font_keys(&text_part(&bytes, "word/fontTable.xml")).is_empty());
+    let html = math_bank_render::print_html_with_fonts(&document, &ExportFonts::default()).unwrap();
+    assert!(html.contains("math{font-family:'Cambria Math','宋体',math;}"));
+}
+
 fn text_part(bytes: &[u8], name: &str) -> String {
     String::from_utf8(part(bytes, name)).unwrap()
 }

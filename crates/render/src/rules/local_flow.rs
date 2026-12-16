@@ -119,7 +119,41 @@ impl QuestionLayoutRule for LocalBandRule {
                 .push(lower_heights.last().unwrap() + measured.unwrap_or(0.0) + 8.0 * PT_MM);
             unknown.push(unknown.last().unwrap() + usize::from(measured.is_none()));
         }
+        let draft_holder;
+        let eval_doc = if crate::short_flow::has_side_layout(&ctx.doc.questions[anchor].blocks) {
+            ctx.doc
+        } else if let Some(mut whole) = super::materialize_questions(
+            ctx.doc,
+            ctx.anatomy,
+            ctx.metrics,
+            anchor,
+            anchor + 1,
+            &CandidateForm::Whole,
+            false,
+            false,
+        ) {
+            let mut d = ctx.doc.clone();
+            d.questions[anchor] = whole.remove(0);
+            draft_holder = Some(d);
+            draft_holder.as_ref().unwrap()
+        } else {
+            return;
+        };
         let mut locals = BTreeMap::<(usize, usize), ShortQuestionFlow>::new();
+        let rank = |f: &ShortQuestionFlow| {
+            (
+                !f.existing_space,
+                f.borrowed_above + f.borrowed_below,
+                f.borrowed_above.abs_diff(f.borrowed_below),
+                f.borrowed_above,
+            )
+        };
+        let mut insert_flow = |flow: ShortQuestionFlow| {
+            let key = (flow.first, flow.first + flow.count);
+            if locals.get(&key).is_none_or(|old| rank(&flow) < rank(old)) {
+                locals.insert(key, flow);
+            }
+        };
         for a in (first..=anchor).rev() {
             for b in anchor + 1..=end {
                 if unknown[b - first] != unknown[a - first]
@@ -128,20 +162,21 @@ impl QuestionLayoutRule for LocalBandRule {
                 {
                     break;
                 }
-                if let Some(flow) = crate::short_flow::candidate(ctx.doc, anchor, a, b, ctx.metrics)
+                if let Some(flow) = crate::short_flow::candidate(eval_doc, anchor, a, b, ctx.metrics)
                 {
-                    let key = (flow.first, flow.first + flow.count);
-                    let rank = |f: &ShortQuestionFlow| {
-                        (
-                            !f.existing_space,
-                            f.borrowed_above + f.borrowed_below,
-                            f.borrowed_above.abs_diff(f.borrowed_below),
-                            f.borrowed_above,
-                        )
-                    };
-                    if locals.get(&key).is_none_or(|old| rank(&flow) < rank(old)) {
-                        locals.insert(key, flow);
-                    }
+                    insert_flow(flow);
+                }
+                if b > anchor + 1
+                    && let Some(flow) = crate::short_flow::candidate_covering_neighbour(
+                        eval_doc,
+                        anchor,
+                        a,
+                        b,
+                        b,
+                        ctx.metrics,
+                    )
+                {
+                    insert_flow(flow);
                 }
             }
         }
@@ -162,7 +197,7 @@ pub(crate) fn compact_text_pair(
 ) -> Option<ShortQuestionFlow> {
     let spec = &document.layout_spec;
     let qs = document.questions.get(first..first + 2)?;
-    if document.teacher
+    if document.inline_teacher()
         || !spec.allow_neighbour_borrowing
         || !same_context(document, first, first + 1)
         || qs.iter().any(|q| {
@@ -240,7 +275,7 @@ pub(crate) fn adjacent_sides(
     metrics: &(impl PrintMetrics + ?Sized),
 ) -> Option<ShortQuestionFlow> {
     let spec = &doc.layout_spec;
-    if doc.teacher || !spec.allow_neighbour_borrowing {
+    if doc.inline_teacher() || !spec.allow_neighbour_borrowing {
         return None;
     }
     let end = first.checked_add(2)?;

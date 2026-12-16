@@ -16,6 +16,21 @@ pub fn fraction_math(node:&Node,exact:bool)->Option<Node>{let children=node.chil
 fn graphic(node:&Node)->bool{["img","svg"].contains(&node.tag.as_str())||node.children.iter().filter_map(Tree::element).any(graphic)}
 fn graphic_width(node:&Node,inherited:f64)->Option<f64>{let width=match node.attr("data-print-width-mm"){Some(value)=>value.parse().ok()?,None=>inherited};if node.tag=="img"{Some(width/PT_MM)}else{let mut result:f64=0.;for child in node.children.iter().filter_map(Tree::element){result=result.max(graphic_width(child,width)?);}Some(result)}}
 fn choice_width(tree:&Tree,metrics:&impl PrintMetrics,font:f64)->Option<f64>{match tree{Tree::Text(text)=>text_width(metrics,text,font),Tree::Element(node)=>{if SKIP_TAGS.contains(&node.tag.as_str()){return Some(0.)}if node.tag=="math"{return measured(metrics.math_size_pt(node,font)?.0)}if ["sub","sup"].contains(&node.tag.as_str()){return Some(text_width(metrics,&node.text(),font)?*0.7)}if node.has_class("fraction"){if let Some(math)=fraction_math(node,false){return measured(metrics.math_size_pt(&math,font)?.0)}}let mut result=0.;for child in &node.children{result+=choice_width(child,metrics,font)?}Some(result)}}}
+pub(crate) fn item_fits_width(
+    choice: &Node,
+    max_width_pt: f64,
+    metrics: &impl PrintMetrics,
+    font_pt: f64,
+    gap_pt: f64,
+) -> Option<bool> {
+    if graphic(choice) {
+        return Some(graphic_width(choice, 0.)? <= max_width_pt);
+    }
+    let padding_pt = gap_pt.max(4. / PT_MM);
+    let width = choice_width(&choice.clone().into(), metrics, font_pt)?;
+    Some(width + padding_pt <= max_width_pt)
+}
+
 pub fn option_columns(choices:&[Node],available_pt:f64,metrics:&impl PrintMetrics,font_pt:f64,gap_pt:f64,explicit_classes:&[&str])->Option<usize>{
     if choices.iter().any(graphic){let longest=choices.iter().map(|node|node.text().chars().count()).max().unwrap_or(0);let limit=if explicit_classes.contains(&"cols1")||longest>35{1}else if explicit_classes.contains(&"cols2")||longest>16{2}else{4};let mut required:f64=0.;for choice in choices{required=required.max(graphic_width(choice,0.)?)}return Some([4,2,1].into_iter().find(|count|*count<=limit&&required<=(available_pt-(*count-1)as f64*gap_pt)/ *count as f64).unwrap_or(1))}
     // Both document renderers reserve 2 mm at each side of a text cell.
@@ -24,16 +39,28 @@ pub fn option_columns(choices:&[Node],available_pt:f64,metrics:&impl PrintMetric
     let mut widest:f64=0.;for choice in choices{widest=widest.max(choice_width(&choice.clone().into(),metrics,font_pt)?)}Some([4,2,1].into_iter().find(|columns|widest+padding_pt<=available_pt/ *columns as f64).unwrap_or(1))
 }
 #[derive(Clone,Copy)]enum InlineBox{Break,Size(f64,f64)}
-fn inline_boxes(tree:&Tree,metrics:&impl PrintMetrics,output:&mut Vec<InlineBox>)->Option<()>{
-    let node=match tree{Tree::Text(text)=>{let mut pending_space=false;for ch in text.chars(){let ch=if whitespace(ch){if pending_space{continue}pending_space=true;' '}else{pending_space=false;ch};output.push(InlineBox::Size(text_width(metrics,&ch.to_string(),FONT_PT)?*PT_MM,TEXT_LINE_MM));}return Some(())},Tree::Element(node)=>node};
+fn non_collapsible_table_space(ch: char) -> bool {
+    matches!(ch, '\u{3000}' | '\u{00a0}')
+}
+fn inline_boxes_with_mode(tree:&Tree,metrics:&impl PrintMetrics,output:&mut Vec<InlineBox>,table_mode:bool)->Option<()>{
+    let node=match tree{Tree::Text(text)=>{let mut pending_space=false;for ch in text.chars(){if table_mode && non_collapsible_table_space(ch){pending_space=false;output.push(InlineBox::Size(text_width(metrics,&ch.to_string(),FONT_PT)?*PT_MM,TEXT_LINE_MM));continue;}let ch=if whitespace(ch){if pending_space{continue}pending_space=true;' '}else{pending_space=false;ch};output.push(InlineBox::Size(text_width(metrics,&ch.to_string(),FONT_PT)?*PT_MM,TEXT_LINE_MM));}return Some(())},Tree::Element(node)=>node};
     if skip(node){return Some(())}if node.tag=="br"{output.push(InlineBox::Break);return Some(())}if ["img","svg","table","pre"].contains(&node.tag.as_str()){return None}
-    if node.tag=="math"||node.has_class("fraction"){let math=if node.tag=="math"{node.clone()}else{fraction_math(node,true)?};let(width,height)=metrics.math_size_pt(&math,FONT_PT)?;output.push(InlineBox::Size(measured(width)?*PT_MM,TEXT_LINE_MM.max(measured(height)?*PT_MM)));return Some(())}
+    if node.tag=="math"||node.has_class("fraction"){
+        let math=if node.tag=="math"{node.clone()}else{fraction_math(node,true)?};
+        let(mut width,mut height)=metrics.math_size_pt(&math,FONT_PT)?;
+        if table_mode && let Some((ow, oh)) = metrics.office_math_size_pt(&math, FONT_PT) {
+            width = width.max(ow);
+            height = height.max(oh);
+        }
+        output.push(InlineBox::Size(measured(width)?*PT_MM,TEXT_LINE_MM.max(measured(height)?*PT_MM)));
+        return Some(())
+    }
     if node.has_class("blank")||node.has_class("answer-parentheses"){let width=crate::answer_slots::width_mm(node).unwrap_or(16.);let fences=node.attr("data-fence-width-mm").unwrap_or("0").parse::<f64>().ok()?;output.push(InlineBox::Size(width+fences,TEXT_LINE_MM));return Some(())}
-    for child in &node.children{inline_boxes(child,metrics,output)?}Some(())
+    for child in &node.children{inline_boxes_with_mode(child,metrics,output,table_mode)?}Some(())
 }
 fn paragraph(items:&[InlineBox],width_mm:f64)->Option<f64>{if items.is_empty(){return Some(0.)}let(mut height,mut used,mut line_height)=(0.,0.,TEXT_LINE_MM);for item in items{match *item{InlineBox::Break=>{height+=line_height;used=0.;line_height=TEXT_LINE_MM},InlineBox::Size(width,box_height)=>{if width>width_mm{return None}if used!=0.&&used+width>width_mm{height+=line_height;used=0.;line_height=TEXT_LINE_MM}used+=width;line_height=line_height.max(box_height)}}}Some(height+line_height+PARAGRAPH_GAP_MM)}
-fn measure_tree(tree:&Tree,width:f64,metrics:&impl PrintMetrics)->Option<f64>{
-    let node=match tree{Tree::Text(text)=>{if text.trim_matches(whitespace).is_empty(){return Some(0.)}let mut boxes=Vec::new();inline_boxes(tree,metrics,&mut boxes)?;return paragraph(&boxes,width)},Tree::Element(node)=>node};
+fn measure_tree_with_mode(tree:&Tree,width:f64,metrics:&impl PrintMetrics,table_mode:bool)->Option<f64>{
+    let node=match tree{Tree::Text(text)=>{if !table_mode && text.trim_matches(whitespace).is_empty(){return Some(0.)}let mut boxes=Vec::new();inline_boxes_with_mode(tree,metrics,&mut boxes,table_mode)?;return paragraph(&boxes,width)},Tree::Element(node)=>node};
     if skip(node){return Some(0.)}
     if classes(node,&["explicit-gap","page-break","figure-anchor","anchored-figure","anchored-figure-panel","source-panel","calculation-items","calculation-space"])||node.has_attr("data-answer-lines"){return None}
     if node.has_class("options"){let choices=node.children.iter().filter_map(Tree::element).cloned().collect::<Vec<_>>();if choices.is_empty(){return Some(0.)}let classes=node.attr("class").unwrap_or("").split_whitespace().collect::<Vec<_>>();let columns=option_columns(&choices,width/PT_MM,metrics,FONT_PT,8.,&classes)?;let cell=(width-3.*(columns-1)as f64)/columns as f64;let heights=choices.iter().map(|choice|text_height_mm(choice,cell,metrics)).collect::<Option<Vec<_>>>()?;return Some(heights.chunks(columns).map(|row|row.iter().copied().fold(0.,f64::max)).sum())}
@@ -41,17 +68,19 @@ fn measure_tree(tree:&Tree,width:f64,metrics:&impl PrintMetrics)->Option<f64>{
     if node.tag=="table"{return super::table_layout::height_mm(node,width,metrics)}
     if node.has_class("subitems")&&!super::subquestions::ordinary_list(node){return None}
     if ["pre","img","svg"].contains(&node.tag.as_str())||classes(node,&["options","print-layout-right","print-layout-side","figure-group"]){return None}
-    if node.children.iter().filter_map(Tree::element).any(|child|BLOCK_TAGS.contains(&child.tag.as_str())||child.tag=="table"){let(mut height,mut inline)=(0.,Vec::new());for child in &node.children{if child.element().is_some_and(|child|BLOCK_TAGS.contains(&child.tag.as_str())||child.tag=="table"){height+=paragraph(&inline,width)?;inline.clear();height+=measure_tree(child,width,metrics)?}else{inline_boxes(child,metrics,&mut inline)?}}return Some(height+paragraph(&inline,width)?)}
-    let mut boxes=Vec::new();inline_boxes(tree,metrics,&mut boxes)?;paragraph(&boxes,width)
+    if node.children.iter().filter_map(Tree::element).any(|child|BLOCK_TAGS.contains(&child.tag.as_str())||child.tag=="table"){let(mut height,mut inline)=(0.,Vec::new());for child in &node.children{if child.element().is_some_and(|child|BLOCK_TAGS.contains(&child.tag.as_str())||child.tag=="table"){height+=paragraph(&inline,width)?;inline.clear();height+=measure_tree_with_mode(child,width,metrics,table_mode)?}else{inline_boxes_with_mode(child,metrics,&mut inline,table_mode)?}}return Some(height+paragraph(&inline,width)?)}
+    let mut boxes=Vec::new();inline_boxes_with_mode(tree,metrics,&mut boxes,table_mode)?;paragraph(&boxes,width)
 }
-pub fn text_height_mm(node:&Node,width_mm:f64,metrics:&impl PrintMetrics)->Option<f64>{if !width_mm.is_finite()||width_mm<15.{None}else{measure_tree(&node.clone().into(),width_mm,metrics)}}
-pub(super) fn table_cell_height_mm(node:&Node,width_mm:f64,metrics:&impl PrintMetrics)->Option<f64>{if !width_mm.is_finite()||width_mm<=0.{None}else{measure_tree(&node.clone().into(),width_mm,metrics)}}
-pub fn natural_text_widths_mm(node:&Node,metrics:&impl PrintMetrics)->Option<Vec<f64>>{
+pub fn text_height_mm(node:&Node,width_mm:f64,metrics:&impl PrintMetrics)->Option<f64>{if !width_mm.is_finite()||width_mm<15.{None}else{measure_tree_with_mode(&node.clone().into(),width_mm,metrics,false)}}
+pub(super) fn table_cell_height_mm(node:&Node,width_mm:f64,metrics:&impl PrintMetrics)->Option<f64>{if !width_mm.is_finite()||width_mm<=0.{None}else{measure_tree_with_mode(&node.clone().into(),width_mm,metrics,true)}}
+fn natural_text_widths_with_mode(node:&Node,metrics:&impl PrintMetrics,table_mode:bool)->Option<Vec<f64>>{
     fn flush(used:&mut f64,widths:&mut Vec<f64>){if *used!=0.{widths.push(*used)}*used=0.;}
-    fn inline(tree:&Tree,metrics:&impl PrintMetrics,used:&mut f64,widths:&mut Vec<f64>)->Option<()>{let mut boxes=Vec::new();inline_boxes(tree,metrics,&mut boxes)?;for item in boxes{match item{InlineBox::Break=>flush(used,widths),InlineBox::Size(width,_)=>*used+=width}}Some(())}
-    fn visit(tree:&Tree,metrics:&impl PrintMetrics,used:&mut f64,widths:&mut Vec<f64>)->Option<()>{let node=match tree{Tree::Text(text)=>{if !text.trim_matches(whitespace).is_empty(){inline(tree,metrics,used,widths)?}return Some(())},Tree::Element(node)=>node};if skip(node){return Some(())}if node.has_class("subitems")&&!super::subquestions::ordinary_list(node){return None}if ["table","img","svg","pre"].contains(&node.tag.as_str())||classes(node,&["options","calculation-items","cols2","cols3","cols4"]){return None}if node.children.iter().filter_map(Tree::element).any(|child|BLOCK_TAGS.contains(&child.tag.as_str())){for child in &node.children{if child.element().is_some_and(|child|BLOCK_TAGS.contains(&child.tag.as_str())){flush(used,widths);visit(child,metrics,used,widths)?}else{inline(child,metrics,used,widths)?}}flush(used,widths)}else{for child in &node.children{inline(child,metrics,used,widths)?}flush(used,widths)}Some(())}
-    let(mut used,mut widths)=(0.,Vec::new());visit(&node.clone().into(),metrics,&mut used,&mut widths)?;flush(&mut used,&mut widths);if widths.is_empty(){None}else{Some(widths)}
+    fn inline(tree:&Tree,metrics:&impl PrintMetrics,used:&mut f64,widths:&mut Vec<f64>,table_mode:bool)->Option<()>{let mut boxes=Vec::new();inline_boxes_with_mode(tree,metrics,&mut boxes,table_mode)?;for item in boxes{match item{InlineBox::Break=>flush(used,widths),InlineBox::Size(width,_)=>*used+=width}}Some(())}
+    fn visit(tree:&Tree,metrics:&impl PrintMetrics,used:&mut f64,widths:&mut Vec<f64>,table_mode:bool)->Option<()>{let node=match tree{Tree::Text(text)=>{if !text.trim_matches(whitespace).is_empty()||(table_mode&&text.chars().any(non_collapsible_table_space)){inline(tree,metrics,used,widths,table_mode)?}return Some(())},Tree::Element(node)=>node};if skip(node){return Some(())}if node.has_class("subitems")&&!super::subquestions::ordinary_list(node){return None}if ["table","img","svg","pre"].contains(&node.tag.as_str())||classes(node,&["options","calculation-items","cols2","cols3","cols4"]){return None}if node.children.iter().filter_map(Tree::element).any(|child|BLOCK_TAGS.contains(&child.tag.as_str())){for child in &node.children{if child.element().is_some_and(|child|BLOCK_TAGS.contains(&child.tag.as_str())){flush(used,widths);visit(child,metrics,used,widths,table_mode)?}else{inline(child,metrics,used,widths,table_mode)?}}flush(used,widths)}else{for child in &node.children{inline(child,metrics,used,widths,table_mode)?}flush(used,widths)}Some(())}
+    let(mut used,mut widths)=(0.,Vec::new());visit(&node.clone().into(),metrics,&mut used,&mut widths,table_mode)?;flush(&mut used,&mut widths);if widths.is_empty(){None}else{Some(widths)}
 }
+pub fn natural_text_widths_mm(node:&Node,metrics:&impl PrintMetrics)->Option<Vec<f64>>{natural_text_widths_with_mode(node,metrics,false)}
+pub(super) fn table_natural_text_widths_mm(node:&Node,metrics:&impl PrintMetrics)->Option<Vec<f64>>{natural_text_widths_with_mode(node,metrics,true)}
 pub fn side_panel_width_mm(widths:&[f64])->f64{side_panel_width_in(widths, super::FigureArea::default())}
 pub(super) fn side_panel_width_in(widths:&[f64],area:super::FigureArea)->f64{(area.width_mm-area.min_side_prose_mm-area.side_gap_mm).min(widths.iter().sum::<f64>()+FIGURE_GAP_MM*(widths.len()as f64-1.))}
 pub fn image_sizes(node:&Node,metrics:&impl PrintMetrics,inherited_width:f64,inherited_role:&str)->Option<Vec<(f64,f64)>>{image_sizes_in(node,metrics,inherited_width,inherited_role,PAGE_WIDTH_MM)}
@@ -112,6 +141,30 @@ fn visit_credit(node: &Node, metrics: &impl PrintMetrics, rows: &mut Vec<CreditR
         let prose_width = node.attr("data-print-text-width-mm").and_then(|s|s.parse::<f64>().ok()).unwrap_or(free).min(free);
         if let Some(overlap) = text_height_mm(&text, prose_width, metrics) {
             record_band(&sizes,overlap,prose_width,area,rows);
+        }
+        return;
+    }
+    if node.has_class("print-on-figure-answer") {
+        if node.attr("data-print-answer-mode") == Some("draw_only") {
+            rows.push(CreditRow {
+                images: 1,
+                logical_columns: 1,
+                height_mm: 0.,
+                text_overlap_mm: 0.,
+                credit_mm: 1000.0,
+            });
+        } else if node.attr("data-print-align") == Some("right")
+            && let Some(sizes) = credit_sizes(node, metrics, 38., "diagram", area.width_mm)
+        {
+            let picture_width = sizes.iter().map(|s| s.0).sum::<f64>()
+                + FIGURE_GAP_MM * sizes.len().saturating_sub(1) as f64;
+            let width = node
+                .attr("data-print-width-mm")
+                .and_then(|s| s.parse::<f64>().ok())
+                .unwrap_or(picture_width)
+                .max(picture_width);
+            let free = area.width_mm - width - area.side_gap_mm;
+            record_band(&sizes, 0., free, area, rows);
         }
         return;
     }

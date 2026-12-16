@@ -6,6 +6,49 @@ use serde_json::{Value, json};
 use std::collections::{HashSet,HashMap};
 mod exam;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrintMode {
+    #[default]
+    Student,
+    InlineFull,
+    EndFull,
+    EndCompact,
+}
+
+impl PrintMode {
+    pub fn resolve(teacher: bool, settings: &Value) -> Self {
+        if !teacher {
+            return Self::Student;
+        }
+        match settings.get("answer_layout").and_then(Value::as_str) {
+            Some("end_full") => Self::EndFull,
+            Some("end_compact") => Self::EndCompact,
+            _ => Self::InlineFull,
+        }
+    }
+
+    pub fn includes_answers(self) -> bool {
+        self != Self::Student
+    }
+
+    pub fn inline_teacher(self) -> bool {
+        self == Self::InlineFull
+    }
+
+    pub fn has_appendix(self) -> bool {
+        matches!(self, Self::EndFull | Self::EndCompact)
+    }
+
+    pub fn is_compact_appendix(self) -> bool {
+        self == Self::EndCompact
+    }
+
+    pub fn student_front(self) -> bool {
+        !self.inline_teacher()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExportFormat {
@@ -63,6 +106,10 @@ pub fn question_number_score(question: &Value) -> Option<&Value> {
 }
 
 impl ExportInput {
+    pub fn print_mode(&self) -> PrintMode {
+        PrintMode::resolve(self.request.teacher, &self.settings)
+    }
+
     /// Catalog HTML is one classroom; printed downloads are one file per
     /// logical lesson. A composed basket always remains one paper.
     pub fn is_multi_file_download(&self)->bool {

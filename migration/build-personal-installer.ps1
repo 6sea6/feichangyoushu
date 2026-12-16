@@ -86,7 +86,7 @@ $output = Normalize-DrivePath $OutputDirectory
 $target = Normalize-DrivePath $TargetDirectory
 $toolRoot = Join-Path $project '.build\installer-tools'
 $cli = Join-Path $toolRoot 'cli-v2.10.1\cargo-tauri.exe'
-$runtimeHash = '1c401b327fbc7bb9731b4e350a2194f083cbc3ede46508d52e1cae6610a39bea'
+$runtimeHash = '00e9d4b9a1fc262393234092f4aa5ec565479caed2801d2df01634a7429674eb'
 $loader = Join-Path $project 'crates\desktop\resources\webview2-loader\WebView2Loader.dll'
 $loaderHash = '8427b1fc58ec707813e5c0a51eb5d69397bb333250a7b891be4d3b123f1e0f1c'
 [IO.Directory]::CreateDirectory($output) | Out-Null
@@ -185,7 +185,7 @@ Invoke-GnuWorkspace -ProjectRoot $project -Action {
             throw '安装包未正确配置应用图标（INSTALLERICON / MUI_UNICON）。'
         }
         if ($OfflineWebView2) {
-            $runtimePath = Join-Path $cache 'x64\f699d81e-69ce-4b09-aa07-23ff2713045b\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+            $runtimePath = Join-Path $cache 'x64\43207df9-e138-4c66-b6d4-73b5f82d6702\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
             if (-not $script.Contains('!define INSTALLWEBVIEW2MODE "offlineInstaller"') -or
                 -not $runtime.Success -or $runtime.Groups[1].Value -ne $runtimePath -or
                 (Get-FileHash -LiteralPath $runtimePath).Hash.ToLowerInvariant() -ne $runtimeHash) {

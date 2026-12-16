@@ -222,7 +222,15 @@ fn teacher_answers_need_no_review_and_short_question_spaces_are_applied_to_expor
     let document =
         ExportDocument::from_prepared(&input, &prepared, "build", &mut |_| Ok(bytes.clone()))
             .unwrap();
-    assert!(document.questions[0].answer.is_none());
+    let missing_blocks = &document.questions[0].answer.as_ref().expect("teacher edition surfaces missing answer notice").blocks;
+    assert_eq!(missing_blocks.len(), 1);
+    assert!(print_html(&document).unwrap().contains("【暂无可用参考答案】"));
+    let mut student_input = input.clone();
+    student_input.request.teacher = false;
+    let student_doc =
+        ExportDocument::from_prepared(&student_input, &prepared, "build", &mut |_| Ok(bytes.clone()))
+            .unwrap();
+    assert!(student_doc.questions[0].answer.is_none());
     let none: Vec<Value> = vec![];
     assert!(
         ExportDocument::from_prepared(&input, &none, "build", &mut |_| Ok(bytes.clone())).is_err()

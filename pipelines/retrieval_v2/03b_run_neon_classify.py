@@ -271,11 +271,24 @@ def hydrate_batch(batch: dict, parsed: dict, item_by_qid: dict[int, dict], valid
         if not parts:
             raise ValueError(f"Q{qid} empty parts")
 
+        origin = it.get("origin") or it.get("origin_hint") or "no_reference_solve"
+        verification = it.get("verification") or "self_checked"
+        binding_mode = it.get("binding_mode") or "content"
+        profile_revision = int(it.get("profile_revision") or 1)
+        if verification == "conflict":
+            status = "needs_review"
+            if not reasons:
+                reasons = ["解析结论与参考答案存在冲突，待教师复核"]
+        elif verification == "uncertain":
+            status = "abstained"
+            if not reasons:
+                reasons = ["题干条件或图形信息不足以唯一求解"]
+
         hydrated.append({
             "source_key": it["source_key"],
             **{k: it[k] for k in BINDINGS},
-            "binding_mode": "content",
-            "profile_revision": 1,
+            "binding_mode": binding_mode,
+            "profile_revision": profile_revision,
             "semantic_version": 2,
             "quality_version": 1,
             "status": status,
@@ -285,10 +298,10 @@ def hydrate_batch(batch: dict, parsed: dict, item_by_qid: dict[int, dict], valid
             "reasons": reasons,
             "solution_draft": {
                 "html": it["answer_html"],
-                "origin": "no_reference_solve",
-                "verification": "self_checked",
+                "origin": origin,
+                "verification": verification,
             },
-            "provenance": "全库 V2 网页端 Gemini Neon 离线极简归属+本机脚本确定性回填与原生校验；非教师审核。",
+            "provenance": it.get("provenance") or "全库 V2 网页端 Gemini Neon 离线极简归属+本机脚本确定性回填与原生校验；非教师审核。",
         })
     return hydrated
 

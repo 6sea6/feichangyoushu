@@ -48,7 +48,7 @@ fn planned(input: &math_bank_core::export_input::ExportInput) -> Value {
     math_bank_core::print_rules::short_figure_rows::defer_auto_figure_rows_in(
         &mut prepared.questions,
         &input.questions,
-        input.request.teacher, area,
+        input.print_mode().inline_teacher(), area,
     )
     .unwrap();
     let mut document =

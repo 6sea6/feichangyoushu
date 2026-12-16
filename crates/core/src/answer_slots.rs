@@ -138,7 +138,8 @@ pub(crate) fn visit(n: &mut Node) {
             let close=if chars[i]=='(' {')'}else{'）'};let mut end=i+1;let mut markers=0;
             while end<chars.len()&&(chars[end].is_whitespace()||chars[end]=='▲') {if chars[end]=='▲'{markers+=1;}end+=1;}
             let function= i>0 && (chars[i-1].is_ascii_alphanumeric()||chars[i-1]==OBJECT);
-            if chars.get(end)==Some(&close) && markers<=1 && (!function||markers==1) {
+            let fullwidth_spaced = chars[i] == '（' && end > i + 1;
+            if chars.get(end)==Some(&close) && markers<=1 && (!function||markers==1||fullwidth_spaced) {
                 let mut slot=Node::new("span");slot.set_attr("class","answer-parentheses");
                 slot.set_attr("data-blank-width-mm",PAREN_WIDTH_MM.to_string());
                 slot.children.push(Tree::Text(format!("{}　　{}",chars[i],close)));
@@ -186,4 +187,30 @@ pub fn prepare_tree(root:&mut Node,on:bool,metrics:&impl crate::print_rules::Pri
         return;
     }
     for n in root.children.iter_mut().filter_map(Tree::element_mut){prepare_tree(n,on,metrics);}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_html;
+
+    #[test]
+    fn fullwidth_spaced_parentheses_after_math_normalize_without_affecting_function_calls() {
+        let choice_eq = r#"<p>计算：<math><mrow><msup><mrow><mo>(</mo><mi>x</mi><mo>+</mo><mn>2</mn><mi>y</mi><mo>)</mo></mrow><mn>2</mn></msup><mo>=</mo></mrow></math>（　　）</p>"#;
+        let out_eq = normalize_html(choice_eq).html;
+        assert!(out_eq.contains("class=\"answer-parentheses\""), "{out_eq}");
+
+        let choice_tri = r#"<p>与 <math><mrow><mi>△</mi><mi>D</mi><mi>E</mi><mi>F</mi></mrow></math>（　　）.</p>"#;
+        let out_tri = normalize_html(choice_tri).html;
+        assert!(out_tri.contains("class=\"answer-parentheses\""), "{out_tri}");
+
+        // ASCII function calls and empty full-width parens without spaces remain untouched.
+        for untouched in [
+            "<p>已知函数 f()=1.</p>",
+            "<p>已知 <math><mi>f</mi></math>()=1.</p>",
+            "<p>已知 <math><mi>f</mi></math>（）=1.</p>",
+        ] {
+            let out = normalize_html(untouched).html;
+            assert!(!out.contains("answer-parentheses"), "Should not convert: {out}");
+        }
+    }
 }

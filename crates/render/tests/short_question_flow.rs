@@ -322,7 +322,7 @@ fn unknown_long_wide_manual_or_semantic_boundaries_do_not_force_grouping() {
     for boundary in 0..9 {
         let mut doc = fixture(0, false);
         match boundary {
-            0 => doc.teacher = true,
+            0 => doc.mode = math_bank_render::PrintMode::InlineFull,
             1 => doc.questions[1].allow_neighbour_flow = false,
             2 => doc.questions[1].kind = QuestionKind::Choice,
             3 => doc.questions[1].blocks.insert(0, Block::PageBreak),
@@ -426,6 +426,7 @@ fn natural_html_wrapping_retains_closing_punctuation_and_fill_markers() {
                         style: MathStyle::Upright,
                         role: MathTokenKind::Operator,
                         form: None,
+                        stretchy: None,
                     }],
                 },
             },

@@ -312,6 +312,7 @@ pub(crate) struct Spacing {
     pub flow_text: bool,
     pub reserve_flow_reference: bool,
     pub tight_line_spacing: bool,
+    pub right_figure_leading: f64,
 }
 
 impl Spacing {
@@ -332,6 +333,7 @@ impl Spacing {
             flow_text: false,
             reserve_flow_reference: false,
             tight_line_spacing: false,
+            right_figure_leading: 0.,
         }
     }
 }
@@ -354,6 +356,7 @@ pub(crate) struct Unit {
     pub pictures: usize,
     pub page_break: bool,
     whole_body: bool,
+    pub keep_next: bool,
 }
 
 impl Unit {
@@ -368,6 +371,7 @@ impl Unit {
             pictures,
             page_break: false,
             whole_body: false,
+            keep_next: false,
         }
     }
     pub fn space(height: f64) -> Self {
@@ -378,6 +382,7 @@ impl Unit {
             pictures: 0,
             page_break: false,
             whole_body: false,
+            keep_next: false,
         }
     }
     pub fn page_break() -> Self {
@@ -388,6 +393,7 @@ impl Unit {
             pictures: 0,
             page_break: true,
             whole_body: false,
+            keep_next: false,
         }
     }
 }
@@ -432,7 +438,7 @@ impl Cursor {
         bottom: f64,
     ) -> Option<Vec<usize>> {
         let mut figures = vec![];
-        for unit in units {
+        for (idx, unit) in units.iter().enumerate() {
             if unit.page_break {
                 self.page += 1;
                 self.used = 0.;
@@ -455,8 +461,37 @@ impl Cursor {
             if !unit.height.is_finite() || unit.height > limit {
                 return None;
             }
+            // Model OOXML keepNext / CSS break-after: avoid for answer headings & keys:
+            // if the indivisible keep-with-next prefix fits a fresh sheet but overflows
+            // the current page, break before the first kept unit so no orphan remains.
+            let mut required_h = unit.height;
+            if unit.keep_next && self.used > 0. {
+                let mut chain_h = unit.height;
+                let mut pending_gap = 0.0_f64;
+                let mut j = idx + 1;
+                while j < units.len() {
+                    let next = units[j];
+                    if next.page_break {
+                        break;
+                    }
+                    if next.space {
+                        pending_gap = pending_gap.max(next.height);
+                        j += 1;
+                        continue;
+                    }
+                    chain_h += pending_gap + next.height;
+                    pending_gap = 0.;
+                    j += 1;
+                    if !next.keep_next {
+                        break;
+                    }
+                }
+                if chain_h.is_finite() && chain_h <= limit {
+                    required_h = chain_h;
+                }
+            }
             let gap = if self.used > 0. { self.space } else { 0. };
-            if self.used + gap + unit.height > limit {
+            if self.used + gap + required_h > limit {
                 self.page += 1;
                 self.used = 0.;
                 self.space = 0.;
@@ -588,7 +623,104 @@ fn fits_compact_word_line(math: &crate::Math, remaining_scripts: u8) -> bool {
     }
 }
 
-fn reader_lines_with_spacing(
+/// True when `math` has no nested vertical structures or scripts (a flat token/row
+/// inside a simple fraction numerator or denominator).
+fn is_flat_math(math: &crate::Math) -> bool {
+    use crate::Math;
+    match math {
+        Math::Token { .. } | Math::Space { .. } => true,
+        Math::Row { children } | Math::Fenced { children, .. } => {
+            children.iter().all(is_flat_math)
+        }
+        _ => false,
+    }
+}
+
+/// True when `math` contains a radical wrapping a simple fraction (e.g. `√(9/20)`),
+/// which Word/WPS scales by `w:lineRule="auto"` (`line_spacing`) rather than capping
+/// at the compound script-fraction floor.
+fn contains_simple_radical_fraction(math: &crate::Math) -> bool {
+    use crate::Math;
+    fn has_simple_frac(m: &Math) -> bool {
+        match m {
+            Math::Fraction {
+                numerator,
+                denominator,
+            } => is_flat_math(numerator) && is_flat_math(denominator),
+            Math::Row { children } | Math::Fenced { children, .. } => {
+                children.iter().any(has_simple_frac)
+            }
+            _ => false,
+        }
+    }
+    match math {
+        Math::Radical { value, degree } => {
+            degree.is_none() && has_simple_frac(value)
+                || contains_simple_radical_fraction(value)
+        }
+        Math::Row { children } | Math::Fenced { children, .. } => {
+            children.iter().any(contains_simple_radical_fraction)
+        }
+        Math::Fraction {
+            numerator,
+            denominator,
+        } => contains_simple_radical_fraction(numerator) || contains_simple_radical_fraction(denominator),
+        Math::Script {
+            base,
+            subscript,
+            superscript,
+        } => {
+            contains_simple_radical_fraction(base)
+                || subscript.as_deref().is_some_and(contains_simple_radical_fraction)
+                || superscript.as_deref().is_some_and(contains_simple_radical_fraction)
+        }
+        Math::Bar { value, .. } | Math::Accent { value, .. } => {
+            contains_simple_radical_fraction(value)
+        }
+        Math::Limit { value, label, .. } => {
+            contains_simple_radical_fraction(value) || contains_simple_radical_fraction(label)
+        }
+        Math::Matrix { rows, .. } => rows.iter().flatten().any(contains_simple_radical_fraction),
+        Math::Token { .. } | Math::Space { .. } => false,
+    }
+}
+
+/// True when `math` contains a fraction whose numerator or denominator carries
+/// scripts or nested vertical math (compound script-fractions already hold
+/// conservative script padding exceeding a 1.2x auto line box).
+fn contains_compound_fraction(math: &crate::Math) -> bool {
+    use crate::Math;
+    match math {
+        Math::Fraction {
+            numerator,
+            denominator,
+        } => !is_flat_math(numerator) || !is_flat_math(denominator),
+        Math::Row { children } | Math::Fenced { children, .. } => {
+            children.iter().any(contains_compound_fraction)
+        }
+        Math::Radical { value, degree } => {
+            contains_compound_fraction(value)
+                || degree.as_deref().is_some_and(contains_compound_fraction)
+        }
+        Math::Script {
+            base,
+            subscript,
+            superscript,
+        } => {
+            contains_compound_fraction(base)
+                || subscript.as_deref().is_some_and(contains_compound_fraction)
+                || superscript.as_deref().is_some_and(contains_compound_fraction)
+        }
+        Math::Bar { value, .. } | Math::Accent { value, .. } => contains_compound_fraction(value),
+        Math::Limit { value, label, .. } => {
+            contains_compound_fraction(value) || contains_compound_fraction(label)
+        }
+        Math::Matrix { rows, .. } => rows.iter().flatten().any(contains_compound_fraction),
+        Math::Token { .. } | Math::Space { .. } => false,
+    }
+}
+
+pub(crate) fn reader_lines_with_spacing(
     items: &[Inline],
     width: f64,
     font: f64,
@@ -661,6 +793,9 @@ fn reader_lines_with_spacing_and_wrap(
         height: f64,
         width: f64,
         base: f64,
+        formulas_on_line: usize,
+        styled_symbols_on_line: usize,
+        scripts_on_line: usize,
     }
     impl LineAcc {
         #[inline]
@@ -672,6 +807,9 @@ fn reader_lines_with_spacing_and_wrap(
                 self.result.push(self.height);
                 self.used = 0.;
                 self.height = self.base;
+                self.formulas_on_line = 0;
+                self.styled_symbols_on_line = 0;
+                self.scripts_on_line = 0;
             }
             self.used += w;
             self.height = self.height.max(h);
@@ -682,6 +820,9 @@ fn reader_lines_with_spacing_and_wrap(
             self.result.push(self.height);
             self.used = 0.;
             self.height = self.base;
+            self.formulas_on_line = 0;
+            self.styled_symbols_on_line = 0;
+            self.scripts_on_line = 0;
         }
     }
 
@@ -691,9 +832,14 @@ fn reader_lines_with_spacing_and_wrap(
         height: base,
         width,
         base,
+        formulas_on_line: 0,
+        styled_symbols_on_line: 0,
+        scripts_on_line: 0,
     };
 
-    for item in items {
+    let mut item_idx = 0;
+    while item_idx < items.len() {
+        let item = &items[item_idx];
         match item {
             Inline::Break => {
                 acc.break_line();
@@ -706,9 +852,27 @@ fn reader_lines_with_spacing_and_wrap(
             Inline::AnswerSlot {
                 width_mm,
                 fence_width_mm,
+                right_align,
                 ..
             } => {
-                if !acc.push_box(width_mm + fence_width_mm, base) {
+                let slot_w = width_mm + fence_width_mm;
+                if let Some(pos) = right_align {
+                    let eps = crate::short_flow::terminal_slot_uncertainty_mm(
+                        acc.formulas_on_line,
+                        acc.styled_symbols_on_line,
+                        acc.scripts_on_line,
+                    );
+                    let required = if pos.shared_column {
+                        slot_w + pos.inset_mm + eps
+                    } else {
+                        slot_w + eps
+                    };
+                    let effective_width = pos.column_width_mm.map_or(acc.width, |w| w.min(acc.width));
+                    if acc.used > 0. && acc.used + required > effective_width + 1e-8 {
+                        acc.break_line();
+                    }
+                }
+                if !acc.push_box(slot_w, base) {
                     return None;
                 }
             }
@@ -724,13 +888,92 @@ fn reader_lines_with_spacing_and_wrap(
                     metrics.math_ast_size_pt(ast_hash, &mut build_node, font)?
                 };
                 let h = finite(h)?;
-                let h = if office && line_spacing == 1. && fits_compact_word_line(value, 2) {
+                let h = if office && fits_compact_word_line(value, 2) {
+                    // Word/WPS 1.0x and 1.2x automatic line boxes accommodate ordinary
+                    // single-level superscripts (`x^3`, `(a+b)^2`) within the base text
+                    // line height without inflating every power line by +0.5mm.
                     h.min(font * 1.2)
+                } else if office && line_spacing > 1. && !fits_compact_word_line(value, 2) {
+                    // Word/WPS automatic line spacing (`w:lineRule="auto"`, e.g. 1.2x)
+                    // scales simple radicals (`1.40 em -> 1.68 em`), simple fractions
+                    // (`1.83 em -> 2.20 em`), and simple radical-fractions (`√(a/b)`,
+                    // `2.19 em -> 2.63 em`), whereas compound script-fractions (`> 1.9 em`)
+                    // already carry script padding exceeding the 1.2x WPS line box.
+                    if h <= font * 1.9
+                        || (contains_simple_radical_fraction(value)
+                            && !contains_compound_fraction(value))
+                    {
+                        h * line_spacing
+                    } else {
+                        h.max(font * 1.9 * line_spacing)
+                    }
                 } else {
                     h
                 };
+                let formula_scripts = crate::short_flow::math_script_count(value);
                 let formula_w = finite(w)? * PT_MM;
                 let formula_h = (h * PT_MM).max(base);
+                let unit_bind = crate::box_contract::numeric_unit_binding_len(items, item_idx);
+                if let Some(bind_len) = unit_bind {
+                    let next_item = &items[item_idx + 1];
+                    let (next_text, next_size, next_bold, next_italic) = match next_item {
+                        Inline::StyledText { text, formatting } => (
+                            text.as_str(),
+                            formatting.size_pt.unwrap_or(font),
+                            formatting.bold,
+                            formatting.italic,
+                        ),
+                        Inline::Text { text, style } => (
+                            text.as_str(),
+                            font,
+                            false,
+                            *style == crate::TextStyle::Variable,
+                        ),
+                        _ => ("", font, false, false),
+                    };
+                    let mut unit_w = 0.0_f64;
+                    let mut unit_h = base;
+                    for ch in next_text[..bind_len].chars() {
+                        unit_h = unit_h.max(
+                            finite(measured_char(ch, next_size)?)?.max(next_size)
+                                * line_spacing
+                                * PT_MM,
+                        );
+                        unit_w += finite(metrics.char_width_pt(ch, next_size, next_bold, next_italic)?)?
+                            * PT_MM;
+                    }
+                    if formula_w + unit_w <= acc.width {
+                        if !acc.push_box(formula_w + unit_w, formula_h.max(unit_h)) {
+                            return None;
+                        }
+                        acc.formulas_on_line += 1;
+                        acc.scripts_on_line += formula_scripts;
+                        let mut counted_italic_run = false;
+                        for character in next_text[bind_len..].chars() {
+                            let ch_height =
+                                finite(measured_char(character, next_size)?)?.max(next_size)
+                                    * line_spacing
+                                    * PT_MM;
+                            let ch_width = finite(metrics.char_width_pt(
+                                character,
+                                next_size,
+                                next_bold,
+                                next_italic,
+                            )?)? * PT_MM;
+                            if !acc.push_box(ch_width, ch_height) {
+                                return None;
+                            }
+                            if crate::short_flow::is_fallback_math_symbol(character) {
+                                acc.styled_symbols_on_line += 1;
+                            } else if next_italic && !counted_italic_run && character.is_ascii_alphabetic() {
+                                acc.styled_symbols_on_line += 1;
+                                counted_italic_run = true;
+                            }
+                        }
+                        item_idx += 2;
+                        continue;
+                    }
+                }
                 if formula_w > acc.width {
                     if !allow_formula_wrap || acc.width <= 0. {
                         return None;
@@ -745,8 +988,13 @@ fn reader_lines_with_spacing_and_wrap(
                     acc.used = (formula_w - (lines - 1) as f64 * acc.width)
                         .clamp(f64::EPSILON, acc.width);
                     acc.height = acc.base.max(formula_h);
+                    acc.formulas_on_line = 1;
+                    acc.scripts_on_line = formula_scripts;
                 } else if !acc.push_box(formula_w, formula_h) {
                     return None;
+                } else {
+                    acc.formulas_on_line += 1;
+                    acc.scripts_on_line += formula_scripts;
                 }
             }
             Inline::Text { text, .. } | Inline::StyledText { text, .. } => {
@@ -760,6 +1008,7 @@ fn reader_lines_with_spacing_and_wrap(
                     Inline::Text { style, .. } => (false, *style == crate::TextStyle::Variable),
                     _ => (false, false),
                 };
+                let mut counted_italic_run = false;
                 for character in text.chars() {
                     let ch_height =
                         finite(measured_char(character, size)?)?.max(size) * line_spacing * PT_MM;
@@ -768,9 +1017,16 @@ fn reader_lines_with_spacing_and_wrap(
                     if !acc.push_box(ch_width, ch_height) {
                         return None;
                     }
+                    if crate::short_flow::is_fallback_math_symbol(character) {
+                        acc.styled_symbols_on_line += 1;
+                    } else if italic && !counted_italic_run && character.is_ascii_alphabetic() {
+                        acc.styled_symbols_on_line += 1;
+                        counted_italic_run = true;
+                    }
                 }
             }
         }
+        item_idx += 1;
     }
     acc.result.push(acc.height);
     Some(acc.result)
@@ -896,7 +1152,7 @@ pub(crate) fn baseline_pages(
     }];
     let mut header = lines(&title, body_width, spec.title_font_pt, metrics, true)
         .map(|h| vec![Unit::body(h.iter().sum(), false), Unit::space(5.)]);
-    if !document.teacher {
+    if document.student_front() {
         let student = vec![Inline::Text {
             text: "姓名：____________　班级：____________　日期：____________".into(),
             style: crate::TextStyle::Normal,
@@ -924,7 +1180,7 @@ pub(crate) fn baseline_pages(
                 i,
                 false,
                 1.,
-                document.teacher,
+                document.inline_teacher(),
                 metrics,
                 true,
                 spec,
@@ -1132,13 +1388,45 @@ fn blocks_with_cell_leading_and_spec(
                 out.push(Unit::space(*gap_before_mm));
                 out.push(Unit::with_pictures(measured, picture_count(content)));
             }
-            Block::Paragraph { content } | Block::AnswerHeading { content } => {
+            Block::Paragraph { content } | Block::CalcStep { content, .. } => {
                 let line_spacing = if spacing.tight_line_spacing {
                     spec.tight_line_spacing
                 } else {
                     spec.normal_line_spacing
                 };
+                let indent_mm = match block {
+                    Block::CalcStep { indent_mm: Some(mm), .. } => *mm,
+                    Block::CalcStep { indent_mm: None, .. } => 2.0 * body_font_pt * PT_MM,
+                    _ => 0.0,
+                };
+                let eff_width = (width - indent_mm).max(body_font_pt * PT_MM);
                 let allow_formula_wrap = !spacing.side_panel && width + 1e-6 >= body_width;
+                paragraph(
+                    &mut out,
+                    reader_lines_with_spacing_and_wrap(
+                        content,
+                        eff_width,
+                        body_font_pt,
+                        metrics,
+                        conservative,
+                        spacing.office,
+                        line_spacing,
+                        allow_formula_wrap,
+                    )?,
+                );
+                let before_figure = precedes_figure_band(next);
+                if !before_figure && !spacing.flow_text {
+                    out.push(Unit::space(spacing.paragraph_mm));
+                }
+            }
+            Block::AnswerHeading { content, keep_next } => {
+                let k = spacing.leading_pt / 8.0;
+                let before_mm = 8.0 * PT_MM * k;
+                let after_mm = 2.25 * PT_MM * k;
+                if before_mm > 0. {
+                    out.push(Unit::space(before_mm));
+                }
+                let start_len = out.len();
                 paragraph(
                     &mut out,
                     reader_lines_with_spacing_and_wrap(
@@ -1148,10 +1436,43 @@ fn blocks_with_cell_leading_and_spec(
                         metrics,
                         conservative,
                         spacing.office,
-                        line_spacing,
-                        allow_formula_wrap,
+                        spec.normal_line_spacing,
+                        !spacing.side_panel && width + 1e-6 >= body_width,
                     )?,
                 );
+                if *keep_next {
+                    for u in &mut out[start_len..] {
+                        if !u.space && !u.page_break {
+                            u.keep_next = true;
+                        }
+                    }
+                }
+                if !spacing.flow_text {
+                    out.push(Unit::space(after_mm));
+                }
+            }
+            Block::AnswerKey { content, keep_next } => {
+                let start_len = out.len();
+                paragraph(
+                    &mut out,
+                    reader_lines_with_spacing_and_wrap(
+                        content,
+                        width,
+                        body_font_pt,
+                        metrics,
+                        conservative,
+                        spacing.office,
+                        spec.normal_line_spacing,
+                        !spacing.side_panel && width + 1e-6 >= body_width,
+                    )?,
+                );
+                if *keep_next {
+                    for u in &mut out[start_len..] {
+                        if !u.space && !u.page_break {
+                            u.keep_next = true;
+                        }
+                    }
+                }
                 let before_figure = precedes_figure_band(next);
                 if !before_figure && !spacing.flow_text {
                     out.push(Unit::space(spacing.paragraph_mm));
@@ -1223,6 +1544,7 @@ fn blocks_with_cell_leading_and_spec(
             Block::Table { value } => {
                 let cell_spacing = Spacing {
                     side_panel: spacing.side_panel || is_side_panel_container(value.role),
+                    right_figure_leading: 0.,
                     ..spacing
                 };
                 let text_options_before_figure =
@@ -1310,7 +1632,137 @@ fn blocks_with_cell_leading_and_spec(
                     continue;
                 }
                 if value.rows.iter().flatten().any(|cell| cell.row_span != 1) {
-                    return None;
+                    if value.role != TableRole::Data {
+                        return None;
+                    }
+                    let grid = value.grid_with_max_width(spec.body_width_mm() + 1.0).ok()?;
+                    let row_count = grid.len();
+                    if row_count == 0 {
+                        index += 1;
+                        continue;
+                    }
+                    let vpad = data_row_vertical_padding_mm(TableRole::Data);
+                    let hpad = measured_cell_horizontal_inset_mm(value, spacing.office);
+                    let mut row_heights = vec![0.0_f64; row_count];
+                    let mut row_pictures = vec![0usize; row_count];
+                    let mut spans: Vec<(usize, usize, f64, usize)> = Vec::new();
+                    for (r, expanded) in grid.iter().enumerate() {
+                        let mut column = 0usize;
+                        for slot in expanded {
+                            match *slot {
+                                crate::model::GridCell::Continuation { column_span } => {
+                                    column += column_span;
+                                }
+                                crate::model::GridCell::Start(cell) => {
+                                    let cspan = cell.column_span as usize;
+                                    let rspan = cell.row_span as usize;
+                                    let cell_width = value
+                                        .columns_mm
+                                        .get(column..column + cspan)?
+                                        .iter()
+                                        .sum::<f64>();
+                                    column += cspan;
+                                    let (cell_h, cell_pics) = if cell.content.is_empty() {
+                                        (vpad, 0)
+                                    } else {
+                                        let units = blocks_with_cell_leading_and_spec(
+                                            &cell.content,
+                                            (cell_width - hpad).max(1.0),
+                                            cell_spacing,
+                                            scale,
+                                            metrics,
+                                            conservative,
+                                            0.,
+                                            spec,
+                                            None,
+                                        )?;
+                                        if units.iter().any(|unit| unit.page_break) {
+                                            return None;
+                                        }
+                                        let (mut ch, mut gap) = (0f64, 0f64);
+                                        for unit in &units {
+                                            if unit.space {
+                                                gap = gap.max(unit.height);
+                                            } else {
+                                                ch += gap + unit.height;
+                                                gap = 0.;
+                                            }
+                                        }
+                                        if spacing.office && office_cell_retains_trailing_gap(value, r) {
+                                            ch += gap;
+                                        }
+                                        let pics = units.iter().map(|u| u.pictures).sum::<usize>();
+                                        (ch + vpad, pics)
+                                    };
+                                    if rspan == 1 {
+                                        row_heights[r] = row_heights[r].max(cell_h);
+                                        row_pictures[r] += cell_pics;
+                                    } else {
+                                        spans.push((r, r + rspan, cell_h, cell_pics));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    spans.sort_by_key(|&(s, e, _, _)| e - s);
+                    for &(s, e, need_h, pics) in &spans {
+                        row_pictures[s] += pics;
+                        let have_h: f64 = row_heights[s..e].iter().sum();
+                        if need_h > have_h {
+                            row_heights[e - 1] += need_h - have_h;
+                        }
+                    }
+                    // Group overlapping row-span intervals (and bind leading header rows to first body row).
+                    let mut group_end: Vec<usize> = (1..=row_count).collect();
+                    for &(s, e, _, _) in &spans {
+                        for r in s..e {
+                            group_end[r] = group_end[r].max(e);
+                        }
+                    }
+                    let leading_headers = value
+                        .rows
+                        .iter()
+                        .take_while(|row| !row.is_empty() && row.iter().all(|c| c.header))
+                        .count();
+                    if leading_headers > 0 && leading_headers < row_count {
+                        group_end[0] = group_end[0].max(leading_headers + 1);
+                    }
+                    let table_start = out.len();
+                    let mut r = 0;
+                    while r < row_count {
+                        let mut end = group_end[r];
+                        let mut cur = r + 1;
+                        while cur < end {
+                            end = end.max(group_end[cur]);
+                            cur += 1;
+                        }
+                        let gh: f64 = row_heights[r..end].iter().sum();
+                        let gp: usize = row_pictures[r..end].iter().sum();
+                        if gh > 0. {
+                            out.push(Unit::with_pictures(gh, gp));
+                        }
+                        r = end;
+                    }
+                    if let Some(content) = &value.caption {
+                        let ch = reader_lines(
+                            content,
+                            value.columns_mm.iter().sum(),
+                            spec.caption_font_pt,
+                            metrics,
+                            conservative,
+                            spacing.office,
+                        )?
+                        .iter()
+                        .sum::<f64>()
+                            + 1.;
+                        if out.len() > table_start {
+                            out.last_mut().unwrap().height += ch;
+                        } else {
+                            out.push(Unit::body(ch, false));
+                        }
+                    }
+                    index += 1;
+                    continue;
                 }
                 let table_start = out.len();
                 for (row_index, row) in value.rows.iter().enumerate() {
@@ -1430,10 +1882,13 @@ fn blocks_with_cell_leading_and_spec(
                         if spacing.office
                             && index == 0
                             && row_index == 0
-                            && first_column
                             && value.role == TableRole::Layout
                         {
-                            cell_height += first_cell_leading;
+                            if first_column {
+                                cell_height += first_cell_leading;
+                            } else if spacing.right_figure_leading > 0. {
+                                cell_height += (spacing.right_figure_leading - spacing.figure_before).max(0.);
+                            }
                         }
                         if spacing.office
                             && cell.content.last().is_some_and(
@@ -1517,12 +1972,46 @@ fn blocks_with_cell_leading_and_spec(
         }
         index += 1;
     }
+    coalesce_keep_next(&mut out, spec.usable_height_mm() - SAFE_BOTTOM);
     Some(out)
 }
 
-fn append_working_lines(units: &mut Vec<Unit>, question: &ExportQuestion, teacher: bool, line_height: f64) {
+pub(crate) fn coalesce_keep_next(units: &mut Vec<Unit>, limit: f64) {
+    let mut i = 0;
+    while i < units.len() {
+        if units[i].space || units[i].page_break || !units[i].keep_next {
+            i += 1;
+            continue;
+        }
+        let mut end = None;
+        let mut j = i + 1;
+        while j < units.len() {
+            if units[j].page_break {
+                break;
+            }
+            if units[j].space {
+                j += 1;
+                continue;
+            }
+            end = Some(j);
+            if !units[j].keep_next {
+                break;
+            }
+            j += 1;
+        }
+        if let Some(end_idx) = end
+            && let Some([_, joined, _]) = unbroken_units(&units[i..=end_idx])
+            && joined.height <= limit
+        {
+            units.splice(i..=end_idx, [joined]);
+        }
+        i += 1;
+    }
+}
+
+fn append_working_lines(units: &mut Vec<Unit>, question: &ExportQuestion, inline_teacher: bool, line_height: f64) {
     // Working lines can start a new page independently of the last reading unit.
-    units.extend((0..question.working_line_count(teacher)).map(|_| Unit::body(question.working_line_height(line_height), false)));
+    units.extend((0..question.working_line_count(inline_teacher)).map(|_| Unit::body(question.working_line_height(line_height), false)));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1531,7 +2020,7 @@ fn group(
     first: usize,
     compact: bool,
     scale: f64,
-    teacher: bool,
+    inline_teacher: bool,
     metrics: &(impl PrintMetrics + ?Sized),
     conservative: bool,
     spec: &PrintLayoutSpec,
@@ -1564,13 +2053,15 @@ fn group(
             let body = units.split_off(body_start);
             units.extend(with_section_heading(question, body, spec, metrics)?);
         }
-        append_working_lines(&mut units, question, teacher, spec.answer_line_height_mm);
-        if teacher {
+        append_working_lines(&mut units, question, inline_teacher, spec.answer_line_height_mm);
+        if inline_teacher {
             if let Some(answer) = question.answer.as_ref().filter(|answer| answer.reviewed) {
+                let ans_red = answer.spacing_reduction.max(if compact { 20 } else { 0 });
+                let ans_spacing = Spacing::reduced(ans_red, spacing.office);
                 units.extend(blocks_with_cell_leading_and_spec(
                     &answer.blocks,
                     body_width,
-                    spacing,
+                    ans_spacing,
                     1.,
                     metrics,
                     conservative,
@@ -1648,10 +2139,13 @@ pub(crate) fn fit_cancellable(
         .questions
         .iter()
         .any(|q| q.compact_spacing || q.spacing_reduction > 0 || q.tight_line_spacing || q.extra_leading_pt > 0 || q.extra_working_line_percent > 0);
+    crate::calc_alignment::plan(document, metrics, office);
     let original = document.clone();
     let (mut report, reserved) = fit_reporting(document, metrics, progress,cancelled);
     if cancelled(){return Value::Null;}
     if !preexisting {
+        report["on_figure_answer_adaptation"] =
+            page_tail::adapt_on_figure_answers(document, metrics, office);
         progress(LayoutProgress {
             stage: "恢复无效压缩",
             percent: 95,
@@ -1679,7 +2173,22 @@ pub(crate) fn fit_cancellable(
     progress(LayoutProgress { stage: "复核解答题正文", percent: 99, done: 0, total: 0 });
     report["solution_text_preference"] = figure_choices::relax_solutions(document, metrics, office);
     if !preexisting {
+        report["inline_short_single_figures"] =
+            page_tail::place_inline_short_single_figures(document, metrics, office);
+    }
+    // Side-figure resizing in restoration, tail recovery, picture balancing, or
+    // solution relaxation can narrow or widen prose columns; re-plan calc-step
+    // anchors, terminal choice slots and short intros before final tail passes.
+    crate::calc_alignment::plan(document, metrics, office);
+    crate::answer_alignment::plan(document, metrics);
+    crate::solution_intro::plan(document, metrics);
+    if !preexisting {
+        report["conditional_fill_pairs"] = page_tail::recover_conditional_fill_pairs(document, metrics, office);
+        report["blank_tail_recovery"] = page_tail::recover_blank_tail_page(document, metrics, office);
+        report["orphan_tail_recovery"] = page_tail::recover_orphan_tail(document, metrics, office);
         report["page_spacing_expansion"] = page_tail::expand_output_tail(document, metrics, office);
+        report["blank_tail_boundary_guard"] = page_tail::guard_blank_tail_boundary(document, metrics, office);
+        report["answer_section_recovery"] = page_tail::recover_answer_sections(document, metrics, office);
     }
     page_tail::mark_fitting_bodies(document, metrics, office);
     progress(LayoutProgress {
@@ -1881,4 +2390,65 @@ fn fit_reporting(
         .collect::<Vec<_>>()
         .into();
     (report, joint.reserved)
+}
+
+#[cfg(test)]
+mod radical_fraction_tests {
+    use super::*;
+
+    struct FixedMathMetrics;
+    impl PrintMetrics for FixedMathMetrics {
+        fn text_width_pt(&self, text: &str, font_pt: f64) -> Option<f64> {
+            Some(text.chars().count() as f64 * font_pt * 0.5)
+        }
+        fn text_height_pt(&self, _: &str, font_pt: f64) -> Option<f64> { Some(font_pt) }
+        fn math_size_pt(&self, _: &export_tree::Node, font_pt: f64) -> Option<(f64, f64)> {
+            Some((font_pt * 2.0, font_pt * 2.19))
+        }
+        fn office_math_size_pt(&self, _: &export_tree::Node, font_pt: f64) -> Option<(f64, f64)> {
+            Some((font_pt * 2.0, font_pt * 2.19))
+        }
+        fn image_size_px(&self, _: &str) -> Option<(f64, f64)> { None }
+    }
+
+    #[test]
+    fn simple_radical_fraction_scales_with_auto_line_spacing_while_compound_script_fraction_keeps_floor() {
+        let rad_frac = crate::parse_mathml("<math><msqrt><mfrac><mn>9</mn><mn>20</mn></mfrac></msqrt></math>").unwrap();
+        let script_frac = crate::parse_mathml("<math><mfrac><msup><mi>a</mi><mn>2</mn></msup><msup><mi>b</mi><mn>2</mn></msup></mfrac></math>").unwrap();
+        assert!(contains_simple_radical_fraction(&rad_frac));
+        assert!(!contains_compound_fraction(&rad_frac));
+        assert!(!contains_simple_radical_fraction(&script_frac));
+        assert!(contains_compound_fraction(&script_frac));
+
+        let rf_lines = reader_lines_with_spacing(
+            &[Inline::Formula { value: rad_frac }],
+            175.0,
+            10.5,
+            &FixedMathMetrics,
+            false,
+            true,
+            1.2,
+        )
+        .unwrap();
+        let sf_lines = reader_lines_with_spacing(
+            &[Inline::Formula { value: script_frac }],
+            175.0,
+            10.5,
+            &FixedMathMetrics,
+            false,
+            true,
+            1.2,
+        )
+        .unwrap();
+        assert!(
+            (rf_lines[0] - 10.5 * 2.19 * 1.2 * PT_MM).abs() < 1e-4,
+            "Simple √(frac) must scale by 1.2x: got {}",
+            rf_lines[0]
+        );
+        assert!(
+            (sf_lines[0] - 10.5 * 1.9 * 1.2 * PT_MM).abs() < 1e-4,
+            "Compound script-fraction must stay on 1.9*spacing floor: got {}",
+            sf_lines[0]
+        );
+    }
 }
