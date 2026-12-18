@@ -282,11 +282,41 @@ def render(svg, folder, runtime, name):
     return values, raster
 
 
+def _trim_display_white_margin(image):
+    """Trim pure-white outer scan margin on the compare_png display copy only (never alters disk source)."""
+    rgb = image.convert("RGB")
+    w, h = rgb.size
+    if w < 16 or h < 16:
+        return rgb
+    r, g, b = rgb.split()
+    mn = ImageChops.darker(ImageChops.darker(r, g), b)
+    # Only trim when the outer border ring itself is clean white (never crop tinted/full-bleed boxes).
+    ring = (
+        list(mn.crop((0, 0, w, 1)).getdata())
+        + list(mn.crop((0, h - 1, w, h)).getdata())
+        + list(mn.crop((0, 0, 1, h)).getdata())
+        + list(mn.crop((w - 1, 0, w, h)).getdata())
+    )
+    if sum(v >= 246 for v in ring) / len(ring) < 0.95:
+        return rgb
+    ink = mn.point(lambda v: 255 if v < 246 else 0).getbbox()
+    if ink is None:
+        return rgb
+    x0, y0, x1, y1 = ink
+    span = max(x1 - x0, y1 - y0)
+    pad = max(1, round(span / 1350))
+    box = (max(0, x0 - pad), max(0, y0 - pad), min(w, x1 + pad), min(h, y1 + pad))
+    if box == (0, 0, w, h) or box[2] - box[0] < 8 or box[3] - box[1] < 8:
+        return rgb
+    return rgb.crop(box)
+
+
 def compare_png(qid, number, png, folder, rendered=None):
     with Image.open(png) as image:
         rgba = image.convert("RGBA")
     source = Image.new("RGB", rgba.size, "white")
     source.paste(rgba, mask=rgba.getchannel("A"))
+    source = _trim_display_white_margin(source)
     source = source.resize(fit_size(source.size), Image.Resampling.LANCZOS)
     width = max(source.width, rendered.width if rendered else 800) + 48
     height = max(source.height, rendered.height if rendered else 400) + 64

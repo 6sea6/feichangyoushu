@@ -813,3 +813,94 @@ fn knowledge_card_binds_to_paper_without_question_number_or_missing_answer() {
     assert!(html.contains("第 1 题") && html.contains("第 2 题") && !html.contains("第 3 题"), "appendix numbers real questions only: {html}");
     assert!(!html.contains("暂缺参考答案"), "knowledge card must not trigger missing-answer notice");
 }
+
+#[test]
+fn basket_scored_and_unscored_docx_follow_section_score_rules() {
+    use math_bank_core::{Workspace, WorkspaceConfig};
+    let dir = tempfile::tempdir().unwrap();
+    let ws = Workspace::open(WorkspaceConfig::new(dir.path().join("basket_scores")).unwrap()).unwrap();
+    let specs = [
+        ("c1", "选择题", Some(3.0), "<p>下列分解因式正确的是（　　）.</p><div class='options'><span>A. 甲</span><span>B. 乙</span><span>C. 丙</span><span>D. 丁</span></div>"),
+        ("c2", "选择题", None, "<p>若分式有意义，则字母的取值范围是（　　）.</p><div class='options'><span>A. 甲</span><span>B. 乙</span><span>C. 丙</span><span>D. 丁</span></div>"),
+        ("f1", "填空题", Some(3.0), "<p>已知关于分式方程的解为负数，则参数取值范围是________.</p>"),
+        ("f2", "填空题", None, "<p>分解因式的结果是________.</p>"),
+        ("s1", "解答题", Some(6.0), "<p>先化简，再求值.</p>"),
+        ("s2", "解答题", Some(8.0), "<p>证明两个三角形全等并求线段长度.</p>"),
+    ];
+    let mut ids = Vec::new();
+    for (i, (key, kind, src_score, html)) in specs.iter().enumerate() {
+        let mut q = json!({
+            "source_key": format!("bs-{key}"),
+            "number": (i + 1).to_string(),
+            "question_type": kind,
+            "stem_html": html,
+        });
+        if let Some(sc) = src_score {
+            q["score"] = json!(sc);
+        }
+        let saved = ws.question_insert(q).unwrap();
+        ids.push(saved["id"].as_i64().unwrap());
+    }
+    let items = json!([
+        {"question_id": ids[0], "score": 3, "score_source": "manual", "answer_space": 0},
+        {"question_id": ids[1], "score": 3, "score_source": "manual", "answer_space": 0},
+        {"question_id": ids[2], "score": 4, "score_source": "manual", "answer_space": 0},
+        {"question_id": ids[3], "score": 4, "score_source": "manual", "answer_space": 0},
+        {"question_id": ids[4], "score": 6, "score_source": "manual", "answer_space": 3},
+        {"question_id": ids[5], "score": 8, "score_source": "manual", "answer_space": 3}
+    ]);
+    let basket = ws
+        .basket_create(&json!({
+            "name": "分值测试卷",
+            "question_ids": ids,
+            "items": items,
+            "settings": {"include_scores": true, "answer_space": 3, "space_mode": "auto"}
+        }))
+        .unwrap();
+    let bid = basket["id"].as_i64().unwrap();
+
+    // 1. Scored export (include_scores = true)
+    let scored_req = ExportRequest {
+        source: ExportSource::Basket { basket_id: bid, draft: None },
+        format: ExportFormat::Docx,
+        teacher: false,
+        title: None,
+        settings: None,
+    };
+    let scored_in = ws.export_input(&scored_req).unwrap();
+    let scored_doc =
+        ExportDocument::from_prepared(&scored_in, &scored_in.questions, "test", &mut |_| panic!("no img"))
+            .unwrap();
+    let scored_xml = xml(&scored_doc);
+    assert!(scored_xml.contains("一、选择题（每题3分，共6分）"));
+    assert!(scored_xml.contains("二、填空题（每题4分，共8分）"));
+    assert!(scored_xml.contains("三、解答题（共14分）"));
+    assert!(!scored_xml.contains("（3分）"), "uniform choice score must stay in section heading only");
+    assert!(!scored_xml.contains("（4分）"), "uniform fill score must stay in section heading only");
+    assert!(scored_xml.contains("5. （6分）") && scored_xml.contains("6. （8分）"), "solution questions must print per-item marks");
+
+    // 2. Unscored export (include_scores = false)
+    let unscored_req = ExportRequest {
+        source: ExportSource::Basket { basket_id: bid, draft: None },
+        format: ExportFormat::Docx,
+        teacher: false,
+        title: None,
+        settings: Some(json!({"include_scores": false})),
+    };
+    let unscored_in = ws.export_input(&unscored_req).unwrap();
+    let unscored_doc =
+        ExportDocument::from_prepared(&unscored_in, &unscored_in.questions, "test", &mut |_| panic!("no img"))
+            .unwrap();
+    let unscored_xml = xml(&unscored_doc);
+    assert!(unscored_xml.contains("一、选择题") && !unscored_xml.contains("每题3分"));
+    assert!(unscored_xml.contains("二、填空题") && !unscored_xml.contains("每题4分"));
+    assert!(unscored_xml.contains("三、解答题") && !unscored_xml.contains("共14分"));
+    assert!(!unscored_xml.contains("（6分）") && !unscored_xml.contains("（8分）"));
+
+    if let Some(out_dir) = std::env::var_os("MATH_BANK_BASKET_SCORE_DOCX_DIR") {
+        let out_path = std::path::Path::new(&out_dir);
+        std::fs::create_dir_all(out_path).unwrap();
+        std::fs::write(out_path.join("basket_scored.docx"), docx_bytes(&scored_doc).unwrap()).unwrap();
+        std::fs::write(out_path.join("basket_unscored.docx"), docx_bytes(&unscored_doc).unwrap()).unwrap();
+    }
+}

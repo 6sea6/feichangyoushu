@@ -237,33 +237,6 @@ p {
   line-height: 1.9;
 }
 
-.sidebar-footer {
-  font-size: 10px;
-  color: #a0aaa3;
-  margin: 0 15px;
-}
-
-.dot {
-  display: inline-block;
-  background: #bdc5bf;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  margin-right: 6px;
-  vertical-align: middle;
-}
-
-.dot.online {
-  background: #70a881;
-}
-
-.sidebar-footer small {
-  display: block;
-  letter-spacing: 1.5px;
-  font-size: 8px;
-  margin-top: 12px;
-}
-
 .main {
   margin-left: 230px;
   flex: 1;

@@ -228,8 +228,8 @@ def _inline_node(node: ET.Element, defs: dict[str, ET.Element], parent_out: ET.E
         if ref is None:
             return
 
-        ux = _parse_float(node.attrib.get("x"))
-        uy = _parse_float(node.attrib.get("y"))
+        ux = _parse_float(node.attrib.get("x")) or 0.0
+        uy = _parse_float(node.attrib.get("y")) or 0.0
         xy_tf = f"translate({ux:g},{uy:g})" if (ux or uy) else None
         use_tf = _combine_transforms(node.attrib.get("transform"), xy_tf)
 
@@ -292,6 +292,8 @@ def flatten_tikz_svg(
     vb = root.attrib.get("viewBox") or root.attrib.get("viewbox")
     w_pt = _parse_float(root.attrib.get("width"))
     h_pt = _parse_float(root.attrib.get("height"))
+    vb_w = w_pt or 240.0
+    vb_h = h_pt or 180.0
     if vb:
         parts = [float(x) for x in re.split(r"[\s,]+", vb.strip()) if x]
         if len(parts) == 4:
@@ -301,8 +303,6 @@ def flatten_tikz_svg(
             if h_pt is None:
                 h_pt = vb_h
     else:
-        vb_w = w_pt or 240.0
-        vb_h = h_pt or 180.0
         vb = f"0 0 {vb_w:g} {vb_h:g}"
 
     # Convert XeLaTeX pt dimensions cleanly to CSS px while keeping proportional bounds

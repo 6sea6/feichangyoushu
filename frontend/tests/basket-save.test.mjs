@@ -7,7 +7,7 @@ const original = {
   id:7, name:'原卷', question_ids:[3,3], settings:{space_mode:'manual',default_score:5,answer_space:3},
   items:[{question_id:'3',score:2,answer_space:1,hint:'第一处'},{question_id:3,score:5,answer_space:4,notes:'第二处'}],
 };
-const question = {id:3,revision:1,stem_html:'<p>题目</p>',knowledge:[],methods:[]};
+const question = {id:3,revision:1,question_type:'选择题',stem_html:'<p>题目</p>',knowledge:[],methods:[]};
 
 async function fixture(t, sourceScore) {
   const baskets = new Map([[7,structuredClone(original)]]);
@@ -85,13 +85,50 @@ test('renaming, moving and removing repeated questions retain per-row scores and
   assert.equal(await page.getByRole('button',{name:'生成并下载'}).isDisabled(), true);
 });
 
-test('verified source score replaces ambiguous older basket defaults on screen', async t => {
-  const {page} = await fixture(t, 3);
+test('source exam score is not inherited or locked in basket until manually set', async t => {
+  const {page,writes,nextWrite} = await fixture(t, 3);
   await openBasket(page);
-  await page.getByLabel('第1题分值').and(page.locator('[readonly]')).waitFor();
+  const toggle = page.getByLabel('导出带分值');
+  assert.equal(await toggle.isChecked(), false);
+  const firstInput = page.getByLabel('第1题分值');
+  const secondInput = page.getByLabel('第2题分值');
+  assert.equal(await firstInput.inputValue(), '');
+  assert.equal(await secondInput.inputValue(), '');
+  assert.equal(await firstInput.getAttribute('readonly'), null);
+  assert.match(await page.locator('.basket-toolbar .inline-stats').innerText(), /不带分值/);
+  await firstInput.fill('4');
+  await secondInput.fill('6');
+  assert.equal(await toggle.isChecked(), true);
+  assert.match(await page.locator('.basket-toolbar .inline-stats').innerText(), /总分\s*10\s*分/);
+  const done = nextWrite('baskets_update');
+  await page.getByRole('button',{name:'保存题篮'}).click();
+  await done;
+  assert.equal(writes.at(-1).patch.settings.include_scores, true);
+  assert.deepEqual(
+    writes.at(-1).patch.items.map(({score,score_source}) => [score,score_source]),
+    [[4,'manual'],[6,'manual']],
+  );
+});
+
+test('include_scores toggle applies uniform section score and previews merged heading', async t => {
+  const {page,writes,nextWrite} = await fixture(t, 3);
+  await openBasket(page);
+  const toggle = page.getByLabel('导出带分值');
+  await toggle.check();
+  await page.getByLabel('选择题每题分值').fill('3');
   assert.equal(await page.getByLabel('第1题分值').inputValue(), '3');
   assert.equal(await page.getByLabel('第2题分值').inputValue(), '3');
-  assert.match(await page.locator('.basket-toolbar .inline-stats').innerText(), /总分\s*6\s*分/);
+  await page.getByText('一、选择题（每题3分，共6分）').waitFor();
+  await toggle.uncheck();
+  assert.match(await page.locator('.basket-toolbar .inline-stats').innerText(), /不带分值/);
+  const done = nextWrite('baskets_update');
+  await page.getByRole('button',{name:'保存题篮'}).click();
+  await done;
+  assert.equal(writes.at(-1).patch.settings.include_scores, false);
+  assert.deepEqual(
+    writes.at(-1).patch.items.map(({score,score_source}) => [score,score_source]),
+    [[3,'manual'],[3,'manual']],
+  );
 });
 
 test('save as targets the new copy and retains changes typed before its reply', async t => {

@@ -980,6 +980,442 @@ class TestManualCompareAndBlockedStateMachine(unittest.TestCase):
         self.assertFalse(_infer_need_draw(e, "选择题"))
         self.assertTrue(_infer_need_draw(e, "解答题"))
 
+    def test_auxiliary_line_and_multi_method_figure_rules_and_soft_warnings(self) -> None:
+        from answers import audit_answer_soft_warnings, strict_entries_for
+        from package_content import build_combined_answer_rules_doc, build_solve_jobs
+
+        # 1. Missing figure when geometry solution explicitly draws an auxiliary line
+        w_missing = audit_answer_soft_warnings(
+            '<div class="answer-key"><p>B</p></div>'
+            '<div class="answer-solution"><p>解：过点 B 作 BE ⊥ AC 于点 E，由等面积法得 BE = 9.6.</p><p>故选 B.</p></div>',
+            question_type="选择题",
+            stem_text="如图，在△ABC中，AB=AC=10，BC=12，AD是边BC上的高，求BM+MN的最小值.",
+        )
+        self.assertEqual([w["code"] for w in w_missing], ["auxiliary_line_missing_figure"])
+
+        # With <!--TIKZ:q9--> placeholder -> 0 warnings
+        w_with_fig = audit_answer_soft_warnings(
+            '<div class="answer-key"><p>B</p></div>'
+            '<div class="answer-solution"><p>解：如图，过点 B 作 BE ⊥ AC 于点 E.</p>'
+            '<div class="answer-figure"><!--TIKZ:q9--></div><p>故选 B.</p></div>',
+            question_type="选择题",
+            stem_text="如图，在△ABC中，AB=AC=10，BC=12，AD是边BC上的高，求BM+MN的最小值.",
+        )
+        self.assertEqual(w_with_fig, [])
+
+        # Ordinary geometry proof quoting given stem condition -> 0 warnings (no false positive)
+        w_given = audit_answer_soft_warnings(
+            '<div class="answer-solution"><p>证明：∵ 过点 E 作 EF ⊥ BC，∴ ∠BFE = 90°.</p></div>',
+            question_type="解答题",
+            stem_text="如图，过点 E 作 EF ⊥ BC，交 BC 的延长线于点 F，求证△ABC≌△BEF.",
+        )
+        self.assertEqual(w_given, [])
+
+        # Pure algebra multi-method (no auxiliary lines) -> 0 warnings
+        w_alg_multi = audit_answer_soft_warnings(
+            '<div class="answer-solution"><p>方法一：分离常数得 b/a = m + (3−6m)/a.</p>'
+            '<p>方法二：设 b/a = k，则 (k−m)a = 3−6m.</p></div>',
+            question_type="解答题",
+            stem_text="已知 ad=bc，若 b/a 是与 a 无关的定值，求 m 的值.",
+        )
+        self.assertEqual(w_alg_multi, [])
+
+        # 2. Multi-method geometry where 2 methods add auxiliary lines but share only 1 figure -> warns
+        html_two_methods_one_fig = (
+            '<div class="answer-solution">'
+            '<p>证明：方法一：延长 BC 至点 D，使 CD = BC，连接 AD.</p>'
+            '<div class="answer-figure"><!--TIKZ:q20_m1--></div>'
+            '<p>方法二：在 ∠ACB 内部作射线 CD 交 AB 于点 D，使 ∠BCD = ∠B.</p>'
+            '</div>'
+        )
+        w_shared = audit_answer_soft_warnings(
+            html_two_methods_one_fig,
+            question_type="解答题",
+            stem_text="如图，在Rt△ABC中，∠ACB=90°，若AB=2BC，求证∠BAC=30°.",
+        )
+        self.assertEqual([w["code"] for w in w_shared], ["multi_method_shared_auxiliary_figure"])
+
+        # Separate slots q20_m1 & q20_m2 -> 0 warnings
+        html_two_methods_two_figs = (
+            '<div class="answer-solution">'
+            '<p>证明：方法一：延长 BC 至点 D，使 CD = BC，连接 AD.</p>'
+            '<div class="answer-figure"><!--TIKZ:q20_m1--></div>'
+            '<p>方法二：在 ∠ACB 内部作射线 CD 交 AB 于点 D，使 ∠BCD = ∠B.</p>'
+            '<div class="answer-figure"><!--TIKZ:q20_m2--></div>'
+            '</div>'
+        )
+        self.assertEqual(
+            audit_answer_soft_warnings(
+                html_two_methods_two_figs,
+                question_type="解答题",
+                stem_text="如图，在Rt△ABC中，∠ACB=90°，若AB=2BC，求证∠BAC=30°.",
+            ),
+            [],
+        )
+
+        # 3. strict_entries_for accepts per-method stems with valid source scope="整题", rejects scope="方法一"
+        batch = {
+            "batch_id": "pkg_001_img",
+            "questions": [
+                {
+                    "qid": 20,
+                    "source_key": "k20",
+                    "question_type": "解答题",
+                    "scopes_hint": ["整题"],
+                    "need_draw": False,
+                    "readable_text": "如图，在Rt△ABC中，∠ACB=90°，若AB=2BC，求证∠BAC=30°.",
+                }
+            ],
+        }
+        valid_out = {
+            "batch_id": "pkg_001_img",
+            "answers": [{"qid": 20, "source_key": "k20", "answer_html": html_two_methods_two_figs}],
+            "figure_specs": [
+                {
+                    "qid": 20,
+                    "stem": "q20_m1",
+                    "slot": "q20_m1",
+                    "scope": "整题",
+                    "kind": "auxiliary",
+                    "role": "diagram",
+                    "complexity": "simple",
+                    "description": "方法一：延长 BC 至 D 使 CD=BC，虚线连 AD.",
+                },
+                {
+                    "qid": 20,
+                    "stem": "q20_m2",
+                    "slot": "q20_m2",
+                    "scope": "整题",
+                    "kind": "auxiliary",
+                    "role": "diagram",
+                    "complexity": "simple",
+                    "description": "方法二：在∠ACB内作虚线CD交AB于D，标等角弧.",
+                },
+            ],
+        }
+        rows, figs = strict_entries_for(batch, valid_out)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["soft_warnings"], [])
+        self.assertEqual([f["stem"] for f in figs], ["q20_m1", "q20_m2"])
+
+        bad_scope_out = json.loads(json.dumps(valid_out))
+        bad_scope_out["figure_specs"][0]["scope"] = "方法一"
+        with self.assertRaises(ValueError):
+            strict_entries_for(batch, bad_scope_out)
+
+        # 4. Combined rules doc & solve job prompt both carry the updated policy
+        d = _fresh_dir("solve_rules_policy")
+        q_md = d / "public/batches/pkg_001/questions.md"
+        q_md.parent.mkdir(parents=True, exist_ok=True)
+        q_md.write_text("# Q", encoding="utf-8")
+        (d / "batches").mkdir(parents=True, exist_ok=True)
+        (d / "batches/manifest.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "batch_id": "pkg_001",
+                        "count": 1,
+                        "qids": [20],
+                        "upload_files": [{"path": str(q_md), "sha256": "0" * 64}],
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+        rules_meta = build_combined_answer_rules_doc(d / "public/rules/combined.md")
+        rules_txt = Path(rules_meta["path"]).read_text(encoding="utf-8")
+        self.assertIn("克制且等价难度的一题多解", rules_txt)
+        self.assertIn("硬凑多解", rules_txt)
+        self.assertIn("涉及添加辅助线", rules_txt)
+        self.assertIn("q123_m1", rules_txt)
+
+        jobs = build_solve_jobs(work_dir=d)
+        self.assertEqual(len(jobs), 1)
+        self.assertIn("一题多解务必克制", jobs[0].prompt)
+        self.assertIn("涉及添加辅助线", jobs[0].prompt)
+        self.assertIn("q<qid>_m1", jobs[0].prompt)
+
+    def test_pack_pngs_for_job_flattens_rgba_on_white(self) -> None:
+        from PIL import Image
+        from package_edges import _pack_pngs_for_job
+
+        d = _fresh_dir("pack_pngs_rgba_white")
+        src_dir = d / "src"
+        src_dir.mkdir(parents=True, exist_ok=True)
+        labeled: list[tuple[str, Path]] = []
+        for idx in range(5):
+            # Transparent RGBA PNG whose transparent pixels have RGB=(0,0,0), A=0
+            im = Image.new("RGBA", (120, 80), (0, 0, 0, 0))
+            for x in range(40, 80):
+                im.putpixel((x, 40), (0, 0, 0, 255))
+            p = src_dir / f"diag_{idx}.png"
+            im.save(p, "PNG")
+            labeled.append((f"Q{idx}_fig", p))
+
+        attachments, locs = _pack_pngs_for_job(
+            labeled_pngs=labeled,
+            out_dir=d / "out",
+            max_attachments=2,  # forces 2x2 sheet packing
+        )
+        self.assertEqual(len(attachments), 2)
+        self.assertEqual(locs["Q0_fig"], "SHEET_01.png[TL]")
+        with Image.open(attachments[0]["path"]) as sheet:
+            # Sample inside the pasted TL image area (where transparent pixels landed)
+            self.assertEqual(sheet.mode, "RGB")
+            px = sheet.getpixel((400, 42 + 280 - 20))
+            self.assertEqual(px, (255, 255, 255))
+
+    def test_shared_web_runner_workers_default_session_reuse_and_cached_skip(self) -> None:
+        from common import digest
+        from run_package_v2 import DEFAULT_WEB_WORKERS, _SharedWebRunner, build_parser
+        from web_runner import TransportJob
+
+        ap = build_parser()
+        args_run = ap.parse_args(["run", "--batch-dir", "F:/tmp/x"])
+        self.assertEqual(args_run.workers, DEFAULT_WEB_WORKERS)
+        self.assertEqual(args_run.workers, 3)
+        args_res = ap.parse_args(["resume", "--batch-dir", "F:/tmp/x", "--workers", "4"])
+        self.assertEqual(args_res.workers, 4)
+
+        d = _fresh_dir("shared_web_runner_reuse")
+        pub = d / "public"
+        pub.mkdir(parents=True, exist_ok=True)
+        f = pub / "pkt.md"
+        f.write_text("# pkt", encoding="utf-8")
+        f_sha = digest(f)
+
+        def make_job(stage: str, jid: str) -> TransportJob:
+            return TransportJob(
+                job_id=jid,
+                stage=stage,
+                input_sha256=f"sha_{stage}_{jid}",
+                model="gemini-neon-task",
+                prompt=f"prompt {jid}",
+                files=[{"path": str(f.resolve()), "sha256": f_sha}],
+            )
+
+        calls: list[str] = []
+        inflight: set[str] = set()
+        polls: dict[str, int] = {}
+        max_inflight = 0
+        seq = 0
+
+        def fake_tool(name: str, args: dict) -> dict:
+            nonlocal seq, max_inflight
+            calls.append(name)
+            if name == "gemini_list_task_models":
+                return {"models": ["gemini-neon-task"], "usable": True}
+            if name == "gemini_run_task":
+                # Multi-worker mode submits with wait_seconds=0
+                self.assertEqual(args["wait_seconds"], 0)
+                seq += 1
+                tid = f"t_{seq}"
+                inflight.add(tid)
+                polls[tid] = 0
+                max_inflight = max(max_inflight, len(inflight))
+                return {"status": "running", "task_id": tid}
+            if name == "gemini_task_result":
+                tid = args["task_id"]
+                polls[tid] += 1
+                if polls[tid] < 2:
+                    return {"status": "running", "task_id": tid}
+                inflight.discard(tid)
+                return {"status": "succeeded", "task_id": tid, "text": json.dumps({"ok": tid})}
+            raise AssertionError(f"Unexpected tool {name}")
+
+        jobs_root = d / "private/jobs"
+        with _SharedWebRunner(lock_path=d / "g.lock", workers=3, tool_caller=fake_tool) as runner:
+            out1 = runner.run_jobs(
+                [make_job("classify", f"cls_{i}") for i in range(1, 5)],
+                jobs_root=jobs_root,
+                allowed_roots=[pub],
+            )
+            out2 = runner.run_jobs(
+                [make_job("edges_a", f"ea_{i}") for i in range(1, 4)],
+                jobs_root=jobs_root,
+                allowed_roots=[pub],
+            )
+            self.assertEqual(len(out1), 4)
+            self.assertEqual(len(out2), 3)
+            # Single persistent session across both stages => preflight only ran ONCE!
+            self.assertEqual(calls.count("gemini_list_task_models"), 1)
+            self.assertGreaterEqual(max_inflight, 2)
+
+        # Fully cached re-run must not open MCP session or call preflight at all.
+        calls.clear()
+        with _SharedWebRunner(lock_path=d / "g.lock", workers=3, tool_caller=fake_tool) as runner2:
+            out_cached = runner2.run_jobs(
+                [make_job("classify", f"cls_{i}") for i in range(1, 5)],
+                jobs_root=jobs_root,
+                allowed_roots=[pub],
+            )
+            self.assertEqual(len(out_cached), 4)
+            self.assertEqual(calls, [])
+
+    def test_solve_classify_2x2_sheet_packing_and_edges_hub_clustering(self) -> None:
+        from PIL import Image
+        from common import digest
+        from package_content import build_classify_jobs
+        from package_edges import build_edge_jobs
+        from prepare_package_batch import prepare_batch
+
+        d = _fresh_dir("pack_sheets_and_hub_cluster")
+        ws = d / "ws"
+        assets_dir = ws / "assets"
+        assets_dir.mkdir(parents=True, exist_ok=True)
+
+        # Create 12 distinct small PNG assets so 12 questions (with 1-2 figs each) exceed single-attachment limit 7/8.
+        entries = []
+        ready_answers = []
+        exp_by_id = {}
+        for idx in range(1, 13):
+            img_paths = []
+            asset_hashes = {}
+            html_imgs = []
+            for sub in range(2 if idx <= 6 else 1):
+                fname = f"q{idx}_f{sub}.png"
+                p = assets_dir / fname
+                im = Image.new("RGB", (100, 80), "white")
+                im.putpixel((10 + idx, 10 + sub), (0, 0, 0))
+                im.save(p, "PNG")
+                sha = digest(p)
+                asset_hashes[f"assets/{fname}"] = sha
+                img_paths.append(str(p.resolve()))
+                html_imgs.append(f'<img src="assets/{fname}" alt="图{sub + 1}"/>')
+            sk = f"course:t:q{idx}"
+            ent = {
+                "id": 100 + idx,
+                "source_key": sk,
+                "expected_revision": 1,
+                "profile_revision": 1,
+                "content_digest": f"{idx:064x}",
+                "asset_hashes": asset_hashes,
+                "answer_digest": f"{0:064x}",
+                "question_type": "解答题",
+                "source_semantic_text": f"题目 {idx}",
+                "pages": [{"html": f"<p>第{idx}题</p>" + "".join(html_imgs)}],
+            }
+            entries.append(ent)
+            exp_by_id[100 + idx] = ent
+            ready_answers.append(
+                {
+                    "qid": 100 + idx,
+                    "source_key": sk,
+                    "question_type": "解答题",
+                    "chapter": "八上",
+                    "lesson": "测试",
+                    "answer_html": '<div class="answer-solution"><p>解：略.</p></div>',
+                    "approved_images": img_paths,
+                }
+            )
+        # Also add 4 pure-text questions to verify text/img separation.
+        for idx in range(13, 17):
+            sk = f"course:t:q{idx}"
+            ent = {
+                "id": 100 + idx,
+                "source_key": sk,
+                "expected_revision": 1,
+                "profile_revision": 1,
+                "content_digest": f"{idx:064x}",
+                "asset_hashes": {},
+                "answer_digest": f"{0:064x}",
+                "question_type": "选择题",
+                "source_semantic_text": f"文字题 {idx}",
+                "pages": [{"html": f"<p>文字题{idx}</p>"}],
+            }
+            entries.append(ent)
+            exp_by_id[100 + idx] = ent
+            ready_answers.append(
+                {
+                    "qid": 100 + idx,
+                    "source_key": sk,
+                    "question_type": "选择题",
+                    "chapter": "八上",
+                    "lesson": "测试",
+                    "answer_html": '<div class="answer-key">A</div><div class="answer-solution"><p>故选 A.</p></div>',
+                    "approved_images": [],
+                }
+            )
+
+        export_path = d / "exported.json"
+        export_path.write_text(
+            json.dumps({"format": "math-bank-retrieval-input", "entries": entries}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        summary = prepare_batch(export_json=export_path, work_dir=d / "solve_work", data_dir=ws)
+        # 4 text -> 1 text batch; 12 img (18 figs total) -> 2 img batches (8 + 4) instead of 3-4!
+        self.assertEqual(summary["batch_count"], 3)
+        manifest = json.loads((d / "solve_work/batches/manifest.json").read_text(encoding="utf-8"))
+        # First img batch has 8 questions (14 figs) packed into 4 2x2 SHEET_*.png files (< 7 slots)
+        img_b1 = manifest[1]
+        self.assertEqual(img_b1["count"], 8)
+        self.assertLessEqual(img_b1["n_images"], 7)
+        self.assertTrue(any(Path(u["path"]).name.startswith("SHEET_") for u in img_b1["upload_files"]))
+
+        # Classify jobs: 12 img (18 figs) + 4 text -> optimal tail merge packs into 2 batches (8 + 8) saving 1 Gemini call!
+        curr = {"nodes_sha256": "0" * 64, "count": 1, "valid_ids": ["pep:8a:14.2"], "hierarchy": [{"id": "pep:8a:14.2", "volume": "8a", "kind": "sec", "path_zh": "全等"}]}
+        cls_jobs = build_classify_jobs(
+            work_dir=d / "cls_work",
+            ready_answers=ready_answers,
+            exp_by_id=exp_by_id,
+            curriculum_info=curr,
+            tikz_pngs_by_key={},
+        )
+        self.assertEqual(len(cls_jobs), 2)
+        self.assertTrue(all(len(j.files) <= 10 for j in cls_jobs))
+        self.assertTrue(any(Path(f["path"]).name.startswith("SHEET_") for f in cls_jobs[0].files))
+        # Tiny mixed package (2 text + 1 img) also stays in a single cls_001 batch
+        tiny_cls = build_classify_jobs(
+            work_dir=d / "cls_tiny",
+            ready_answers=[ready_answers[12], ready_answers[0], ready_answers[13]],
+            exp_by_id=exp_by_id,
+            curriculum_info=curr,
+            tikz_pngs_by_key={},
+        )
+        self.assertEqual(len(tiny_cls), 1)
+        self.assertEqual(tiny_cls[0].job_id, "cls_001")
+
+        # Edges hub clustering: 2 new targets hit by 10 old sources in scattered order -> grouped by target_key!
+        docs_by_key = {}
+        q_by_key = {}
+        prof_by_key = {}
+        drafts_by_key = {}
+        for idx, ent in enumerate(entries[:12], 1):
+            sk = ent["source_key"]
+            docs_by_key[sk] = {
+                "id": ent["id"],
+                "source_key": sk,
+                "domain": "geometry",
+                "curriculum_nodes": ["pep:8a:14.2"],
+                "content_digest": ent["content_digest"],
+                "asset_hashes": ent["asset_hashes"],
+                "approved_images": [str((assets_dir / Path(k).name).resolve()) for k in ent["asset_hashes"]],
+            }
+            q_by_key[sk] = ent
+            prof_by_key[sk] = {"parts": [{"scope": "整题", "goal": "prove", "model_id": "congruence_direct"}]}
+            drafts_by_key[sk] = {"draft": {"html": "<p>解：略.</p>"}}
+        # Interleave O -> N pairs alternating targets q1 and q2
+        scattered_plan_b = []
+        for o_i in range(3, 13):
+            for t_i in (1, 2):
+                scattered_plan_b.append({"source_key": f"course:t:q{o_i}", "target_key": f"course:t:q{t_i}"})
+        edge_jobs = build_edge_jobs(
+            work_dir=d / "edge_work",
+            stage_name="edges_b",
+            planned_items=scattered_plan_b,
+            docs_by_key=docs_by_key,
+            questions_by_key=q_by_key,
+            drafts_by_key=drafts_by_key,
+            profiles_by_key=prof_by_key,
+            img_pairs_per_job=10,
+        )
+        self.assertEqual(len(edge_jobs), 2)
+        # First batch should hold ALL 10 pairs targeting q1; second batch ALL 10 targeting q2!
+        t_batch0 = {tk for _, tk in edge_jobs[0].metadata["expected_pairs"]}
+        t_batch1 = {tk for _, tk in edge_jobs[1].metadata["expected_pairs"]}
+        self.assertEqual(t_batch0, {"course:t:q1"})
+        self.assertEqual(t_batch1, {"course:t:q2"})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

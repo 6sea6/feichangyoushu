@@ -205,6 +205,11 @@ pub(crate) fn normalize_basket(
         return Err(invalid("答题空间模式无效"));
     }
     crate::answer_slots::enabled(&settings)?;
+    if let Some(value) = settings.get("include_scores") {
+        if !value.is_null() && !value.is_boolean() {
+            return Err(invalid("导出分值选项必须为布尔值"));
+        }
+    }
     if let Some(value) = settings.get("default_score") {
         settings["default_score"] = score(value)?;
     }
@@ -380,10 +385,12 @@ fn frozen_questions_internal(
         };
         if matches!(view, BasketQuestionView::Export) {
             question["_print_source_answer_space"] = question["answer_space"].clone();
-            question["_print_source_score"] = question["score"].clone();
-            if question["_print_source_score"].is_null() && item["score_source"] == "manual" {
-                question["_print_source_score"] = item["score"].clone();
-            }
+            question["_print_source_score"] =
+                if item.get("score_source").and_then(Value::as_str) == Some("manual") {
+                    item.get("score").cloned().unwrap_or(Value::Null)
+                } else {
+                    Value::Null
+                };
         }
         if let Some(value) = item.get("score") {
             question["score"] = value.clone();
@@ -415,7 +422,10 @@ fn mistake_with_question(connection: &Connection, record: Value) -> Result<Value
             .get("question_id")
             .ok_or_else(|| invalid("错题记录缺少question_id"))?,
     )?;
-    let question = question_record(connection, identity)?;
+    let mut question = question_record(connection, identity)?;
+    let sk = question["source_key"].as_str().unwrap_or("");
+    question["preview_models"] =
+        json!(crate::projection::preview_models_for_source_key(connection, sk)?);
     Ok(attach_question_to_mistake(record, question, false))
 }
 

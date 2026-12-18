@@ -4,7 +4,7 @@ import { commands } from "../../service";
 import { useQuestionCards, type QuestionStore } from "../../shared/useQuestionCards";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, LoaderCircle, Plus, Search, X } from "lucide-react";
-import type { Question, Meta } from "../../shared/types";
+import type { Question, Meta, SearchSuggestion } from "../../shared/types";
 import {
   QUESTION_PAGE_SIZE,
   Button,
@@ -54,11 +54,14 @@ export function Library({
   const [libraryView, setLibraryView] = useState<"questions" | "catalog">("questions");
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [activeSuggest, setActiveSuggest] = useState(-1);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const [filters, setFilters] = useState<Record<string, string>>({
     question_type: "",
     chapter: "",
     lesson: "",
-    knowledge: "", curriculum_node: "",
+    curriculum_node: "",
     method: "",
     difficulty: "",
   });
@@ -69,7 +72,8 @@ export function Library({
     total: number;
     page: number;
     page_size: number;
-  }>({ items: [], total: 0, page: 1, page_size: QUESTION_PAGE_SIZE });
+    suggestions?: SearchSuggestion[];
+  }>({ items: [], total: 0, page: 1, page_size: QUESTION_PAGE_SIZE, suggestions: [] });
   const [hydratedCount, setHydratedCount] = useState(4);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -112,9 +116,34 @@ export function Library({
     const t = setTimeout(() => {
       setQuery(q);
       setPage(1);
-    }, 300);
+    }, 180);
     return () => clearTimeout(t);
   }, [q, query]);
+  useEffect(() => {
+    if (!suggestOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target as Node)) {
+        setSuggestOpen(false);
+        setActiveSuggest(-1);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [suggestOpen]);
+  const suggestions = q.trim() ? (data.suggestions ?? []) : [];
+  useEffect(() => {
+    setActiveSuggest(-1);
+  }, [query, suggestions.length]);
+  const applySuggestion = (item: SearchSuggestion) => {
+    const trimmedEnd = q.trimEnd();
+    const lastSpace = Math.max(trimmedEnd.lastIndexOf(" "), trimmedEnd.lastIndexOf("\u3000"));
+    const next = lastSpace >= 0 ? `${trimmedEnd.slice(0, lastSpace + 1)}${item.label}` : item.label;
+    setQ(next);
+    setQuery(next);
+    setPage(1);
+    setSuggestOpen(false);
+    setActiveSuggest(-1);
+  };
   useEffect(() => {
     const last = loadedRequest.current;
     if (!listVisible) return;
@@ -220,18 +249,85 @@ export function Library({
         <>
           <section className="filter-panel compact-filters">
             <div className="primary-filters">
-              <div className="search-input">
+              <div className="search-input" ref={searchBoxRef}>
                 <Search size={18} />
                 <input
                   aria-label="搜索题目"
+                  aria-expanded={suggestOpen && suggestions.length > 0}
+                  aria-autocomplete="list"
                   value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  placeholder="搜索题号、题干或关键词"
+                  onFocus={() => { if (q.trim()) setSuggestOpen(true); }}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setQ(next);
+                    setSuggestOpen(next.trim().length > 0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (!suggestOpen || !suggestions.length) return;
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setActiveSuggest((i) => (i + 1) % suggestions.length);
+                    } else if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setActiveSuggest((i) => (i <= 0 ? suggestions.length - 1 : i - 1));
+                    } else if (e.key === "Enter" && activeSuggest >= 0 && suggestions[activeSuggest]) {
+                      e.preventDefault();
+                      applySuggestion(suggestions[activeSuggest]);
+                    } else if (e.key === "Escape") {
+                      setSuggestOpen(false);
+                      setActiveSuggest(-1);
+                    }
+                  }}
+                  placeholder="搜索题号、教材节名、模型或俗称"
                 />
                 {q && (
-                  <button aria-label="清空搜索" onClick={() => setQ("")}>
+                  <button
+                    aria-label="清空搜索"
+                    onClick={() => {
+                      setQ("");
+                      setQuery("");
+                      setPage(1);
+                      setSuggestOpen(false);
+                      setActiveSuggest(-1);
+                    }}
+                  >
                     <X size={16} />
                   </button>
+                )}
+                {suggestOpen && suggestions.length > 0 && (
+                  <div className="search-suggestions" role="listbox" aria-label="搜索建议">
+                    {suggestions.map((item, idx) => {
+                      const hint = item.matched_alias
+                        ? `俗称：${item.matched_alias}`
+                        : item.match_kind === "typo"
+                          ? "纠错匹配"
+                          : item.match_kind === "fuzzy"
+                            ? "略写匹配"
+                            : "";
+                      return (
+                        <button
+                          key={`${item.kind}:${item.id}`}
+                          type="button"
+                          role="option"
+                          aria-selected={idx === activeSuggest}
+                          className={cx("search-suggestion-item", idx === activeSuggest && "active")}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            applySuggestion(item);
+                          }}
+                        >
+                          <span className={cx("search-suggestion-kind", item.kind)}>
+                            {item.kind === "model" ? "模型" : "教材"}
+                          </span>
+                          <span className="search-suggestion-text">
+                            <span className="search-suggestion-display">{item.display}</span>
+                            {hint && <span className="search-suggestion-hint">{hint}</span>}
+                          </span>
+                          <span className="search-suggestion-count">{item.count} 题</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
               <Select
@@ -262,11 +358,10 @@ export function Library({
               <details className="more-filters">
                 <summary>
                   更多筛选
-                  {[filters.knowledge, filters.chapter, filters.lesson, filters.method].filter(Boolean).length > 0 &&
+                  {[filters.chapter, filters.lesson, filters.method].filter(Boolean).length > 0 &&
                     " · 已启用"}
                 </summary>
                 <div className="filter-row">
-                  <Select value={filters.knowledge} onChange={v=>filter("knowledge",v)} options={meta.knowledge} placeholder="旧知识点（兼容）"/>
                   <Select
                     value={filters.chapter}
                     onChange={(v) => filter("chapter", v)}
@@ -295,7 +390,7 @@ export function Library({
                       question_type: "",
                       chapter: "",
                       lesson: "",
-                      knowledge: "", curriculum_node: "",
+                      curriculum_node: "",
                       method: "",
                       difficulty: "",
                     });
@@ -330,7 +425,7 @@ export function Library({
               detail={
                 query || active
                   ? "试试更简短的关键词，或调整筛选条件。"
-                  : "导入课程 ZIP 数据包，再标注知识点与答案。"
+                  : "导入课程 ZIP 数据包，再完善教材归位与答案。"
               }
             />
           ) : (
@@ -368,9 +463,9 @@ export function Library({
                     ) : (
                       <div className="basket-question-preview" style={{ minHeight: 96 }} />
                     )}
-                    {question.knowledge?.length > 0 && (
+                    {!!question.preview_models?.length && (
                       <div className="card-tags">
-                        <Tags values={question.knowledge} />
+                        <Tags values={question.preview_models} />
                       </div>
                     )}
                   </article>

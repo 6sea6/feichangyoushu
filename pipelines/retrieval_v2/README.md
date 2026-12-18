@@ -13,16 +13,16 @@ python -B run_package_v2.py plan --mode package --zip <绝对课程.zip> --batch
 # 2. 存量课程仅补双向推荐边（如 g8-term1-week15 25 题，绝不改写题目/profile/草稿）
 python -B run_package_v2.py plan --mode edges-only --course-id g8-term1-week15 --batch-dir <F盘独立目录>
 
-# 3. 执行与续跑（默认离线 replay；联网推理须显式传 --provider web --web-scope new,old,ref）
-python -B run_package_v2.py run --batch-dir <目录> --provider replay --replay-dir <回放目录> [--local-compare-only] [--require-reference-resolution] [--until <阶段>]
+# 3. 执行与续跑（默认离线 replay；联网推理须显式传 --provider web --web-scope new,old,ref，默认 --workers 3 并发且跨阶段复用单 MCP 会话）
+python -B run_package_v2.py run --batch-dir <目录> --provider replay --replay-dir <回放目录> [--workers 3] [--local-compare-only] [--require-reference-resolution] [--until <阶段>]
 python -B run_package_v2.py approve-figures --batch-dir <目录> --review <逐图审批patch.json>
-python -B run_package_v2.py resume --batch-dir <目录> [--ack-blocked <event_id>] [--manual-compare <manual_compare.json>]
+python -B run_package_v2.py resume --batch-dir <目录> [--workers 3] [--ack-blocked <event_id>] [--manual-compare <manual_compare.json>]
 python -B run_package_v2.py status --batch-dir <目录>
 python -B run_package_v2.py verify --batch-dir <目录>
 ```
 
 ### 核心契约与退出码
-- **模块架构（单向无环 DAG）**：`run_package_v2.py`（总控状态机）、`package_store.py`（隔离克隆、EXE 新鲜度/能力探针、UTF-16 命令行分块、只读 gzip/profile 读取、双次幂等导入）、`package_content.py`（盲解封存、白名单确定性对照与疑难二次核对、动态 333 节点/63 模型/14 锚点严校验分类）、`package_edges.py`（全库一次 `candidates --top-k 12` 拆分 `N→All`/`O→N`、保守对称镜像、概念防火墙与双文件边交付）、`web_runner.py`（延迟加载的网页传输适配器，共用 `.build/.gemini_web.lock`）。
+- **模块架构（单向无环 DAG）**：`run_package_v2.py`（总控状态机，默认 `--workers 3`、`1..6`，跨 `solve`/`verify`/`classify`/`edges_a`/`edges_b` 懒启动并复用同一 `WebGeminiTransport` 会话，全缓存命中时不启动浏览器）、`package_store.py`（隔离克隆、EXE 新鲜度/能力探针、UTF-16 命令行分块、只读 gzip/profile 读取、双次幂等导入）、`package_content.py`（盲解封存、白名单确定性对照与疑难二次核对、动态 333 节点/63 模型/14 锚点严校验分类，复用 2×2 拼图与小尾批最优合并）、`package_edges.py`（全库一次 `candidates --top-k 12` 拆分 `N→All`/`O→N`、全量网页端精判下的无损枢纽端点聚类、保守对称镜像、概念防火墙与双文件边交付）、`web_runner.py`（延迟加载的网页传输适配器，共用 `.build/.gemini_web.lock` 与 20s 上传错峰）。
 - **零导入副作用**：`import common` 不再自动创建 `qa/v2_full_2160/work/tmp` 或改写全局 `TEMP`；仅在显式调用 `init_runtime()` 或历史 `--wave` 入口时初始化。
 - **双边包交付（二选一导入）**：发布目录同时输出 `package_edges_v1.json`（全库双向增量 `N→N + N→O + O→N`，导入已含外部老题端点的同源库）、`package_edges_internal_v1.json`（仅包内子集，导入空白/独立库）及 `package_edges_dependencies.json`（外部端点依赖说明，非 Rust sidecar，禁止传给 `edges-import`）。
 - **单图哈希审批（20 退 2 保 18）**：每幅答案图按独立编译键 `C` 与审阅键 `V` 缓存与签收；修改并重编被退回的少量 `.tex` 不会失效其他已批图的审批。

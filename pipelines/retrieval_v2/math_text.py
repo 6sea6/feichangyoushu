@@ -99,25 +99,80 @@ class _TextExtractor(HTMLParser):
         super().__init__()
         self.out: list[str] = []
         self.skip = 0
+        self._stack: list[tuple[str, str, int, list[list[str]]]] = []
+        # Each stack frame: (tag, mode, depth_marker, buffers)
+        # modes: "normal" | "fraction" | "fraction_part" | "sup" | "sub"
+
+    def _emit(self, text: str) -> None:
+        for idx in range(len(self._stack) - 1, -1, -1):
+            _, mode, _, bufs = self._stack[idx]
+            if mode in ("fraction_part", "sup", "sub") and bufs:
+                bufs[-1].append(text)
+                return
+            if mode == "fraction":
+                return
+        self.out.append(text)
 
     def handle_starttag(self, tag: str, attrs) -> None:
         t = tag.lower()
         if t in ("script", "style"):
             self.skip += 1
-        elif self.skip == 0:
-            amap = dict(attrs)
-            if t == "span" and "blank" in (amap.get("class") or ""):
-                self.out.append(" ____ ")
-            elif t in BLOCK_TAGS:
-                self.out.append("\n")
+            return
+        if self.skip > 0:
+            return
+        amap = dict(attrs)
+        classes = set((amap.get("class") or "").split())
+        if t == "span" and "blank" in classes:
+            self._emit(" ____ ")
+            if t not in VOID_TAGS:
+                self._stack.append((t, "normal", 0, []))
+            return
+        if t == "span" and "fraction" in classes:
+            self._stack.append((t, "fraction", 0, []))
+            return
+        if self._stack and self._stack[-1][1] == "fraction" and t not in VOID_TAGS:
+            part_buf: list[str] = []
+            self._stack[-1][3].append(part_buf)
+            self._stack.append((t, "fraction_part", 0, [part_buf]))
+            return
+        if t in ("sup", "sub"):
+            self._stack.append((t, t, 0, [[]]))
+            return
+        if t in BLOCK_TAGS:
+            self._emit("\n")
+        if t not in VOID_TAGS:
+            self._stack.append((t, "normal", 0, []))
 
     def handle_endtag(self, tag: str) -> None:
-        if tag.lower() in ("script", "style") and self.skip > 0:
+        t = tag.lower()
+        if t in ("script", "style") and self.skip > 0:
             self.skip -= 1
+            return
+        if self.skip > 0 or not self._stack:
+            return
+        # Pop matching frame
+        for idx in range(len(self._stack) - 1, -1, -1):
+            if self._stack[idx][0] == t:
+                _, mode, _, bufs = self._stack.pop(idx)
+                if mode == "fraction":
+                    parts = ["".join(b).strip() for b in bufs]
+                    if len(parts) == 2:
+                        self._emit(f"({parts[0]})/({parts[1]})")
+                    else:
+                        self._emit("".join(parts))
+                elif mode == "sup":
+                    txt = "".join(bufs[0]).strip()
+                    if txt:
+                        self._emit(f"^{_group_script(txt)}")
+                elif mode == "sub":
+                    txt = "".join(bufs[0]).strip()
+                    if txt:
+                        self._emit(f"_{_group_script(txt)}")
+                return
 
     def handle_data(self, data: str) -> None:
         if self.skip == 0:
-            self.out.append(data)
+            self._emit(data)
 
 
 def html_to_readable(html: str) -> str:

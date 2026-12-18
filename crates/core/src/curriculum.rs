@@ -304,6 +304,44 @@ fn automatic(q: &Value) -> (Vec<String>, &'static str) {
     }
     (vec![], "unassigned")
 }
+fn retrieval_v2_nodes(db: &Connection, source_key: &str) -> Result<Vec<String>, CoreError> {
+    if source_key.is_empty() || !exists(db, "retrieval_profiles")? {
+        return Ok(vec![]);
+    }
+    let raw: Option<String> = db
+        .prepare_cached("SELECT payload FROM retrieval_profiles WHERE id=?")?
+        .query_row([source_key], |r| r.get(0))
+        .optional()?;
+    let Some(raw) = raw else {
+        return Ok(vec![]);
+    };
+    let Ok(stored) = serde_json::from_str::<Value>(&raw) else {
+        return Ok(vec![]);
+    };
+    let state = stored["state"].as_str().unwrap_or("");
+    let profile = &stored["profile"];
+    let status = profile["status"].as_str().unwrap_or("");
+    if state == "abstained" || status == "abstained" {
+        return Ok(vec![]);
+    }
+    let Some(nodes) = profile["curriculum_nodes"].as_array() else {
+        return Ok(vec![]);
+    };
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for id in nodes.iter().filter_map(Value::as_str) {
+        if !seen.insert(id) {
+            continue;
+        }
+        if seed()
+            .iter()
+            .any(|n| n.id == id && !matches!(n.kind.as_str(), "edition" | "volume"))
+        {
+            out.push(id.to_owned());
+        }
+    }
+    Ok(out)
+}
 pub(crate) fn effective(db: &Connection, q: &Value) -> Result<Value, CoreError> {
     let key = lesson_key(q);
     let source = q["source_key"].as_str().unwrap_or("");
@@ -311,13 +349,19 @@ pub(crate) fn effective(db: &Connection, q: &Value) -> Result<Value, CoreError> 
     let explicit = binding(db, "question", source)?;
     let (auto, origin) = automatic(q);
     let inherited = lesson.scopes.get("整题");
-    let base = inherited.cloned().unwrap_or(auto);
-    let mut placements = Vec::new();
-    let base_origin = if inherited.is_some() {
-        "lesson_confirmed"
+    let (base, base_origin) = if let Some(ids) = inherited {
+        (ids.clone(), "lesson_confirmed")
+    } else if !auto.is_empty() && origin != "chapter_range" {
+        (auto, origin)
     } else {
-        origin
+        let v2 = retrieval_v2_nodes(db, source)?;
+        if !v2.is_empty() {
+            (v2, "retrieval_v2")
+        } else {
+            (auto, origin)
+        }
     };
+    let mut placements = Vec::new();
     if !explicit.scopes.contains_key("整题") {
         for id in base {
             placements.push(json!({"node_id":id,"scope":"整题","origin":base_origin}));
@@ -454,6 +498,7 @@ impl Workspace {
                 r.reset,
             )?;
             project(&tx, t.id, &q)?;
+            crate::projection::refresh_search_text(&tx, Some(t.id))?;
         }
         bump_workspace_revision(&tx)?;
         bump_catalog_revision(&tx)?;
@@ -483,6 +528,7 @@ impl Workspace {
             let q = crate::workspace::decode_question(id, &p)?;
             if lesson_key(&q) == r.lesson_key {
                 project(&tx, id, &q)?;
+                crate::projection::refresh_search_text(&tx, Some(id))?;
                 count += 1;
             }
         }

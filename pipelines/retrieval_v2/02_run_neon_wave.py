@@ -35,7 +35,7 @@ def build_prompt(batch: dict) -> str:
         if has_imgs
         else "本批均为纯文字题，无题图附件。"
     )
-    draw_note = '严禁手写 <svg>。作图及辅助图按规则第4节在插图处放 <!--TIKZ:q实际题号-->，批次顶层 figure_specs 写 stem、qid、kind、description。详细描述几何构成及标注，供本机绘制。'
+    draw_note = '严禁手写 <svg>。凡作图题或几何解析（含选择/填空/解答）涉及添加辅助线，按规则第4节在插图处放 <!--TIKZ:q实际题号-->（多解法不同辅助线各自独立槽位如 q123_m1、q123_m2），批次顶层 figure_specs 写齐 stem、qid、scope（取源题分问）、kind、role、complexity、description；一题多解仅在难度与步骤相近且不超纲时提供，严禁硬凑。'
 
     sample_item = json.dumps(
         {

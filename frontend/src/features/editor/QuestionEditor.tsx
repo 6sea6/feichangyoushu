@@ -1,7 +1,6 @@
 import {SolutionDraftPanel,TeacherAnswerPreview,RecommendationFeedbackButtons,RelatedPractice} from '../retrieval/RetrievalControls';
 import {CurriculumBrowse,QuestionPlacement} from '../curriculum/CurriculumControls';
 import { useUnsavedChanges, coordinateUnsaved } from "../../unsavedChanges";
-import { EditorTermPicker } from "../taxonomy/TermPicker";
 import { Modal } from "../../Modal";
 import { useSaveOperation, mergeAcknowledged } from "../../draftSave";
 import { flushSync } from "react-dom";
@@ -69,6 +68,23 @@ export function QuestionEditor({
   const [mistakeState, setMistakeState] = useState<"idle" | "adding" | "added">("idle");
   const [recommendationRefresh, refreshRecommendations] = useState(0);
   const [recommendationStatus, setRecommendationStatus] = useState("");
+  const [modelLabels, setModelLabels] = useState<string[]>(() => question.preview_models ?? []);
+  useEffect(() => {
+    if (creating || question.id < 1) {
+      setModelLabels([]);
+      return;
+    }
+    const controller = new AbortController();
+    commands.retrieval_question({ id: question.id }, controller.signal).then(
+      (info) => {
+        if (!controller.signal.aborted && Array.isArray(info.model_labels)) {
+          setModelLabels(info.model_labels);
+        }
+      },
+      () => {},
+    );
+    return () => controller.abort();
+  }, [creating, question.id, question.revision, recommendationRefresh]);
   useEffect(
     () =>
       onQuestionsChanged((change) => {
@@ -155,7 +171,7 @@ export function QuestionEditor({
       <div className="detail-header">
         <div>
           <span className="eyebrow">QUESTION {String(question.id).padStart(4, "0")}</span>
-          <Tags values={draft.knowledge} />
+          <Tags values={modelLabels} />
         </div>
         <div className="detail-buttons">
           <Button className="primary" disabled={creating} onClick={() => onAdd(question.id)}>
@@ -260,16 +276,9 @@ export function QuestionEditor({
               <input value={draft[key] || ""} onChange={(e) => update(key, e.target.value)} />
             </Field>
           ))}
-          <details className="full"><summary>旧知识点与方法（兼容）</summary><div className="form-grid">
-          <Field label="知识点标签" hint="多个标签用逗号或顿号分隔">
-            <ListInput values={draft.knowledge || []} onChange={(v) => update("knowledge", v)} />
-          </Field>
           <Field label="解题方法" hint="多个方法用逗号或顿号分隔">
             <ListInput values={draft.methods || []} onChange={(v) => update("methods", v)} />
           </Field>
-          <EditorTermPicker facet="knowledge" values={draft.knowledge||[]} onChange={v=>update("knowledge",v)}/>
-          <EditorTermPicker facet="methods" values={draft.methods||[]} onChange={v=>update("methods",v)}/>
-          </div></details>
           {draft.pages?.length ? (
             draft.pages.map((p, i) => (
               <div className="full" key={p.id || i}>
@@ -362,7 +371,7 @@ export function QuestionEditor({
                 <BookOpen size={17} />
                 <div>
                   <b>查看题目 {r.id}</b>
-                  <Tags values={r.knowledge} />
+                  <Tags values={r.preview_models} />
                   <small className="recommendation-reason">
                     {r.original_scope && `${r.original_scope} → ${r.candidate_scope} · `}{r.recommendation_group} · {r.recommendation_tier && recommendationLabels[r.recommendation_tier]} · {r.recommendation_reason}
                   </small>

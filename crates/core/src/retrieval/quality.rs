@@ -234,9 +234,16 @@ fn labels_plain(plain:&str)->Vec<(String,usize,usize)> {
         if FIG_REF.is_match(prefix_clean){continue;}
         if c.get(1).is_none() && plain[m.end()..].split('\n').next().unwrap_or("").trim().is_empty() {continue;}
         let label=if let Some(n)=c.get(1){
-            let opt_prefix=prefix.trim_end_matches(['.','．','、',':','：',' ']);
-            if prefix.ends_with([')','）'])
-                || (opt_prefix.ends_with(|ch:char|('A'..='H').contains(&ch)) && prefix!=opt_prefix)
+            let line_prefix=plain[..m.start()].rsplit('\n').next().unwrap_or("").trim_end();
+            let opt_prefix=line_prefix.trim_end_matches(['.','．','、',':','：',' ']);
+            let is_option_item=line_prefix!=opt_prefix
+                && opt_prefix.ends_with(|ch:char|('A'..='H').contains(&ch))
+                && {
+                    let before=opt_prefix[..opt_prefix.len()-1].trim_end();
+                    before.is_empty() || before.ends_with([')','）',';','；'])
+                };
+            if line_prefix.ends_with([')','）'])
+                || is_option_item
                 || plain[m.end()..].split('\n').next().unwrap_or("").trim().is_empty()
             {continue;}
             parent=format!("第（{}）问",n.as_str());parent_start=m.end();parent.clone()
@@ -460,6 +467,8 @@ mod tests{
         assert!(choices(source,"<p>解：面积=5。选 D（已核对）。</p>").is_ok());
         assert!(choices("<p>取点E.连接F.证明G.</p>","<p>证明完成。</p>").is_ok());
         assert!(choices_by_scope("<p>（1）求值</p><p>A.1</p><p>B.2</p><p>（2）求值</p><p>A.3</p><p>B.4</p>","<p>（1）结果为2。选B。</p><p>（2）结果为3。选A。</p>").is_ok());
+        assert!(choices_by_scope("<p>（1）求值</p><p>A.1</p><p>B.2</p><p>（2）求值</p><p>A.3</p><p>B.4</p>","<p>（1）结果为2. 故选 B.</p><p>（2）结果为3. 故选 A.</p>").is_ok());
+        assert_eq!(leaves(&labels("<p>（1）证全等（SAS）</p><p>（2）过点 E 作垂线交 AB 于 F.</p><p>（3）求面积.</p>")),BTreeSet::from(["第（1）问".into(),"第（2）问".into(),"第（3）问".into()]));
         assert!(choices(source,"<p>解：边长=√5。</p><p>故选B。</p>").is_ok());
         assert!(close(number("(6)/(2)").unwrap(),3.));assert!(close(number("√(9)").unwrap(),3.));
         assert_eq!(number("AB=5"),None);assert_eq!(number("(2,3)"),None);

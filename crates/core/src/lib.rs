@@ -39,6 +39,7 @@ mod original_download;
 pub mod question_edit;
 mod question_record;
 mod projection;
+pub(crate) mod search;
 pub mod taxonomy;
 pub mod curriculum;
 pub mod geometry_evidence;
@@ -51,6 +52,7 @@ mod workspace;
 pub mod workspace_seed;
 
 pub use projection::{QuestionFilter, QuestionPage};
+pub use search::SearchSuggestion;
 pub use workspace::{CoreError, QuestionPatch, ReadOnlySnapshot, Workspace, WorkspaceConfig};
 
 pub const SEARCH_UNICODE_VERSION: &str = casefold_data::CASEFOLD_UNICODE_VERSION;

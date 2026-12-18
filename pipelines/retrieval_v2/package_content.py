@@ -22,11 +22,15 @@ import xml.etree.ElementTree as ET
 from answers import MARK, audit_answer_soft_warnings, strict_answer_sidecar, strict_entries_for
 from common import BINDINGS, PIPE, PROJECT, digest, payload, read, write
 from math_text import html_to_readable
-from prepare_package_batch import extract_ordered_page_assets, render_approved_assets_to_png
+from prepare_package_batch import (
+    extract_ordered_page_assets,
+    pack_labeled_pngs_for_job,
+    render_approved_assets_to_png,
+)
 from scopes import native_original_scopes
 from web_runner import MAX_ATTACHMENTS, TransportJob
 
-RULES_VERSION = "package_v2_2026_12_16_r2"
+RULES_VERSION = "package_v2_2026_12_17_r3"
 MODELS_SEED_PATH = PROJECT / "content/retrieval.models.seed.json"
 ANCHORS_SEED_PATH = PROJECT / "content/retrieval.anchors.seed.json"
 ANSWER_RULES_PATH = PIPE / "ANSWER_RULES_V2.md"
@@ -177,7 +181,8 @@ def build_combined_answer_rules_doc(dest: Path) -> dict[str, str]:
         "输出要求：仅返回一个严格 JSON 代码块，顶层结构为：",
         '```json\n{"batch_id":"...","answers":[{"qid":1,"source_key":"...","answer_html":"...","scope_conclusions":[{"scope":"整题","conclusion":"...","unit":"","conditions":"","self_check":"..."}],"self_check":{"verified":true,"method":"..."}}],"figure_specs":[]}\n```',
         "严禁在远端输出填写 `origin`、`verification`、`binding_mode`、`profile_revision`、`status`、`reasons`、`provenance`。",
-        "严禁手写 `<svg>`；每幅需画的图用唯一 `<!--TIKZ:q{qid}-->` 或 `<!--TIKZ:q{qid}_1-->` 占位，并在 `figure_specs[]` 写齐 `qid`、`stem`、`slot`、`scope`、`kind`、`description`、`role`、`complexity`（`role=composite` 必填 `panel_grid:{rows,columns}`）。",
+        "严禁手写 `<svg>`；凡作图题或几何解析涉及添加辅助线（含选择、填空、解答题），必须用唯一 `<!--TIKZ:q{qid}-->`、`<!--TIKZ:q{qid}_p1-->` 或多解法独立槽位 `<!--TIKZ:q{qid}_m1-->`/`<!--TIKZ:q{qid}_m2-->`/`<!--TIKZ:q{qid}_m3-->` 占位，并在 `figure_specs[]` 写齐 `qid`、`stem`、`slot`、`scope`（须取源题分问如 `整题`/`第（1）问`，勿写 `方法一`）、`kind`、`description`、`role`、`complexity`（`role=composite` 必填 `panel_grid:{rows,columns}`）。",
+        "一题多解须克制：仅当存在难度与步骤量相近、符合本学段课标的不同解法时才按需写 2~3 种（不限于 2 种），以 `<p>方法一：...</p>`、`<p>方法二：...</p>`、`<p>方法三：...</p>` 区分，严禁为普通计算、常规证明、常规选择/填空题硬凑绕远、繁琐或超纲的伪多解；不同辅助线解法各自配独立插图槽位。",
         "",
     ]
     if ANSWER_RULES_PATH.is_file():
@@ -220,8 +225,9 @@ def build_solve_jobs(
             f"3. 图形/标志辨析题必须按 `题图附件` 逐项核对所附 PNG 实图，严禁对干扰项主观断言题干未问的附加性质（如未逐笔核验外轮廓与内部全部笔画旋转 180° 完全重合前，严禁称其为“中心对称图形”；未问中心对称时直接写找不到对称轴）。\n"
             f"4. Presentation MathML 严格守规：括号整体幂次写 `<msup><mrow><mo>(</mo>...<mo>)</mo></mrow><mn>2</mn></msup>`（禁止把 `<msup>` 挂在孤立右括号 `)` 上）；方程组/全等条件组左单大括号必须带 `form=\"prefix\"`；递等式续行用 `<p class=\"calc-step\">`；句末统一英文实心点 `.`。\n"
             f"5. 分式方程（含含参及应用题）每问须另起独立 `<p>检验：...</p>` 显式核对最简公分母非零（`≠0`）与题意；实际应用题须以独立 `<p>答：...</p>` 结尾，严禁把 `∴` 结论并入 `检验：` 段；全页嵌套小问逐问作答，不要写“本草稿/AI生成”等话术。\n"
-            f"6. 需要作图或辅助线图时放 `<!--TIKZ:<stem>-->` 并在 `figure_specs[]` 写齐 `qid/stem/slot/scope/kind/description/role/complexity`（组合图必填 `panel_grid`），严禁手写 `<svg>`。\n"
-            f"7. 为每题填写 `scope_conclusions` 和 `self_check`；禁止输出 `origin/verification/status/provenance/reasons`。"
+            f"6. 一题多解务必克制：仅当某题/小问确有难度与步骤量相近且不超纲的不同解法时才按需列出 2~3 种（不限于 2 种），用独立段落 `方法一：`、`方法二：`、`方法三：` 等区分，严禁为普通计算、常规证明、常规选择/填空题硬凑绕远或伪多解；单一最优解最简洁的题保持一种解法即可。\n"
+            f"7. 凡作图题或几何题（含选择/填空/解答）解析中涉及添加辅助线，必须在对应位置放 `<!--TIKZ:<stem>-->` 并在 `figure_specs[]` 写齐 `qid/stem/slot/scope/kind/description/role/complexity`（组合图必填 `panel_grid`），严禁手写 `<svg>`；同一题不同辅助线解法须各自配独立槽位（如 `q<qid>_m1`、`q<qid>_m2`、`q<qid>_m3`），且 `scope` 严格取源题分问（`整题`/`第（N）问`，勿填 `方法一`）。\n"
+            f"8. 为每题填写 `scope_conclusions` 和 `self_check`；禁止输出 `origin/verification/status/provenance/reasons`。"
         )
         input_sha = canonical_json_sha256(
             {"stage": "solve", "batch_id": bid, "model": model, "prompt": prompt, "files": [f["sha256"] for f in files]}
@@ -1266,8 +1272,9 @@ def build_classify_jobs(
     tikz_pngs_by_key: dict[str, list[dict[str, Any]]],
     model: str = "gemini-neon-task",
     batch_size: int = 8,
+    text_batch_size: int = 12,
 ) -> list[TransportJob]:
-    """Pack dynamic classification jobs supporting multi-slot tikz_pngs[] within <= 10 attachments."""
+    """Pack dynamic classification jobs supporting multi-slot tikz_pngs[] & 2x2 grid sheets within <= 10 attachments."""
     if not ready_answers:
         return []
     work_dir = Path(work_dir).resolve()
@@ -1278,25 +1285,55 @@ def build_classify_jobs(
         dest=pub_cls / "classify_catalog_dynamic.md",
     )
 
-    # Reserve 2 attachments for catalog + packet.md -> max 8 images per job.
-    max_imgs = MAX_ATTACHMENTS - 2
-    groups: list[list[dict[str, Any]]] = []
-    cur: list[dict[str, Any]] = []
-    cur_imgs = 0
+    # Reserve 2 attachments for catalog + packet.md -> max 8 attachment slots (up to 32 figures via 2x2 sheets).
+    max_img_slots = MAX_ATTACHMENTS - 2
+    max_figs_per_job = max_img_slots * 4
+
+    text_answers: list[dict[str, Any]] = []
+    img_answers: list[dict[str, Any]] = []
+    img_counts: dict[str, int] = {}
     for a in ready_answers:
         sk = a["source_key"]
-        approved = list(a.get("approved_images") or [])
-        tikz_list = list(tikz_pngs_by_key.get(sk) or [])
-        n_img = len(approved) + len(tikz_list)
-        if n_img > max_imgs:
-            raise ValueError(f"{sk} has {n_img} classification images (approved + tikz_pngs) > limit {max_imgs}")
-        if cur and (len(cur) >= batch_size or cur_imgs + n_img > max_imgs):
-            groups.append(cur)
-            cur, cur_imgs = [], 0
-        cur.append(a)
-        cur_imgs += n_img
-    if cur:
-        groups.append(cur)
+        n_img = len(a.get("approved_images") or []) + len(tikz_pngs_by_key.get(sk) or [])
+        if n_img > max_figs_per_job:
+            raise ValueError(f"{sk} has {n_img} classification images (approved + tikz_pngs) > limit {max_figs_per_job}")
+        img_counts[sk] = n_img
+        if n_img == 0:
+            text_answers.append(a)
+        else:
+            img_answers.append(a)
+
+    def _pack_mixed(items: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+        out: list[list[dict[str, Any]]] = []
+        cur: list[dict[str, Any]] = []
+        cur_imgs = 0
+        for a in items:
+            n_img = img_counts[a["source_key"]]
+            if cur and (len(cur) >= batch_size or cur_imgs + n_img > max_figs_per_job):
+                out.append(cur)
+                cur, cur_imgs = [], 0
+            cur.append(a)
+            cur_imgs += n_img
+        if cur:
+            out.append(cur)
+        return out
+
+    t_cap = max(1, text_batch_size)
+    full_text_count = (len(text_answers) // t_cap) * t_cap
+    groups: list[list[dict[str, Any]]] = [
+        text_answers[i : i + t_cap] for i in range(0, full_text_count, t_cap)
+    ]
+    rem_text = text_answers[full_text_count:]
+    if not img_answers:
+        if rem_text:
+            groups.append(rem_text)
+    elif not rem_text:
+        groups.extend(_pack_mixed(img_answers))
+    else:
+        separate_tail = [rem_text] + _pack_mixed(img_answers)
+        tail_keys = {a["source_key"] for a in rem_text} | {a["source_key"] for a in img_answers}
+        merged_tail = _pack_mixed([a for a in ready_answers if a["source_key"] in tail_keys])
+        groups.extend(merged_tail if len(merged_tail) < len(separate_tail) else separate_tail)
 
     png_cache_dir = work_dir / "public/_img_png_cache"
     all_approved = [
@@ -1316,25 +1353,18 @@ def build_classify_jobs(
         jid = f"cls_{idx:03d}"
         j_pub_dir = pub_cls / jid
         j_pub_dir.mkdir(parents=True, exist_ok=True)
-        lines = [
-            f"# Retrieval V2 分类批次 {jid}（共 {len(grp)} 题）",
-            "请严格依据动态词表输出单个 JSON：`{\"batch_id\":\"...\",\"entries\":[{\"qid\":1,\"source_key\":\"...\",\"domain\":\"...\",\"curriculum_nodes\":[],\"status\":\"usable|needs_review|abstained\",\"reasons\":[],\"parts\":[{\"scope\":\"...\",\"goal\":\"...\",\"model_id\":\"...\",\"secondary_models\":[],\"solution_summary\":\"...\",\"anchors\":[],\"variants\":[],\"taxonomy_intents\":[]}]}]}`。",
-            "严禁篡改解答、严禁将多小问折叠成整题、严禁编造不在词表中的节点/模型/意图；无匹配教材节点时用 `[]` 并给具体 `reasons`。",
-            "务必核对所附 PNG 题图/答案图与人教版准确教材节次，切勿在 `solution_summary` 中写入未在实图核实的对称性或几何性质。",
-            "",
-        ]
-        attach_imgs: list[dict[str, str]] = []
-        seen_rendered: dict[str, dict[str, str]] = {}
+        labeled_pngs: list[tuple[str, Path]] = []
+        seen_rendered: dict[str, str] = {}
+        q_orig_keys: dict[int, list[tuple[str, str]]] = {}
+        q_ans_keys: dict[int, list[tuple[str, str]]] = {}
+
         for a in grp:
             qid = int(a["qid"])
             sk = a["source_key"]
             e = exp_by_id[qid]
-            scopes = native_original_scopes(e)
-            stem_read = html_to_readable("\n".join(p.get("html") or "" for p in e.get("pages") or []))
-            ans_read = html_to_readable(a.get("answer_html") or "")
             t_pngs = tikz_pngs_by_key.get(sk) or []
 
-            # Order approved images by page reading order and attach crisp labeled PNGs.
+            # Order approved images by page reading order and collect labeled PNGs.
             approved_by_name = {Path(p_str).name: Path(p_str).resolve() for p_str in (a.get("approved_images") or []) if Path(p_str).is_file()}
             ordered_rels = extract_ordered_page_assets(e.get("pages") or [], e.get("asset_hashes") or {})
             ordered_approved: list[tuple[str, Path]] = []
@@ -1350,32 +1380,64 @@ def build_classify_jobs(
                     used_names.add(rp.name)
                     ordered_approved.append((f"fig{len(ordered_approved) + 1}", rp))
 
-            q_img_refs: list[str] = []
+            orig_pairs: list[tuple[str, str]] = []
             for lbl, rp in ordered_approved:
                 rendered_p = png_map.get(str(rp), rp)
                 rkey = str(rendered_p.resolve())
                 if rkey not in seen_rendered:
                     safe_lbl = re.sub(r"[^A-Za-z0-9_.-]+", "_", lbl)[:24] or "fig"
-                    ext = rendered_p.suffix.lower() or ".png"
-                    dst_name = f"IMG_{len(attach_imgs) + 1:02d}_Q{qid}_{safe_lbl}{ext}"
-                    dst_p = j_pub_dir / dst_name
-                    dst_p.write_bytes(rendered_p.read_bytes())
-                    rec = {"path": str(dst_p.resolve()), "sha256": digest(dst_p), "name": dst_name}
-                    seen_rendered[rkey] = rec
-                    attach_imgs.append({"path": rec["path"], "sha256": rec["sha256"]})
-                q_img_refs.append(f"{lbl}={seen_rendered[rkey]['name']}")
+                    uniq = f"Q{qid}_{safe_lbl}"
+                    if uniq in {k for k, _ in labeled_pngs}:
+                        uniq = f"Q{qid}_{safe_lbl}_{len(labeled_pngs) + 1}"
+                    seen_rendered[rkey] = uniq
+                    labeled_pngs.append((uniq, rendered_p))
+                orig_pairs.append((lbl, seen_rendered[rkey]))
+            q_orig_keys[qid] = orig_pairs
 
-            ans_img_refs: list[str] = []
+            ans_pairs: list[tuple[str, str]] = []
             for t in t_pngs:
                 p = Path(t["path"]).resolve()
                 if p.is_file():
                     rkey = str(p)
                     if rkey not in seen_rendered:
-                        rec = {"path": str(p), "sha256": t.get("sha256") or digest(p), "name": p.name}
-                        seen_rendered[rkey] = rec
-                        attach_imgs.append({"path": rec["path"], "sha256": rec["sha256"]})
-                    ans_img_refs.append(f"{t['stem']}={seen_rendered[rkey]['name']}")
+                        safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(t.get("stem") or p.stem))[:28] or "ans"
+                        uniq = f"ANS_{safe_stem}"
+                        if uniq in {k for k, _ in labeled_pngs}:
+                            uniq = f"ANS_{safe_stem}_{len(labeled_pngs) + 1}"
+                        seen_rendered[rkey] = uniq
+                        labeled_pngs.append((uniq, p))
+                    ans_pairs.append((str(t["stem"]), seen_rendered[rkey]))
+            q_ans_keys[qid] = ans_pairs
 
+        attach_imgs, loc_by_label = pack_labeled_pngs_for_job(
+            labeled_pngs=labeled_pngs,
+            out_dir=j_pub_dir,
+            max_attachments=max_img_slots,
+        )
+        uses_grid_sheets = any(Path(item["path"]).name.startswith("SHEET_") for item in attach_imgs)
+
+        lines = [
+            f"# Retrieval V2 分类批次 {jid}（共 {len(grp)} 题）",
+            "请严格依据动态词表输出单个 JSON：`{\"batch_id\":\"...\",\"entries\":[{\"qid\":1,\"source_key\":\"...\",\"domain\":\"...\",\"curriculum_nodes\":[],\"status\":\"usable|needs_review|abstained\",\"reasons\":[],\"parts\":[{\"scope\":\"...\",\"goal\":\"...\",\"model_id\":\"...\",\"secondary_models\":[],\"solution_summary\":\"...\",\"anchors\":[],\"variants\":[],\"taxonomy_intents\":[]}]}]}`。",
+            "严禁篡改解答、严禁将多小问折叠成整题、严禁编造不在词表中的节点/模型/意图；无匹配教材节点时用 `[]` 并给具体 `reasons`。",
+            "若某分问含 `方法一`/`方法二` 等价多解，`model_id` 取主解法核心模型，`secondary_models` 可补充另一核心模型（同领域且互异、至多 2 个），`solution_summary` 简洁概括主要路线。",
+            "务必核对所附 PNG 题图/答案图与人教版准确教材节次，切勿在 `solution_summary` 中写入未在实图核实的对称性或几何性质。",
+            *(
+                ["本批题图/答案图已按 2×2 标注拼图 `SHEET_*.png` 打包，请严格按每题标注的象限 `[TL/TR/BL/BR]` 逐图核对。"]
+                if uses_grid_sheets
+                else []
+            ),
+            "",
+        ]
+        for a in grp:
+            qid = int(a["qid"])
+            sk = a["source_key"]
+            e = exp_by_id[qid]
+            scopes = native_original_scopes(e)
+            stem_read = html_to_readable("\n".join(p.get("html") or "" for p in e.get("pages") or []))
+            ans_read = html_to_readable(a.get("answer_html") or "")
+            q_img_refs = [f"{lbl}={loc_by_label[uniq]}" for lbl, uniq in q_orig_keys[qid] if uniq in loc_by_label]
+            ans_img_refs = [f"{stem}={loc_by_label[uniq]}" for stem, uniq in q_ans_keys[qid] if uniq in loc_by_label]
             lines.extend(
                 [
                     f"## Q{qid} | {a.get('question_type') or ''} | {sk}",
@@ -1390,8 +1452,9 @@ def build_classify_jobs(
         pkt = pub_cls / f"{jid}_packet.md"
         pkt.write_text("\n".join(lines), encoding="utf-8")
         files = [catalog_file, {"path": str(pkt.resolve()), "sha256": digest(pkt)}, *attach_imgs]
+        sheet_hint = "（本批附有 2×2 标注拼图 SHEET_*.png，请按象限核图）" if uses_grid_sheets else ""
         prompt = (
-            f"请根据附件《classify_catalog_dynamic.md》和《{pkt.name}》完成 {len(grp)} 道题的 Retrieval V2 分类，"
+            f"请根据附件《classify_catalog_dynamic.md》和《{pkt.name}》完成 {len(grp)} 道题的 Retrieval V2 分类{sheet_hint}，"
             f"返回单个严格 JSON 代码块，所有节点、模型、锚点、意图必须精确来自词表，每问显式提供 `taxonomy_intents` 数组。"
             f"请逐张核对所附 PNG 题图与准确教材节次（如最简二次根式归属 pep:8b:19.2），确保 `solution_summary` 严格忠实于实图与解答。"
         )

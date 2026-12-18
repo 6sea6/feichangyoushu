@@ -997,13 +997,18 @@ impl Workspace {
             let mut profile = p.clone();
             profile.solution_draft = None;
             // Keep source input for byte-semantic idempotence; draft authority is only in solution_drafts.
+            let q_row = question_by_source(&tx, &p.source_key)?;
             let stored = StoredProfile {
                 profile: profile.clone(),
                 state: p.status.clone(),
-                source_basis: Some(source_basis(&question_by_source(&tx,&p.source_key)?)),
-                canonical_digest: Some(content_digest(&question_by_source(&tx,&p.source_key)?,&self.config().assets_path())?.0),
+                source_basis: Some(source_basis(&q_row)),
+                canonical_digest: Some(content_digest(&q_row, &self.config().assets_path())?.0),
             };
             write(&tx, "retrieval_profiles", &p.source_key, &stored)?;
+            if let Some(qid) = q_row["id"].as_i64() {
+                crate::curriculum::project(&tx, qid, &q_row)?;
+                crate::projection::refresh_search_text(&tx, Some(qid))?;
+            }
             if let Some(draft) = &p.solution_draft {
                 let old = read::<StoredDraft>(&tx, "solution_drafts", &p.source_key)?;
                 if old
@@ -1050,8 +1055,12 @@ impl Workspace {
             if let Some(d) = draft.as_mut().filter(|d| d.state == "pending") { d.state = "stale".into(); }
         }
         let (digest, hashes) = content_digest(&q, &self.config().assets_path())?;
+        let model_labels = crate::projection::preview_models_for_source_key(
+            &db,
+            q["source_key"].as_str().unwrap_or(""),
+        )?;
         Ok(
-            json!({"id":id,"source_key":q["source_key"],"expected_revision":q["revision"],"content_digest":digest,"asset_hashes":hashes,"answer_digest":answer_digest(&q),"scopes":scopes(&q),"profile":profile,"draft":draft,"teacher_answer_html":effective_answer(&db,&q,&self.config().assets_path())?}),
+            json!({"id":id,"source_key":q["source_key"],"expected_revision":q["revision"],"content_digest":digest,"asset_hashes":hashes,"answer_digest":answer_digest(&q),"scopes":scopes(&q),"profile":profile,"draft":draft,"model_labels":model_labels,"teacher_answer_html":effective_answer(&db,&q,&self.config().assets_path())?}),
         )
     }
     pub fn retrieval_export(&self, ids: &[i64]) -> Result<Value, CoreError> {

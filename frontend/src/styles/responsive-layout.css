@@ -74,7 +74,7 @@
     padding: 0;
     justify-content: center;
   }
-  .brand>span:last-child,.workspace-label,.nav-item>span,.nav-item>b,.sidebar-note,.sidebar-footer {
+  .brand>span:last-child,.workspace-label,.nav-item>span,.nav-item>b,.sidebar-note {
     display: none;
   }
   .brand-icon {

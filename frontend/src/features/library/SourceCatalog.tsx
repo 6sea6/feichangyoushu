@@ -267,9 +267,9 @@ export function SourceCatalog({
                             onOpen={() => open(id)}
                           />
                           <BasketQuestionPreview question={question} flushTop flushBottom />
-                          {question.knowledge?.length > 0 && (
+                          {!!question.preview_models?.length && (
                             <div className="card-tags">
-                              <Tags values={question.knowledge} />
+                              <Tags values={question.preview_models} />
                             </div>
                           )}
                         </>

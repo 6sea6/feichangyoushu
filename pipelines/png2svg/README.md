@@ -1,16 +1,16 @@
 # PNG 题图复绘与审校
 
-输入原 PNG、完整题干 Markdown 和 TikZ 技能 Markdown。脚本以同一账号单进程多槽运行 Gemini 网页任务，逐轮复绘、编译、验图和独立审校。每次 Judge 从新会话开始，只在修正 JSON 格式时续传该审核会话。绘图与审校契约均内置 `v10_option_family_clean` 规则：
+输入原 PNG、完整题干 Markdown 和 TikZ 技能 Markdown。脚本以同一账号单进程多槽运行 Gemini 网页任务，逐轮复绘、编译、验图和独立审校。每次 Judge 从新会话开始，只在修正 JSON 格式时续传该审核会话。绘图与审校契约均内置 `v11_font_margin_calibrated` 规则：
 - 自动识别并拉平扫描倾斜、对齐多子图顶底与图名基线、规范 45° 均匀斜线与统一尺寸线出头；
-- 双向约束字号贴近原图 1:1（控制在原图字高的 90%–100%，严禁超过原图 100%，常规单图 14–16pt、宽多联图 17–20pt）；
+- 双向约束字号贴近原图 1:1（控制在原图字高的 90%–100%，严禁超过原图 100%；与 1 px 自动裁边对齐后起稿字号为：紧凑图 `4–6 cm` 用 `11–13 pt`、标准图 `6–8 cm` 用 `12–14 pt`、宽多联图 `10–14 cm` 用 `13–16 pt`）；`compare_png()` 仅在内存展示副本上同步裁剪原图纯白扫描外框（不修改磁盘原图），Judge 明确免罚 1 px 自动裁边外框；
 - 强制经 `unicode-math` + `latinmodern-math.otf` 将数字、数学字母及 Times New Roman 已覆盖的常用运算符/分隔符（`+ − = () [] / <> ± × ÷ ° ≤ ≥ ≠ ≈`）全部绑定真实 **Times New Roman**，仅全等 `≌`、斜平行 `∥`（Times New Roman 缺字且与项目 `fonts.rs` 保持一致）与中文使用宋体 `SimSun`（灰底需厚实笔画可用 `STZhongsong`），且本机 `tikz_compiler.py` 通过 `mutool info -F` 自动拦截匹配 CM、LMRoman、LMMath 等指定前缀的回退字体。
 
 ## 课程包双路线
 
-[produce_figures.py](D:/agent/skills/create-math-data-package/scripts/produce_figures.py) 的 `init-plan` 和 `run` 复用 `run_png2svg_loop.run_item`、编译器、账号锁和单会话客户端。课程包可选 `--engine local-ai` 和 `--review-mode human`。下文单独运行 SVG 的参数与目录限制保持不变。课程包默认网页版 Neon，SVG 只自动放行 PASS，非数学彩图用 `COLOR_CLARIFY_PROMPT` 原图清晰化，失败只重复同一指令。可用 `--color-judge` 独立审查，保留原有标点和细开口；后轮低分辨率图不得覆盖前轮。详见[双路线命令与审批](D:/agent/skills/create-math-data-package/references/workflow.md#图片)。
+[produce_figures.py](D:/agent/skills/create-math-data-package/scripts/produce_figures.py) 的 `init-plan` 和 `run` 复用 `run_png2svg_loop.run_item`、编译器、账号锁和单会话客户端。课程包可选 `--engine local-ai` 和 `--review-mode human`。下文单独运行 SVG 的参数与目录限制保持不变。课程包默认网页版 Neon，SVG 只自动放行 PASS，非数学彩图用 `COLOR_CLARIFY_PROMPT` 原图清晰化，失败只重复同一指令；纯黑白实墨书法艺术字/线稿在 `mode="color"` 下自动走本机零幻觉水平集高清化快路径（`local_monochrome_clarify` → 16 色 4-bit PNG，零网页调用，可在计划项中设 `"localClarify": false` 显式关闭）。可用 `--color-judge` 独立审查，保留原有标点和细开口；后轮低分辨率图不得覆盖前轮。详见[双路线命令与审批](D:/agent/skills/create-math-data-package/references/workflow.md#图片)。
 
 - 黑白数学图与彩色几何、网格、坐标、面积、拼图、户型、勾股树等默认走网页版 Neon `svg`。TikZ 全路径 SVG 用 xcolor 忠实保留彩线、箭头、点与均匀平填，黑白图不加色。
-- 非数学实景照片、3D 吉祥物、卡通漫画、水彩手绘插画、复杂渐变、金属或异形品牌图标默认走网页版 Neon `color` 零干预清晰化 → `prepare_candidate.py` 净白裁边 → `optimize_asset.py` WebP q=92。
+- 非数学实景照片、3D 吉祥物、卡通漫画、水彩手绘插画、复杂渐变、金属或异形品牌图标默认走网页版 Neon `color` 零干预清晰化 → `prepare_candidate.py` 净白裁边 → `optimize_asset.py` WebP q=92；纯黑白高对比艺术字/单色线稿自动走本机水平集高清化 → `prepare_candidate.py` → 16 色 4-bit PNG（不触发网页生成）。
 - 课程包 `produce_figures.py run --concurrency 3` 最多三槽。production_summary.json 的 concurrency_metrics 统计任务时间之和除以墙钟时间，包含等待及本地工作，不能单独证明网页生成重叠。查看 calls 的 first_active_at 和 last_active_at（Unix 秒）核对停止生成按钮的可见时间范围。
 
 ## 环境与路径

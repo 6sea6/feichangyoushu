@@ -90,6 +90,7 @@
 }
 
 .search-input {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -100,6 +101,94 @@
   flex: 1;
   max-width: 650px;
   color: #8fa088;
+}
+
+.search-suggestions {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  background: #ffffff;
+  border: 1px solid #dde6d8;
+  border-radius: 8px;
+  box-shadow: 0 10px 26px rgba(32, 48, 36, 0.11);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.search-suggestion-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px !important;
+  border-radius: 6px;
+  text-align: left;
+  color: #243328 !important;
+  background: transparent !important;
+  cursor: pointer;
+}
+
+.search-suggestion-item:hover,
+.search-suggestion-item.active {
+  background: #f1f6ee !important;
+}
+
+.search-suggestion-kind {
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.search-suggestion-kind.model {
+  background: #ebf4ec;
+  color: #2d6a3e;
+}
+
+.search-suggestion-kind.curriculum {
+  background: #eef2f7;
+  color: #36577a;
+}
+
+.search-suggestion-text {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+.search-suggestion-display {
+  font-size: 13px;
+  color: #1f2e24;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-suggestion-hint {
+  font-size: 11px;
+  color: #6b8170;
+  background: #f4f7f2;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.search-suggestion-count {
+  font-size: 11px;
+  color: #7c8d80;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .search-input input {

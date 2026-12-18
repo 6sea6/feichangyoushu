@@ -126,7 +126,22 @@ fn only_complete_catalog_papers_and_composed_baskets_emit_scored_sections() {
     assert!(heads(&loose.questions).is_empty() && loose.questions.iter().all(|q| q["score"].is_null()));
     let saved = workspace.basket_create(&json!({"question_ids":ids,"name":"手组试卷"})).unwrap();
     let basket = workspace.export_input(&request(ExportSource::Basket{basket_id:saved["id"].as_i64().unwrap(),draft:None})).unwrap();
-    assert_eq!(heads(&full.questions), heads(&basket.questions));
+    assert_eq!(heads(&basket.questions), ["一、选择题","二、填空题","三、解答题"]);
+    assert!(basket.questions.iter().all(|q| q["score"].is_null()));
+    let manual_basket = workspace.export_input(&request(ExportSource::Basket{
+        basket_id: saved["id"].as_i64().unwrap(),
+        draft: Some(json!({
+            "question_ids": ids,
+            "items": [
+                {"question_id": ids[0], "score": 8.5, "score_source": "manual", "answer_space": 3},
+                {"question_id": ids[1], "score": 3.0, "score_source": "manual", "answer_space": 3},
+                {"question_id": ids[2], "answer_space": 3},
+                {"question_id": ids[3], "score": 0.0, "score_source": "manual", "answer_space": 3},
+                {"question_id": ids[4], "score": 2.5, "score_source": "manual", "answer_space": 3}
+            ]
+        }))
+    })).unwrap();
+    assert_eq!(heads(&full.questions), heads(&manual_basket.questions));
     assert_eq!(workspace.basket_get(saved["id"].as_i64().unwrap()).unwrap()["question_ids"],json!(ids));
     let mut class = cat(ids.clone()); class.format = ExportFormat::Html;
     let class = workspace.export_input(&class).unwrap();
@@ -299,4 +314,153 @@ fn catalog_chunk_boundary_preserves_first_occurrence_and_missing_id(){
     assert_eq!(input.is_multi_file_download(),input.download_files().len()>1);
     ids.push(i64::MAX);
     assert!(matches!(resolve(ids),Err(CoreError::NotFound(i64::MAX))));
+}
+
+#[test]
+fn basket_does_not_inherit_source_exam_score_but_complete_catalog_exam_keeps_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace =
+        Workspace::open(WorkspaceConfig::new(directory.path().join("bank")).unwrap()).unwrap();
+    let exam_q = workspace
+        .question_insert(json!({
+            "source_key": "synthetic:exam-q1",
+            "number": "1",
+            "question_type": "填空题",
+            "score": 3,
+            "stem_html": "<p>已知关于x的分式方程的解为负数.</p>",
+            "catalog_path": [
+                {"id":"c1","kind":"course","title":"测评卷"},
+                {"id":"l1","kind":"lesson","title":"第18章测评卷"},
+                {"id":"s1","kind":"section","title":"填空题"}
+            ]
+        }))
+        .unwrap();
+    let practice_q = workspace
+        .question_insert(json!({
+            "source_key": "synthetic:practice-q2",
+            "number": "2",
+            "question_type": "填空题",
+            "stem_html": "<p>若关于x的方程的解为正数.</p>",
+            "catalog_path": [
+                {"id":"c2","kind":"course","title":"课时练习"},
+                {"id":"l2","kind":"lesson","title":"18.5 分式方程"},
+                {"id":"s2","kind":"section","title":"填空题"}
+            ]
+        }))
+        .unwrap();
+    let id1 = exam_q["id"].as_i64().unwrap();
+    let id2 = practice_q["id"].as_i64().unwrap();
+
+    // Mixed basket without manual scores must NOT inherit score=3 from exam_q.
+    let basket = workspace
+        .basket_create(&json!({"name": "专题巩固", "question_ids": [id1, id2]}))
+        .unwrap();
+    let bid = basket["id"].as_i64().unwrap();
+    let exported = workspace
+        .export_input(&request(ExportSource::Basket { basket_id: bid, draft: None }))
+        .unwrap();
+    assert!(exported.questions[0].get("score").is_none());
+    assert!(exported.questions[1].get("score").is_none());
+
+    // Explicit manual basket score overrides (even on a question that had source score=3).
+    let manual = workspace
+        .export_input(&request(ExportSource::Basket {
+            basket_id: bid,
+            draft: Some(json!({
+                "question_ids": [id1, id2],
+                "items": [
+                    {"question_id": id1, "score": 5, "score_source": "manual", "answer_space": 3},
+                    {"question_id": id2, "answer_space": 3}
+                ]
+            })),
+        }))
+        .unwrap();
+    assert_eq!(manual.questions[0]["score"].as_f64(), Some(5.0));
+    assert!(manual.questions[1].get("score").is_none());
+
+    // Complete original exam exported from Catalog STILL keeps its original score=3.
+    let complete_exam = workspace
+        .export_input(&request(ExportSource::Catalog { question_ids: vec![id1] }))
+        .unwrap();
+    assert_eq!(complete_exam.questions[0]["score"].as_f64(), Some(3.0));
+}
+
+#[test]
+fn basket_include_scores_toggle_and_uniform_section_headings() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace =
+        Workspace::open(WorkspaceConfig::new(directory.path().join("bank")).unwrap()).unwrap();
+    let mut ids = Vec::new();
+    for (idx, kind) in [
+        (1, "选择题"),
+        (2, "选择题"),
+        (3, "填空题"),
+        (4, "填空题"),
+        (5, "解答题"),
+        (6, "解答题"),
+    ] {
+        let q = workspace
+            .question_insert(json!({
+                "source_key": format!("synthetic:sec-{idx}"),
+                "number": idx.to_string(),
+                "question_type": kind,
+                "stem_html": format!("<p>第{idx}题正文.</p>"),
+            }))
+            .unwrap();
+        ids.push(q["id"].as_i64().unwrap());
+    }
+    let items = json!([
+        {"question_id": ids[0], "score": 3, "score_source": "manual", "answer_space": 0},
+        {"question_id": ids[1], "score": 3, "score_source": "manual", "answer_space": 0},
+        {"question_id": ids[2], "score": 4, "score_source": "manual", "answer_space": 0},
+        {"question_id": ids[3], "score": 4, "score_source": "manual", "answer_space": 0},
+        {"question_id": ids[4], "score": 8, "score_source": "manual", "answer_space": 3},
+        {"question_id": ids[5], "score": 8, "score_source": "manual", "answer_space": 3}
+    ]);
+    let basket = workspace
+        .basket_create(&json!({
+            "name": "带分值测试卷",
+            "question_ids": ids,
+            "items": items,
+            "settings": {"include_scores": true, "answer_space": 3, "space_mode": "auto"}
+        }))
+        .unwrap();
+    let bid = basket["id"].as_i64().unwrap();
+
+    // 1. include_scores = true: uniform choice & fill collapse into section headings;
+    //    solution questions ALWAYS keep per-question marks even when equal (8, 8).
+    let scored = workspace
+        .export_input(&request(ExportSource::Basket { basket_id: bid, draft: None }))
+        .unwrap();
+    let headings: Vec<_> = scored
+        .questions
+        .iter()
+        .filter_map(|q| q["_print_section_heading"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        headings,
+        [
+            "一、选择题（每题3分，共6分）",
+            "二、填空题（每题4分，共8分）",
+            "三、解答题（共16分）"
+        ]
+    );
+    let per_item: Vec<_> = scored
+        .questions
+        .iter()
+        .map(|q| math_bank_core::export_input::question_number_score(q).and_then(Value::as_f64))
+        .collect();
+    assert_eq!(per_item, [None, None, None, None, Some(8.0), Some(8.0)]);
+
+    // 2. include_scores = false suppresses all scores without discarding saved item scores.
+    let mut unscored_req = request(ExportSource::Basket { basket_id: bid, draft: None });
+    unscored_req.settings = Some(json!({"include_scores": false}));
+    let unscored = workspace.export_input(&unscored_req).unwrap();
+    let unscored_headings: Vec<_> = unscored
+        .questions
+        .iter()
+        .filter_map(|q| q["_print_section_heading"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(unscored_headings, ["一、选择题", "二、填空题", "三、解答题"]);
+    assert!(unscored.questions.iter().all(|q| q.get("score").is_none()));
 }

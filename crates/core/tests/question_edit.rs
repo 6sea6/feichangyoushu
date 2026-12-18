@@ -385,7 +385,7 @@ fn workspace_edits_check_revisions_and_update_projection_atomically() {
         .question_update(
             first_id,
             1,
-            json!({"stem_html":"<p>安全正文关键词</p>","notes":"共同提交"})
+            json!({"stem_html":"<p>安全正文关键词</p>","notes":"共同提交","lesson":"18.5 分式方程"})
                 .as_object()
                 .unwrap()
                 .clone(),
@@ -396,12 +396,22 @@ fn workspace_edits_check_revisions_and_update_projection_atomically() {
     assert_eq!(
         workspace
             .questions_list(&QuestionFilter {
-                q: "安全正文关键词".into(),
+                q: "18.5 分式方程".into(),
                 ..Default::default()
             })
             .unwrap()
             .total,
         1
+    );
+    assert_eq!(
+        workspace
+            .questions_list(&QuestionFilter {
+                q: "安全正文关键词".into(),
+                ..Default::default()
+            })
+            .unwrap()
+            .total,
+        0
     );
     assert_eq!(updated["future"], first["future"]);
 }

@@ -148,7 +148,6 @@ function WorkspaceApp({ restored }: { restored: boolean }) {
   const [mistakeVersion, setMistakeVersion] = useState(0);
   const [countVersion, setCountVersion] = useState(0);
   const [mistakeCount, setMistakeCount] = useState(0);
-  const [connected, setConnected] = useState(false);
   const catalogCache = useMemo(() => createCatalogCache(() => commands.catalog_get()), []);
   const store = useMemo(
     () =>
@@ -214,11 +213,9 @@ function WorkspaceApp({ restored }: { restored: boolean }) {
           setMeta({ ...emptyMeta, ...result });
         }
         if (countAtStart === countRevision.current) setMistakeCount(result.counts?.mistakes ?? 0);
-        setConnected(true);
       })
       .catch((error) => {
         if (!controller.signal.aborted) {
-          setConnected(false);
           toast(error.message, true);
         }
       });
@@ -402,11 +399,6 @@ function WorkspaceApp({ restored }: { restored: boolean }) {
             </button>
           ))}
         </nav>
-        <div className="sidebar-footer">
-          <span className={cx("dot", connected && "online")} />
-          {connected ? "本地工作区已连接" : "等待工作区连接"}
-          <small>斐常有数 · 1.0</small>
-        </div>
       </aside>
       <div className="main">
         <Topbar page={nav.find((n) => n.id === view)?.title || "内容填写"} onError={toast} />

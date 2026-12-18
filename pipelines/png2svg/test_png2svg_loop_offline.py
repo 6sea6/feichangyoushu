@@ -209,11 +209,19 @@ async def tests():
     assert len(requests[0]["files"]) == 1 and requests[0]["files"][0].endswith("source.png")
     assert len(requests[1]["files"]) == 1 and requests[1]["files"][0].endswith("compare.png")
     assert "扫描歪斜与对齐纠偏" in requests[0]["prompt"] and "出版级字号与字重标准" in requests[0]["prompt"]
+    assert "11–13 pt" in requests[0]["prompt"] and "自动将外围白边紧裁至 1 px" in requests[0]["prompt"]
     assert "可比选项线稿使用" not in requests[0]["prompt"]
     assert "latinmodern-math.otf" in requests[0]["prompt"]
     assert "题干资料" in requests[0]["prompt"] and "LaTeX/TikZ 绘图规范" in requests[0]["prompt"]
     assert "source_corrections" in requests[1]["prompt"] and "字号与字重双向硬核对" in requests[1]["prompt"]
+    assert "自动紧裁外围白边至 1 px" in requests[1]["prompt"] and "防裁切与内部间距构图 10" in requests[1]["prompt"]
     assert "题干资料" in requests[1]["prompt"]
+    # Verify compare_png trims pure-white scan margin on display copy without mutating source.png on disk
+    src_before = (ROOT / "source.png").read_bytes()
+    from tikz_compiler import _trim_display_white_margin
+    trimmed_disp = _trim_display_white_margin(Image.open(ROOT / "source.png"))
+    assert trimmed_disp.size[0] < 160 and trimmed_disp.size[1] < 96, trimmed_disp.size
+    assert (ROOT / "source.png").read_bytes() == src_before
     # Verify real compile rejects Computer Modern math fallback deterministically
     cm_dir = ROOT / "cm_reject"
     cm_dir.mkdir()

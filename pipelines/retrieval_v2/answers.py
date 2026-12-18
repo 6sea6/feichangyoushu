@@ -15,6 +15,16 @@ MATHML_NS = "http://www.w3.org/1998/Math/MathML"
 WORD_PROBLEM_UNIT_RE = re.compile(r"[元支件辆台棵吨米]|千米|小时|分钟|速度|单价|数量")
 RATIONAL_EQ_CUE_RE = re.compile(r"分式方程|去分母|方程两边同乘|最简公分母|列方程")
 VERIFY_NONZERO_RE = re.compile(r"≠|!=|不为\s*0|非零|增根|分母为\s*0|无意义|=\s*0|不是原(?:分式)?方程的解|无解")
+AUXILIARY_LINE_CUE_RE = re.compile(
+    r"作辅助线|添加辅助线"
+    r"|过(?:点\s*)?[A-Z][^\n，。；;.]{0,12}作[^\n，。；;.]{1,18}(?:⊥|∥|垂直|平行|的高|的垂线|的平行线)"
+    r"|延长\s*[A-Z]{2}[^\n，。；;.]{0,10}(?:至|到)"
+    r"|截取\s*[A-Z]{2}\s*="
+    r"|取\s*[A-Z]{2}\s*的中点\s*[A-Z][^\n。；;.]{0,14}连接"
+    r"|在\s*∠[A-Z]{1,3}[^\n，。；;.]{0,10}作(?:射线|线段)"
+    r"|(?:作|画)\s*(?:点\s*)?[A-Z][^\n，。；;.]{0,10}关于[^\n，。；;.]{1,12}的对称点"
+)
+METHOD_HEADING_RE = re.compile(r"^(?:(?:（\d+）|\(\d+\))?\s*(?:解|证明|作法)[：:]\s*)?(方法[一二三四五六七八九十\d]+)[：:]")
 
 VALID_ORIGINS = frozenset({"blind_solve", "source_solution", "no_reference_solve"})
 VALID_VERIFICATIONS = frozenset({"reference_agrees", "source_extracted", "self_checked", "conflict", "uncertain"})
@@ -200,6 +210,45 @@ def audit_answer_soft_warnings(
                 "message": "实际应用题含检验段但缺少独立“答：...”作答段落。",
             }
         )
+
+    compact_stem = re.sub(r"\s+", "", plain_stem)
+
+    def _has_new_auxiliary_line(text_segment: str) -> bool:
+        for m in AUXILIARY_LINE_CUE_RE.finditer(text_segment):
+            phrase = re.sub(r"\s+", "", m.group(0))
+            if phrase and phrase not in compact_stem:
+                return True
+        return False
+
+    total_figures = len(MARK.findall(answer_html)) + len(SVG_START.findall(answer_html))
+    non_premise_text = "\n".join(p for p in paragraphs if not p.startswith("∵"))
+    if _has_new_auxiliary_line(non_premise_text) and total_figures == 0:
+        warnings.append(
+            {
+                "code": "auxiliary_line_missing_figure",
+                "message": "几何解析中显式添加了辅助线，但缺少对应的 <!--TIKZ:<stem>--> 插图槽位或嵌入式 <svg>。",
+            }
+        )
+
+    # Check multi-method solutions where >=2 methods add auxiliary lines but share fewer figures.
+    method_indices = [idx for idx, p in enumerate(paragraphs) if METHOD_HEADING_RE.match(p)]
+    if len(method_indices) >= 2:
+        aux_method_count = 0
+        for pos, start_idx in enumerate(method_indices):
+            end_idx = method_indices[pos + 1] if pos + 1 < len(method_indices) else len(paragraphs)
+            seg_text = "\n".join(p for p in paragraphs[start_idx:end_idx] if not p.startswith("∵"))
+            if _has_new_auxiliary_line(seg_text):
+                aux_method_count += 1
+        if aux_method_count >= 2 and total_figures < aux_method_count:
+            warnings.append(
+                {
+                    "code": "multi_method_shared_auxiliary_figure",
+                    "message": (
+                        f"解析包含 {aux_method_count} 种带辅助线的解法，但仅配 {total_figures} 幅图；"
+                        "不同辅助线解法应分别配独立插图槽位（如 q<qid>_m1、q<qid>_m2）。"
+                    ),
+                }
+            )
 
     return warnings
 

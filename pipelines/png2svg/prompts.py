@@ -4,7 +4,7 @@ import json
 import re
 
 FENCE = chr(96) * 3
-PROMPT_VERSION = "v10_option_family_clean"
+PROMPT_VERSION = "v11_font_margin_calibrated"
 VERDICT_RANK = {"PASS": 3, "MINOR_FIXABLE": 2, "FAIL": 1}
 FIELDS = {"qid", "round", "verdict", "needs_revision", "score_100", "summary_zh",
           "source_corrections", "fatal_errors", "visual_diffs", "fix_instructions"}
@@ -63,7 +63,7 @@ DRAW_CONTRACT = rf"""你是中学数学题图的出版级 TikZ 绘图员。按�
    近似原色逐项还原彩线、箭头、标注点和浅蓝、粉、绿、紫、橙等柔和均匀平填，禁止改灰或增色。
    先填后描，保持原图分区、几何约束、横平竖直和下列字号字体标准。禁止装饰渐变、3D 质感和照片纹理。
 4. 出版级字号与字重标准：等宽比较，字母、数字、中文、图号和完整分式高度为原图 90%–100%，严禁超过原图。
-   单图宽 5–7 cm 可从 14–16 pt 起算，多联宽 10–14 cm 从 17–20 pt 起算，按比例调整并留白。
+   常规单图宽 4–6 cm 从 11–13 pt 起算（宽 6–8 cm 用 12–14 pt），多联宽图 10–14 cm 从 13–16 pt 起算；宁可先按原图 92%–96% 稳妥落字，切忌首轮盲目起高字号超过原图 100%。编译管线会在出图后自动将外围白边紧裁至 1 px（0.75 pt），导言区保持 border=3pt 或 4pt 即可，无需刻意加大 border 凑外留白。
 5. 严格数学与中文字体绑定（禁止回退 Computer Modern）：所有数字、拉丁变量（斜体）、单位/缩写
    （正体）以及新罗马字库已覆盖的常用运算符与分隔符（+ − = ( ) [ ] / < > ± × ÷ ° ≤ ≥ ≠ ≈）
    必须全部绑定真实 Times New Roman；仅教材全等符号 ≌（U+224C）、斜平行符号 ∥（U+2225，因
@@ -168,8 +168,10 @@ def judge(qid, number, question_text="", *, family_contract=None, figure_spec=No
 字号与字重双向硬核对：等宽比较字母、完整分式、图号和中文高度，目标原图 90%–100%，
 偏小或超过 100% 均须退修。已通过 mutool 字体门禁，标准 Times New Roman 和 SimSun 比扫描墨迹细
 不算回退 Computer Modern；灰底中文过淡可建议 STZhongsong，禁伪粗。
+外围裁边口径：右侧成品 SVG 已由编译管线按规范自动紧裁外围白边至 1 px（0.75 pt），对照图两侧均已按主墨包围盒等比缩放；
+切勿以“四周留白偏紧/画布外边距不足”为由退修或扣分（仅当文字或图形本身被裁切缺角、压边、或图内元素/多联子图间距拥挤重叠时才扣分）。
 逐项检查并折算 100 分：拓扑完整性 25、标签完整正确且字号饱满不压线 20、数学约束与水平/对齐规范 25、
-线宽/虚实/阴影/斜线风格 15、留白构图 10、整体观感 5。综合裁决须遵守：
+线宽/虚实/阴影/斜线风格 15、防裁切与内部间距构图 10、整体观感 5。综合裁决须遵守：
 PASS：无硬伤、视觉平直工整、字号饱满清晰（与原图视觉占比协调）且已合理纠正原图瑕疵，
 needs_revision=false，fatal_errors 为空。
 MINOR_FIXABLE：主体正确但仍存在可修视觉或纠偏不足（如字母/分式/中文字号比原图明显偏小或
@@ -195,8 +197,14 @@ def parse_judge(text, qid, number):
 def _parse(text, qid, number, id_type):
     match = re.fullmatch(r"\s*" + FENCE + r"json[ \t]*\r?\n(.*?)\r?\n" + FENCE + r"\s*", text, re.S)
     # The MCP reads the rendered Markdown DOM, which may strip the fence
-    # and expose the code block language label separately.
-    payload = match[1] if match else re.sub(r"^\s*JSON[ \t]*\r?\n", "", text, count=1, flags=re.I)
+    # and expose the code block language label plus UI tab labels (e.g. JSON / Tree / 代码) separately.
+    payload = match[1] if match else re.sub(
+        r"^\s*JSON[ \t]*\r?\n(?:(?:Tree|Code|Raw|代码|树|视图)[ \t]*\r?\n){0,4}",
+        "",
+        text,
+        count=1,
+        flags=re.I,
+    )
 
     def unique_keys(pairs):
         obj = {}

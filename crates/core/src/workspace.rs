@@ -596,7 +596,7 @@ impl Workspace {
         let status:String=tx.query_row("PRAGMA integrity_check",[],|r|r.get(0))?;
         if status!="ok"{return Err(CoreError::InvalidInput(status));}
         let mut counts=serde_json::json!({});
-        for table in ["questions","question_index","question_catalog","question_documents","question_geometry","question_postings","question_tags","question_formulas","question_formula_roles","question_methods","question_knowledge","question_curriculum","practice_materials"] {
+        for table in ["questions","question_index","question_catalog","question_documents","question_geometry","question_postings","question_tags","question_formulas","question_formula_roles","question_methods","question_knowledge","question_curriculum","question_search_entries","question_search_summary","practice_materials"] {
             let count:i64=tx.query_row(&format!("SELECT count(*) FROM {table}"),[],|r|r.get(0))?;
             counts[table]=count.into();
             if matches!(table,"question_index"|"question_catalog"|"question_documents"|"question_geometry") &&
@@ -604,7 +604,7 @@ impl Workspace {
                 return Err(CoreError::InvalidInput(format!("投影缺失 {table}")));
             }
         }
-        for index in ["term_postings","tag_postings","question_reprints","formula_shapes","formula_reprints","curriculum_questions"]{
+        for index in ["term_postings","tag_postings","question_reprints","formula_shapes","formula_reprints","curriculum_questions","search_entry_lookup"]{
             tx.query_row("SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?",[index],|_|Ok(()))?;
         }
         Ok(counts)

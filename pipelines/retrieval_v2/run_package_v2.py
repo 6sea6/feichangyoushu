@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from contextlib import ExitStack
 import hashlib
 import importlib
 import json
@@ -78,6 +79,7 @@ from package_store import (
 )
 from prepare_package_batch import prepare_batch, validate_ready_batch
 from web_runner import (
+    CONCURRENT_POLL_SLEEP,
     DEFAULT_MODEL,
     ReplayTransport,
     TransportBlockedError,
@@ -87,6 +89,8 @@ from web_runner import (
 )
 
 MANIFEST_SCHEMA_VERSION = 1
+DEFAULT_WEB_WORKERS = 3
+MAX_WEB_WORKERS = 6
 
 _mod02b = importlib.import_module("02b_prepare_tikz_groups")
 _mod02c = importlib.import_module("02c_embed_wave_tikz")
@@ -136,6 +140,67 @@ def _verify_manifest_exe(manifest: dict[str, Any]) -> Path:
     return exe_path
 
 
+class _SharedWebRunner:
+    """Hold one WebGeminiTransport and lazily open one persistent MCP session across all stages in a run."""
+
+    def __init__(
+        self,
+        *,
+        lock_path: Path,
+        workers: int = DEFAULT_WEB_WORKERS,
+        tool_caller=None,
+    ) -> None:
+        self.workers = max(1, min(MAX_WEB_WORKERS, int(workers)))
+        self.transport = WebGeminiTransport(
+            lock_path=lock_path,
+            workers=self.workers,
+            min_pace_seconds=0.0 if tool_caller is not None else None,
+            upload_spacing=0.0 if tool_caller is not None else None,
+            poll_sleep=0.0 if tool_caller is not None else CONCURRENT_POLL_SLEEP,
+            tool_caller=tool_caller,
+        )
+        self._stack: ExitStack | None = None
+
+    def __enter__(self) -> "_SharedWebRunner":
+        self._stack = ExitStack()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if self._stack is not None:
+            stack = self._stack
+            self._stack = None
+            stack.close()
+
+    def run_jobs(
+        self,
+        jobs: list[TransportJob],
+        *,
+        jobs_root: Path,
+        allowed_roots: list[Path] | None = None,
+        forbidden_substrings: list[str] | None = None,
+        validate_parsed=None,
+    ) -> dict[str, dict[str, Any]]:
+        if not jobs:
+            return {}
+        cached, pending = self.transport.partition_cached_jobs(
+            jobs,
+            jobs_root=jobs_root,
+            validate_parsed=validate_parsed,
+        )
+        if not pending:
+            return cached
+        if self._stack is not None and not self.transport._session_active:
+            models = list(dict.fromkeys(j.model for j in pending))
+            self._stack.enter_context(self.transport.session(jobs_root=jobs_root, models=models))
+        return self.transport.run_jobs(
+            jobs,
+            jobs_root=jobs_root,
+            allowed_roots=allowed_roots,
+            forbidden_substrings=forbidden_substrings,
+            validate_parsed=validate_parsed,
+        )
+
+
 def _execute_jobs(
     *,
     jobs: list[TransportJob],
@@ -147,6 +212,8 @@ def _execute_jobs(
     validate_parsed=None,
     tool_caller=None,
     gemini_lock_path: Path = GEMINI_LOCK,
+    web_workers: int = DEFAULT_WEB_WORKERS,
+    shared_web: _SharedWebRunner | None = None,
 ) -> dict[str, dict[str, Any]]:
     if not jobs:
         return {}
@@ -174,10 +241,21 @@ def _execute_jobs(
             out[job.job_id] = parsed
         return out
     if provider == "web":
+        if shared_web is not None:
+            return shared_web.run_jobs(
+                jobs,
+                jobs_root=jobs_root,
+                allowed_roots=allowed_roots,
+                forbidden_substrings=forbidden_substrings,
+                validate_parsed=validate_parsed,
+            )
         wt = WebGeminiTransport(
             lock_path=gemini_lock_path,
+            workers=max(1, min(MAX_WEB_WORKERS, int(web_workers))),
+            min_pace_seconds=0.0 if tool_caller is not None else None,
+            upload_spacing=0.0 if tool_caller is not None else None,
+            poll_sleep=0.0 if tool_caller is not None else CONCURRENT_POLL_SLEEP,
             tool_caller=tool_caller,
-            min_pace_seconds=0.0 if tool_caller is not None else 9.0,
         )
         return wt.run_jobs(
             jobs,
@@ -488,6 +566,7 @@ def cmd_run(
     replay_dir: Path | None = None,
     model: str = DEFAULT_MODEL,
     web_scopes: list[str] | None = None,
+    workers: int = DEFAULT_WEB_WORKERS,
     local_compare_only: bool = False,
     require_reference_resolution: bool = False,
     until_stage: str | None = None,
@@ -528,6 +607,7 @@ def cmd_run(
         )
         _save_manifest(batch_dir, manifest)
 
+    effective_workers = max(1, min(MAX_WEB_WORKERS, int(workers)))
     if provider == "web":
         scopes_set = {s.strip() for s in (web_scopes or []) if s.strip()}
         if not scopes_set:
@@ -538,6 +618,7 @@ def cmd_run(
         manifest["web_authorization"] = {
             "scopes": sorted(scopes_set),
             "model": model,
+            "workers": effective_workers,
             "authorized_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }
         _save_manifest(batch_dir, manifest)
@@ -548,47 +629,56 @@ def cmd_run(
     exit_exc: BaseException | None = None
     with lock(_batch_lock_path(batch_dir), legacy_init=False, metadata={"run_id": run_id, "cmd": "run"}):
         try:
-            if mode == "package":
-                _run_package_content_stages(
+            with _SharedWebRunner(
+                lock_path=gemini_lock_path,
+                workers=effective_workers,
+                tool_caller=tool_caller,
+            ) as shared_web:
+                if mode == "package":
+                    _run_package_content_stages(
+                        batch_dir=batch_dir,
+                        manifest=manifest,
+                        w=w,
+                        exe=exe,
+                        tmp_dir=tmp_dir,
+                        provider=provider,
+                        replay_dir=replay_dir,
+                        model=model,
+                        local_compare_only=local_compare_only,
+                        require_reference_resolution=require_reference_resolution,
+                        until_stage=until_stage,
+                        manual_compare_path=manual_compare_path,
+                        tool_caller=tool_caller,
+                        compiler_fn=compiler_fn,
+                        gemini_lock_path=gemini_lock_path,
+                        web_workers=effective_workers,
+                        shared_web=shared_web if provider == "web" else None,
+                    )
+                    if until_stage in ("BLIND", "COMPARE", "FIGURES", "READY", "CLASSIFY", "IMPORT_PROFILES") or skip_edges:
+                        if skip_edges:
+                            _write_commit_and_audit(batch_dir, manifest, w, skip_edges=True)
+                        return manifest
+
+                _run_edge_stages(
                     batch_dir=batch_dir,
                     manifest=manifest,
                     w=w,
+                    b0=b0,
                     exe=exe,
                     tmp_dir=tmp_dir,
                     provider=provider,
                     replay_dir=replay_dir,
                     model=model,
-                    local_compare_only=local_compare_only,
-                    require_reference_resolution=require_reference_resolution,
                     until_stage=until_stage,
-                    manual_compare_path=manual_compare_path,
                     tool_caller=tool_caller,
-                    compiler_fn=compiler_fn,
                     gemini_lock_path=gemini_lock_path,
+                    judged_at=today_str,
+                    web_workers=effective_workers,
+                    shared_web=shared_web if provider == "web" else None,
                 )
-                if until_stage in ("BLIND", "COMPARE", "FIGURES", "READY", "CLASSIFY", "IMPORT_PROFILES") or skip_edges:
-                    if skip_edges:
-                        _write_commit_and_audit(batch_dir, manifest, w, skip_edges=True)
-                    return manifest
-
-            _run_edge_stages(
-                batch_dir=batch_dir,
-                manifest=manifest,
-                w=w,
-                b0=b0,
-                exe=exe,
-                tmp_dir=tmp_dir,
-                provider=provider,
-                replay_dir=replay_dir,
-                model=model,
-                until_stage=until_stage,
-                tool_caller=tool_caller,
-                gemini_lock_path=gemini_lock_path,
-                judged_at=today_str,
-            )
-            if until_stage not in ("RECALL", "JUDGE_NEW", "MIRROR", "JUDGE_REMAINING", "VERIFY_EDGES"):
-                _write_commit_and_audit(batch_dir, manifest, w, skip_edges=False)
-            return manifest
+                if until_stage not in ("RECALL", "JUDGE_NEW", "MIRROR", "JUDGE_REMAINING", "VERIFY_EDGES"):
+                    _write_commit_and_audit(batch_dir, manifest, w, skip_edges=False)
+                return manifest
         except TransportBlockedError as exc:
             exit_exc = exc
             manifest["state"] = "BLOCKED"
@@ -627,6 +717,8 @@ def _run_package_content_stages(
     tool_caller,
     compiler_fn,
     gemini_lock_path: Path,
+    web_workers: int = DEFAULT_WEB_WORKERS,
+    shared_web: _SharedWebRunner | None = None,
 ) -> None:
     private_dir = batch_dir / "private"
     public_dir = batch_dir / "public"
@@ -666,6 +758,8 @@ def _run_package_content_stages(
             validate_parsed=_val_solve,
             tool_caller=tool_caller,
             gemini_lock_path=gemini_lock_path,
+            web_workers=web_workers,
+            shared_web=shared_web,
         )
         blind_lock = freeze_blind_outputs(work_dir=batch_dir, batch_outputs=solve_outputs)
         manifest["stages"]["blind_solve"] = {
@@ -723,6 +817,8 @@ def _run_package_content_stages(
             validate_parsed=_val_verify,
             tool_caller=tool_caller,
             gemini_lock_path=gemini_lock_path,
+            web_workers=web_workers,
+            shared_web=shared_web,
         )
         for job in verify_jobs:
             for rec in parse_verify_output(job=job, parsed=verify_outputs[job.job_id], token_to_source_key=tok_map):
@@ -945,6 +1041,8 @@ def _run_package_content_stages(
             validate_parsed=_val_cls,
             tool_caller=tool_caller,
             gemini_lock_path=gemini_lock_path,
+            web_workers=web_workers,
+            shared_web=shared_web,
         )
         all_raw_cls = [ent for job in cls_jobs for ent in cls_outputs[job.job_id]["entries"]]
         final_sidecar = hydrate_and_validate_classification(
@@ -1015,6 +1113,8 @@ def _run_edge_stages(
     tool_caller,
     gemini_lock_path: Path,
     judged_at: str,
+    web_workers: int = DEFAULT_WEB_WORKERS,
+    shared_web: _SharedWebRunner | None = None,
 ) -> None:
     private_dir = batch_dir / "private"
     publish_dir = batch_dir / "publish"
@@ -1121,6 +1221,8 @@ def _run_edge_stages(
         validate_parsed=_val_edge_factory(),
         tool_caller=tool_caller,
         gemini_lock_path=gemini_lock_path,
+        web_workers=web_workers,
+        shared_web=shared_web,
     )
     edges_a: list[dict[str, Any]] = []
     for job in jobs_a:
@@ -1182,6 +1284,8 @@ def _run_edge_stages(
         validate_parsed=_val_edge_factory(),
         tool_caller=tool_caller,
         gemini_lock_path=gemini_lock_path,
+        web_workers=web_workers,
+        shared_web=shared_web,
     )
     edges_b_judged: list[dict[str, Any]] = []
     for job in jobs_b:
@@ -1439,6 +1543,13 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--provider", choices=("replay", "web", "manual"), default="replay")
         p.add_argument("--replay-dir", type=Path)
         p.add_argument("--model", default=DEFAULT_MODEL)
+        p.add_argument(
+            "--workers",
+            type=int,
+            choices=tuple(range(1, MAX_WEB_WORKERS + 1)),
+            default=DEFAULT_WEB_WORKERS,
+            help=f"Concurrent Gemini Web worker slots inside one persistent MCP session (default {DEFAULT_WEB_WORKERS})",
+        )
         p.add_argument("--web-scope", help="Comma-separated outbound authorization scopes (e.g. new,old,ref)")
         p.add_argument("--local-compare-only", action="store_true")
         p.add_argument("--require-reference-resolution", action="store_true")
@@ -1493,6 +1604,7 @@ def main(argv: list[str] | None = None) -> int:
                 replay_dir=args.replay_dir,
                 model=args.model,
                 web_scopes=web_scopes,
+                workers=args.workers,
                 local_compare_only=args.local_compare_only,
                 require_reference_resolution=args.require_reference_resolution,
                 until_stage=args.until_stage,

@@ -28,6 +28,7 @@ export type Question = RankedQuestion & Omit<PreviewQuestion, 'pages'> & {
   lesson: string;
   knowledge: string[];
   methods: string[];
+  preview_models?: string[];
   difficulty: number;
   answer_html?: string;
   latex?: string;
@@ -50,7 +51,16 @@ export type QuestionFilter = {
   knowledge?: string; method?: string; question_type?: string;
   difficulty?: number | null; page?: number; page_size?: number;
 };
-export type QuestionPage = {items: Question[]; total: number; page: number; page_size: number};
+export type SearchSuggestion = {
+  kind: 'model' | 'curriculum';
+  id: string;
+  label: string;
+  display: string;
+  matched_alias?: string;
+  match_kind: 'exact' | 'alias' | 'fuzzy' | 'typo';
+  count: number;
+};
+export type QuestionPage = {items: Question[]; total: number; page: number; page_size: number; suggestions?: SearchSuggestion[]};
 export type Recommendations = {
   items: Question[]; references?: Question[]; groups: Record<'巩固' | '同类' | '提升', Question[]>; total: number; message: string;
 };

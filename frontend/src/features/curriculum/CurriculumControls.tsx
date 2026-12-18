@@ -70,6 +70,7 @@ export function CurriculumPicker({
 const originNames: Record<string, string> = {
   lesson_inherited: "课时自然归位",
   lesson_confirmed: "课时已确认归位",
+  retrieval_v2: "V2自动归位",
   chapter_range: "仅章范围，待细分",
   question_explicit: "单题明确归位",
 };

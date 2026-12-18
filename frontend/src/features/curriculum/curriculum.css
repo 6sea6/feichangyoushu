@@ -499,7 +499,8 @@
 }
 
 .placement-chip.origin-lesson_confirmed,
-.placement-chip.origin-lesson_inherited {
+.placement-chip.origin-lesson_inherited,
+.placement-chip.origin-retrieval_v2 {
   background: #eef4f8;
   border-color: #c8dce8;
   color: #214c69;

@@ -191,6 +191,7 @@ impl Workspace {
         let complete = if print && catalog {
             exam::complete_lessons(&transaction, &questions)?
         } else { HashSet::new() };
+        let include_scores = settings.get("include_scores").and_then(Value::as_bool);
         for question in &mut questions {
             crate::retrieval::prepare_export(&transaction, question, &self.config().assets_path(), request.teacher)?;
             let complete_exam = !complete.is_empty() && complete.contains(&exam::lesson_key(question));
@@ -203,7 +204,14 @@ impl Workspace {
                 }
             }
             if print && !catalog {
-                question["score"] = question["_print_source_score"].take();
+                let manual_score = question["_print_source_score"].take();
+                if include_scores == Some(false) || manual_score.is_null() {
+                    if let Some(row) = question.as_object_mut() {
+                        row.remove("score");
+                    }
+                } else {
+                    question["score"] = manual_score;
+                }
             } else if complete_exam {
                 question["_print_complete_exam"] = true.into();
             }
@@ -260,6 +268,11 @@ fn normalize_export_settings(settings: &mut Value, overrides: Option<&Value>) ->
         settings["default_score"] = learning::score(score)?;
     }
     settings["answer_placeholder"] = crate::answer_slots::enabled(settings)?.into();
+    if let Some(value) = settings.get("include_scores") {
+        if !value.is_null() && !value.is_boolean() {
+            return Err(CoreError::InvalidInput("导出分值选项必须为布尔值".into()));
+        }
+    }
     Ok(())
 }
 

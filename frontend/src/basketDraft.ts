@@ -1,5 +1,5 @@
 export type BasketItem = {question_id:number; score?:number; score_source?:"manual"; answer_space:number};
-export type PaperSettings = {default_score?:number; answer_space:number; space_mode?:'auto'|'manual'; answer_placeholder?:boolean};
+export type PaperSettings = {default_score?:number; answer_space:number; space_mode?:'auto'|'manual'; answer_placeholder?:boolean; include_scores?:boolean};
 export type Basket = {id:number; name:string; question_ids:number[]; items?:BasketItem[]; settings?:PaperSettings};
 export type BasketRow = {key:string; questionId:number; item?:BasketItem};
 
@@ -13,12 +13,6 @@ export function appendQuestions(rows:BasketRow[], ids:number[]):BasketRow[] {
 
 export function paperFromBasket(basket:Basket|null, previous:BasketRow[] = []) {
   const saved = basket?.settings;
-  const settings:PaperSettings = {
-    ...saved,
-    answer_space:saved?.answer_space ?? 3,
-    space_mode:saved?.space_mode || 'auto',
-    answer_placeholder:saved?.answer_placeholder ?? false,
-  };
   const ids = basket?.question_ids ?? basket?.items?.map(item=>item.question_id);
   const items = new Map<number,BasketItem[]>();
   // Older baskets can carry only question_ids. Match item overrides by occurrence.
@@ -31,6 +25,13 @@ export function paperFromBasket(basket:Basket|null, previous:BasketRow[] = []) {
     ...(previous[index]?.questionId===id ? previous[index] : newBasketRow(id)),
     item:items.get(id)?.pop(),
   })) ?? previous;
+  const settings:PaperSettings = {
+    ...saved,
+    answer_space:saved?.answer_space ?? 3,
+    space_mode:saved?.space_mode || 'auto',
+    answer_placeholder:saved?.answer_placeholder ?? false,
+    include_scores:saved?.include_scores ?? rows.some((row) => row.item?.score_source === 'manual'),
+  };
   return {name:basket?.name ?? '数学课堂练习',settings,rows};
 }
 

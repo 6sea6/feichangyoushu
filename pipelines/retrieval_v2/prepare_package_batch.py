@@ -172,11 +172,89 @@ def render_approved_assets_to_png(
         try:
             render([rp for _, rp, _ in svgs_to_render], cache_dir, tmp_dir=tmp_dir)
             for key, rp, dst in svgs_to_render:
-                out_map[key] = dst if dst.is_file() else rp
+                if dst.is_file():
+                    try:
+                        with Image.open(dst) as im:
+                            if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+                                rgba = im.convert("RGBA")
+                                white = Image.new("RGB", rgba.size, "white")
+                                white.paste(rgba, mask=rgba.getchannel("A"))
+                                white.save(dst, "PNG")
+                    except Exception:
+                        pass
+                    out_map[key] = dst
+                else:
+                    out_map[key] = rp
         except Exception:
             for key, rp, _dst in svgs_to_render:
                 out_map[key] = rp
     return out_map
+
+
+def pack_labeled_pngs_for_job(
+    *,
+    labeled_pngs: list[tuple[str, Path]],
+    out_dir: Path,
+    max_attachments: int,
+) -> tuple[list[dict[str, str]], dict[str, str]]:
+    """Pack labeled (label, png_path) into <= max_attachments crisp PNGs (individual if <= max, else 2x2 grids)."""
+    if not labeled_pngs:
+        return [], {}
+    from PIL import Image, ImageDraw, ImageFont
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    attachments: list[dict[str, str]] = []
+    loc_by_label: dict[str, str] = {}
+
+    if len(labeled_pngs) <= max_attachments:
+        for idx, (lbl, src) in enumerate(labeled_pngs, 1):
+            safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", lbl)[:40] or "fig"
+            ext = src.suffix.lower() or ".png"
+            dst = out_dir / f"IMG_{idx:02d}_{safe}{ext}"
+            dst.write_bytes(src.read_bytes())
+            attachments.append({"path": str(dst.resolve()), "sha256": digest(dst)})
+            loc_by_label[lbl] = dst.name
+        return attachments, loc_by_label
+
+    # 2x2 labeled grid sheets (up to 4 figures per sheet => up to max_attachments*4 figures).
+    quad_names = ("TL", "TR", "BL", "BR")
+    cell_w, cell_h, header_h = 800, 560, 42
+    header_font = None
+    for fpath in ("C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/msyh.ttc"):
+        if Path(fpath).is_file():
+            try:
+                header_font = ImageFont.truetype(fpath, 22)
+                break
+            except Exception:
+                pass
+    for s_idx in range(0, len(labeled_pngs), 4):
+        chunk = labeled_pngs[s_idx : s_idx + 4]
+        sheet_num = s_idx // 4 + 1
+        sheet = Image.new("RGB", (cell_w * 2, (cell_h + header_h) * 2), "white")
+        draw = ImageDraw.Draw(sheet)
+        draw.line([(cell_w, 0), (cell_w, sheet.height)], fill="#cbd5e1", width=2)
+        draw.line([(0, cell_h + header_h), (sheet.width, cell_h + header_h)], fill="#cbd5e1", width=2)
+        sheet_name = f"SHEET_{sheet_num:02d}.png"
+        for q_i, (lbl, src) in enumerate(chunk):
+            gx, gy = (q_i % 2) * cell_w, (q_i // 2) * (cell_h + header_h)
+            draw.rectangle([(gx + 2, gy + 2), (gx + cell_w - 2, gy + header_h - 2)], fill="#f1f5f9")
+            draw.text((gx + 12, gy + 8), f"[{quad_names[q_i]}] {lbl}", fill="#0f172a", font=header_font)
+            with Image.open(src) as im:
+                if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+                    rgba = im.convert("RGBA")
+                    pic = Image.new("RGB", rgba.size, "white")
+                    pic.paste(rgba, mask=rgba.getchannel("A"))
+                else:
+                    pic = im.convert("RGB")
+                pic.thumbnail((cell_w - 24, cell_h - 16), Image.Resampling.LANCZOS)
+                px = gx + (cell_w - pic.width) // 2
+                py = gy + header_h + (cell_h - pic.height) // 2
+                sheet.paste(pic, (px, py))
+            loc_by_label[lbl] = f"{sheet_name}[{quad_names[q_i]}]"
+        dst = out_dir / sheet_name
+        sheet.save(dst, "PNG")
+        attachments.append({"path": str(dst.resolve()), "sha256": digest(dst)})
+    return attachments, loc_by_label
 
 
 def _load_source_keys(path: Path | None) -> set[str] | None:
@@ -210,16 +288,21 @@ def prepare_batch(
     binding_mode: str = "content",
     batch_size: int = 12,
     max_images_per_batch: int = 7,
+    img_batch_size: int = 8,
+    allow_grid_sheets: bool = True,
 ) -> dict:
     if binding_mode not in ("content", "revision"):
         raise ValueError(f"Invalid binding_mode: {binding_mode}")
-    if batch_size < 1 or max_images_per_batch < 1:
-        raise ValueError("batch_size and max_images_per_batch must be >= 1")
+    if batch_size < 1 or max_images_per_batch < 1 or img_batch_size < 1:
+        raise ValueError("batch_size, img_batch_size, and max_images_per_batch must be >= 1")
     if max_images_per_batch + RESERVED_TEXT_ATTACHMENTS > MAX_TOTAL_ATTACHMENTS:
         raise ValueError(
             f"max_images_per_batch ({max_images_per_batch}) + {RESERVED_TEXT_ATTACHMENTS} text files "
             f"exceeds attachment limit {MAX_TOTAL_ATTACHMENTS}"
         )
+    max_img_slots = max_images_per_batch
+    max_figs_per_batch = (max_img_slots * 4) if allow_grid_sheets else max_img_slots
+    effective_img_batch_size = min(batch_size, img_batch_size)
 
     doc = read(export_json)
     if doc.get("format") != "math-bank-retrieval-input":
@@ -292,9 +375,9 @@ def prepare_batch(
                         f"Q{qid} asset digest mismatch for {rel}: actual={actual_sha} expected={expected_sha}"
                     )
                 img_entries.append({"rel": rel, "label": fig_label, "path": str(p.resolve()), "sha256": actual_sha})
-        if len(img_entries) > max_images_per_batch:
+        if len(img_entries) > max_figs_per_batch:
             raise ValueError(
-                f"Q{qid} ({sk}) has {len(img_entries)} approved images exceeding max_images_per_batch={max_images_per_batch}; "
+                f"Q{qid} ({sk}) has {len(img_entries)} approved images exceeding max_figs_per_batch={max_figs_per_batch}; "
                 f"board/split images before solving"
             )
         scopes_hint = native_original_scopes(e)
@@ -330,7 +413,7 @@ def prepare_batch(
     # Seal formal reference answers strictly under private/ (plus legacy path mirrored without leaking to public/).
     write(private_dir / "reference_answers_sealed.json", sealed_refs)
 
-    # Pack into text-only and image-bearing batches respecting max_images_per_batch.
+    # Pack into text-only and image-bearing batches respecting attachment slots (2x2 grid sheets when > max_img_slots).
     text_qs = [q for q in questions_meta if q["asset_count"] == 0]
     img_qs = [q for q in questions_meta if q["asset_count"] > 0]
     packed_groups: list[tuple[str, list[dict]]] = []
@@ -340,7 +423,7 @@ def prepare_batch(
     cur_imgs = 0
     for q in img_qs:
         n = q["asset_count"]
-        if cur and (len(cur) >= batch_size or cur_imgs + n > max_images_per_batch):
+        if cur and (len(cur) >= effective_img_batch_size or cur_imgs + n > max_figs_per_batch):
             packed_groups.append(("img", cur))
             cur, cur_imgs = [], 0
         cur.append(q)
@@ -366,12 +449,12 @@ def prepare_batch(
         pub_bdir = public_dir / "batches" / bid
         pub_bdir.mkdir(parents=True, exist_ok=True)
 
-        # Render/stage labeled PNG attachments in exact page reading order (e.g. A, B, C, D).
-        upload_images: list[dict] = []
-        seen_rendered: dict[str, dict] = {}
-        img_refs_by_qid: dict[int, list[str]] = {}
+        # Render/stage labeled PNG attachments in exact page reading order (individual if <= max_img_slots, else 2x2 grids).
+        labeled_pngs: list[tuple[str, Path]] = []
+        seen_rendered: dict[str, str] = {}
+        q_label_keys: dict[int, list[tuple[str, str]]] = {}
         for q in grp:
-            q_refs: list[str] = []
+            q_pairs: list[tuple[str, str]] = []
             for spec in q["approved_image_specs"]:
                 src_p = str(Path(spec["path"]).resolve())
                 rendered_p = png_map.get(src_p, Path(src_p))
@@ -379,15 +462,23 @@ def prepare_batch(
                 lbl = spec.get("label") or "fig"
                 if rkey not in seen_rendered:
                     safe_lbl = re.sub(r"[^A-Za-z0-9_.-]+", "_", lbl)[:24] or "fig"
-                    ext = rendered_p.suffix.lower() or ".png"
-                    dst_name = f"IMG_{len(upload_images) + 1:02d}_Q{q['qid']}_{safe_lbl}{ext}"
-                    dst_p = pub_bdir / dst_name
-                    dst_p.write_bytes(rendered_p.read_bytes())
-                    rec = {"path": str(dst_p.resolve()), "sha256": digest(dst_p), "name": dst_name}
-                    seen_rendered[rkey] = rec
-                    upload_images.append({"path": rec["path"], "sha256": rec["sha256"]})
-                q_refs.append(f"{lbl}={seen_rendered[rkey]['name']}")
-            img_refs_by_qid[q["qid"]] = q_refs
+                    uniq_lbl = f"Q{q['qid']}_{safe_lbl}"
+                    if uniq_lbl in {k for k, _ in labeled_pngs}:
+                        uniq_lbl = f"Q{q['qid']}_{safe_lbl}_{len(labeled_pngs) + 1}"
+                    seen_rendered[rkey] = uniq_lbl
+                    labeled_pngs.append((uniq_lbl, rendered_p))
+                q_pairs.append((lbl, seen_rendered[rkey]))
+            q_label_keys[q["qid"]] = q_pairs
+        upload_images, loc_by_label = pack_labeled_pngs_for_job(
+            labeled_pngs=labeled_pngs,
+            out_dir=pub_bdir,
+            max_attachments=max_img_slots,
+        )
+        img_refs_by_qid: dict[int, list[str]] = {
+            q["qid"]: [f"{lbl}={loc_by_label[uniq]}" for lbl, uniq in q_label_keys[q["qid"]] if uniq in loc_by_label]
+            for q in grp
+        }
+        uses_grid_sheets = any(Path(a["path"]).name.startswith("SHEET_") for a in upload_images)
         if len(upload_images) + RESERVED_TEXT_ATTACHMENTS > MAX_TOTAL_ATTACHMENTS:
             raise ValueError(
                 f"Batch {bid} attachment count {len(upload_images) + RESERVED_TEXT_ATTACHMENTS} > {MAX_TOTAL_ATTACHMENTS}"
@@ -426,9 +517,14 @@ def prepare_batch(
         md_lines = [
             f"# 课程包标准答案编写批次 {bid}（共 {len(grp)} 题）",
             "",
-            "请严格遵守所附规范文档与八类答案范本，返回单个严格 JSON 代码块。",
-            "严禁手写 `<svg>`；需配图或辅助线时在原位写 `<!--TIKZ:<stem>-->` 并在顶层 `figure_specs[]` 完整标明 `qid`/`stem`/`scope`/`kind`/`description`/`role`/`complexity` 及组合图 `panel_grid`。",
+            "请严格遵守所附规范文档与八类答案范本，返回单个严格 JSON 代码块；一题多解须克制，仅当确有难度与步骤相当、不超纲的不同解法时才按需分列 `方法一：`、`方法二：`、`方法三：` 等（不限于 2 种），严禁为普通计算、常规证明、常规选择/填空题硬凑伪多解。",
+            "严禁手写 `<svg>`；凡作图题或几何解析（含选择/填空/解答）涉及添加辅助线，必须在对应位置写 `<!--TIKZ:<stem>-->`（不同辅助线解法各自独立槽位，如 `q<qid>_m1`、`q<qid>_m2`），并在顶层 `figure_specs[]` 完整标明 `qid`/`stem`/`slot`/`scope`（须为 `整题` 或源题分问）/`kind`/`description`/`role`/`complexity` 及组合图 `panel_grid`。",
             "请同时为每题输出结构化 `scope_conclusions`（逐问最终结论、单位、条件与自检证据），不要填写 `origin`/`verification`/`status`/`provenance` 等本机签定字段。",
+            *(
+                ["本批题图已按 2×2 标注拼图 `SHEET_*.png` 打包，请严格按每题“题图附件”标注的象限 `[TL/TR/BL/BR]` 逐图核对。"]
+                if uses_grid_sheets
+                else []
+            ),
             "",
         ]
         for q in grp:

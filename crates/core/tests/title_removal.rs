@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::{fs::File, io::{Read,Write}};
 
 fn question() -> Value {
-    json!({"source_key":"independent:q","stem_html":"<p>原正文.</p>","plain_text":"原正文","number":"12","question_type":"选择题","revision":1,"knowledge":[],"methods":[],"difficulty":3,"notes":"","answer_html":"","latex":"","future":{"title":"其他对象名称不可误删"}})
+    json!({"source_key":"independent:q","stem_html":"<p>原正文.</p>","plain_text":"原正文","number":"12","question_type":"选择题","lesson":"16.3 乘法公式","revision":1,"knowledge":[],"methods":[],"difficulty":3,"notes":"","answer_html":"","latex":"","future":{"title":"其他对象名称不可误删"}})
 }
 fn filter(q: &str) -> QuestionFilter { QuestionFilter{q:q.into(),..Default::default()} }
 
@@ -35,7 +35,7 @@ fn existing_questions_and_frozen_records_are_cleaned_without_changing_other_name
     assert_eq!(saved["package_pending"]["fields"],json!(["stem_html"]));
     assert!(saved["package_pending"]["incoming"].get("title").is_none());
     assert_eq!(workspace.questions_list(&filter("titleOnlySentinel")).unwrap().total,0);
-    assert_eq!(workspace.questions_list(&filter("原正文")).unwrap().total,1);
+    assert_eq!(workspace.questions_list(&filter("乘法公式")).unwrap().total,1);
     let snapshot:Value=serde_json::from_str(&Connection::open(config.database_path()).unwrap().query_row::<String,_,_>("SELECT payload FROM snapshots WHERE id=1",[],|r|r.get(0)).unwrap()).unwrap();
     assert_eq!(snapshot["title"],"试卷名称保留"); assert!(snapshot["questions"][0].get("title").is_none());
     let connection=Connection::open(config.database_path()).unwrap();

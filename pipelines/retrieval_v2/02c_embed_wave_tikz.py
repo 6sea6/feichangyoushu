@@ -218,119 +218,127 @@ def compile_single_tikz_figure(
     for folder in (rendered_svg_path.parent, flat_svg_path.parent, proof_png_path.parent, preview_png_path.parent, cache_meta_path.parent):
         folder.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory(dir=tmp_dir) as work_stage:
-        stage = Path(work_stage)
-        runtime_dir = stage / "runtime"
-        tc.configure_runtime(runtime_dir)
-        build_dir = stage / "build"
-        build_dir.mkdir(parents=True, exist_ok=True)
-        (build_dir / "figure.tex").write_text(tex_clean, encoding="utf-8")
+    saved_env = {k: os.environ.get(k) for k in ("TEMP", "TMP", "TMPDIR", "SQLITE_TMPDIR")}
+    try:
+        with tempfile.TemporaryDirectory(dir=tmp_dir) as work_stage:
+            stage = Path(work_stage)
+            runtime_dir = stage / "runtime"
+            tc.configure_runtime(runtime_dir)
+            build_dir = stage / "build"
+            build_dir.mkdir(parents=True, exist_ok=True)
+            (build_dir / "figure.tex").write_text(tex_clean, encoding="utf-8")
 
-        proc, tex_sec = tc.run_process(
-            [
-                str(tc.TEX_BIN / "xelatex.exe"),
-                "-no-shell-escape",
-                "-recorder",
-                "-interaction=nonstopmode",
-                "-file-line-error",
-                "-halt-on-error",
-                "-output-directory=.",
-                "figure.tex",
-            ],
-            build_dir,
-            "xelatex",
-            timeout=90,
-        )
-        if proc.returncode:
-            raise ValueError(f"{stem} XeLaTeX failed:\n{tc.diagnostics(proc, contextual=True)}")
+            proc, tex_sec = tc.run_process(
+                [
+                    str(tc.TEX_BIN / "xelatex.exe"),
+                    "-no-shell-escape",
+                    "-recorder",
+                    "-interaction=nonstopmode",
+                    "-file-line-error",
+                    "-halt-on-error",
+                    "-output-directory=.",
+                    "figure.tex",
+                ],
+                build_dir,
+                "xelatex",
+                timeout=90,
+            )
+            if proc.returncode:
+                raise ValueError(f"{stem} XeLaTeX failed:\n{tc.diagnostics(proc, contextual=True)}")
 
-        pdf_path = build_dir / "figure.pdf"
-        if not pdf_path.is_file():
-            raise ValueError(f"{stem} XeLaTeX did not produce figure.pdf")
-        pdf_sha = digest(pdf_path)
+            pdf_path = build_dir / "figure.pdf"
+            if not pdf_path.is_file():
+                raise ValueError(f"{stem} XeLaTeX did not produce figure.pdf")
+            pdf_sha = digest(pdf_path)
 
-        # Single-page & CM font fallback check via mutool.
-        info_proc, _ = tc.run_process([str(tc.MUTOOL), "info", "-F", "figure.pdf"], build_dir, "pdfinfo")
-        if info_proc.returncode or not re.search(rb"(?m)^Pages:\s*1\s*$", info_proc.stdout):
-            raise ValueError(f"{stem} expected exactly 1 PDF page:\n{tc.diagnostics(info_proc)}")
-        pdf_fonts = sorted(set(tc.PDF_FONT_RE.findall(info_proc.stdout.decode("utf-8", "replace"))))
-        cm_leaks = [f for f in pdf_fonts if tc.CM_FALLBACK_RE.search(f)]
-        if cm_leaks:
-            raise ValueError(f"{stem} Computer Modern fallback font detected: {cm_leaks}")
+            # Single-page & CM font fallback check via mutool.
+            info_proc, _ = tc.run_process([str(tc.MUTOOL), "info", "-F", "figure.pdf"], build_dir, "pdfinfo")
+            if info_proc.returncode or not re.search(rb"(?m)^Pages:\s*1\s*$", info_proc.stdout):
+                raise ValueError(f"{stem} expected exactly 1 PDF page:\n{tc.diagnostics(info_proc)}")
+            pdf_fonts = sorted(set(tc.PDF_FONT_RE.findall(info_proc.stdout.decode("utf-8", "replace"))))
+            cm_leaks = [f for f in pdf_fonts if tc.CM_FALLBACK_RE.search(f)]
+            if cm_leaks:
+                raise ValueError(f"{stem} Computer Modern fallback font detected: {cm_leaks}")
 
-        # 300 dpi proof PNG directly from exact compiled PDF via mutool draw.
-        proof_tmp = build_dir / "proof_300.png"
-        draw_proc, _ = tc.run_process(
-            [str(tc.MUTOOL), "draw", "-r", str(PROOF_DPI), "-F", "png", "-o", str(proof_tmp), "figure.pdf", "1"],
-            build_dir,
-            "mutool_draw",
-        )
-        if draw_proc.returncode or not proof_tmp.is_file():
-            raise ValueError(f"{stem} mutool 300 dpi proof render failed: {tc.diagnostics(draw_proc)}")
+            # 300 dpi proof PNG directly from exact compiled PDF via mutool draw.
+            proof_tmp = build_dir / "proof_300.png"
+            draw_proc, _ = tc.run_process(
+                [str(tc.MUTOOL), "draw", "-r", str(PROOF_DPI), "-F", "png", "-o", str(proof_tmp), "figure.pdf", "1"],
+                build_dir,
+                "mutool_draw",
+            )
+            if draw_proc.returncode or not proof_tmp.is_file():
+                raise ValueError(f"{stem} mutool 300 dpi proof render failed: {tc.diagnostics(draw_proc)}")
 
-        # dvisvgm --pdf --no-fonts --exact-bbox
-        dvi_proc, dvi_sec = tc.run_process(
-            [
-                str(tc.TEX_BIN / "dvisvgm.exe"),
-                "--pdf",
-                "--no-fonts",
-                "--exact-bbox",
-                "--precision=4",
-                "-o",
-                "dvisvgm.svg",
-                "figure.pdf",
-            ],
-            build_dir,
-            "dvisvgm",
-        )
-        if dvi_proc.returncode:
-            raise ValueError(f"{stem} dvisvgm failed:\n{tc.diagnostics(dvi_proc)}")
+            # dvisvgm --pdf --no-fonts --exact-bbox
+            dvi_proc, dvi_sec = tc.run_process(
+                [
+                    str(tc.TEX_BIN / "dvisvgm.exe"),
+                    "--pdf",
+                    "--no-fonts",
+                    "--exact-bbox",
+                    "--precision=4",
+                    "-o",
+                    "dvisvgm.svg",
+                    "figure.pdf",
+                ],
+                build_dir,
+                "dvisvgm",
+            )
+            if dvi_proc.returncode:
+                raise ValueError(f"{stem} dvisvgm failed:\n{tc.diagnostics(dvi_proc)}")
 
-        raw = tc.normalize_svg(re.sub(rb"^\s*<\?xml [^?]*\?>", b"", (build_dir / "dvisvgm.svg").read_bytes(), count=1))
-        box, raster = tc.render(raw, build_dir, runtime_dir, "raw")
-        trimmed_raw, trimmed = tc.trim_svg_viewbox(raw, box, raster)
-        if trimmed:
-            raw = trimmed_raw
-            box, raster = tc.render(raw, build_dir, runtime_dir, "raw_trimmed")
+            raw = tc.normalize_svg(re.sub(rb"^\s*<\?xml [^?]*\?>", b"", (build_dir / "dvisvgm.svg").read_bytes(), count=1))
+            box, raster = tc.render(raw, build_dir, runtime_dir, "raw")
+            trimmed_raw, trimmed = tc.trim_svg_viewbox(raw, box, raster)
+            if trimmed:
+                raw = trimmed_raw
+                box, raster = tc.render(raw, build_dir, runtime_dir, "raw_trimmed")
 
-        selected = raw
-        opt_note = "raw_retained"
-        if Path(tc.OPTIMIZER).is_file():
-            try:
-                opt_proc, _ = tc.run_process(["node", str(tc.OPTIMIZER)], build_dir, "svgo", raw)
-                if opt_proc.returncode == 0:
-                    cand = tc.normalize_svg(opt_proc.stdout)
-                    cand_box, cand_raster = tc.render(cand, build_dir, runtime_dir, "optimized")
-                    if cand_box == box and cand_raster.size == raster.size:
-                        diff = ImageChops.difference(raster, cand_raster)
-                        r_c, g_c, b_c = diff.split()
-                        bins = ImageChops.lighter(ImageChops.lighter(r_c, g_c), b_c).histogram()
-                        changed = sum(bins[25:]) / (raster.width * raster.height)
-                        mean = max(ImageStat.Stat(diff).mean)
-                        if changed <= 0.002 and mean <= 0.25 and len(cand) < len(raw):
-                            selected = cand
-                            opt_note = "app_safe_p4"
-            except Exception as exc:
-                opt_note = f"raw_retained:{exc}"
+            selected = raw
+            opt_note = "raw_retained"
+            if Path(tc.OPTIMIZER).is_file():
+                try:
+                    opt_proc, _ = tc.run_process(["node", str(tc.OPTIMIZER)], build_dir, "svgo", raw)
+                    if opt_proc.returncode == 0:
+                        cand = tc.normalize_svg(opt_proc.stdout)
+                        cand_box, cand_raster = tc.render(cand, build_dir, runtime_dir, "optimized")
+                        if cand_box == box and cand_raster.size == raster.size:
+                            diff = ImageChops.difference(raster, cand_raster)
+                            r_c, g_c, b_c = diff.split()
+                            bins = ImageChops.lighter(ImageChops.lighter(r_c, g_c), b_c).histogram()
+                            changed = sum(bins[25:]) / (raster.width * raster.height)
+                            mean = max(ImageStat.Stat(diff).mean)
+                            if changed <= 0.002 and mean <= 0.25 and len(cand) < len(raw):
+                                selected = cand
+                                opt_note = "app_safe_p4"
+                except Exception as exc:
+                    opt_note = f"raw_retained:{exc}"
 
-        metrics = tc.svg_metrics(selected)
-        if metrics.get("nonUniform"):
-            raise ValueError(f"{stem} SVG contains non-uniform scaling or shear transform")
+            metrics = tc.svg_metrics(selected)
+            if metrics.get("nonUniform"):
+                raise ValueError(f"{stem} SVG contains non-uniform scaling or shear transform")
 
-        rendered_svg_path.write_bytes(selected)
-        flat_svg = flatten_tikz_svg(selected.decode("utf-8"), figure_spec=figure_spec)
-        flat_svg_path.write_text(flat_svg, encoding="utf-8")
+            rendered_svg_path.write_bytes(selected)
+            flat_svg = flatten_tikz_svg(selected.decode("utf-8"), figure_spec=figure_spec)
+            flat_svg_path.write_text(flat_svg, encoding="utf-8")
 
-        # Save 300 dpi proof PNG at exact physical pt * 300 / 72 target size (or PDF proof).
-        with Image.open(proof_tmp) as im:
-            im.convert("RGB").save(proof_png_path, dpi=(PROOF_DPI, PROOF_DPI))
+            # Save 300 dpi proof PNG at exact physical pt * 300 / 72 target size (or PDF proof).
+            with Image.open(proof_tmp) as im:
+                im.convert("RGB").save(proof_png_path, dpi=(PROOF_DPI, PROOF_DPI))
 
-        preview_sha = ""
-        svg_bin = Path(renderer) if renderer is not None else SVG
-        if svg_bin.is_file():
-            render([flat_svg_path], preview_png_path.parent, renderer=svg_bin, tmp_dir=tmp_dir)
-            if preview_png_path.is_file():
-                preview_sha = digest(preview_png_path)
+            preview_sha = ""
+            svg_bin = Path(renderer) if renderer is not None else SVG
+            if svg_bin.is_file():
+                render([flat_svg_path], preview_png_path.parent, renderer=svg_bin, tmp_dir=tmp_dir)
+                if preview_png_path.is_file():
+                    preview_sha = digest(preview_png_path)
+    finally:
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
     rec = {
         "stem": stem,

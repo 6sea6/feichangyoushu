@@ -321,34 +321,114 @@ fn pagination_reads_only_the_current_page_payload_and_clamps_inputs() {
 }
 
 #[test]
-fn search_preserves_python_casefold_and_literal_and_substrings() {
+fn search_matches_id_curriculum_and_v2_models_without_legacy_knowledge_or_stem_noise() {
     let (_directory, workspace) = workspace();
     let mut first = record("alpha");
-    first["plain_text"] = "Straße Σ 100%_ α数学".into();
-    first["notes"] = "保留备注".into();
+    first["plain_text"] = "题干独有词条".into();
+    first["notes"] = "备注独有词条".into();
+    first["knowledge"] = json!(["旧知识点独有词", "提公因式法分解因式"]);
+    first["methods"] = json!(["仅方法独有词"]);
+    first["lesson"] = "18.5 分式方程".into();
     workspace.question_insert(first).unwrap();
+
     let mut second = record("beta");
-    second["plain_text"] = "strasse 100.other".into();
+    second["plain_text"] = "因式分解 仅在题干出现".into();
     second["knowledge"] = json!(["分式运算"]);
+    second["methods"] = json!(["先因式分解再约分/通分"]);
+    second["lesson"] = "第14周周末作业".into();
     workspace.question_insert(second).unwrap();
+
+    // Attach a Retrieval V2 profile with controlled model_ids & curriculum_nodes to question 2.
+    let db = Connection::open(workspace.config().database_path()).unwrap();
+    let rp = json!({
+        "state": "usable",
+        "profile": {
+            "source_key": "beta",
+            "expected_revision": 1,
+            "binding_mode": "revision",
+            "profile_revision": 1,
+            "content_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+            "asset_hashes": {},
+            "answer_digest": "",
+            "semantic_version": 2,
+            "quality_version": 1,
+            "status": "usable",
+            "domain": "mixed",
+            "reasons": [],
+            "curriculum_nodes": ["pep:8b:20.1"],
+            "entities": [],
+            "facts": [],
+            "anchors": [],
+            "provenance": "test",
+            "parts": [{
+                "scope": "整题",
+                "goal": "find_length",
+                "conditions": [],
+                "variants": [],
+                "routes": [],
+                "model_id": "folding_pythagoras",
+                "secondary_models": ["reflection_shortest", "factorization_multi_step"],
+                "solution_summary": "折叠保距后列勾股方程求解。"
+            }]
+        }
+    });
+    db.execute(
+        "INSERT INTO retrieval_profiles(id, payload) VALUES ('beta', ?)",
+        [rp.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    workspace.rebuild_projections().unwrap();
+
+    // 1. Curriculum section/chapter code & title match (case-insensitive via Unicode 15 casefold)
     for query in [
-        "STRASSE σ",
-        "STRASSE ς",
-        "100%_",
-        "α数学\u{001c}备注",
-        "通分 分式",
+        "18.5 分式方程",
+        "分式",              // chapter parent of 18.5
     ] {
         let page = workspace
             .questions_list(&QuestionFilter {
                 q: query.into(),
-                knowledge: "分式".into(),
                 ..Default::default()
             })
             .unwrap();
         assert_eq!(page.items.len(), 1, "{query}");
         assert_eq!(page.items[0]["id"], 1, "{query}");
     }
-    for query in ["missing", "100%_ missing", "' OR 1=1 --"] {
+
+    // 2. Retrieval V2 controlled model Chinese labels (primary + secondary + factorization alias) & profile curriculum_nodes
+    for query in [
+        "折叠保距与勾股方程",
+        "单直线反射最短路径",
+        "因式分解",          // factorization_multi_step alias!
+        "20.1 勾股定理",     // profile curriculum_nodes!
+    ] {
+        let page = workspace
+            .questions_list(&QuestionFilter {
+                q: query.into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(page.items.len(), 1, "{query}");
+        assert_eq!(page.items[0]["id"], 2, "{query}");
+        assert_eq!(
+            page.items[0]["preview_models"],
+            json!(["折叠保距与勾股方程", "单直线反射最短路径", "综合多步与分组十字分解"])
+        );
+    }
+
+    // 3. Legacy knowledge, stem plain_text, notes, and methods MUST NOT pollute top search results
+    for query in [
+        "旧知识点独有词",
+        "提公因式法分解因式",
+        "分式运算",
+        "题干独有词条",
+        "备注独有词条",
+        "仅方法独有词",
+        "仅在题干出现",
+        "先因式分解再约分",
+        "missing",
+        "' OR 1=1 --",
+    ] {
         assert_eq!(
             workspace
                 .questions_list(&QuestionFilter {
@@ -357,29 +437,30 @@ fn search_preserves_python_casefold_and_literal_and_substrings() {
                 })
                 .unwrap()
                 .total,
-            0
+            0,
+            "should not match noise/legacy query: {query}"
         );
     }
+
+    // 4. Cards APIs & retrieval_question expose preview_models / model_labels
+    let cards = workspace.questions_get_many_cards(&[1, 2]).unwrap();
+    assert_eq!(cards[0]["preview_models"], json!([]));
+    assert_eq!(
+        cards[1]["preview_models"],
+        json!(["折叠保距与勾股方程", "单直线反射最短路径", "综合多步与分组十字分解"])
+    );
+
+    // 5. Exact structured filter dropdowns (including backward-compatible filter fields) still work
     let query = QuestionFilter {
         group: "教材".into(),
         chapter: "第二章".into(),
-        lesson: "第一课时".into(),
-        method: "通分".into(),
-        knowledge: "分式".into(),
+        lesson: "18.5 分式方程".into(),
+        method: "仅方法独有词".into(),
+        knowledge: "提公因式法分解因式".into(),
         difficulty: Some(3),
         ..Default::default()
     };
     assert_eq!(workspace.questions_list(&query).unwrap().total, 1);
-    assert_eq!(
-        workspace
-            .questions_list(&QuestionFilter {
-                knowledge: "分".into(),
-                ..Default::default()
-            })
-            .unwrap()
-            .total,
-        0
-    );
 }
 
 #[test]
@@ -654,4 +735,122 @@ fn card_batch_and_list_strip_heavy_fields_while_preserving_course_layout() {
     assert!(page.items.iter().all(|item| item.get("latex").is_none() && item.get("source_pages").is_none()));
     assert_eq!(workspace.question_get(id1).unwrap()["latex"], "x+1");
     assert!(workspace.question_get(id1).unwrap().get("source_pages").is_some());
+}
+
+#[test]
+fn fuzzy_search_supports_aliases_abbreviations_typos_summaries_ranking_and_suggestions() {
+    let (_directory, workspace) = workspace();
+    let q1 = workspace.question_insert(record("fuzzy:1")).unwrap()["id"].as_i64().unwrap();
+    let q2 = workspace.question_insert(record("fuzzy:2")).unwrap()["id"].as_i64().unwrap();
+    let q3 = workspace.question_insert(record("fuzzy:3")).unwrap()["id"].as_i64().unwrap();
+    let q4 = workspace.question_insert(record("fuzzy:4")).unwrap()["id"].as_i64().unwrap();
+    let q5 = workspace.question_insert(record("fuzzy:5")).unwrap()["id"].as_i64().unwrap();
+
+    let insert_profile = |db: &Connection, sk: &str, domain: &str, cnodes: Vec<&str>, model_id: &str, sec: Vec<&str>, summary: &str| {
+        let rp = json!({
+            "state": "usable",
+            "profile": {
+                "source_key": sk,
+                "expected_revision": 1,
+                "binding_mode": "revision",
+                "profile_revision": 1,
+                "content_digest": "0".repeat(64),
+                "asset_hashes": {},
+                "answer_digest": "0".repeat(64),
+                "semantic_version": 2,
+                "quality_version": 1,
+                "status": "usable",
+                "domain": domain,
+                "reasons": [],
+                "curriculum_nodes": cnodes,
+                "entities": [],
+                "facts": [],
+                "anchors": [],
+                "provenance": "test",
+                "parts": [{
+                    "scope": "整题",
+                    "goal": "find_length",
+                    "conditions": [],
+                    "variants": [],
+                    "routes": [],
+                    "model_id": model_id,
+                    "secondary_models": sec,
+                    "solution_summary": summary
+                }]
+            }
+        });
+        db.execute(
+            "INSERT INTO retrieval_profiles(id, payload) VALUES (?1, ?2)",
+            rusqlite::params![sk, rp.to_string()],
+        )
+        .unwrap();
+    };
+
+    let db = Connection::open(workspace.config().database_path()).unwrap();
+    insert_profile(&db, "fuzzy:1", "geometry", vec!["pep:8a:15.1.2"], "reflection_shortest", vec!["rotation_congruence"], "作对称点拉直折线求最小值，结合半角模型转化。");
+    insert_profile(&db, "fuzzy:2", "geometry", vec!["pep:8a:15.3.1"], "isosceles_angles", vec![], "由等腰三角形底角相等求顶角。");
+    insert_profile(&db, "fuzzy:3", "geometry", vec!["pep:8a:15.3.2"], "equilateral_properties", vec![], "利用等边三角形性质求边长，顺便提及手拉手旋转。");
+    insert_profile(&db, "fuzzy:4", "algebra", vec!["pep:8a:17.2", "pep:8a:18.2"], "factorization_multi_step", vec!["fraction_operations"], "先十字相乘分解因式，再分母有理化并检验增根。");
+    insert_profile(&db, "fuzzy:5", "algebra", vec!["pep:8a:17.2"], "factorization_common_factor", vec![], "提取公因式完成因式分解。");
+    drop(db);
+    workspace.rebuild_projections().unwrap();
+
+    let run = |q: &str| {
+        workspace
+            .questions_list(&QuestionFilter { q: q.into(), ..Default::default() })
+            .unwrap()
+    };
+
+    // 1. Curated accurate nickname / alias matches + live suggestion metadata
+    let r_ym = run("将军饮马");
+    assert_eq!(r_ym.total, 1);
+    assert_eq!(r_ym.items[0]["id"], q1);
+    assert!(r_ym.suggestions.iter().any(|s| s.kind == "model" && s.label == "单直线反射最短路径" && s.matched_alias.as_deref() == Some("将军饮马") && s.count == 1));
+
+    // 中垂线 matches curriculum 15.1.2 线段的垂直平分线
+    assert_eq!(run("中垂线").items[0]["id"], q1);
+    // 十字相乘 matches factorization_multi_step
+    assert_eq!(run("十字相乘").items[0]["id"], q4);
+
+    // 2. Relevance ranking: structured model/alias hit (q1 via rotation_congruence -> 手拉手) ranks ABOVE summary-only hit (q3)
+    let r_sls = run("手拉手");
+    assert_eq!(r_sls.total, 2);
+    assert_eq!(r_sls.items[0]["id"], q1);
+    assert_eq!(r_sls.items[1]["id"], q3);
+
+    // 3. Bounded in-phrase abbreviations match cleanly, while 2-char `分式` does NOT cross-match `分解因式` (q5)
+    assert_eq!(run("旋转全等").items[0]["id"], q1);
+    assert_eq!(run("分式化简").items[0]["id"], q4);
+    let r_frac = run("分式");
+    assert_eq!(r_frac.total, 1);
+    assert_eq!(r_frac.items[0]["id"], q4);
+    assert!(r_frac.items.iter().all(|item| item["id"] != q5));
+
+    // 4. Layer-3 exact solution_summary fallback for niche terms (`半角`, `分母有理化`, `增根`)
+    assert_eq!(run("半角").total, 1);
+    assert_eq!(run("半角").items[0]["id"], q1);
+    assert_eq!(run("分母有理化").items[0]["id"], q4);
+    assert_eq!(run("增根").items[0]["id"], q4);
+
+    // 5. Controlled 1-char typo fallback works on real typos, AND never contaminates exact hits or numeric codes!
+    let r_typo = run("将军饮吗");
+    assert_eq!(r_typo.total, 1);
+    assert_eq!(r_typo.items[0]["id"], q1);
+    assert!(r_typo.suggestions.iter().any(|s| s.match_kind == "typo" && s.label == "单直线反射最短路径"));
+
+    assert_eq!(run("垂真平分线").items[0]["id"], q1);
+    // Exact `等边三角形` must NOT pull `等腰三角形` (q2) via edit-distance-1!
+    let r_eq = run("等边三角形");
+    assert_eq!(r_eq.total, 1);
+    assert_eq!(r_eq.items[0]["id"], q3);
+    // `等腰三角形` ranks direct section+model (q2) above parent-section 15.3 (q3)
+    let r_iso = run("等腰三角形");
+    assert_eq!(r_iso.items[0]["id"], q2);
+    // Numeric code `15.9` must NOT typo-match `15.3`, and 1-char `l` must NOT match `hl` or summary noise
+    assert_eq!(run("15.9").total, 0);
+    assert_eq!(run("l").total, 0);
+
+    // 6. ID shortcut & empty query return no suggestions
+    assert!(run(&q2.to_string()).suggestions.is_empty());
+    assert!(run("").suggestions.is_empty());
 }

@@ -174,3 +174,92 @@ fn old_database_upgrade_and_rebuild_preserve_payloads() {
     drop(ws);
     drop(dir);
 }
+
+#[test]
+fn retrieval_v2_curriculum_nodes_fallback_assigns_weekend_questions_and_yields_to_teacher_bindings() {
+    let (_dir, ws) = setup();
+    let w = ws
+        .question_insert(json!({
+            "source_key": "course:week14:q1",
+            "chapter": "周末作业",
+            "lesson": "第14周周末作业",
+            "stem_html": "<p>因式分解测试</p>",
+            "knowledge": [],
+            "methods": []
+        }))
+        .unwrap();
+    let wid = w["id"].as_i64().unwrap();
+    assert_eq!(ws.curriculum_question(wid).unwrap()["unassigned"], true);
+
+    let db = Connection::open(ws.config().database_path()).unwrap();
+    let rp = json!({
+        "state": "usable",
+        "profile": {
+            "source_key": "course:week14:q1",
+            "expected_revision": 1,
+            "binding_mode": "revision",
+            "profile_revision": 1,
+            "content_digest": "0".repeat(64),
+            "asset_hashes": {},
+            "answer_digest": "",
+            "semantic_version": 2,
+            "quality_version": 1,
+            "status": "usable",
+            "domain": "algebra",
+            "reasons": [],
+            "curriculum_nodes": ["pep:8a:17.1", "pep:8a:17.2"],
+            "entities": [],
+            "facts": [],
+            "anchors": [],
+            "provenance": "test",
+            "parts": [{
+                "scope": "整题",
+                "goal": "factor",
+                "conditions": [],
+                "variants": [],
+                "routes": [],
+                "model_id": "factorization_multi_step",
+                "secondary_models": [],
+                "solution_summary": "先提公因式再用公式法。"
+            }]
+        }
+    });
+    db.execute(
+        "INSERT INTO retrieval_profiles(id, payload) VALUES ('course:week14:q1', ?)",
+        [rp.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    ws.rebuild_projections().unwrap();
+
+    let info = ws.curriculum_question(wid).unwrap();
+    assert_eq!(info["unassigned"], false);
+    assert_eq!(info["placements"].as_array().unwrap().len(), 2);
+    assert_eq!(info["placements"][0]["origin"], "retrieval_v2");
+    assert_eq!(info["placements"][0]["node_id"], "pep:8a:17.1");
+    assert_eq!(
+        ws.questions_list(&QuestionFilter {
+            curriculum_node: "pep:8a:ch17".into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .total,
+        1
+    );
+    assert_eq!(
+        ws.questions_list(&QuestionFilter {
+            curriculum_unassigned: true,
+            ..Default::default()
+        })
+        .unwrap()
+        .total,
+        0
+    );
+
+    // Explicit teacher placement overrides retrieval_v2 cleanly
+    place(&ws, vec![target(&ws, &w)], "整题", vec!["pep:8a:16.3"], false).unwrap();
+    let overridden = ws.curriculum_question(wid).unwrap();
+    assert_eq!(overridden["placements"].as_array().unwrap().len(), 1);
+    assert_eq!(overridden["placements"][0]["origin"], "question_explicit");
+    assert_eq!(overridden["placements"][0]["node_id"], "pep:8a:16.3");
+}

@@ -25,7 +25,7 @@ from lint_edges import (
     valid_scopes,
 )
 from math_text import html_to_readable
-from prepare_package_batch import extract_ordered_page_assets
+from prepare_package_batch import extract_ordered_page_assets, pack_labeled_pngs_for_job
 from web_runner import MAX_ATTACHMENTS, TransportJob
 
 EDGE_RULES_VERSION = "package_edges_v2_2026_12_16_r2"
@@ -439,6 +439,12 @@ def _ensure_asset_pngs(
         render([rp for _, rp, _ in svgs_to_render], cache_dir, tmp_dir=tmp_dir)
         for key, _rp, dst in svgs_to_render:
             if dst.is_file():
+                with Image.open(dst) as im:
+                    if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+                        rgba = im.convert("RGBA")
+                        white = Image.new("RGB", rgba.size, "white")
+                        white.paste(rgba, mask=rgba.getchannel("A"))
+                        white.save(dst, "PNG")
                 out_map[key] = dst
     return out_map
 
@@ -450,57 +456,11 @@ def _pack_pngs_for_job(
     max_attachments: int,
 ) -> tuple[list[dict[str, str]], dict[str, str]]:
     """Pack labeled (label, png_path) into <= max_attachments crisp PNGs (individual if <= max, else 2x2 grids)."""
-    if not labeled_pngs:
-        return [], {}
-    out_dir.mkdir(parents=True, exist_ok=True)
-    attachments: list[dict[str, str]] = []
-    loc_by_label: dict[str, str] = {}
-
-    if len(labeled_pngs) <= max_attachments:
-        for idx, (lbl, src) in enumerate(labeled_pngs, 1):
-            safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", lbl)[:40]
-            dst = out_dir / f"IMG_{idx:02d}_{safe}.png"
-            dst.write_bytes(src.read_bytes())
-            attachments.append({"path": str(dst.resolve()), "sha256": digest(dst)})
-            loc_by_label[lbl] = dst.name
-        return attachments, loc_by_label
-
-    # 2x2 labeled grid sheets (up to 4 figures per sheet => up to 32 figures in 8 sheets!).
-    from PIL import ImageFont
-
-    quad_names = ("TL", "TR", "BL", "BR")
-    cell_w, cell_h, header_h = 800, 560, 42
-    header_font = None
-    for fpath in ("C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/msyh.ttc"):
-        if Path(fpath).is_file():
-            try:
-                header_font = ImageFont.truetype(fpath, 22)
-                break
-            except Exception:
-                pass
-    for s_idx in range(0, len(labeled_pngs), 4):
-        chunk = labeled_pngs[s_idx : s_idx + 4]
-        sheet_num = s_idx // 4 + 1
-        sheet = Image.new("RGB", (cell_w * 2, (cell_h + header_h) * 2), "white")
-        draw = ImageDraw.Draw(sheet)
-        draw.line([(cell_w, 0), (cell_w, sheet.height)], fill="#cbd5e1", width=2)
-        draw.line([(0, cell_h + header_h), (sheet.width, cell_h + header_h)], fill="#cbd5e1", width=2)
-        sheet_name = f"SHEET_{sheet_num:02d}.png"
-        for q_i, (lbl, src) in enumerate(chunk):
-            gx, gy = (q_i % 2) * cell_w, (q_i // 2) * (cell_h + header_h)
-            draw.rectangle([(gx + 2, gy + 2), (gx + cell_w - 2, gy + header_h - 2)], fill="#f1f5f9")
-            draw.text((gx + 12, gy + 8), f"[{quad_names[q_i]}] {lbl}", fill="#0f172a", font=header_font)
-            with Image.open(src) as im:
-                pic = im.convert("RGB")
-                pic.thumbnail((cell_w - 24, cell_h - 16), Image.Resampling.LANCZOS)
-                px = gx + (cell_w - pic.width) // 2
-                py = gy + header_h + (cell_h - pic.height) // 2
-                sheet.paste(pic, (px, py))
-            loc_by_label[lbl] = f"{sheet_name}[{quad_names[q_i]}]"
-        dst = out_dir / sheet_name
-        sheet.save(dst, "PNG")
-        attachments.append({"path": str(dst.resolve()), "sha256": digest(dst)})
-    return attachments, loc_by_label
+    return pack_labeled_pngs_for_job(
+        labeled_pngs=labeled_pngs,
+        out_dir=out_dir,
+        max_attachments=max_attachments,
+    )
 
 
 def build_edge_jobs(
@@ -548,6 +508,19 @@ def build_edge_jobs(
             text_items.append(item)
 
     png_map = _ensure_asset_pngs(asset_paths=all_asset_paths, cache_dir=png_cache_dir, tmp_dir=tmp_dir)
+
+    def _cluster_pairs_by_hub(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Group directed pairs by the smaller-cardinality endpoint to maximize shared cards & figure reuse."""
+        if len(items) <= 1:
+            return list(items)
+        n_src = len({x["source_key"] for x in items})
+        n_tgt = len({x["target_key"] for x in items})
+        if n_tgt < n_src:
+            return sorted(items, key=lambda x: (x["target_key"], x["source_key"]))
+        return sorted(items, key=lambda x: (x["source_key"], x["target_key"]))
+
+    text_items = _cluster_pairs_by_hub(text_items)
+    img_items = _cluster_pairs_by_hub(img_items)
 
     max_img_slots = MAX_ATTACHMENTS - 2  # reserve 2 for guide + packet.md => 8 attachments (up to 32 figs in 2x2 sheets)
     max_figs_per_img_job = max_img_slots * 4

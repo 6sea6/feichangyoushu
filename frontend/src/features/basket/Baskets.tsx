@@ -277,7 +277,16 @@ export function Baskets({
       [next[index], next[index + offset]] = [next[index + offset], next[index]];
       return next;
     });
-  const changeScore = (key: string, score: number | null) =>
+  const sectionKindOf = (questionId: number): "选择题" | "填空题" | "解答题" => {
+    const raw = questions[questionId]?.preview_question_type || questions[questionId]?.question_type || "";
+    if (raw === "选择题") return "选择题";
+    if (raw === "填空题") return "填空题";
+    return "解答题";
+  };
+  const formatScoreText = (value: number) =>
+    Number(value.toFixed(9)).toString();
+  const includeScores = settings.include_scores ?? false;
+  const changeScore = (key: string, score: number | null) => {
     setRows((rows) =>
       rows.map((row) =>
         row.key === key
@@ -294,10 +303,97 @@ export function Baskets({
           : row,
       ),
     );
-  const scores = rows.map(({questionId, item}) =>
-    questions[questionId]?.score ?? (item?.score_source === "manual" ? (item.score ?? null) : null));
+    if (score !== null) {
+      setSettings((v) => (v.include_scores ? v : { ...v, include_scores: true }));
+    }
+  };
+  const applySectionScore = (targetKind: "选择题" | "填空题", score: number | null) => {
+    setRows((rows) =>
+      rows.map((row) =>
+        sectionKindOf(row.questionId) === targetKind
+          ? {
+              ...row,
+              item: {
+                ...row.item,
+                question_id: row.questionId,
+                answer_space: row.item?.answer_space ?? settings.answer_space,
+                score: score ?? undefined,
+                score_source: score === null ? undefined : "manual",
+              },
+            }
+          : row,
+      ),
+    );
+    if (score !== null) {
+      setSettings((v) => (v.include_scores ? v : { ...v, include_scores: true }));
+    }
+  };
+  const hasAnySourceScore = rows.some(({ questionId }) => questions[questionId]?.score != null);
+  const fillSourceScores = () => {
+    let filled = 0;
+    setRows((rows) =>
+      rows.map((row) => {
+        const src = questions[row.questionId]?.score;
+        if (src == null) return row;
+        filled += 1;
+        return {
+          ...row,
+          item: {
+            ...row.item,
+            question_id: row.questionId,
+            answer_space: row.item?.answer_space ?? settings.answer_space,
+            score: src,
+            score_source: "manual",
+          },
+        };
+      }),
+    );
+    setSettings((v) => ({ ...v, include_scores: true }));
+    if (filled > 0) toast(`已按原卷分值填入 ${filled} 道题`);
+  };
+  const scores = rows.map(({ item }) =>
+    item?.score_source === "manual" ? (item.score ?? null) : null);
   const total = scores.every((score) => score !== null)
     ? Number(scores.reduce<number>((sum, score) => sum + (score ?? 0), 0).toFixed(9)) : null;
+  const scoredSum = Number(scores.reduce<number>((sum, score) => sum + (score ?? 0), 0).toFixed(9));
+  const scoredCount = scores.filter((score) => score !== null).length;
+  const sectionGroups = useMemo(() => {
+    const buckets: Record<"选择题" | "填空题" | "解答题", { score: number | null }[]> = {
+      选择题: [],
+      填空题: [],
+      解答题: [],
+    };
+    rows.forEach((row, idx) => {
+      buckets[sectionKindOf(row.questionId)].push({ score: scores[idx] });
+    });
+    const ordinals = ["一", "二", "三"] as const;
+    const activeKinds = (["选择题", "填空题", "解答题"] as const).filter(
+      (kind) => buckets[kind].length > 0,
+    );
+    return activeKinds.map((kind, i) => {
+      const groupRows = buckets[kind];
+      const allScored = groupRows.every((r) => r.score !== null);
+      const sum = allScored
+        ? Number(groupRows.reduce((acc, r) => acc + (r.score ?? 0), 0).toFixed(9))
+        : null;
+      const first = groupRows[0]?.score ?? null;
+      const uniform =
+        kind !== "解答题" && allScored && first !== null && groupRows.every((r) => r.score === first)
+          ? first
+          : null;
+      let heading = `${ordinals[i]}、${kind}`;
+      if (sum !== null) {
+        heading +=
+          uniform !== null
+            ? `（每题${formatScoreText(uniform)}分，共${formatScoreText(sum)}分）`
+            : `（共${formatScoreText(sum)}分）`;
+      }
+      return { kind, count: groupRows.length, uniform, heading };
+    });
+  }, [rows, questions, scores]);
+  const uniformKinds = new Set(
+    sectionGroups.filter((g) => g.uniform !== null).map((g) => g.kind),
+  );
   return (
     <>
       <div className="page-heading workspace-heading basket-page-heading">
@@ -314,7 +410,14 @@ export function Baskets({
               />
             </Field>
             <span className="inline-stats">
-              {ids.length} 道{total === null ? " · 部分题目分值未标注" : <> · 总分 <b>{total}</b> 分</>}
+              {ids.length} 道
+              {!includeScores
+                ? " · 不带分值"
+                : total === null
+                  ? scoredCount > 0
+                    ? <> · 已标分 <b>{scoredSum}</b> 分（部分未标）</>
+                    : " · 部分题目分值未标注"
+                  : <> · 总分 <b>{total}</b> 分</>}
             </span>
             <Button className="primary" onClick={save} disabled={busy}>
               <Save size={17} /> 保存题篮
@@ -380,6 +483,18 @@ export function Baskets({
                 </button>
               </div>
             </div>
+            <label className="placeholder-setting basket-score-toggle">
+              <input
+                type="checkbox"
+                aria-label="导出带分值"
+                checked={includeScores}
+                disabled={format === "html"}
+                onChange={(e) =>
+                  setSettings((v) => ({ ...v, include_scores: e.target.checked }))
+                }
+              />
+              <span>导出带分值</span>
+            </label>
             <button
               className="text-link"
               onClick={() => {
@@ -390,6 +505,51 @@ export function Baskets({
               <Settings size={15} /> 组卷设置
             </button>
           </div>
+          {includeScores && format !== "html" && ids.length > 0 && (
+            <div className="basket-score-bar" role="region" aria-label="分值设置与大题标题预览">
+              {sectionGroups
+                .filter((g) => g.kind === "选择题" || g.kind === "填空题")
+                .map((g) => (
+                  <label className="basket-section-score-input" key={g.kind}>
+                    <span>{g.kind}每题</span>
+                    <input
+                      aria-label={`${g.kind}每题分值`}
+                      type="number"
+                      min={0}
+                      max={1000}
+                      step="any"
+                      placeholder="统设"
+                      value={g.uniform ?? ""}
+                      onChange={(e) =>
+                        applySectionScore(
+                          g.kind as "选择题" | "填空题",
+                          e.target.value === ""
+                            ? null
+                            : Math.min(1000, Math.max(0, Number(e.target.value))),
+                        )
+                      }
+                    />
+                    <span>分</span>
+                  </label>
+                ))}
+              {hasAnySourceScore && (
+                <button
+                  type="button"
+                  className="text-link basket-fill-source-scores"
+                  onClick={fillSourceScores}
+                >
+                  按原卷填入
+                </button>
+              )}
+              <div className="basket-score-preview">
+                {sectionGroups.map((g) => (
+                  <span className="basket-score-preview-tag" key={g.kind}>
+                    {g.heading}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
           <p className="help-text">
             {ids.some((id) => questions[id]?.transcription_status === "pending")
               ? "本篮含文字化待处理题目，部分内容仍使用原稿图片，请先校对。"
@@ -474,11 +634,15 @@ export function Baskets({
                           min={0}
                           max={1000}
                           step="any"
-                          readOnly={questions[id]?.score != null}
-                          placeholder="未标注"
+                          placeholder={questions[id]?.score != null ? `原${questions[id].score}分` : "未标注"}
                           value={scores[i] ?? ""}
                           onChange={(e) => changeScore(key, e.target.value === "" ? null : Math.min(1000, Math.max(0, Number(e.target.value))))}
                         />
+                        {includeScores && uniformKinds.has(sectionKindOf(id)) && (
+                          <span className="basket-score-merged-hint" title="该题型所有小题分值相同，导出时将合并标在段落大题标题（每题几分，共几分），小题不再重复标分">
+                            标于大题
+                          </span>
+                        )}
                       </label>
                       <div className="reorder">
                         <button disabled={i === 0} aria-label="上移" onClick={() => move(i, -1)}>
@@ -500,8 +664,8 @@ export function Baskets({
                         </button>
                       </div>
                     </div>
-                    {!!questions[id]?.knowledge?.length && (
-                      <Tags values={questions[id]?.knowledge} />
+                    {!!questions[id]?.preview_models?.length && (
+                      <Tags values={questions[id]?.preview_models} />
                     )}
                     {questions[id]?.transcription_status === "pending" && (
                       <span className="tag amber-tag">文字化待处理 · 保留原稿</span>
@@ -532,8 +696,14 @@ export function Baskets({
             已编排 <b>{ids.length}</b>
             {" 道题目 "}
             <span>
-              {total === null ? (
-                "部分题目分值未标注"
+              {!includeScores ? (
+                "不带分值导出"
+              ) : total === null ? (
+                scoredCount > 0 ? (
+                  <>已标分 <strong>{scoredSum}</strong> 分（部分题目未标分）</>
+                ) : (
+                  "部分题目分值未标注"
+                )
               ) : (
                 <>
                   总分 <strong>{total}</strong> 分
