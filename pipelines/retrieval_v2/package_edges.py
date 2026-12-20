@@ -25,12 +25,21 @@ from lint_edges import (
     valid_scopes,
 )
 from math_text import html_to_readable
-from prepare_package_batch import extract_ordered_page_assets, pack_labeled_pngs_for_job
+from prepare_package_batch import (
+    balanced_chunks,
+    extract_ordered_page_assets,
+    pack_labeled_pngs_for_job,
+    render_approved_assets_to_png,
+    sanitize_image_label,
+)
 from web_runner import MAX_ATTACHMENTS, TransportJob
 
 EDGE_RULES_VERSION = "package_edges_v2_2026_12_16_r2"
 EDGE_GUIDE_PATH = PIPE / "EDGE_GUIDE_V2.md"
 VALID_TIERS = frozenset({"equivalent", "variant", "related", "reject"})
+DEFAULT_EDGE_TEXT_PAIRS_PER_JOB = 42
+DEFAULT_EDGE_IMG_PAIRS_PER_JOB = 24
+DEFAULT_EDGE_INDIVIDUAL_DRIVE_URL_THRESHOLD = 12
 
 DIRECTIONAL_PRONOUN_RE = re.compile(
     r"本题|候选题|源题|目标题|前者|后者|[ABＡＢ甲乙]\s*题",
@@ -208,6 +217,9 @@ def build_directed_edge_plan(
     mutual_cross = sorted(
         [(sk, tk) for (sk, tk) in a_pairs if (tk, sk) in b_pairs]
     )
+    mutual_nn = sorted(
+        [(sk, tk) for (sk, tk) in a_pairs if sk < tk and (tk, sk) in a_pairs]
+    )
 
     return {
         "schema_version": 1,
@@ -230,6 +242,7 @@ def build_directed_edge_plan(
             "plan_B_count": len(plan_b),
             "total_planned_directions": len(plan_a) + len(plan_b),
             "mutual_cross_pairs": len(mutual_cross),
+            "mutual_nn_pairs": len(mutual_nn),
         },
         "eligible_N": eligible_n,
         "excluded_targets": excluded_targets,
@@ -238,6 +251,50 @@ def build_directed_edge_plan(
         "already_covered": already_covered,
         "stale_or_recheck": stale_or_recheck,
         "mutual_cross_pairs": [list(p) for p in mutual_cross],
+        "mutual_nn_pairs": [list(p) for p in mutual_nn],
+    }
+
+
+def prepare_bidirectional_plan(edge_plan: dict[str, Any]) -> dict[str, Any]:
+    """Fold mutual NN & mutual NO/ON cross pairs into single-pass bidirectional edges_a items,
+    and isolate non-mutual plan_B items that have zero dependency on edges_a for immediate pipelining.
+    """
+    plan_a = list(edge_plan.get("plan_A") or [])
+    plan_b = list(edge_plan.get("plan_B") or [])
+    a_pairs = {(x["source_key"], x["target_key"]) for x in plan_a}
+    b_pairs = {(x["source_key"], x["target_key"]) for x in plan_b}
+
+    plan_a_items: list[dict[str, Any]] = []
+    skipped_nn_reverses = 0
+    mutual_cross_count = 0
+    mutual_nn_count = 0
+
+    for item in plan_a:
+        sk, tk = item["source_key"], item["target_key"]
+        if (tk, sk) in a_pairs:
+            # Mutual NN pair: judge once bidirectionally in canonical order (sk < tk).
+            if sk > tk:
+                skipped_nn_reverses += 1
+                continue
+            plan_a_items.append({**item, "bidirectional": True, "bidirectional_kind": "NN"})
+            mutual_nn_count += 1
+        elif (tk, sk) in b_pairs:
+            # Mutual NO <-> ON pair: judge both N->O and O->N explicitly in 1 edges_a call.
+            plan_a_items.append({**item, "bidirectional": True, "bidirectional_kind": "NO_ON"})
+            mutual_cross_count += 1
+        else:
+            plan_a_items.append({**item, "bidirectional": False})
+
+    plan_b_mutual = [item for item in plan_b if (item["target_key"], item["source_key"]) in a_pairs]
+    plan_b_non_mutual = [item for item in plan_b if (item["target_key"], item["source_key"]) not in a_pairs]
+
+    return {
+        "plan_a_items": plan_a_items,
+        "plan_b_mutual": plan_b_mutual,
+        "plan_b_non_mutual": plan_b_non_mutual,
+        "mutual_nn_count": mutual_nn_count,
+        "mutual_cross_count": mutual_cross_count,
+        "skipped_nn_reverses": skipped_nn_reverses,
     }
 
 
@@ -349,17 +406,47 @@ def apply_mirrors_for_plan_b(
     docs_by_key: dict[str, dict[str, Any]],
     profiles_by_key: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    """Try conservative mirroring for plan_B from finalized A edges + existing baseline edges."""
+    """Try conservative mirroring for plan_B from finalized A edges + existing baseline edges.
+
+    Deduplicates rev_pool by edge_logical_key so freshly judged finalized_a_edges cleanly supersede
+    stale existing_edges for re-judged pairs (fixing revised/rerun multi_scope_reverse false blocks),
+    and recognizes plan_B directions already directly judged bidirectionally in finalized_a_edges.
+    """
+    finalized_by_pair: dict[tuple[str, str], dict[tuple[str, str, str, str], dict[str, Any]]] = {}
+    for e in finalized_a_edges:
+        finalized_by_pair.setdefault((e["source_key"], e["target_key"]), {})[edge_logical_key(e)] = e
+
+    existing_by_pair: dict[tuple[str, str], dict[tuple[str, str, str, str], dict[str, Any]]] = {}
+    for e in existing_edges:
+        existing_by_pair.setdefault((e["source_key"], e["target_key"]), {})[edge_logical_key(e)] = e
+
     rev_pool: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for e in [*existing_edges, *finalized_a_edges]:
-        rev_pool.setdefault((e["source_key"], e["target_key"]), []).append(e)
+    for pair in set(existing_by_pair.keys()) | set(finalized_by_pair.keys()):
+        if pair in finalized_by_pair:
+            # Freshly judged finalized_a_edges supersede stale existing_edges for the same directed pair.
+            rev_pool[pair] = list(finalized_by_pair[pair].values())
+        else:
+            rev_pool[pair] = list(existing_by_pair[pair].values())
 
     mirrored_edges: list[dict[str, Any]] = []
     remaining_b: list[dict[str, Any]] = []
     audit_log: list[dict[str, Any]] = []
+    bidirectional_covered_count = 0
 
     for item in plan_b:
         sk, tk = item["source_key"], item["target_key"]
+        if (sk, tk) in finalized_by_pair:
+            bidirectional_covered_count += 1
+            audit_log.append(
+                {
+                    "pair": [sk, tk],
+                    "decision": "judged_bidirectional_in_a",
+                    "reason": "covered_by_bidirectional_edges_a",
+                    "judged_keys": [list(k) for k in finalized_by_pair[(sk, tk)]],
+                }
+            )
+            continue
+
         rev_candidates = rev_pool.get((tk, sk)) or []
         if len(rev_candidates) != 1:
             reason = "no_reverse_edge" if not rev_candidates else f"multi_scope_reverse({len(rev_candidates)})"
@@ -398,6 +485,7 @@ def apply_mirrors_for_plan_b(
         "mirrored_edges": mirrored_edges,
         "remaining_plan_b": remaining_b,
         "audit_log": audit_log,
+        "bidirectional_covered_count": bidirectional_covered_count,
         "mirrored_count": len(mirrored_edges),
         "remaining_count": len(remaining_b),
     }
@@ -408,45 +496,17 @@ def _ensure_asset_pngs(
     asset_paths: list[Path],
     cache_dir: Path,
     tmp_dir: Path | None = None,
+    asset_sha_by_path: dict[str, str] | None = None,
+    use_global_cache: bool = True,
 ) -> dict[str, Path]:
-    """Convert approved .svg/.webp/.png assets into crisp RGB PNGs cached under cache_dir."""
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    out_map: dict[str, Path] = {}
-    svgs_to_render: list[tuple[str, Path, Path]] = []
-
-    seen_svg: set[str] = set()
-    for p in asset_paths:
-        rp = p.resolve()
-        key = str(rp)
-        if key in out_map or key in seen_svg or not rp.is_file():
-            continue
-        dst = cache_dir / f"{rp.stem}.png"
-        if dst.is_file():
-            out_map[key] = dst
-            continue
-        if rp.suffix.lower() == ".svg":
-            seen_svg.add(key)
-            svgs_to_render.append((key, rp, dst))
-        else:
-            with Image.open(rp) as im:
-                rgba = im.convert("RGBA")
-                white = Image.new("RGB", rgba.size, "white")
-                white.paste(rgba, mask=rgba.getchannel("A"))
-                white.save(dst, "PNG")
-            out_map[key] = dst
-
-    if svgs_to_render:
-        render([rp for _, rp, _ in svgs_to_render], cache_dir, tmp_dir=tmp_dir)
-        for key, _rp, dst in svgs_to_render:
-            if dst.is_file():
-                with Image.open(dst) as im:
-                    if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
-                        rgba = im.convert("RGBA")
-                        white = Image.new("RGB", rgba.size, "white")
-                        white.paste(rgba, mask=rgba.getchannel("A"))
-                        white.save(dst, "PNG")
-                out_map[key] = dst
-    return out_map
+    """Convert approved .svg/.webp/.png assets via the shared immutable <asset_sha256>.png cache."""
+    return render_approved_assets_to_png(
+        asset_paths=asset_paths,
+        cache_dir=cache_dir,
+        tmp_dir=tmp_dir,
+        asset_sha_by_path=asset_sha_by_path,
+        use_global_cache=use_global_cache,
+    )
 
 
 def _pack_pngs_for_job(
@@ -463,6 +523,109 @@ def _pack_pngs_for_job(
     )
 
 
+def _cluster_pairs_by_jaccard_hub(
+    items: list[dict[str, Any]],
+    *,
+    docs_by_key: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Group pairs by smaller-cardinality hub endpoint and order hubs via greedy Jaccard neighbor overlap."""
+    if len(items) <= 1:
+        return list(items)
+    n_src = len({x["source_key"] for x in items})
+    n_tgt = len({x["target_key"] for x in items})
+    if n_tgt < n_src:
+        hub_field, spoke_field = "target_key", "source_key"
+    else:
+        hub_field, spoke_field = "source_key", "target_key"
+
+    hub_groups: dict[str, list[dict[str, Any]]] = {}
+    for x in items:
+        hub_groups.setdefault(x[hub_field], []).append(x)
+    for h in hub_groups:
+        hub_groups[h].sort(key=lambda x: x[spoke_field])
+
+    neighbor_sets: dict[str, set[str]] = {}
+    for h, grp in hub_groups.items():
+        nset = {x[spoke_field] for x in grp}
+        if docs_by_key is not None:
+            for x in grp:
+                for k in (x["source_key"], x["target_key"]):
+                    for p in (docs_by_key.get(k) or {}).get("approved_images") or []:
+                        nset.add(f"img:{Path(p).name}")
+        neighbor_sets[h] = nset
+
+    remaining = set(hub_groups.keys())
+    cur = min(remaining)
+    ordered_hubs = [cur]
+    remaining.remove(cur)
+
+    while remaining:
+        cur_set = neighbor_sets[cur]
+        best_h = None
+        best_score = -1.0
+        for cand in sorted(remaining):
+            cset = neighbor_sets[cand]
+            union_sz = len(cur_set | cset)
+            jacc = (len(cur_set & cset) / union_sz) if union_sz else 0.0
+            if jacc > best_score:
+                best_score = jacc
+                best_h = cand
+        assert best_h is not None
+        ordered_hubs.append(best_h)
+        remaining.remove(best_h)
+        cur = best_h
+
+    return [item for h in ordered_hubs for item in hub_groups[h]]
+
+
+def _pack_img_edge_items_balanced(
+    img_items: list[dict[str, Any]],
+    *,
+    docs_by_key: dict[str, dict[str, Any]],
+    png_map: dict[str, Path],
+    max_pairs: int,
+    max_figs: int,
+) -> list[list[dict[str, Any]]]:
+    """Pack image-bearing edge items respecting pair & figure caps while balancing tail batches without adding jobs."""
+    if not img_items:
+        return []
+
+    item_figs = [
+        {
+            str(Path(p).resolve())
+            for k in (item["source_key"], item["target_key"])
+            for p in (docs_by_key[k].get("approved_images") or [])
+            if str(Path(p).resolve()) in png_map
+        }
+        for item in img_items
+    ]
+
+    def _greedy(pair_cap: int) -> list[list[dict[str, Any]]]:
+        batches: list[list[dict[str, Any]]] = []
+        cur: list[dict[str, Any]] = []
+        cur_figs: set[str] = set()
+        for item, pfigs in zip(img_items, item_figs):
+            if cur and (len(cur) >= pair_cap or len(cur_figs | pfigs) > max_figs):
+                batches.append(cur)
+                cur, cur_figs = [], set()
+            cur.append(item)
+            cur_figs |= pfigs
+        if cur:
+            batches.append(cur)
+        return batches
+
+    greedy = _greedy(max_pairs)
+    k = len(greedy)
+    if k <= 1:
+        return greedy
+    bal_cap = (len(img_items) + k - 1) // k
+    if bal_cap < max_pairs:
+        balanced = _greedy(bal_cap)
+        if len(balanced) <= k:
+            return balanced
+    return greedy
+
+
 def build_edge_jobs(
     *,
     work_dir: Path,
@@ -473,11 +636,13 @@ def build_edge_jobs(
     drafts_by_key: dict[str, dict[str, Any]],
     profiles_by_key: dict[str, dict[str, Any]],
     model: str = "gemini-neon-task",
-    text_pairs_per_job: int = 36,
-    img_pairs_per_job: int = 20,
+    text_pairs_per_job: int = DEFAULT_EDGE_TEXT_PAIRS_PER_JOB,
+    img_pairs_per_job: int = DEFAULT_EDGE_IMG_PAIRS_PER_JOB,
     tmp_dir: Path | None = None,
+    edge_individual_drive_urls: bool = False,
+    individual_drive_url_threshold: int = DEFAULT_EDGE_INDIVIDUAL_DRIVE_URL_THRESHOLD,
 ) -> list[TransportJob]:
-    """Pack directed pair judging jobs with SVG->PNG rendering, 2x2 grid sheets, rich part cards, and <= 10 attachments."""
+    """Pack directed/bidirectional pair judging jobs with global PNG cache, Jaccard hub clustering, and balanced batches."""
     if not planned_items:
         return []
     work_dir = Path(work_dir).resolve()
@@ -494,57 +659,49 @@ def build_edge_jobs(
     text_items: list[dict[str, Any]] = []
     img_items: list[dict[str, Any]] = []
     all_asset_paths: list[Path] = []
+    sha_by_path: dict[str, str] = {}
     for item in planned_items:
-        p_imgs = [
-            Path(p)
-            for k in (item["source_key"], item["target_key"])
-            for p in (docs_by_key[k].get("approved_images") or [])
-            if Path(p).is_file()
-        ]
+        p_imgs: list[Path] = []
+        for k in (item["source_key"], item["target_key"]):
+            doc = docs_by_key[k]
+            sha_by_name = {Path(rel).name: sha for rel, sha in (doc.get("asset_hashes") or {}).items()}
+            for p_str in doc.get("approved_images") or []:
+                p = Path(p_str)
+                if p.is_file():
+                    rp = p.resolve()
+                    p_imgs.append(rp)
+                    if rp.name in sha_by_name:
+                        sha_by_path[str(rp)] = sha_by_name[rp.name]
         if p_imgs:
             img_items.append(item)
             all_asset_paths.extend(p_imgs)
         else:
             text_items.append(item)
 
-    png_map = _ensure_asset_pngs(asset_paths=all_asset_paths, cache_dir=png_cache_dir, tmp_dir=tmp_dir)
+    png_map = _ensure_asset_pngs(
+        asset_paths=all_asset_paths,
+        cache_dir=png_cache_dir,
+        tmp_dir=tmp_dir,
+        asset_sha_by_path=sha_by_path,
+    )
 
-    def _cluster_pairs_by_hub(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Group directed pairs by the smaller-cardinality endpoint to maximize shared cards & figure reuse."""
-        if len(items) <= 1:
-            return list(items)
-        n_src = len({x["source_key"] for x in items})
-        n_tgt = len({x["target_key"] for x in items})
-        if n_tgt < n_src:
-            return sorted(items, key=lambda x: (x["target_key"], x["source_key"]))
-        return sorted(items, key=lambda x: (x["source_key"], x["target_key"]))
-
-    text_items = _cluster_pairs_by_hub(text_items)
-    img_items = _cluster_pairs_by_hub(img_items)
+    text_items = _cluster_pairs_by_jaccard_hub(text_items, docs_by_key=None)
+    img_items = _cluster_pairs_by_jaccard_hub(img_items, docs_by_key=docs_by_key)
 
     max_img_slots = MAX_ATTACHMENTS - 2  # reserve 2 for guide + packet.md => 8 attachments (up to 32 figs in 2x2 sheets)
     max_figs_per_img_job = max_img_slots * 4
 
     batches: list[tuple[str, list[dict[str, Any]]]] = []
-    for i in range(0, len(text_items), text_pairs_per_job):
-        batches.append(("text", text_items[i : i + text_pairs_per_job]))
-
-    cur: list[dict[str, Any]] = []
-    cur_figs: set[str] = set()
-    for item in img_items:
-        pair_figs = {
-            str(Path(p).resolve())
-            for k in (item["source_key"], item["target_key"])
-            for p in (docs_by_key[k].get("approved_images") or [])
-            if str(Path(p).resolve()) in png_map
-        }
-        if cur and (len(cur) >= img_pairs_per_job or len(cur_figs | pair_figs) > max_figs_per_img_job):
-            batches.append(("img", cur))
-            cur, cur_figs = [], set()
-        cur.append(item)
-        cur_figs |= pair_figs
-    if cur:
-        batches.append(("img", cur))
+    for chunk in balanced_chunks(text_items, text_pairs_per_job):
+        batches.append(("text", chunk))
+    for chunk in _pack_img_edge_items_balanced(
+        img_items,
+        docs_by_key=docs_by_key,
+        png_map=png_map,
+        max_pairs=img_pairs_per_job,
+        max_figs=max_figs_per_img_job,
+    ):
+        batches.append(("img", chunk))
 
     jobs: list[TransportJob] = []
     for idx, (kind, grp) in enumerate(batches, 1):
@@ -579,24 +736,50 @@ def build_edge_jobs(
                 if rp_str in png_map and nm not in seen_names:
                     seen_names.add(nm)
                     ordered_imgs.append((f"f{len(ordered_imgs) + 1}", rp_str))
-            for flbl, rp_str in ordered_imgs:
-                lbl = f"Q{qid}_{sk.split(':')[-1]}" if len(ordered_imgs) == 1 else f"Q{qid}_{sk.split(':')[-1]}_{flbl}"
+            for fig_idx, (flbl, rp_str) in enumerate(ordered_imgs, 1):
+                if len(ordered_imgs) == 1:
+                    lbl = f"Q{qid}_{sk.split(':')[-1]}"
+                else:
+                    clean_flbl = sanitize_image_label(flbl, fallback=f"fig{fig_idx}", max_len=24)
+                    lbl = f"Q{qid}_{sk.split(':')[-1]}_{clean_flbl}"
                 labeled_pngs.append((lbl, png_map[rp_str]))
                 key_img_labels.setdefault(sk, []).append(lbl)
 
+        use_individual_drive_urls = (
+            bool(edge_individual_drive_urls)
+            and 0 < len(labeled_pngs) <= max(1, int(individual_drive_url_threshold))
+        )
+        effective_img_slots = len(labeled_pngs) if use_individual_drive_urls else max_img_slots
         attach_imgs, loc_by_label = _pack_pngs_for_job(
             labeled_pngs=labeled_pngs,
             out_dir=j_pub_dir,
-            max_attachments=max_img_slots,
+            max_attachments=effective_img_slots,
         )
 
-        lines = [
-            f"# 有向推荐边精判任务 {jid}（共 {len(grp)} 个有向对，类型：{kind}）",
-            "请严格逐对独立判定每个有向对（source -> target），禁止把互逆方向合并或复用对方理由。",
-            '返回单个严格 JSON 代码块：`{"batch_id":"...","entries":[{"source_key":"...","source_scope":"...","target_key":"...","target_scope":"...","tier":"equivalent|variant|related|reject","reason_zh":"...","diff_zh":"本题：...；候选题：..."}]}`',
-            "",
-            "## 一、涉及题目完整卡片（每题仅列一次）",
-        ]
+        bidirectional_pairs = [(x["source_key"], x["target_key"]) for x in grp if x.get("bidirectional")]
+        has_bidirectional = bool(bidirectional_pairs)
+        expected_pairs: list[tuple[str, str]] = []
+        for x in grp:
+            expected_pairs.append((x["source_key"], x["target_key"]))
+            if x.get("bidirectional"):
+                expected_pairs.append((x["target_key"], x["source_key"]))
+
+        if has_bidirectional:
+            lines = [
+                f"# 推荐边精判任务 {jid}（共 {len(grp)} 组题对 / {len(expected_pairs)} 个有向方向，含 {len(bidirectional_pairs)} 组双向互判，类型：{kind}）",
+                "请严格逐组精判：标记 `[双向互判 A↔B]` 的题对必须同时显式判定 `A→B` 与 `B→A` 两个方向（允许正反方向 `tier`/`reason_zh`/`diff_zh` 不同），标记 `[单向 A→B]` 的题对仅判定 `A→B`。",
+                '返回单个严格 JSON 代码块：`{"batch_id":"...","entries":[{"source_key":"A","source_scope":"...","target_key":"B","target_scope":"...","bidirectional":true,"tier":"...","reason_zh":"...","diff_zh":"本题：...；候选题：...","reverse_tier":"...","reverse_reason_zh":"...","reverse_diff_zh":"本题：...；候选题：..."}]}`（单向对省略 `bidirectional`/`reverse_*`；也可直接输出两条独立有向条目 `A→B` 与 `B→A`）。',
+                "",
+                "## 一、涉及题目完整卡片（每题仅列一次）",
+            ]
+        else:
+            lines = [
+                f"# 有向推荐边精判任务 {jid}（共 {len(grp)} 个有向对，类型：{kind}）",
+                "请严格逐对独立判定每个有向对（source -> target），禁止把互逆方向合并或复用对方理由。",
+                '返回单个严格 JSON 代码块：`{"batch_id":"...","entries":[{"source_key":"...","source_scope":"...","target_key":"...","target_scope":"...","tier":"equivalent|variant|related|reject","reason_zh":"...","diff_zh":"本题：...；候选题：..."}]}`',
+                "",
+                "## 一、涉及题目完整卡片（每题仅列一次）",
+            ]
         for sk in involved_keys:
             doc = docs_by_key[sk]
             q = questions_by_key.get(sk) or {}
@@ -625,16 +808,33 @@ def build_edge_jobs(
                 ]
             )
 
-        lines.append("## 二、待判有向题对清单（逐条输出，方向不可颠倒，严禁遗漏）")
+        lines.append("## 二、待判题对清单（逐条输出，方向不可颠倒，严禁遗漏）")
         for n_i, item in enumerate(grp, 1):
-            lines.append(f"{n_i}. `{item['source_key']}` → `{item['target_key']}`")
+            if item.get("bidirectional"):
+                lines.append(f"{n_i}. [双向互判 A↔B] `{item['source_key']}` ↔ `{item['target_key']}`")
+            else:
+                lines.append(f"{n_i}. [单向 A→B] `{item['source_key']}` → `{item['target_key']}`")
 
         pkt = j_pub_dir / f"{jid}_packet.md"
         pkt.write_text("\n".join(lines), encoding="utf-8")
         files = [guide_attach, {"path": str(pkt.resolve()), "sha256": digest(pkt)}, *attach_imgs]
-        img_hint = "本批附有清晰 PNG 题图（或 2×2 标注拼图 SHEET_*.png），请务必核图判断几何条件与图形结构。" if attach_imgs else "本批为纯文字题对。"
+        img_hint = (
+            "本批附有高清原始单图 PNG（Drive 链接直读），请务必核图判断几何条件与图形结构。"
+            if use_individual_drive_urls
+            else (
+                "本批附有清晰 PNG 题图（或 2×2 标注拼图 SHEET_*.png），请务必核图判断几何条件与图形结构。"
+                if attach_imgs
+                else "本批为纯文字题对。"
+            )
+        )
+        bidir_rule = (
+            f"6. **双向互判规范**：凡标记 `[双向互判 A↔B]` 的 {len(bidirectional_pairs)} 组题对，必须显式给出正向（`A→B`：`tier`/`reason_zh`/`diff_zh`）与反向（`B→A`：`reverse_tier`/`reverse_reason_zh`/`reverse_diff_zh`）的独立判定（或输出两条独立有向条目）；跨学段（`8a→8b` 受限但 `8b→8a` 可按同型评估）、16↔17章、局部与综合题须据实给出不同方向的 `tier` 与文案。\n"
+            f"7. 仅输出单个严格 ```json 代码块，顶层为 `{{\"batch_id\":\"{jid}\",\"entries\":[...]}}`，精确覆盖全部 {len(grp)} 组题对（共 {len(expected_pairs)} 个有向方向），方向不可颠倒。"
+            if has_bidirectional
+            else f"6. 仅输出单个严格 ```json 代码块，顶层为 `{{\"batch_id\":\"{jid}\",\"entries\":[...]}}`，精确覆盖全部 {len(grp)} 个有向对，方向不可颠倒。"
+        )
         prompt = (
-            f"请作为初中数学教研与检索精判专家，完整阅读附件《edge_guide_v2.md》和《{pkt.name}》，逐条独立精判全部 {len(grp)} 个有向推荐对。\n"
+            f"请作为初中数学教研与检索精判专家，完整阅读附件《edge_guide_v2.md》和《{pkt.name}》，逐条独立精判全部 {len(grp)} 组推荐对。\n"
             f"{img_hint}\n"
             f"### 硬性红线（本机脚本自动校验，任一违例即退回）\n"
             f"1. **概念题防火墙**：凡任一侧所选分问 `goal` 为 `definition` 或 `recall_properties`，而另一侧为实作计算/求解/证明时，`tier` 最高只能给 `\"related\"`，严禁 `\"equivalent\"` 或 `\"variant\"`！\n"
@@ -642,8 +842,16 @@ def build_edge_jobs(
             f"3. **粒度守恒**：多问综合题与单问题在 `\"equivalent\"`/`\"variant\"` 档下，多问侧必须精确绑定到实际匹配的子问（如 `\"第（1）问\"`），严禁粗绑 `\"整题\"`！所有 `source_scope`/`target_scope` 必须取自卡片“合法分问”列表。\n"
             f"4. **文案规范**：`reason_zh` 严格 20–75 字，客观陈述共同方法或拒绝理由（**严禁**出现“本题/候选题/源题/目标题/前者/后者/A题/B题”等顺序代词）；`diff_zh` 必须严格采用 `本题：…；候选题：…` 双侧格式（两侧均具体非空且不含套话）。\n"
             f"5. **核图纠偏，禁止盲从摘要**：`reason_zh`/`diff_zh` 凡涉及图形性质（如轴对称、中心对称、平行、垂直、作图痕迹等），必须以所附 PNG 题图与题干为准；若卡片“已有分问归属”摘要含与实图不符或未核实的断言（如把非中心对称标志误称“中心对称干扰项”），严禁照抄，须据实客观描述。\n"
-            f"6. 仅输出单个严格 ```json 代码块，顶层为 `{{\"batch_id\":\"{jid}\",\"entries\":[...]}}`，精确覆盖全部 {len(grp)} 个有向对，方向不可颠倒。"
+            f"{bidir_rule}"
         )
+        job_meta: dict[str, Any] = {
+            "batch_id": jid,
+            "expected_pairs": expected_pairs,
+            "bidirectional_pairs": bidirectional_pairs,
+        }
+        if use_individual_drive_urls:
+            job_meta["individual_drive_urls"] = True
+            job_meta["upload_mode"] = "drive"
         jobs.append(
             TransportJob(
                 job_id=jid,
@@ -653,10 +861,7 @@ def build_edge_jobs(
                 prompt=prompt,
                 files=files,
                 fresh_conversation=True,
-                metadata={
-                    "batch_id": jid,
-                    "expected_pairs": [(x["source_key"], x["target_key"]) for x in grp],
-                },
+                metadata=job_meta,
             )
         )
     return jobs
@@ -671,7 +876,7 @@ def hydrate_and_validate_edge_output(
     judged_at: str,
     provenance: str,
 ) -> list[dict[str, Any]]:
-    """Strictly hydrate & validate one edge judging batch output (zero silent fallbacks or date hardcoding)."""
+    """Strictly hydrate & validate one directed/bidirectional edge judging batch output."""
     if not isinstance(parsed, dict):
         raise ValueError(f"Edge output {job.job_id} must be a JSON object")
     if parsed.get("batch_id") is not None and parsed.get("batch_id") != job.metadata["batch_id"]:
@@ -681,21 +886,20 @@ def hydrate_and_validate_edge_output(
         raise ValueError(f"Edge output {job.job_id} missing entries list")
 
     expected_pairs = {tuple(p) for p in job.metadata["expected_pairs"]}
+    bidirectional_pairs = {tuple(p) for p in (job.metadata.get("bidirectional_pairs") or [])}
     seen_pairs: set[tuple[str, str]] = set()
     seen_k: set[tuple[str, str, str, str]] = set()
     hydrated: list[dict[str, Any]] = []
 
-    for raw in raw_entries:
-        if not isinstance(raw, dict):
-            raise ValueError(f"Malformed edge entry in {job.job_id}")
-        sk = str(raw.get("source_key") or "").strip()
-        tk = str(raw.get("target_key") or "").strip()
-        ss = str(raw.get("source_scope") or "").strip()
-        ts = str(raw.get("target_scope") or "").strip()
-        tier = str(raw.get("tier") or "").strip()
-        reason = str(raw.get("reason_zh") or "").strip()
-        diff = str(raw.get("diff_zh") or "").strip()
-
+    def _emit_directed(
+        sk: str,
+        ss: str,
+        tk: str,
+        ts: str,
+        tier: str,
+        reason: str,
+        diff: str,
+    ) -> None:
         if sk == tk:
             raise ValueError(f"Self-loop rejected in {job.job_id}: {sk}")
         if (sk, tk) not in expected_pairs:
@@ -741,6 +945,53 @@ def hydrate_and_validate_edge_output(
                 "provenance": provenance,
             }
         )
+
+    for raw in raw_entries:
+        if not isinstance(raw, dict):
+            raise ValueError(f"Malformed edge entry in {job.job_id}")
+        sk = str(raw.get("source_key") or "").strip()
+        tk = str(raw.get("target_key") or "").strip()
+        ss = str(raw.get("source_scope") or "").strip()
+        ts = str(raw.get("target_scope") or "").strip()
+        tier = str(raw.get("tier") or "").strip()
+        reason = str(raw.get("reason_zh") or "").strip()
+        diff = str(raw.get("diff_zh") or "").strip()
+
+        _emit_directed(sk, ss, tk, ts, tier, reason, diff)
+
+        is_bidir_row = bool(raw.get("bidirectional")) or ("reverse_tier" in raw)
+        if is_bidir_row:
+            if (sk, tk) not in bidirectional_pairs:
+                raise ValueError(f"Unexpected bidirectional entry ({sk} <-> {tk}) not planned as bidirectional in {job.job_id}")
+            rev_tier = str(raw.get("reverse_tier") or "").strip()
+            if not rev_tier:
+                raise ValueError(f"Bidirectional entry ({sk} <-> {tk}) missing explicit reverse_tier in {job.job_id}")
+            rev_ss = str(raw.get("reverse_source_scope") or ts).strip()
+            rev_ts = str(raw.get("reverse_target_scope") or ss).strip()
+            rev_reason = str(raw.get("reverse_reason_zh") or "").strip()
+            if not rev_reason:
+                if rev_tier != tier:
+                    raise ValueError(
+                        f"Bidirectional entry ({sk} <-> {tk}) has asymmetric reverse_tier ({tier} != {rev_tier}) "
+                        f"without explicit reverse_reason_zh"
+                    )
+                if DIRECTIONAL_PRONOUN_RE.search(reason) or IMPLICIT_DIRECTION_RE.search(reason):
+                    raise ValueError(
+                        f"Bidirectional entry ({sk} <-> {tk}) omitted reverse_reason_zh while reason_zh is directional"
+                    )
+                rev_reason = reason
+            rev_diff = str(raw.get("reverse_diff_zh") or "").strip()
+            if not rev_diff:
+                m = DIFF_SIDES_RE.match(diff)
+                if not m:
+                    raise ValueError(
+                        f"Bidirectional entry ({sk} <-> {tk}) omitted reverse_diff_zh and diff_zh is not strict two-sided"
+                    )
+                left_s, right_s = m.group(1).strip(), m.group(2).strip()
+                if not left_s or not right_s or SIDE_LABEL_RE.search(left_s) or SIDE_LABEL_RE.search(right_s):
+                    raise ValueError(f"Bidirectional entry ({sk} <-> {tk}) cannot safely swap diff_zh sides")
+                rev_diff = f"本题：{right_s}；候选题：{left_s}"
+            _emit_directed(tk, rev_ss, sk, rev_ts, rev_tier, rev_reason, rev_diff)
 
     missing_pairs = expected_pairs - seen_pairs
     if missing_pairs:

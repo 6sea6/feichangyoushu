@@ -80,7 +80,7 @@ DRAW_CONTRACT = rf"""你是中学数学题图的出版级 TikZ 绘图员。按�
    \setmathfont{{latinmodern-math.otf}}
    \setmathfont{{Times New Roman}}[range=up/{{latin,Latin,num}}]
    \setmathfont{{Times New Roman Italic}}[range=it/{{latin,Latin}}->up]
-   \setmathfont{{Times New Roman}}[range={{"002B,"002D,"003D,"0028,"0029,"005B,"005D,"002C,"002E,"003A,"003B,"002F,"003C,"003E,"00B0,"00B1,"00D7,"00F7,"2212,"2264,"2265,"2260,"2248}}]
+   \setmathfont{{Times New Roman}}[range={{"002B,"002D,"003D,"0028,"0029,"005B,"005D,"002C,"002E,"003A,"003B,"002F,"003C,"003E,"00B0,"00B1,"00D7,"00F7,"2212,"2264,"2265,"2260,"2248,\minus,\pm,\times,\div,\leq,\geq,\ne,\approx}}]
    \setmathfont{{SimSun}}[range={{"224C,"2225}}]
    \setmathrm{{Times New Roman}}
 确保 dvisvgm --no-fonts 可转曲，仅用合法、可自含编译的 XeLaTeX standalone + TikZ，不引用外部文件、原位图或网络，
@@ -117,10 +117,17 @@ def figure_spec_prompt(figure_spec, *, for_judge=False):
     return heading + guidance + json.dumps(keep, ensure_ascii=False, sort_keys=True)
 
 
+DRAW_CONTINUE_CONTRACT = rf"""继续在当前会话按首轮《LaTeX/TikZ 绘图规范》修订，严格保持：
+1. 真实 Times New Roman + SimSun + latinmodern-math.otf 数学字体绑定（含 \minus,\pm,\times,\div,\leq,\geq,\ne,\approx），严禁回退 Computer Modern 或使用 \newfontfamily/\addfontfeature；
+2. 几何约束、等比 x/y 缩放、黑白/彩图原色平填与线宽层级、字号占原图 90%–100%（不超 100%）、border=3pt/4pt（管线自动 1 px 紧裁）及显式 \usetikzlibrary（用 `and` 偏移须含 positioning）；
+3. 仅输出一个完整 {FENCE}latex 代码块（\documentclass{{standalone}} 至 \end{{document}}），无外部 I/O。"""
+
+
 def drawer(qid, number, previous=None, fresh=False, *, question_text="", skill_text="", prior_tex_text="",
            family_contract=None, anchor_tex_text="", figure_spec=None):
-    prompt = f"复绘 Q{qid}，第 {number} 轮。\n{DRAW_CONTRACT}"
     include_context = (number == 1 or fresh)
+    contract = DRAW_CONTRACT if include_context else DRAW_CONTINUE_CONTRACT
+    prompt = f"复绘 Q{qid}，第 {number} 轮。\n{contract}"
     if family_contract:
         prompt += family_prompt(family_contract, for_judge=False, has_anchor_tex=bool(anchor_tex_text.strip()))
     if figure_spec:

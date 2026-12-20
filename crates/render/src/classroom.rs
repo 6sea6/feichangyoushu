@@ -412,6 +412,38 @@ mod tests{
         // 540px card - 20px padding = 520px inner -> scale 520/200 = 2.6 -> 2.42 / 2.6 = 0.9308
         assert!((auth_sw * 2.6 - math_bank_core::svg_stroke::TARGET_CLASSROOM_STROKE_PX).abs() < 0.01, "auth px={}", auth_sw * 2.6);
     }
+
+    #[test]
+    fn classroom_html_annotates_unary_signs_prefix_without_touching_binary_minus() {
+        let doc: ClassroomDocument = serde_json::from_value(serde_json::json!({
+            "title": "负号测试",
+            "filename": "unary-minus.html",
+            "generator_revision": "test",
+            "course_id": "unary-qa",
+            "teacher": false,
+            "questions": [{
+                "id": "q1",
+                "label": "1",
+                "path": [],
+                "source": {"id": "qa", "title": "测试"},
+                "pages": [{
+                    "id": "p1",
+                    "mode": "semantic",
+                    "layout": "text",
+                    "html": "<p>已知 <math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mrow><mi>b</mi><mo>=</mo><mo>−</mo><mn>1</mn></mrow></math>，求 <math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mrow><mo>−</mo><msup><mn>1</mn><mn>2026</mn></msup><mo>+</mo><mo>(</mo><mi>a</mi><mo>−</mo><mn>1</mn><mo>)</mo><mo>−</mo><mn>2</mn></mrow></math>.</p>"
+                }]
+            }]
+        })).unwrap();
+        let mut assets = |_src: &str| Err(RenderError::Invalid("unexpected".into()));
+        let html = classroom_html(&doc, &ExportFonts::default(), &mut assets).unwrap();
+        let parsed = kuchikiki::parse_html().one(html).document_node;
+        let page_json = parsed.select_first("#packed-page-p1").unwrap().text_contents();
+        let page_html: String = serde_json::from_str(&page_json).unwrap();
+        assert_eq!(page_html.matches("form=\"prefix\"").count(), 2, "expected 2 unary minus prefix attrs: {page_html}");
+        assert!(page_html.contains("<mo form=\"prefix\">−</mo><mn>1</mn>"), "{page_html}");
+        assert!(page_html.contains("<mo form=\"prefix\">−</mo><msup>"), "{page_html}");
+        assert!(page_html.contains("<mi>a</mi><mo>−</mo><mn>1</mn>"), "binary minus must remain infix: {page_html}");
+    }
 }
 
 /// Fingerprint only the classroom layout engine, fonts/styles and runtime contract.

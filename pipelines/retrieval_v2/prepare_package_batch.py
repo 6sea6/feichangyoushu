@@ -19,12 +19,18 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import tempfile
+import threading
 from pathlib import Path
+from typing import Any, Callable
 
 from answers import answer_sidecar, strict_answer_sidecar
-from common import BINDINGS, PIPE, SVG, digest, native, read, render, write
+from common import BINDINGS, PIPE, SVG, digest, native, read, render, shards, write
 from math_text import html_to_readable
 from scopes import native_original_scopes
+
+DEFAULT_GLOBAL_PNG_CACHE_DIR = Path(r"F:\LAB\AGENT\antigravity\cache\rendered_pngs")
 
 DRAW_CUE_RE = re.compile(
     r"(?:画(?:出|一个|一幅|图)|作(?:出|图|对称|垂直平分线|角平分线)|尺规作图|补全图形|在网格中|在数轴上(?:表示|找出)|在图中标出)",
@@ -128,67 +134,206 @@ def extract_ordered_page_assets(pages: list[dict], asset_hashes: dict[str, str])
     return ordered
 
 
+def _is_c_drive(path: Path) -> bool:
+    return path.drive.rstrip(":").upper() == "C"
+
+
+def resolve_global_png_cache_dir(fallback_dir: Path | None = None) -> Path:
+    """Resolve the shared immutable <asset_sha256>.png cache directory (F: default, env override, batch fallback, NEVER C:)."""
+    override = os.environ.get("RETRIEVAL_V2_PNG_CACHE_DIR", "").strip()
+    if override:
+        cand = Path(override).expanduser().resolve()
+        if _is_c_drive(cand):
+            raise ValueError(f"RETRIEVAL_V2_PNG_CACHE_DIR must not reside on C: drive: {cand}")
+        return cand
+    if Path("F:/").exists():
+        return DEFAULT_GLOBAL_PNG_CACHE_DIR
+    if fallback_dir is not None:
+        fb = Path(fallback_dir).resolve()
+        if not _is_c_drive(fb):
+            return fb
+    return (PIPE.parents[1] / ".build/rendered_pngs").resolve()
+
+
+def balanced_chunks(items: list[Any], max_per_chunk: int) -> list[list[Any]]:
+    """Split items into minimum count of evenly balanced chunks (avoiding tiny tail batches)."""
+    if not items:
+        return []
+    cap = max(1, int(max_per_chunk))
+    count = (len(items) + cap - 1) // cap
+    return [chunk for chunk in shards(list(items), count) if chunk]
+
+
+def _pack_greedy_constrained(
+    items: list[Any],
+    *,
+    max_items: int,
+    max_weight: int,
+    weight_fn: Callable[[Any], int],
+) -> list[list[Any]]:
+    groups: list[list[Any]] = []
+    cur: list[Any] = []
+    cur_w = 0
+    for item in items:
+        w = int(weight_fn(item))
+        if cur and (len(cur) >= max_items or cur_w + w > max_weight):
+            groups.append(cur)
+            cur, cur_w = [], 0
+        cur.append(item)
+        cur_w += w
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def pack_balanced_constrained(
+    items: list[Any],
+    *,
+    max_items: int,
+    max_weight: int,
+    weight_fn: Callable[[Any], int],
+) -> list[list[Any]]:
+    """Pack items respecting max_items & max_weight while balancing tail chunks without adding extra batches."""
+    if not items:
+        return []
+    greedy = _pack_greedy_constrained(items, max_items=max_items, max_weight=max_weight, weight_fn=weight_fn)
+    k = len(greedy)
+    if k <= 1:
+        return greedy
+    bal_cap = (len(items) + k - 1) // k
+    if bal_cap < max_items:
+        balanced = _pack_greedy_constrained(items, max_items=bal_cap, max_weight=max_weight, weight_fn=weight_fn)
+        if len(balanced) <= k:
+            return balanced
+    return greedy
+
+
 def render_approved_assets_to_png(
     asset_paths: list[Path],
-    cache_dir: Path,
+    cache_dir: Path | None = None,
     *,
     tmp_dir: Path | None = None,
+    asset_sha_by_path: dict[str, str] | None = None,
+    use_global_cache: bool = True,
 ) -> dict[str, Path]:
-    """Convert approved .svg/.webp/.png assets into crisp RGB PNGs cached under cache_dir."""
+    """Convert approved .svg/.webp/.png assets into immutable RGB PNGs cached by <asset_sha256>.png."""
     from PIL import Image
 
-    cache_dir.mkdir(parents=True, exist_ok=True)
+    effective_cache_dir = (
+        resolve_global_png_cache_dir(cache_dir)
+        if use_global_cache
+        else Path(cache_dir).resolve()
+    )
+    effective_cache_dir.mkdir(parents=True, exist_ok=True)
+    sha_hints = asset_sha_by_path or {}
     out_map: dict[str, Path] = {}
-    svgs_to_render: list[tuple[str, Path, Path]] = []
-    seen_svg: set[str] = set()
+    svgs_by_sha: dict[str, tuple[Path, Path, list[str]]] = {}
 
     for p in asset_paths:
         rp = Path(p).resolve()
         key = str(rp)
-        if key in out_map or key in seen_svg or not rp.is_file():
+        if key in out_map or not rp.is_file():
             continue
-        dst = cache_dir / f"{rp.stem}.png"
-        if dst.is_file():
+        sha = sha_hints.get(key) or digest(rp)
+        dst = effective_cache_dir / f"{sha}.png"
+        if dst.is_file() and dst.stat().st_size > 0:
             out_map[key] = dst
             continue
         if rp.suffix.lower() == ".svg":
             if SVG.is_file():
-                seen_svg.add(key)
-                svgs_to_render.append((key, rp, dst))
+                if sha in svgs_by_sha:
+                    svgs_by_sha[sha][2].append(key)
+                else:
+                    svgs_by_sha[sha] = (rp, dst, [key])
             else:
                 out_map[key] = rp
         else:
             try:
+                tmp_png = effective_cache_dir / f".{sha}.{os.getpid()}.{threading.get_ident()}.tmp.png"
                 with Image.open(rp) as im:
                     rgba = im.convert("RGBA")
                     white = Image.new("RGB", rgba.size, "white")
                     white.paste(rgba, mask=rgba.getchannel("A"))
-                    white.save(dst, "PNG")
+                    white.save(tmp_png, "PNG")
+                tmp_png.replace(dst)
                 out_map[key] = dst
             except Exception:
                 out_map[key] = rp
 
-    if svgs_to_render:
+    if svgs_by_sha:
+        stage_root = Path(tmp_dir).resolve() if tmp_dir is not None else (effective_cache_dir / "_tmp")
+        stage_root.mkdir(parents=True, exist_ok=True)
         try:
-            render([rp for _, rp, _ in svgs_to_render], cache_dir, tmp_dir=tmp_dir)
-            for key, rp, dst in svgs_to_render:
-                if dst.is_file():
-                    try:
-                        with Image.open(dst) as im:
-                            if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
-                                rgba = im.convert("RGBA")
-                                white = Image.new("RGB", rgba.size, "white")
-                                white.paste(rgba, mask=rgba.getchannel("A"))
-                                white.save(dst, "PNG")
-                    except Exception:
-                        pass
-                    out_map[key] = dst
-                else:
-                    out_map[key] = rp
+            with tempfile.TemporaryDirectory(dir=stage_root) as stage_str:
+                stage = Path(stage_str)
+                in_dir = stage / "in"
+                out_dir = stage / "out"
+                in_dir.mkdir(parents=True, exist_ok=True)
+                out_dir.mkdir(parents=True, exist_ok=True)
+                staged_svgs: list[Path] = []
+                for sha, (rp, _dst, _keys) in svgs_by_sha.items():
+                    staged = in_dir / f"{sha}.svg"
+                    shutil.copyfile(rp, staged)
+                    staged_svgs.append(staged)
+                render(staged_svgs, out_dir, tmp_dir=stage_root)
+                for sha, (rp, dst, keys) in svgs_by_sha.items():
+                    rendered = out_dir / f"{sha}.png"
+                    if rendered.is_file() and rendered.stat().st_size > 0:
+                        tmp_png = effective_cache_dir / f".{sha}.{os.getpid()}.{threading.get_ident()}.tmp.png"
+                        try:
+                            with Image.open(rendered) as im:
+                                if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+                                    rgba = im.convert("RGBA")
+                                    white = Image.new("RGB", rgba.size, "white")
+                                    white.paste(rgba, mask=rgba.getchannel("A"))
+                                    white.save(tmp_png, "PNG")
+                                else:
+                                    shutil.copyfile(rendered, tmp_png)
+                            tmp_png.replace(dst)
+                        except Exception:
+                            shutil.copyfile(rendered, dst)
+                        for key in keys:
+                            out_map[key] = dst
+                    else:
+                        for key in keys:
+                            out_map[key] = rp
         except Exception:
-            for key, rp, _dst in svgs_to_render:
-                out_map[key] = rp
+            for _sha, (rp, _dst, keys) in svgs_by_sha.items():
+                for key in keys:
+                    out_map[key] = rp
     return out_map
+
+
+_CIRCLED_DIGITS = {
+    **{chr(0x2460 + i): str(i + 1) for i in range(20)},  # ①..⑳
+    **{chr(0x2474 + i): str(i + 1) for i in range(20)},  # ⑴..⒇
+}
+
+
+def sanitize_image_label(label: str, *, fallback: str = "fig", max_len: int = 24) -> str:
+    """Convert raw figure labels (e.g. '图①', '选项A', '示意图') into clean ASCII tokens without '__' ambiguity."""
+    text = str(label or "").strip()
+    if text:
+        chars = []
+        for ch in text:
+            if ch in _CIRCLED_DIGITS:
+                chars.append(_CIRCLED_DIGITS[ch])
+            elif 0xFF10 <= ord(ch) <= 0xFF19:
+                chars.append(chr(ord(ch) - 0xFEE0))
+            elif 0xFF21 <= ord(ch) <= 0xFF3A or 0xFF41 <= ord(ch) <= 0xFF5A:
+                chars.append(chr(ord(ch) - 0xFEE0))
+            else:
+                chars.append(ch)
+        text = "".join(chars)
+        m_fig = re.fullmatch(r"图\s*(\d+[A-Za-z]?)", text)
+        m_opt = re.fullmatch(r"选项\s*([A-Za-z0-9]+)", text)
+        if m_fig:
+            text = f"fig{m_fig.group(1)}"
+        elif m_opt:
+            text = f"opt{m_opt.group(1)}"
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", text)
+    safe = re.sub(r"_+", "_", safe).strip("_.-")[:max_len]
+    return safe or fallback
 
 
 def pack_labeled_pngs_for_job(
@@ -196,8 +341,10 @@ def pack_labeled_pngs_for_job(
     labeled_pngs: list[tuple[str, Path]],
     out_dir: Path,
     max_attachments: int,
+    img_prefix: str = "IMG",
+    sheet_prefix: str = "SHEET",
 ) -> tuple[list[dict[str, str]], dict[str, str]]:
-    """Pack labeled (label, png_path) into <= max_attachments crisp PNGs (individual if <= max, else 2x2 grids)."""
+    """Pack labeled (label, png_path) into <= max_attachments crisp PNGs (individual if <= max, else compact 1x1/2x1/2x2 sheets)."""
     if not labeled_pngs:
         return [], {}
     from PIL import Image, ImageDraw, ImageFont
@@ -208,15 +355,16 @@ def pack_labeled_pngs_for_job(
 
     if len(labeled_pngs) <= max_attachments:
         for idx, (lbl, src) in enumerate(labeled_pngs, 1):
-            safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", lbl)[:40] or "fig"
+            safe = sanitize_image_label(lbl, fallback=f"fig{idx}", max_len=40)
             ext = src.suffix.lower() or ".png"
-            dst = out_dir / f"IMG_{idx:02d}_{safe}{ext}"
+            dst = out_dir / f"{img_prefix}_{idx:02d}_{safe}{ext}"
             dst.write_bytes(src.read_bytes())
             attachments.append({"path": str(dst.resolve()), "sha256": digest(dst)})
             loc_by_label[lbl] = dst.name
         return attachments, loc_by_label
 
-    # 2x2 labeled grid sheets (up to 4 figures per sheet => up to max_attachments*4 figures).
+    # Compact labeled grid sheets (up to 4 figures per sheet => up to max_attachments*4 figures).
+    # Trailing chunks of 1 or 2 figures use compact 1x1 or 2x1 canvases instead of empty 2x2 quadrants.
     quad_names = ("TL", "TR", "BL", "BR")
     cell_w, cell_h, header_h = 800, 560, 42
     header_font = None
@@ -230,15 +378,20 @@ def pack_labeled_pngs_for_job(
     for s_idx in range(0, len(labeled_pngs), 4):
         chunk = labeled_pngs[s_idx : s_idx + 4]
         sheet_num = s_idx // 4 + 1
-        sheet = Image.new("RGB", (cell_w * 2, (cell_h + header_h) * 2), "white")
+        cols = 1 if len(chunk) == 1 else 2
+        rows = 1 if len(chunk) <= 2 else 2
+        sheet = Image.new("RGB", (cell_w * cols, (cell_h + header_h) * rows), "white")
         draw = ImageDraw.Draw(sheet)
-        draw.line([(cell_w, 0), (cell_w, sheet.height)], fill="#cbd5e1", width=2)
-        draw.line([(0, cell_h + header_h), (sheet.width, cell_h + header_h)], fill="#cbd5e1", width=2)
-        sheet_name = f"SHEET_{sheet_num:02d}.png"
+        if cols == 2:
+            draw.line([(cell_w, 0), (cell_w, sheet.height)], fill="#cbd5e1", width=2)
+        if rows == 2:
+            draw.line([(0, cell_h + header_h), (sheet.width, cell_h + header_h)], fill="#cbd5e1", width=2)
+        sheet_name = f"{sheet_prefix}_{sheet_num:02d}.png"
         for q_i, (lbl, src) in enumerate(chunk):
-            gx, gy = (q_i % 2) * cell_w, (q_i // 2) * (cell_h + header_h)
+            gx, gy = (q_i % cols) * cell_w, (q_i // cols) * (cell_h + header_h)
             draw.rectangle([(gx + 2, gy + 2), (gx + cell_w - 2, gy + header_h - 2)], fill="#f1f5f9")
-            draw.text((gx + 12, gy + 8), f"[{quad_names[q_i]}] {lbl}", fill="#0f172a", font=header_font)
+            header_text = lbl if len(chunk) == 1 else f"[{quad_names[q_i]}] {lbl}"
+            draw.text((gx + 12, gy + 8), header_text, fill="#0f172a", font=header_font)
             with Image.open(src) as im:
                 if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
                     rgba = im.convert("RGBA")
@@ -250,7 +403,7 @@ def pack_labeled_pngs_for_job(
                 px = gx + (cell_w - pic.width) // 2
                 py = gy + header_h + (cell_h - pic.height) // 2
                 sheet.paste(pic, (px, py))
-            loc_by_label[lbl] = f"{sheet_name}[{quad_names[q_i]}]"
+            loc_by_label[lbl] = sheet_name if len(chunk) == 1 else f"{sheet_name}[{quad_names[q_i]}]"
         dst = out_dir / sheet_name
         sheet.save(dst, "PNG")
         attachments.append({"path": str(dst.resolve()), "sha256": digest(dst)})
@@ -413,28 +566,35 @@ def prepare_batch(
     # Seal formal reference answers strictly under private/ (plus legacy path mirrored without leaking to public/).
     write(private_dir / "reference_answers_sealed.json", sealed_refs)
 
-    # Pack into text-only and image-bearing batches respecting attachment slots (2x2 grid sheets when > max_img_slots).
+    # Pack into text-only and image-bearing batches respecting attachment slots (balanced tails + 2x2 grid sheets).
     text_qs = [q for q in questions_meta if q["asset_count"] == 0]
     img_qs = [q for q in questions_meta if q["asset_count"] > 0]
     packed_groups: list[tuple[str, list[dict]]] = []
-    for i in range(0, len(text_qs), batch_size):
-        packed_groups.append(("text", text_qs[i : i + batch_size]))
-    cur: list[dict] = []
-    cur_imgs = 0
-    for q in img_qs:
-        n = q["asset_count"]
-        if cur and (len(cur) >= effective_img_batch_size or cur_imgs + n > max_figs_per_batch):
-            packed_groups.append(("img", cur))
-            cur, cur_imgs = [], 0
-        cur.append(q)
-        cur_imgs += n
-    if cur:
-        packed_groups.append(("img", cur))
+    for chunk in balanced_chunks(text_qs, batch_size):
+        packed_groups.append(("text", chunk))
+    for chunk in pack_balanced_constrained(
+        img_qs,
+        max_items=effective_img_batch_size,
+        max_weight=max_figs_per_batch,
+        weight_fn=lambda q: int(q["asset_count"]),
+    ):
+        packed_groups.append(("img", chunk))
 
     png_cache_dir = public_dir / "_img_png_cache"
     all_img_paths = [Path(spec["path"]) for q in questions_meta for spec in q["approved_image_specs"]]
+    sha_by_path = {
+        str(Path(spec["path"]).resolve()): spec["sha256"]
+        for q in questions_meta
+        for spec in q["approved_image_specs"]
+        if spec.get("sha256")
+    }
     png_map = (
-        render_approved_assets_to_png(all_img_paths, png_cache_dir, tmp_dir=work_dir / "tmp")
+        render_approved_assets_to_png(
+            all_img_paths,
+            png_cache_dir,
+            tmp_dir=work_dir / "tmp",
+            asset_sha_by_path=sha_by_path,
+        )
         if all_img_paths
         else {}
     )
@@ -455,16 +615,22 @@ def prepare_batch(
         q_label_keys: dict[int, list[tuple[str, str]]] = {}
         for q in grp:
             q_pairs: list[tuple[str, str]] = []
-            for spec in q["approved_image_specs"]:
+            specs = q["approved_image_specs"]
+            used_labels = {k for k, _ in labeled_pngs}
+            for fig_idx, spec in enumerate(specs, 1):
                 src_p = str(Path(spec["path"]).resolve())
                 rendered_p = png_map.get(src_p, Path(src_p))
                 rkey = str(rendered_p.resolve())
-                lbl = spec.get("label") or "fig"
+                lbl = spec.get("label") or (f"fig{fig_idx}" if len(specs) > 1 else "fig")
                 if rkey not in seen_rendered:
-                    safe_lbl = re.sub(r"[^A-Za-z0-9_.-]+", "_", lbl)[:24] or "fig"
+                    fallback = f"fig{fig_idx}" if len(specs) > 1 else "fig"
+                    safe_lbl = sanitize_image_label(lbl, fallback=fallback, max_len=24)
                     uniq_lbl = f"Q{q['qid']}_{safe_lbl}"
-                    if uniq_lbl in {k for k, _ in labeled_pngs}:
+                    if uniq_lbl in used_labels:
+                        uniq_lbl = f"Q{q['qid']}_{safe_lbl}_{fig_idx}"
+                    if uniq_lbl in used_labels:
                         uniq_lbl = f"Q{q['qid']}_{safe_lbl}_{len(labeled_pngs) + 1}"
+                    used_labels.add(uniq_lbl)
                     seen_rendered[rkey] = uniq_lbl
                     labeled_pngs.append((uniq_lbl, rendered_p))
                 q_pairs.append((lbl, seen_rendered[rkey]))

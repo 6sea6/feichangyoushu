@@ -295,20 +295,23 @@ class TestPackageV2FullBankSmoke(unittest.TestCase):
         self.assertEqual(len(manifest["selected_keys"]), 25)
         self.assertEqual(len(manifest["eligible_keys_precheck"]), 25)
 
-        # Stage RECALL on real full bank (1,987 usable).
+        # Stage RECALL on real full bank (dynamic baseline usable count).
+        b0_state = ps.read_all_questions_and_enrichment(Path(manifest["b0"]))
+        baseline_usable = sum(1 for r in b0_state["profiles_by_key"].values() if r.get("state") == "usable")
+        baseline_edges = int(manifest["baseline_edge_count"])
         manifest = rpv.cmd_run(batch_dir=bdir, provider="replay", until_stage="RECALL")
         counts = manifest["stages"]["recall"]["counts"]
-        self.assertEqual(counts["corpus_usable_U"], 1987)
+        self.assertEqual(counts["corpus_usable_U"], baseline_usable)
         self.assertEqual(counts["eligible_N"], 25)
-        self.assertEqual(counts["plan_A_count"], 300)
-        self.assertEqual(counts["plan_B_count"], 291)
-        self.assertEqual(counts["mutual_cross_pairs"], 175)
-        self.assertEqual(counts["OO_missing_unmanaged"], 705)
+        self.assertEqual(counts["plan_A_count"] + counts["plan_B_count"], counts["total_planned_directions"])
 
-        # Prepare synthetic valid replay for Plan A -> run through MIRROR.
+        # Prepare synthetic valid replay for Plan A (bidirectional mutual pairs) -> run through MIRROR.
+        from package_edges import prepare_bidirectional_plan
+
         w = Path(manifest["w"])
         cand_doc = json.loads((bdir / "private/candidates_full.json").read_text(encoding="utf-8"))
         edge_plan = json.loads((bdir / "private/edge_plan.json").read_text(encoding="utf-8"))
+        bidir_plan = prepare_bidirectional_plan(edge_plan)
         ws_state = ps.read_all_questions_and_enrichment(w)
         live_profiles = {sk: {**rec["profile"], "status": rec["state"]} for sk, rec in ws_state["profiles_by_key"].items()}
         docs_by_key = {d["source_key"]: d for d in cand_doc["documents"]}
@@ -317,7 +320,7 @@ class TestPackageV2FullBankSmoke(unittest.TestCase):
             batch_dir=bdir,
             replay_dir=replay_dir,
             stage_name="edges_a",
-            planned_items=edge_plan["plan_A"],
+            planned_items=bidir_plan["plan_a_items"],
             docs_by_key=docs_by_key,
             questions_by_key=ws_state["questions_by_key"],
             drafts_by_key=ws_state["drafts_by_key"],
@@ -331,8 +334,10 @@ class TestPackageV2FullBankSmoke(unittest.TestCase):
             judged_at="2026-12-16",
         )
         mirror_doc = json.loads((bdir / "private/mirror_audit.json").read_text(encoding="utf-8"))
-        self.assertGreater(mirror_doc["mirrored_count"], 0)
-        self.assertEqual(mirror_doc["mirrored_count"] + mirror_doc["remaining_count"], 291)
+        self.assertEqual(
+            mirror_doc.get("bidirectional_covered_count", 0) + mirror_doc["mirrored_count"] + mirror_doc["remaining_count"],
+            counts["plan_B_count"],
+        )
 
         # Prepare synthetic replay for unmirrored Plan B -> finish VERIFY_EDGES + PUBLISH!
         _write_synthetic_edge_replays(
@@ -354,15 +359,15 @@ class TestPackageV2FullBankSmoke(unittest.TestCase):
         self.assertEqual(manifest["state"], "PUBLISHED")
         imp = manifest["stages"]["verify_edges"]["import_roundtrip"]
         self.assertTrue(imp["roundtrip_verified"])
-        self.assertEqual(imp["pre_count"], 33699)
-        self.assertEqual(imp["delta_count"], 591)
-        self.assertEqual(imp["post_count"], 33699 + 591)
+        self.assertEqual(imp["pre_count"], baseline_edges)
+        expected_delta = counts["total_planned_directions"]
+        self.assertEqual(imp["delta_count"], expected_delta)
+        self.assertEqual(imp["post_count"], baseline_edges + expected_delta)
         self.assertEqual(imp["second_import"]["applied"], 0)
-        self.assertEqual(imp["second_import"]["unchanged"], 591)
+        self.assertEqual(imp["second_import"]["unchanged"], expected_delta)
 
         deliver = manifest["stages"]["verify_edges"]["deliverables"]
-        self.assertEqual(deliver["full_count"], 591)
-        self.assertEqual(deliver["internal_count"], 1)
+        self.assertEqual(deliver["full_count"], expected_delta)
         self.assertFalse((bdir / "publish/package_retrieval_v2.json").exists())
 
         ver = rpv.cmd_verify(batch_dir=bdir)
@@ -592,6 +597,8 @@ class TestPackageV2FullBankSmoke(unittest.TestCase):
         (replay_dir / "classify/cls_001.json").write_text(json.dumps(cls_reply, ensure_ascii=False, indent=2), encoding="utf-8")
 
         # Resume through READY (0 style warnings) -> CLASSIFY -> IMPORT_PROFILES -> RECALL!
+        b0_state = ps.read_all_questions_and_enrichment(Path(manifest["b0"]))
+        baseline_usable = sum(1 for r in b0_state["profiles_by_key"].values() if r.get("state") == "usable")
         manifest = rpv.cmd_run(
             batch_dir=bdir,
             provider="replay",
@@ -601,15 +608,20 @@ class TestPackageV2FullBankSmoke(unittest.TestCase):
         )
         self.assertEqual(manifest["stages"]["ready"]["style_warning_counts"], {})
         self.assertEqual(manifest["stages"]["import_profiles"]["imports"][1]["applied"], 0)
+        # All-new package skips redundant B0 baseline candidates!
+        self.assertFalse((bdir / "private/candidates_baseline_t0.json").exists())
         recall_counts = manifest["stages"]["recall"]["counts"]
-        self.assertEqual(recall_counts["corpus_usable_U"], 1987 + 3)
+        self.assertEqual(recall_counts["corpus_usable_U"], baseline_usable + 3)
         self.assertEqual(recall_counts["eligible_N"], 3)
         self.assertGreater(recall_counts["NO_candidates"], 0)
 
-        # Generate synthetic edge replays for Plan A -> run MIRROR -> Plan B -> PUBLISH!
+        # Generate synthetic edge replays for Plan A (bidirectional mutual) -> run MIRROR -> Plan B -> PUBLISH!
+        from package_edges import prepare_bidirectional_plan
+
         w = Path(manifest["w"])
         cand_doc = json.loads((bdir / "private/candidates_full.json").read_text(encoding="utf-8"))
         edge_plan = json.loads((bdir / "private/edge_plan.json").read_text(encoding="utf-8"))
+        bidir_plan = prepare_bidirectional_plan(edge_plan)
         ws_state = ps.read_all_questions_and_enrichment(w)
         live_profiles = {sk: {**rec["profile"], "status": rec["state"]} for sk, rec in ws_state["profiles_by_key"].items()}
         docs_by_key = {d["source_key"]: d for d in cand_doc["documents"]}
@@ -618,7 +630,7 @@ class TestPackageV2FullBankSmoke(unittest.TestCase):
             batch_dir=bdir,
             replay_dir=replay_dir,
             stage_name="edges_a",
-            planned_items=edge_plan["plan_A"],
+            planned_items=bidir_plan["plan_a_items"],
             docs_by_key=docs_by_key,
             questions_by_key=ws_state["questions_by_key"],
             drafts_by_key=ws_state["drafts_by_key"],

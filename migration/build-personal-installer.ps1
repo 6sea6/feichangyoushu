@@ -112,6 +112,25 @@ Invoke-GnuWorkspace -ProjectRoot $project -Action {
             if ($seedItem.PSIsContainer -or ($seedItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw "内置题库种子包必须是普通文件（不允许重解析点）：$seedFull"
             }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $seedZipHandle = [IO.Compression.ZipFile]::OpenRead($seedFull)
+            try {
+                $hasDb = $false
+                foreach ($entry in $seedZipHandle.Entries) {
+                    $entryName = $entry.FullName
+                    if ($entryName.EndsWith('/')) {
+                        if ($entryName -ne 'assets/' -and $entryName -ne 'originals/') {
+                            throw "内置题库种子包包含未授权目录条目：$entryName（请使用 build_workspace_seed 生成，而非 workspace backup）"
+                        }
+                        continue
+                    }
+                    if ($entryName -eq 'bank.sqlite3') { $hasDb = $true; continue }
+                    if ($entryName -cmatch '^assets/[0-9a-f]{64}\.(png|jpg|gif|webp|svg)$') { continue }
+                    if ($entryName -cmatch '^originals/[0-9a-f]{64}\.pdf\.gz$') { continue }
+                    throw "内置题库种子包包含未授权条目：$entryName（请使用 build_workspace_seed 生成，而非 workspace backup）"
+                }
+                if (-not $hasDb) { throw "内置题库种子包缺少 bank.sqlite3：$seedFull" }
+            } finally { $seedZipHandle.Dispose() }
             $desktopDir = (Normalize-DrivePath (Join-Path $project 'crates\desktop')).TrimEnd('\') + '\'
             $relativeUri = ([Uri]$desktopDir).MakeRelativeUri([Uri]$seedFull)
             $seedSource = if ($relativeUri.IsAbsoluteUri) { $seedFull } else { [Uri]::UnescapeDataString($relativeUri.ToString()).Replace('\', '/') }

@@ -38,7 +38,11 @@ from common import BINDINGS, EXE, GEMINI_LOCK, PROJECT, digest, read, write
 
 DEFAULT_WORKSPACE = PROJECT / "dev-runtime/test-data/workspace"
 from math_text import html_to_readable
-from prepare_package_batch import extract_ordered_page_assets, render_approved_assets_to_png
+from prepare_package_batch import (
+    extract_ordered_page_assets,
+    render_approved_assets_to_png,
+    resolve_global_png_cache_dir,
+)
 from scopes import native_original_scopes
 from web_runner import (
     DEFAULT_MODEL,
@@ -499,10 +503,11 @@ def cmd_pack(args: argparse.Namespace) -> int:
             )
     write(work_dir / "auto_fixed.json", {"count": len(auto_fixed), "items": auto_fixed})
 
-    # 2. Render source question images to cached RGB PNGs on F-drive
+    # 2. Render source question images to shared immutable <asset_sha256>.png cache on F-drive
     src_assets_dir = source_ws / "assets"
     png_cache_dir = work_dir / "source_pngs"
     asset_paths_to_render: list[Path] = []
+    sha_by_path: dict[str, str] = {}
     ordered_assets_by_qid: dict[int, list[tuple[str, str]]] = {}
     for qid in audit_qids:
         rec = records[qid]
@@ -513,8 +518,16 @@ def cmd_pack(args: argparse.Namespace) -> int:
         for rel, _lbl in ordered:
             p = src_assets_dir / Path(rel).name
             if p.is_file():
-                asset_paths_to_render.append(p)
-    rendered_png_map = render_approved_assets_to_png(asset_paths_to_render, png_cache_dir, tmp_dir=tmp_dir)
+                rp = p.resolve()
+                asset_paths_to_render.append(rp)
+                if rel in ah and ah[rel]:
+                    sha_by_path[str(rp)] = str(ah[rel])
+    rendered_png_map = render_approved_assets_to_png(
+        asset_paths_to_render,
+        png_cache_dir,
+        tmp_dir=tmp_dir,
+        asset_sha_by_path=sha_by_path,
+    )
 
     # 3. Prepare per-question items and group into batches (separate figure vs pure-text for dense packing)
     existing_svg_dir = work_dir / "existing_svgs"
@@ -1212,7 +1225,7 @@ def cmd_draw_figures(args: argparse.Namespace) -> int:
                 continue
         pending_tasks.append({**task, "item_dir": item_dir, "final_path": final_path, "spec_sha": spec_sha})
 
-    compile_lock = threading.Lock()
+    draw_allowed_roots = [work_dir, resolve_global_png_cache_dir(work_dir / "source_pngs")]
 
     def _process_single_figure(task: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         stem = task["stem"]
@@ -1264,13 +1277,13 @@ def cmd_draw_figures(args: argparse.Namespace) -> int:
                     draw_parsed = transport.execute_job(
                         draw_job,
                         job_dir=jobs_root / "tikz_draw" / draw_job.job_id,
-                        allowed_roots=[work_dir],
+                        allowed_roots=draw_allowed_roots,
                     )
                 else:
                     draw_res = transport.run_jobs(
                         [draw_job],
                         jobs_root=jobs_root,
-                        allowed_roots=[work_dir],
+                        allowed_roots=draw_allowed_roots,
                         validate_parsed=lambda _j, p: _extract_tex_from_reply(p, tc_mod) and None,
                         max_attempts=2,
                     )
@@ -1295,14 +1308,13 @@ def cmd_draw_figures(args: argparse.Namespace) -> int:
             prev_tex = tex_src
 
             try:
-                with compile_lock:
-                    comp = embed_mod.compile_single_tikz_figure(
-                        tex_path=tex_path,
-                        stem=stem,
-                        figure_spec=spec,
-                        tikz_root=rdir,
-                        tmp_dir=tmp_dir,
-                    )
+                comp = embed_mod.compile_single_tikz_figure(
+                    tex_path=tex_path,
+                    stem=stem,
+                    figure_spec=spec,
+                    tikz_root=rdir,
+                    tmp_dir=tmp_dir,
+                )
             except Exception as exc:
                 feedback = f"本地 XeLaTeX/dvisvgm 编译失败，请修复 TeX 语法与字体配置：\n{type(exc).__name__}: {str(exc)[:1200]}"
                 last_compare_png = None

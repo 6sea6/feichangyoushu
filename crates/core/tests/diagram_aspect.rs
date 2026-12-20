@@ -80,12 +80,12 @@ fn on_figure_usage_enlarges_base_diagram_into_centered_answer_block_and_respects
             }
         }
     }
-    for (mode, expected_lines, src, expected_align, max_width_mm) in [
-        ("draw_only", 0u64, "/assets/line.svg", "center", 112.0f64),
-        ("draw_only", 0u64, "/assets/grid.svg", "center", 64.0f64),
-        ("draw_and_write", 0u64, "/assets/grid.svg", "right", 58.0f64),
-        ("draw_and_write", 1u64, "/assets/short.svg", "right", 58.0f64),
-        ("draw_and_write", 3u64, "/assets/line.svg", "center", 112.0f64),
+    for (mode, expected_lines, src, expected_align, min_width_mm, max_width_mm) in [
+        ("draw_only", 0u64, "/assets/line.svg", "center", 85.0f64, 112.0f64),
+        ("draw_only", 0u64, "/assets/grid.svg", "center", 63.9f64, 68.0f64),
+        ("draw_and_write", 0u64, "/assets/grid.svg", "right", 61.9f64, 64.0f64),
+        ("draw_and_write", 1u64, "/assets/short.svg", "right", 49.9f64, 58.0f64),
+        ("draw_and_write", 3u64, "/assets/line.svg", "center", 85.0f64, 112.0f64),
     ] {
         let q = json!({
             "id": 9001,
@@ -104,7 +104,7 @@ fn on_figure_usage_enlarges_base_diagram_into_centered_answer_block_and_respects
             .filter_map(|g| g.attr("data-print-width-mm").and_then(|s| s.parse::<f64>().ok()))
             .collect();
         assert_eq!(widths.len(), 1, "{mode} {src}: {html}");
-        assert!(widths[0] <= max_width_mm + 1e-6, "{mode} {src} width {} > {max_width_mm}", widths[0]);
+        assert!(widths[0] >= min_width_mm - 1e-6 && widths[0] <= max_width_mm + 1e-6, "{mode} {src} width {} not in [{min_width_mm}, {max_width_mm}]", widths[0]);
         assert!(html.contains("print-on-figure-answer"), "All on_figure diagrams move into the answering area: {html}");
         assert!(!html.contains("print-layout-right"), "on_figure diagrams must not crowd beside the question stem: {html}");
         assert!(html.contains(&format!("data-print-align=\"{expected_align}\"")), "{mode} {src} expected align={expected_align}: {html}");

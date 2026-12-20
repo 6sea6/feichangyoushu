@@ -6,7 +6,7 @@
 
 开发和维护任务可按用户要求正常修改程序；验证使用独立数据目录，保护正式 data 与外部原课件。模板示例演示格式，不表示授权填写正式题目的答案。
 
-Word实际排版验收优先调用 `migration/convert-word-to-pdf.ps1 -DocumentPath <docx> -OutputDirectory <独立验收目录>`，由本机WPS在隐藏独立进程中转换；入口与边界见 `migration/word-pdf/README.md`。不要默认要求用户手动转换。该工具记录实际引擎与源文件哈希；WPS结果不能称为Microsoft Word验收，程序原生PDF也不能替代DOCX渲染。只在后台工具确实不可用并记录失败原因后，再请求必要的外部渲染结果。
+纸面与讲义排版验收默认使用程序内置 Rust 排版引擎与 `course preview` / 正常导出入口生成的**原生 PDF、课堂 HTML 及 DOCX 结构与公式（OMML）检查**，不再默认要求调用 WPS 实排转换；核查重点为内置排版引擎输出的真实原生 PDF 逐页视觉效果、课堂 HTML 视口表现及 DOCX 可编辑公式/插图完整性。仅当用户明确要求核验外部 Word/WPS 兼容渲染，或排查特定外部阅读器差异时，再按需调用 `migration/convert-word-to-pdf.ps1 -DocumentPath <docx> -OutputDirectory <独立验收目录>`（说明见 `migration/word-pdf/README.md`，记录实际引擎与源文件哈希；WPS 结果不能称为 Microsoft Word 验收）。
 
 ## 开发修正与最小完整测试
 

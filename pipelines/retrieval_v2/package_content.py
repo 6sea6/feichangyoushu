@@ -23,9 +23,11 @@ from answers import MARK, audit_answer_soft_warnings, strict_answer_sidecar, str
 from common import BINDINGS, PIPE, PROJECT, digest, payload, read, write
 from math_text import html_to_readable
 from prepare_package_batch import (
+    balanced_chunks,
     extract_ordered_page_assets,
     pack_labeled_pngs_for_job,
     render_approved_assets_to_png,
+    sanitize_image_label,
 )
 from scopes import native_original_scopes
 from web_runner import MAX_ATTACHMENTS, TransportJob
@@ -888,7 +890,7 @@ def build_verify_jobs(
     local_compare: dict[str, dict[str, Any]],
     exp_by_key: dict[str, dict[str, Any]],
     model: str = "gemini-neon-task",
-    batch_size: int = 8,
+    batch_size: int = 16,
 ) -> tuple[list[TransportJob], dict[str, Any]]:
     """Build isolated secondary verification jobs ONLY for uncertain covered scopes (never alters blind HTML)."""
     work_dir = Path(work_dir).resolve()
@@ -931,9 +933,8 @@ def build_verify_jobs(
     jobs: list[TransportJob] = []
     verify_dir = work_dir / "private/verify_jobs"
     verify_dir.mkdir(parents=True, exist_ok=True)
-    for b_idx in range(0, len(uncertain_tasks), batch_size):
-        chunk = uncertain_tasks[b_idx : b_idx + batch_size]
-        jid = f"verify_{b_idx // batch_size + 1:03d}"
+    for b_idx, chunk in enumerate(balanced_chunks(uncertain_tasks, batch_size), 1):
+        jid = f"verify_{b_idx:03d}"
         lines = [
             "# 独立盲解答案二次等价核对任务",
             "仅判定每项冻结盲解结论与原卷参考是否数学等价，**严禁改写或重写解答 HTML**。",
@@ -1291,29 +1292,50 @@ def build_classify_jobs(
 
     text_answers: list[dict[str, Any]] = []
     img_answers: list[dict[str, Any]] = []
+    orig_counts: dict[str, int] = {}
+    ans_counts: dict[str, int] = {}
     img_counts: dict[str, int] = {}
     for a in ready_answers:
         sk = a["source_key"]
-        n_img = len(a.get("approved_images") or []) + len(tikz_pngs_by_key.get(sk) or [])
+        n_orig = len(a.get("approved_images") or [])
+        n_ans = len(tikz_pngs_by_key.get(sk) or [])
+        n_img = n_orig + n_ans
         if n_img > max_figs_per_job:
             raise ValueError(f"{sk} has {n_img} classification images (approved + tikz_pngs) > limit {max_figs_per_job}")
+        orig_counts[sk] = n_orig
+        ans_counts[sk] = n_ans
         img_counts[sk] = n_img
         if n_img == 0:
             text_answers.append(a)
         else:
             img_answers.append(a)
 
+    def _separate_slots_needed(n_orig: int, n_ans: int) -> int:
+        if n_orig + n_ans <= max_img_slots:
+            return n_orig + n_ans
+        return ((n_orig + 3) // 4 if n_orig else 0) + ((n_ans + 3) // 4 if n_ans else 0)
+
     def _pack_mixed(items: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
         out: list[list[dict[str, Any]]] = []
         cur: list[dict[str, Any]] = []
-        cur_imgs = 0
+        cur_orig = 0
+        cur_ans = 0
         for a in items:
-            n_img = img_counts[a["source_key"]]
-            if cur and (len(cur) >= batch_size or cur_imgs + n_img > max_figs_per_job):
+            sk = a["source_key"]
+            n_orig = orig_counts[sk]
+            n_ans = ans_counts[sk]
+            next_orig = cur_orig + n_orig
+            next_ans = cur_ans + n_ans
+            if cur and (
+                len(cur) >= batch_size
+                or (next_orig + next_ans) > max_figs_per_job
+                or _separate_slots_needed(next_orig, next_ans) > max_img_slots
+            ):
                 out.append(cur)
-                cur, cur_imgs = [], 0
+                cur, cur_orig, cur_ans = [], 0, 0
             cur.append(a)
-            cur_imgs += n_img
+            cur_orig += n_orig
+            cur_ans += n_ans
         if cur:
             out.append(cur)
         return out
@@ -1336,14 +1358,26 @@ def build_classify_jobs(
         groups.extend(merged_tail if len(merged_tail) < len(separate_tail) else separate_tail)
 
     png_cache_dir = work_dir / "public/_img_png_cache"
-    all_approved = [
-        Path(p_str)
-        for a in ready_answers
-        for p_str in (a.get("approved_images") or [])
-        if Path(p_str).is_file()
-    ]
+    all_approved: list[Path] = []
+    sha_by_path: dict[str, str] = {}
+    for a in ready_answers:
+        qid = int(a["qid"])
+        ah = (exp_by_id.get(qid) or {}).get("asset_hashes") or {}
+        sha_by_name = {Path(rel).name: sha for rel, sha in ah.items()}
+        for p_str in a.get("approved_images") or []:
+            p = Path(p_str)
+            if p.is_file():
+                rp = p.resolve()
+                all_approved.append(rp)
+                if rp.name in sha_by_name:
+                    sha_by_path[str(rp)] = sha_by_name[rp.name]
     png_map = (
-        render_approved_assets_to_png(all_approved, png_cache_dir, tmp_dir=work_dir / "tmp")
+        render_approved_assets_to_png(
+            all_approved,
+            png_cache_dir,
+            tmp_dir=work_dir / "tmp",
+            asset_sha_by_path=sha_by_path,
+        )
         if all_approved
         else {}
     )
@@ -1353,8 +1387,12 @@ def build_classify_jobs(
         jid = f"cls_{idx:03d}"
         j_pub_dir = pub_cls / jid
         j_pub_dir.mkdir(parents=True, exist_ok=True)
-        labeled_pngs: list[tuple[str, Path]] = []
-        seen_rendered: dict[str, str] = {}
+        # Keep original question figures & TikZ answer proofs in SEPARATE attachment slots so
+        # solve-stage IMG_*/SHEET_* files never shift and remain byte-identical Drive cache hits.
+        orig_labeled_pngs: list[tuple[str, Path]] = []
+        ans_labeled_pngs: list[tuple[str, Path]] = []
+        seen_orig: dict[str, str] = {}
+        seen_ans: dict[str, str] = {}
         q_orig_keys: dict[int, list[tuple[str, str]]] = {}
         q_ans_keys: dict[int, list[tuple[str, str]]] = {}
 
@@ -1381,40 +1419,89 @@ def build_classify_jobs(
                     ordered_approved.append((f"fig{len(ordered_approved) + 1}", rp))
 
             orig_pairs: list[tuple[str, str]] = []
-            for lbl, rp in ordered_approved:
+            used_orig_labels = {k for k, _ in orig_labeled_pngs}
+            for fig_idx, (lbl, rp) in enumerate(ordered_approved, 1):
                 rendered_p = png_map.get(str(rp), rp)
                 rkey = str(rendered_p.resolve())
-                if rkey not in seen_rendered:
-                    safe_lbl = re.sub(r"[^A-Za-z0-9_.-]+", "_", lbl)[:24] or "fig"
+                if rkey not in seen_orig:
+                    fallback = f"fig{fig_idx}" if len(ordered_approved) > 1 else "fig"
+                    safe_lbl = sanitize_image_label(lbl, fallback=fallback, max_len=24)
                     uniq = f"Q{qid}_{safe_lbl}"
-                    if uniq in {k for k, _ in labeled_pngs}:
-                        uniq = f"Q{qid}_{safe_lbl}_{len(labeled_pngs) + 1}"
-                    seen_rendered[rkey] = uniq
-                    labeled_pngs.append((uniq, rendered_p))
-                orig_pairs.append((lbl, seen_rendered[rkey]))
+                    if uniq in used_orig_labels:
+                        uniq = f"Q{qid}_{safe_lbl}_{fig_idx}"
+                    if uniq in used_orig_labels:
+                        uniq = f"Q{qid}_{safe_lbl}_{len(orig_labeled_pngs) + 1}"
+                    used_orig_labels.add(uniq)
+                    seen_orig[rkey] = uniq
+                    orig_labeled_pngs.append((uniq, rendered_p))
+                orig_pairs.append((lbl, seen_orig[rkey]))
             q_orig_keys[qid] = orig_pairs
 
             ans_pairs: list[tuple[str, str]] = []
+            used_ans_labels = {k for k, _ in ans_labeled_pngs}
             for t in t_pngs:
                 p = Path(t["path"]).resolve()
                 if p.is_file():
                     rkey = str(p)
-                    if rkey not in seen_rendered:
+                    if rkey not in seen_ans:
                         safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(t.get("stem") or p.stem))[:28] or "ans"
                         uniq = f"ANS_{safe_stem}"
-                        if uniq in {k for k, _ in labeled_pngs}:
-                            uniq = f"ANS_{safe_stem}_{len(labeled_pngs) + 1}"
-                        seen_rendered[rkey] = uniq
-                        labeled_pngs.append((uniq, p))
-                    ans_pairs.append((str(t["stem"]), seen_rendered[rkey]))
+                        if uniq in used_ans_labels:
+                            uniq = f"ANS_{safe_stem}_{len(ans_labeled_pngs) + 1}"
+                        used_ans_labels.add(uniq)
+                        seen_ans[rkey] = uniq
+                        ans_labeled_pngs.append((uniq, p))
+                    ans_pairs.append((str(t["stem"]), seen_ans[rkey]))
             q_ans_keys[qid] = ans_pairs
 
-        attach_imgs, loc_by_label = pack_labeled_pngs_for_job(
-            labeled_pngs=labeled_pngs,
-            out_dir=j_pub_dir,
-            max_attachments=max_img_slots,
-        )
-        uses_grid_sheets = any(Path(item["path"]).name.startswith("SHEET_") for item in attach_imgs)
+        if not ans_labeled_pngs:
+            attach_imgs, loc_by_label = pack_labeled_pngs_for_job(
+                labeled_pngs=orig_labeled_pngs,
+                out_dir=j_pub_dir,
+                max_attachments=max_img_slots,
+            )
+        elif not orig_labeled_pngs:
+            attach_imgs, loc_by_label = pack_labeled_pngs_for_job(
+                labeled_pngs=ans_labeled_pngs,
+                out_dir=j_pub_dir,
+                max_attachments=max_img_slots,
+                img_prefix="ANS_IMG",
+                sheet_prefix="ANS_SHEET",
+            )
+        elif _separate_slots_needed(len(orig_labeled_pngs), len(ans_labeled_pngs)) <= max_img_slots:
+            if len(orig_labeled_pngs) + len(ans_labeled_pngs) <= max_img_slots:
+                orig_max_slots = len(orig_labeled_pngs)
+            else:
+                ans_min_slots = (len(ans_labeled_pngs) + 3) // 4
+                # Match solve's 7-slot individual threshold when room permits; otherwise pack orig into SHEET_* sheets.
+                if len(orig_labeled_pngs) <= 7 and len(orig_labeled_pngs) + ans_min_slots <= max_img_slots:
+                    orig_max_slots = len(orig_labeled_pngs)
+                else:
+                    orig_max_slots = max(1, (len(orig_labeled_pngs) + 3) // 4)
+            orig_attach, orig_loc = pack_labeled_pngs_for_job(
+                labeled_pngs=orig_labeled_pngs,
+                out_dir=j_pub_dir,
+                max_attachments=orig_max_slots,
+                img_prefix="IMG",
+                sheet_prefix="SHEET",
+            )
+            ans_max_slots = max(1, max_img_slots - len(orig_attach))
+            ans_attach, ans_loc = pack_labeled_pngs_for_job(
+                labeled_pngs=ans_labeled_pngs,
+                out_dir=j_pub_dir,
+                max_attachments=ans_max_slots,
+                img_prefix="ANS_IMG",
+                sheet_prefix="ANS_SHEET",
+            )
+            attach_imgs = [*orig_attach, *ans_attach]
+            loc_by_label = {**orig_loc, **ans_loc}
+        else:
+            attach_imgs, loc_by_label = pack_labeled_pngs_for_job(
+                labeled_pngs=[*orig_labeled_pngs, *ans_labeled_pngs],
+                out_dir=j_pub_dir,
+                max_attachments=max_img_slots,
+            )
+        uses_grid_sheets = any("SHEET_" in Path(item["path"]).name for item in attach_imgs)
 
         lines = [
             f"# Retrieval V2 分类批次 {jid}（共 {len(grp)} 题）",

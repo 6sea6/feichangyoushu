@@ -17,7 +17,7 @@
 \setmathfont{latinmodern-math.otf}
 \setmathfont{Times New Roman}[range=up/{latin,Latin,num}]
 \setmathfont{Times New Roman Italic}[range=it/{latin,Latin}->up]
-\setmathfont{Times New Roman}[range={"002B,"002D,"003D,"0028,"0029,"005B,"005D,"002C,"002E,"003A,"003B,"002F,"003C,"003E,"00B0,"00B1,"00D7,"00F7,"2212,"2264,"2265,"2260,"2248}]
+\setmathfont{Times New Roman}[range={"002B,"002D,"003D,"0028,"0029,"005B,"005D,"002C,"002E,"003A,"003B,"002F,"003C,"003E,"00B0,"00B1,"00D7,"00F7,"2212,"2264,"2265,"2260,"2248,\minus,\pm,\times,\div,\leq,\geq,\ne,\approx}]
 \setmathfont{SimSun}[range={"224C,"2225}]
 \setmathrm{Times New Roman}
 \usetikzlibrary{calc,intersections,positioning,arrows.meta,patterns,angles,quotes,decorations.markings}

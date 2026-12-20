@@ -12,13 +12,16 @@ from pathlib import Path
 
 MCP_ROOT = Path("D:/agent/mcp/gemini-web-mcp")
 MCP_PYTHON = MCP_ROOT / ".venv/Scripts/python.exe"
+MCP_CONFIG_PATH = Path.home() / ".gemini/config/mcp_config.json"
+DRIVE_ENV_KEYS = ("GEMINI_MCP_DRIVE_REMOTE", "GEMINI_MCP_DRIVE_MODE", "GEMINI_MCP_DRIVE_PUBLIC_LINKS")
 ACTIVE = {"queued", "running"}
 TRANSIENT_BACKOFF = (10, 20, 35)
 RATE_LIMIT_BACKOFF = (120, 240)
-CONCURRENT_POLL_SLEEP = 3.0
+CONCURRENT_POLL_SLEEP = 1.0
 UPLOAD_RATE_LIMIT_RE = re.compile(r"UPLOAD_RATE_LIMITED|BardErrorInfo\s*1095|ProcessFile\s+RESOURCE_EXHAUSTED", re.I)
 TRANSIENT_UI_RE = re.compile(
     r"Could not find the ['\"].*mode toggle|Could not locate file upload input|"
+    r"MODEL_PICKER_UNAVAILABLE:|INCOMPLETE_JSON_RESPONSE:|"
     r"UPLOAD_FAILED:|TASK_NOT_STARTED:|Timeout \d+ms exceeded|Target .* closed|Execution context was destroyed|"
     r"net::ERR_|Page\.goto|Navigation failed|Connection reset|temporarily unavailable",
     re.I,
@@ -120,11 +123,78 @@ def transient_transport_error(data):
     return bool(TRANSIENT_UI_RE.search(error_message(data)))
 
 
+def _load_mcp_config_env(config_path: Path | None = None) -> dict[str, str]:
+    """Fail-safe reader for mcp_config.json -> mcpServers['gemini-web']['env']."""
+    raw_path = config_path
+    if raw_path is None:
+        override = (os.environ.get("PNG2SVG_MCP_CONFIG") or "").strip()
+        raw_path = Path(override) if override else MCP_CONFIG_PATH
+    try:
+        data = json.loads(Path(raw_path).read_text(encoding="utf-8-sig"))
+        env_map = ((data.get("mcpServers") or {}).get("gemini-web") or {}).get("env") or {}
+        if isinstance(env_map, dict):
+            return {str(k): str(v) for k, v in env_map.items() if v is not None}
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return {}
+
+
+def effective_drive_mode(env: dict[str, str]) -> str:
+    """Resolve effective Drive mode matching gemini_web_mcp.config._normalize_drive_mode."""
+    remote = (env.get("GEMINI_MCP_DRIVE_REMOTE") or "").strip()
+    if not remote:
+        return "off"
+    raw = (env.get("GEMINI_MCP_DRIVE_MODE") or "").strip().lower()
+    if raw in {"off", "auto", "always"}:
+        return raw
+    return "auto"
+
+
+def resolve_mcp_env(
+    base_env: dict[str, str] | None = None,
+    *,
+    workers: int = 1,
+    output_dir: Path,
+    input_roots,
+    mcp_config_path: Path | None = None,
+) -> tuple[dict[str, str], str]:
+    """Build subprocess env for gemini-web-mcp, inheriting Drive settings with mcp_config fallback."""
+    workers = max(1, int(workers))
+    env = dict(os.environ if base_env is None else base_env)
+    cfg_env = _load_mcp_config_env(mcp_config_path)
+    for key in DRIVE_ENV_KEYS:
+        if not (env.get(key) or "").strip():
+            cfg_val = (cfg_env.get(key) or "").strip()
+            if cfg_val:
+                env[key] = cfg_val
+    drive_mode = effective_drive_mode(env)
+    if not (env.get("GEMINI_MCP_PROXY") or "").strip():
+        env["GEMINI_MCP_PROXY"] = (cfg_env.get("GEMINI_MCP_PROXY") or "").strip() or "http://127.0.0.1:7890"
+    if not (env.get("GEMINI_MCP_MIN_INTERVAL") or "").strip():
+        if drive_mode in {"auto", "always"}:
+            env["GEMINI_MCP_MIN_INTERVAL"] = "7.0"
+        else:
+            env["GEMINI_MCP_MIN_INTERVAL"] = "20.0" if workers > 1 else "12.0"
+    if not (env.get("GEMINI_MCP_LOG_LEVEL") or "").strip():
+        env["GEMINI_MCP_LOG_LEVEL"] = "INFO"
+    env.update(
+        GEMINI_MCP_WORKERS=str(workers),
+        GEMINI_MCP_OUTPUT_DIR=str(output_dir),
+        GEMINI_MCP_ALLOWED_INPUT_ROOTS=os.pathsep.join(map(str, sorted(input_roots))),
+        GEMINI_MCP_ALLOWED_OUTPUT_ROOTS=str(output_dir),
+        PYTHONUTF8="1",
+        PYTHONDONTWRITEBYTECODE="1",
+    )
+    return env, drive_mode
+
+
 class GeminiClient:
-    def __init__(self, session, output_dir, *, workers=1):
+    def __init__(self, session, output_dir, *, workers=1, drive_mode="off"):
         self.session = session
         self.output_dir = output_dir
         self.workers = max(1, int(workers))
+        self.drive_mode = (drive_mode or "off").strip().lower()
+        self.drive_enabled = self.drive_mode in {"auto", "always"}
         self.credits = {}
         self._rpc_lock = asyncio.Lock()
         self._rl_lock = asyncio.Lock()
@@ -132,6 +202,16 @@ class GeminiClient:
         self._next_upload_at = 0.0
         self._upload_spacing = 20.0 if self.workers > 1 else 0.0
         self._blocked_error = None
+
+    def _uses_local_upload(self, files, upload_mode=None) -> bool:
+        if not files:
+            return False
+        mode = (upload_mode or "").strip().lower()
+        if mode == "drive":
+            return False
+        if mode != "local" and self.drive_mode == "always":
+            return False
+        return True
 
     async def call(self, name, arguments):
         if self.workers > 1:
@@ -159,9 +239,11 @@ class GeminiClient:
             self._blocked_error = exc
             raise
 
-    async def _wait_rate_limit_window(self, has_files=False):
+    async def _wait_rate_limit_window(self, has_files=False, *, local_upload=None, respect_cooldown=None):
+        use_local = bool(has_files) if local_upload is None else bool(local_upload)
+        wait_rl = use_local if respect_cooldown is None else bool(respect_cooldown)
         target = 0.0
-        if has_files and self.workers > 1 and self._upload_spacing > 0:
+        if use_local and self.workers > 1 and self._upload_spacing > 0:
             async with self._rl_lock:
                 now = time.monotonic()
                 target = max(now, self._rate_limit_until, self._next_upload_at)
@@ -170,7 +252,8 @@ class GeminiClient:
             if self._blocked_error is not None:
                 raise self._blocked_error
             now = time.monotonic()
-            remaining = max(self._rate_limit_until, target) - now
+            until = max(self._rate_limit_until, target) if wait_rl else target
+            remaining = until - now
             if remaining <= 0:
                 return
             await asyncio.sleep(min(remaining, 2.0))
@@ -183,25 +266,47 @@ class GeminiClient:
         self.credits = credit_snapshot(data)
         return data
 
-    async def run_task(self, prompt, files, model, conversation_id=None, *, pending_path, wait_seconds=90, _attempt=0, _rl_attempt=0):
+    async def run_task(
+        self,
+        prompt,
+        files,
+        model,
+        conversation_id=None,
+        *,
+        pending_path,
+        wait_seconds=90,
+        upload_mode: str | None = None,
+        _attempt=0,
+        _rl_attempt=0,
+    ):
         if self._blocked_error is not None:
             raise self._blocked_error
+        # Keep checkpoint request equality schema free of wire-only kwargs (upload_mode)
+        # so pre-existing checkpoints remain resumable.
         request = {
             "prompt": prompt, "files": [str(path) for path in files], "model": model,
             "conversation_id": conversation_id, "output_dir": str(self.output_dir),
         }
+        local_upload = self._uses_local_upload(files, upload_mode)
         resumed = pending_path.exists()
         if resumed:
             journal = read_json(pending_path)
             if journal["request"] != request:
                 raise GeminiError(f"Checkpoint request differs: {pending_path}")
         else:
-            await self._wait_rate_limit_window(has_files=bool(files))
+            await self._wait_rate_limit_window(
+                has_files=bool(files),
+                local_upload=local_upload,
+                respect_cooldown=local_upload,
+            )
             if self._blocked_error is not None:
                 raise self._blocked_error
             journal = {"request": request, "started": time.time(), "credit_before": dict(self.credits)}
             # A short submit wait returns the task ID before the expensive generation.
-            data = await self.call("gemini_run_task", request | {"wait_seconds": 0})
+            wire_request = request | {"wait_seconds": 0}
+            if upload_mode is not None:
+                wire_request["upload_mode"] = upload_mode
+            data = await self.call("gemini_run_task", wire_request)
             journal["response"] = data
             write_json(pending_path, journal)
 
@@ -226,6 +331,7 @@ class GeminiClient:
                 print(f"  MCP restarted and lost {task_id}; resubmitting this phase once", flush=True)
                 return await self.run_task(prompt, files, model, conversation_id,
                                            pending_path=pending_path, wait_seconds=wait_seconds,
+                                           upload_mode=upload_mode,
                                            _attempt=_attempt, _rl_attempt=_rl_attempt)
             journal["response"] = data = polled
             write_json(pending_path, journal)
@@ -241,13 +347,14 @@ class GeminiClient:
                 async with self._rl_lock:
                     now = time.monotonic()
                     self._rate_limit_until = max(self._rate_limit_until, now + delay)
-                    if self.workers > 1 and delay > 0:
+                    if local_upload and self.workers > 1 and delay > 0:
                         self._upload_spacing = max(self._upload_spacing, 45.0)
                         self._next_upload_at = max(self._next_upload_at, self._rate_limit_until)
                 print(f"  Gemini upload rate limit ({error_message(data)}); cooling down {delay}s ({_rl_attempt + 1}/{len(RATE_LIMIT_BACKOFF)})", flush=True)
-                await self._wait_rate_limit_window(has_files=False)
+                await self._wait_rate_limit_window(has_files=False, local_upload=False, respect_cooldown=True)
                 return await self.run_task(prompt, files, model, conversation_id,
                                            pending_path=pending_path, wait_seconds=wait_seconds,
+                                           upload_mode=upload_mode,
                                            _attempt=_attempt, _rl_attempt=_rl_attempt + 1)
             exc = GeminiBlockedError(
                 f"Persistent Gemini ProcessFile rate limit after cooldown: {error_message(data)}"
@@ -263,16 +370,23 @@ class GeminiClient:
             await asyncio.sleep(delay)
             return await self.run_task(prompt, files, model, conversation_id,
                                        pending_path=pending_path, wait_seconds=wait_seconds,
+                                       upload_mode=upload_mode,
                                        _attempt=_attempt + 1, _rl_attempt=_rl_attempt)
 
         if "elapsed_seconds" not in journal:
             journal["elapsed_seconds"] = round(time.time() - journal["started"], 2)
             journal["credit_after"] = credit_snapshot(data)
             journal["credit_delta"] = credit_delta(journal["credit_before"], journal["credit_after"])
+            for meta_key in ("linked_drive_files", "upload_routing"):
+                if meta_key in data:
+                    journal[meta_key] = data[meta_key]
             if journal["credit_after"] and self.workers == 1:
                 self.credits = journal["credit_after"]
             write_json(pending_path, journal)
         return data
+
+
+GeminiWebClient = GeminiClient
 
 
 @asynccontextmanager
@@ -281,19 +395,13 @@ async def connect(runtime, input_roots, *, workers=1):
     from mcp.client.stdio import stdio_client
 
     workers = max(1, int(workers))
-    env = dict(os.environ)
     output_dir = runtime / "gemini-outputs"
     output_dir.mkdir(exist_ok=True)
-    env.update(
-        GEMINI_MCP_PROXY="http://127.0.0.1:7890",
-        GEMINI_MCP_WORKERS=str(workers),
-        GEMINI_MCP_MIN_INTERVAL="20.0" if workers > 1 else "12.0",
-        GEMINI_MCP_LOG_LEVEL="INFO",
-        GEMINI_MCP_OUTPUT_DIR=str(output_dir),
-        GEMINI_MCP_ALLOWED_INPUT_ROOTS=os.pathsep.join(map(str, sorted(input_roots))),
-        GEMINI_MCP_ALLOWED_OUTPUT_ROOTS=str(output_dir),
-        PYTHONUTF8="1",
-        PYTHONDONTWRITEBYTECODE="1",
+    env, drive_mode = resolve_mcp_env(
+        os.environ,
+        workers=workers,
+        output_dir=output_dir,
+        input_roots=input_roots,
     )
     params = StdioServerParameters(
         command=str(MCP_PYTHON), args=["-m", "gemini_web_mcp", "serve"],
@@ -303,4 +411,4 @@ async def connect(runtime, input_roots, *, workers=1):
         async with stdio_client(params, errlog=log) as (reader, writer):
             async with ClientSession(reader, writer) as session:
                 await session.initialize()
-                yield GeminiClient(session, output_dir, workers=workers)
+                yield GeminiClient(session, output_dir, workers=workers, drive_mode=drive_mode)

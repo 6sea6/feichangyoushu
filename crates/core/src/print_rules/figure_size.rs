@@ -233,26 +233,33 @@ pub fn resolve_on_figure_size_in(
     }
     let _ = (kind, panels);
     // Multi-part draw-and-write base diagrams sit right-aligned inside the blank
-    // answering area below full-width prose (leaving >=114 mm on the left for
-    // written subquestions). Pure draw-only diagrams center in the answering area.
+    // answering area below full-width prose (leaving >=106 mm on the left for
+    // written subquestions, with coordinate/unit grids given extra paper scale
+    // for legibility). Pure draw-only diagrams center in the answering area.
     let draw_only = answer_mode == Some("draw_only");
+    let is_grid = role == "grid";
     let target_long = if draw_only {
-        if role == "grid" || complexity == Some("complex") {
+        if is_grid {
+            64.0
+        } else if complexity == Some("complex") {
             60.0
         } else {
             54.0
         }
-    } else if role == "grid" || complexity == Some("complex") {
+    } else if is_grid {
+        62.0
+    } else if complexity == Some("complex") {
         56.0
     } else {
         50.0
     };
     let max_w = if draw_only {
-        available.min(64.0)
+        available.min(if is_grid { 68.0 } else { 64.0 })
     } else {
-        available.min(58.0)
+        available.min(if is_grid { 64.0 } else { 58.0 })
     };
-    let scale = (target_long / w.max(h)).min(max_w / w).min(64.0 / h);
+    let max_h = if is_grid { 68.0 } else { 64.0 };
+    let scale = (target_long / w.max(h)).min(max_w / w).min(max_h / h);
     Ok((round_six(w * scale), round_six(h * scale)))
 }
 
@@ -271,7 +278,7 @@ fn figure_size_for_usage_from_source_in(source:&str,kind:&str,role:&str,complexi
   };
   Ok((width,Some(height)))
  }else{
-  let width=match width_mm{Some(width)=>width,None=>if usage==Some("on_figure"){if answer_mode==Some("draw_only"){60.0}else{52.0}}else{default_width(kind,role,complexity.filter(|value|!value.is_empty()))?}};
+  let width=match width_mm{Some(width)=>width,None=>if usage==Some("on_figure"){if answer_mode==Some("draw_only"){if role=="grid"{64.0}else{60.0}}else if role=="grid"{62.0}else{52.0}}else{default_width(kind,role,complexity.filter(|value|!value.is_empty()))?}};
   Ok((width.min(available),None))
  }
 }

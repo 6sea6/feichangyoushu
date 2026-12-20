@@ -482,7 +482,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         } else if cfg!(feature = "test-install") {
                             "斐常有数 · 安装测试原型（功能未完成）"
                         } else {
-                            "斐常有数 · 迁移原型"
+                            "斐常有数"
                         })
                         .inner_size(1280.0, 860.0)
                         .min_inner_size(960.0, 640.0)

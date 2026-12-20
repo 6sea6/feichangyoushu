@@ -15,6 +15,74 @@ fn invalid(message: impl Into<String>) -> RenderError {
     RenderError::Invalid(message.into())
 }
 
+fn is_classroom_space_like(el: &Node) -> bool {
+    el.tag == "mspace" || (matches!(el.tag.as_str(), "mtext" | "mo") && el.text().trim().is_empty())
+}
+
+fn classroom_preceded_by_prefix_trigger(elems: &[&Node], pos: usize) -> bool {
+    let prev = (0..pos).rev().find(|&j| !is_classroom_space_like(elems[j]));
+    let Some(p) = prev else {
+        return true;
+    };
+    if elems[p].tag != "mo" {
+        return false;
+    }
+    let text = elems[p].text();
+    if crate::math::is_prefix_trigger_operator(&text) {
+        true
+    } else if matches!(text.trim(), "|" | "∥") {
+        classroom_preceded_by_prefix_trigger(elems, p)
+    } else {
+        false
+    }
+}
+
+fn annotate_classroom_unary_signs(container: &mut Node) {
+    let elem_indices: Vec<usize> = container
+        .children
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| c.element().map(|_| i))
+        .collect();
+    if elem_indices.is_empty() {
+        return;
+    }
+    let mut prefix_child_indices = Vec::new();
+    {
+        let elems: Vec<&Node> = elem_indices
+            .iter()
+            .filter_map(|&i| container.children[i].element())
+            .collect();
+        for (pos, el) in elems.iter().enumerate() {
+            if el.tag != "mo" || el.attr("form").is_some() {
+                continue;
+            }
+            let text = el.text();
+            if !crate::math::is_sign_operator(&text) {
+                continue;
+            }
+            let has_operand = (pos + 1..elems.len())
+                .find(|&j| !is_classroom_space_like(elems[j]))
+                .is_some_and(|j| {
+                    let next = elems[j];
+                    if next.tag == "mo" {
+                        crate::math::can_follow_unary_sign_operator(&next.text())
+                    } else {
+                        true
+                    }
+                });
+            if has_operand && classroom_preceded_by_prefix_trigger(&elems, pos) {
+                prefix_child_indices.push(elem_indices[pos]);
+            }
+        }
+    }
+    for idx in prefix_child_indices {
+        if let Some(el) = container.children[idx].element_mut() {
+            el.set_attr("form", "prefix");
+        }
+    }
+}
+
 fn style_classroom_relations(node: &mut Node, in_math: bool) {
     if node.tag == "svg" { return; }
     if node.tag=="mfenced" && node.attr("open")==Some("{") && node.attr("close")==Some("") && node.children.iter().filter_map(Tree::element).count()==1 {
@@ -34,13 +102,16 @@ fn style_classroom_relations(node: &mut Node, in_math: bool) {
             }
         }
     }
+    let in_math = in_math || node.tag == "math";
+    if in_math && matches!(node.tag.as_str(), "math" | "mrow" | "mstyle" | "mtd" | "msqrt" | "mpadded") {
+        annotate_classroom_unary_signs(node);
+    }
     if matches!(node.tag.as_str(),"mi"|"mo"|"mtext") {
         for child in &mut node.children {
             if let Tree::Text(s)=child { *s=s.replace('⟂',"⊥"); }
         }
         if crate::fonts::upright_text_symbol(&node.text()) { node.set_attr("mathvariant","normal"); }
     }
-    let in_math = in_math || node.tag == "math";
     let token = in_math && matches!(node.tag.as_str(), "mi" | "mo" | "mn" | "mtext" | "ms");
     if token {
         let text = node.text();

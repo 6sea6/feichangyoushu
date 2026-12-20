@@ -40,9 +40,12 @@ def build_html(summary, work, html, whitelist=None):
             })
         items.append({
             "qid": qid, "desc": state["desc"], "best": state["best_round"],
+            "catalog_reused": state.get("catalog_reused"),
             "source_bytes": state.get("source_bytes"),
             "source": asset(Path(state["spec"]["png_path"]), html, "image/png"),
-            "final_svg": asset(work / f"final/Q{qid}.svg", html) if state["complete"] and state["best_round"] else None,
+            "final_svg": asset(work / f"final/Q{qid}.svg", html,
+                               "image/svg+xml" if state.get("catalog_reused") else None)
+                         if state["complete"] and state["best_round"] else None,
             "final_tex": asset(work / f"final/Q{qid}.tex", html) if state["complete"] and state["best_round"] else None,
             "rounds": rounds,
         })
@@ -242,9 +245,13 @@ for (const item of dataset.items) {
   const sizeText = (srcB && svgB)
     ? ` · ${(srcB/1024).toFixed(1)} KiB → ${(svgB/1024).toFixed(1)} KiB (-${((1 - svgB/srcB)*100).toFixed(1)}%)`
     : '';
+  const catalogReuse = item.catalog_reused;
+  const verdictLine = catalogReuse
+    ? '目录精确复用 · ' + (catalogReuse.approval_source || 'catalog')
+    : (best ? 'Round ' + best.round + ' · ' : '') + verdict(best) + sizeText;
   card.append(node('h3', 'Q' + item.qid + (item.desc ? ' · ' + item.desc : '')),
-    node('p', (best ? 'Round ' + best.round + ' · ' : '') + verdict(best) + sizeText, 'verdict'),
-    comparison(item.source, best?.svg));
+    node('p', verdictLine, 'verdict'),
+    comparison(item.source, best?.svg || (catalogReuse ? item.final_svg : null)));
   const links = node('div', null, 'links');
   link(links, item.source, '原 PNG');
   link(links, item.final_svg, '最终 SVG');

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import atexit
 import base64
 from decimal import Decimal, InvalidOperation
+import io
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import threading
 import time
 from xml.etree import ElementTree as ET
 
@@ -66,24 +70,99 @@ TEX_FORBIDDEN = re.compile(
 )
 PDF_FONT_RE = re.compile(r'"(?:[A-Z]{6}\+)?([^"]+)"')
 CM_FALLBACK_RE = re.compile(r"^(?:CM(?:R|MI|SY|EX|BX|TI|TT|SS)|LMRoman|LMMath)", re.I)
+LM_MATH_RE = re.compile(r"(?:LatinModernMath|LMMath|CM(?:R|MI|SY|EX|BX|TI|TT|SS)|LMRoman)", re.I)
+TNR_REQUIRED_GLYPHS = set(
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+-−=()[].,°±×÷≤≥≠≈"
+)
+
+
+def detect_math_font_glyph_leaks(pdf_path, *, env=None):
+    """Inspect per-glyph PDF font attribution to catch TNR-bound chars leaking into LatinModernMath/CM."""
+    leaks = {}
+    try:
+        import fitz  # PyMuPDF
+
+        with fitz.open(pdf_path) as doc:
+            if len(doc) < 1:
+                return {}
+            raw = doc[0].get_text("rawdict")
+            for block in raw.get("blocks", []):
+                for line in block.get("lines", []):
+                    for span in line.get("spans", []):
+                        font_name = span.get("font", "")
+                        if not LM_MATH_RE.search(font_name):
+                            continue
+                        for ch in span.get("chars", []):
+                            c = ch.get("c", "")
+                            if c in TNR_REQUIRED_GLYPHS:
+                                leaks.setdefault(font_name, set()).add(c)
+        return {k: sorted(v) for k, v in leaks.items()}
+    except Exception:
+        pass
+    # Fallback via mutool draw -F stext (same MuPDF engine; works in venvs without PyMuPDF).
+    if not Path(MUTOOL).is_file():
+        return {}
+    try:
+        flags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+        proc = subprocess.run(
+            [str(MUTOOL), "draw", "-q", "-F", "stext", "-o", "-", str(pdf_path), "1"],
+            capture_output=True,
+            timeout=30,
+            env=env,
+            creationflags=flags,
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            return {}
+        root = ET.fromstring(proc.stdout)
+        for font_el in root.iter("font"):
+            font_name = font_el.get("name", "")
+            if not LM_MATH_RE.search(font_name):
+                continue
+            for char_el in font_el.iter("char"):
+                c = char_el.get("c", "")
+                if c in TNR_REQUIRED_GLYPHS:
+                    leaks.setdefault(font_name, set()).add(c)
+    except Exception:
+        return {}
+    return {k: sorted(v) for k, v in leaks.items()}
 
 
 class CandidateError(ValueError):
     pass
 
 
-def configure_runtime(runtime):
+def build_runtime_env(runtime, base_env=None):
+    """Build an isolated subprocess environment dict without mutating global os.environ."""
+    runtime = Path(runtime)
     runtime.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ if base_env is None else base_env)
     for name in ("TEMP", "TMP", "TMPDIR", "TEXMFVAR", "TEXMFCACHE", "TEXMFCONFIG", "TEXMFOUTPUT"):
         folder = runtime / ("temp" if name in {"TEMP", "TMP", "TMPDIR"} else name)
         folder.mkdir(exist_ok=True)
-        os.environ[name] = str(folder)
+        env[name] = str(folder)
     # Without the pilot tree, leave the user's TeX distribution defaults intact.
     if TEXMFHOME.is_dir() or _override("TEXMFHOME"):
-        os.environ["TEXMFHOME"] = str(TEXMFHOME)
-    os.environ.update(openin_any="p", openout_any="p",
-                      MKTEXPK="0", MKTEXTFM="0", PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
-    os.environ["PATH"] = str(MUTOOL.parent) + os.pathsep + os.environ["PATH"]
+        env["TEXMFHOME"] = str(TEXMFHOME)
+    env.update(
+        openin_any="p",
+        openout_any="p",
+        MKTEXPK="0",
+        MKTEXTFM="0",
+        PYTHONUTF8="1",
+        PYTHONDONTWRITEBYTECODE="1",
+        NODE_DISABLE_COMPILE_CACHE="1",
+    )
+    mutool_dir = str(MUTOOL.parent)
+    current_path = env.get("PATH", "")
+    parts = current_path.split(os.pathsep) if current_path else []
+    if not parts or parts[0].casefold() != mutool_dir.casefold():
+        env["PATH"] = mutool_dir + (os.pathsep + current_path if current_path else "")
+    return env
+
+
+def configure_runtime(runtime, base_env=None):
+    """Prepare runtime directories and return an explicit subprocess env dict (zero os.environ mutation)."""
+    return build_runtime_env(runtime, base_env=base_env)
 
 
 def extract_tex(reply):
@@ -170,12 +249,57 @@ def trim_svg_viewbox(data, box, raster, margin_pt=SVG_TRIM_MARGIN_PT):
     return ET.tostring(root, encoding="utf-8"), True
 
 
-def trim_svg_bytes(data, folder, runtime, margin_pt=SVG_TRIM_MARGIN_PT):
+def trim_svg_1px_fitz(data, margin_pt=SVG_TRIM_MARGIN_PT, *, dpi=384, folder=None, env=None):
+    """Trim outer SVG whitespace to margin_pt (default 0.75pt = 1px) via PyMuPDF or MuPDF CLI (zero Edge)."""
+    norm = normalize_svg(re.sub(rb"^\s*<\?xml [^?]*\?>", b"", data, count=1))
+    box = validate_svg(norm)
+    raster = None
+    try:
+        import fitz  # PyMuPDF
+
+        doc = fitz.open(stream=norm, filetype="svg")
+        try:
+            if len(doc) < 1:
+                return norm, False
+            pix = doc[0].get_pixmap(dpi=dpi, alpha=False)
+            raster = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        finally:
+            doc.close()
+    except ImportError:
+        if not Path(MUTOOL).is_file():
+            raise
+        stage = Path(folder) if folder is not None else Path((env or os.environ).get("TEMP") or SCRATCH / "tmp")
+        stage.mkdir(parents=True, exist_ok=True)
+        tmp_svg = stage / f".fitz_trim_{os.getpid()}_{time.time_ns()}.svg"
+        try:
+            tmp_svg.write_bytes(norm)
+            flags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+            proc = subprocess.run(
+                [str(MUTOOL), "draw", "-q", "-r", str(int(dpi)), "-F", "png", "-o", "-", str(tmp_svg), "1"],
+                capture_output=True,
+                timeout=30,
+                env=env,
+                creationflags=flags,
+            )
+            if proc.returncode != 0 or not proc.stdout:
+                raise RuntimeError(f"mutool SVG render failed: {proc.stderr.decode('utf-8', 'replace')[:300]}")
+            with Image.open(io.BytesIO(proc.stdout)) as opened:
+                raster = opened.convert("RGB")
+        finally:
+            tmp_svg.unlink(missing_ok=True)
+    return trim_svg_viewbox(norm, box, raster, margin_pt=margin_pt)
+
+
+def trim_svg_bytes(data, folder, runtime, margin_pt=SVG_TRIM_MARGIN_PT, *, env=None):
     """Normalize root dimensions and trim outer whitespace of an existing safe SVG to margin_pt."""
     raw = normalize_svg(re.sub(rb"^\s*<\?xml [^?]*\?>", b"", data, count=1))
-    box, raster = render(raw, folder, runtime, "trim_in")
-    trimmed, changed = trim_svg_viewbox(raw, box, raster, margin_pt=margin_pt)
-    return trimmed, changed
+    try:
+        return trim_svg_1px_fitz(raw, margin_pt=margin_pt, folder=folder, env=env)
+    except CandidateError:
+        raise
+    except Exception:
+        box, raster = render(raw, folder, runtime, "trim_in", env=env)
+        return trim_svg_viewbox(raw, box, raster, margin_pt=margin_pt)
 
 
 def validate_svg(data):
@@ -220,16 +344,215 @@ def validate_svg(data):
     return values
 
 
-def run_process(args, folder, name, data=None, timeout=90, edge=False):
+def run_process(args, folder, name, data=None, timeout=90, edge=False, env=None):
     started = time.monotonic()
     try:
-        result = subprocess.run(args, cwd=folder, input=data, capture_output=True, timeout=timeout,
-                                creationflags=subprocess.CREATE_NO_WINDOW if edge else 0)
+        result = subprocess.run(
+            args,
+            cwd=folder,
+            input=data,
+            capture_output=True,
+            timeout=timeout,
+            env=env,
+            creationflags=subprocess.CREATE_NO_WINDOW if edge else 0,
+        )
     except subprocess.TimeoutExpired as exc:
         raise CandidateError(f"{name} exceeded {timeout} seconds") from exc
     (folder / f"{name}.stdout").write_bytes(result.stdout)
     (folder / f"{name}.stderr").write_bytes(result.stderr)
     return result, round(time.monotonic() - started, 2)
+
+
+_SVGO_TLS = threading.local()
+_SVGO_LOCK = threading.Lock()
+_SVGO_DAEMONS: list["_SvgoDaemon"] = []
+
+
+class _SvgoDaemon:
+    """Persistent `node optimize-svg.mjs --json-lines` worker for one thread."""
+
+    def __init__(self, optimizer: Path, env: dict[str, str] | None):
+        self.optimizer = Path(optimizer)
+        self.env = dict(os.environ if env is None else env)
+        self.env.setdefault("NODE_DISABLE_COMPILE_CACHE", "1")
+        self.key = (str(self.optimizer), self.env.get("MATH_BANK_SVGO_MODULE", ""))
+        self.proc: subprocess.Popen | None = None
+
+    def _start(self, timeout: float) -> None:
+        self.close()
+        flags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+        proc = subprocess.Popen(
+            ["node", str(self.optimizer), "--json-lines"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=self.env,
+            creationflags=flags,
+        )
+        self.proc = proc
+        ready = self._readline(timeout)
+        if ready.strip() != "true":
+            err = self._drain_stderr()
+            self.close()
+            raise RuntimeError(f"SVGO daemon failed readiness handshake: {ready!r} {err}".strip())
+
+    def _readline(self, timeout: float) -> str:
+        proc = self.proc
+        if proc is None or proc.stdout is None:
+            raise RuntimeError("SVGO daemon is not running")
+        timed_out = False
+
+        def _kill():
+            nonlocal timed_out
+            timed_out = True
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+        timer = threading.Timer(timeout, _kill)
+        timer.daemon = True
+        timer.start()
+        try:
+            line = proc.stdout.readline()
+        finally:
+            timer.cancel()
+        if timed_out:
+            self.close()
+            raise TimeoutError(f"svgo daemon exceeded {timeout} seconds")
+        if not line:
+            err = self._drain_stderr()
+            self.close()
+            raise RuntimeError(f"SVGO daemon exited unexpectedly: {err}".strip())
+        return line
+
+    def _drain_stderr(self) -> str:
+        proc = self.proc
+        if proc is None or proc.stderr is None:
+            return ""
+        try:
+            if proc.poll() is not None:
+                return (proc.stderr.read() or "").strip()[:400]
+        except OSError:
+            pass
+        return ""
+
+    def optimize(self, svg_text: str, *, timeout: float = 30.0) -> str | None:
+        if self.proc is None or self.proc.poll() is not None:
+            self._start(timeout)
+        assert self.proc is not None and self.proc.stdin is not None
+        payload = json.dumps(svg_text, ensure_ascii=False) + "\n"
+        self.proc.stdin.write(payload)
+        self.proc.stdin.flush()
+        reply = self._readline(timeout)
+        return json.loads(reply)
+
+    def close(self) -> None:
+        proc = self.proc
+        self.proc = None
+        if proc is None:
+            return
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
+        except OSError:
+            pass
+
+
+def close_svgo_daemons() -> None:
+    """Shut down all persistent SVGO daemon subprocesses cleanly."""
+    with _SVGO_LOCK:
+        daemons = list(_SVGO_DAEMONS)
+        _SVGO_DAEMONS.clear()
+    for daemon in daemons:
+        daemon.close()
+
+
+atexit.register(close_svgo_daemons)
+
+
+def _thread_svgo_daemon(optimizer: Path, env: dict[str, str] | None) -> _SvgoDaemon:
+    opt = Path(optimizer)
+    mod = (env or os.environ).get("MATH_BANK_SVGO_MODULE", "")
+    key = (str(opt), mod)
+    daemon = getattr(_SVGO_TLS, "daemon", None)
+    if daemon is not None and daemon.key != key:
+        daemon.close()
+        daemon = None
+    if daemon is None:
+        daemon = _SvgoDaemon(opt, env)
+        _SVGO_TLS.daemon = daemon
+        with _SVGO_LOCK:
+            _SVGO_DAEMONS.append(daemon)
+    return daemon
+
+
+def optimize_svg_bytes(raw, folder=None, *, env=None, optimizer=None, timeout=30.0, use_daemon=True):
+    """Optimize SVG bytes via persistent `--json-lines` SVGO daemon with automatic restart & one-shot fallback."""
+    opt_path = Path(optimizer) if optimizer is not None else Path(OPTIMIZER)
+    started = time.monotonic()
+    if use_daemon and opt_path.is_file():
+        svg_text = raw.decode("utf-8")
+        daemon = _thread_svgo_daemon(opt_path, env)
+        for attempt in range(2):
+            try:
+                result = daemon.optimize(svg_text, timeout=timeout)
+                elapsed = round(time.monotonic() - started, 2)
+                if result is None:
+                    raise CandidateError("SVGO rejected SVG")
+                return result.encode("utf-8"), elapsed
+            except CandidateError:
+                raise
+            except Exception:
+                daemon.close()
+                if attempt == 0:
+                    continue
+                break
+    # Clean one-shot fallback (also used when use_daemon=False or optimizer doesn't support --json-lines).
+    if folder is not None:
+        process, elapsed = run_process(["node", opt_path], folder, "svgo", raw, timeout=timeout, env=env)
+        if process.returncode:
+            raise CandidateError(diagnostics(process))
+        return process.stdout, elapsed
+    try:
+        proc = subprocess.run(
+            ["node", str(opt_path)],
+            input=raw,
+            capture_output=True,
+            timeout=timeout,
+            env=env,
+            creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise CandidateError(f"svgo exceeded {timeout} seconds") from exc
+    elapsed = round(time.monotonic() - started, 2)
+    if proc.returncode:
+        raise CandidateError(diagnostics(proc))
+    return proc.stdout, elapsed
+
+
+def _cleanup_dir(path: Path) -> None:
+    for _ in range(4):
+        if not path.exists():
+            return
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return
+        time.sleep(0.05)
 
 
 def diagnostics(result, contextual=False):
@@ -245,7 +568,7 @@ def fit_size(size, limit=1350):
     return tuple(max(1, round(float(x / max(size)) * limit)) for x in size)
 
 
-def edge_screenshot(html, screenshot, profile, width, height):
+def edge_screenshot(html, screenshot, profile, width, height, *, env=None):
     screenshot.unlink(missing_ok=True)
     result, _ = run_process(
         [EDGE, "--headless=new", "--disable-gpu", "--disable-background-networking",
@@ -253,13 +576,13 @@ def edge_screenshot(html, screenshot, profile, width, height):
          "--no-default-browser-check", "--force-device-scale-factor=1", "--hide-scrollbars",
          f"--user-data-dir={profile}", f"--window-size={width},{height}",
          f"--screenshot={screenshot}", html.as_uri()],
-        screenshot.parent, screenshot.stem + ".edge", timeout=50, edge=True,
+        screenshot.parent, screenshot.stem + ".edge", timeout=50, edge=True, env=env,
     )
     if result.returncode or not screenshot.is_file():
         raise CandidateError(f"Edge screenshot failed: {diagnostics(result)}")
 
 
-def render(svg, folder, runtime, name):
+def render(svg, folder, runtime, name, *, env=None, profile_dir=None):
     values = validate_svg(svg)
     width, height = fit_size(values[2:])
     html, screenshot = folder / f"{name}.render.html", folder / f"{name}.render.png"
@@ -270,16 +593,23 @@ def render(svg, folder, runtime, name):
         f'<img style="position:absolute;left:0;top:0" width="{width}" height="{height}" '
         f'src="data:image/svg+xml;base64,{uri}">', encoding="utf-8",
     )
-    edge_screenshot(html, screenshot, runtime / "edge-profile", max(width + 40, 600), max(height + 180, 600))
-    with Image.open(screenshot) as image:
-        if image.width < width or image.height < height:
-            raise CandidateError(f"Edge bitmap {image.size} smaller than SVG viewport {width}x{height}")
-        raster = image.crop((0, 0, width, height)).convert("RGB")
-    if raster.convert("L").getextrema()[0] > 245:
-        raise CandidateError("SVG renders blank")
-    html.unlink()
-    screenshot.unlink()
-    return values, raster
+    own_profile = profile_dir is None
+    profile = Path(profile_dir) if profile_dir is not None else (folder / f".edge-profile-{name}")
+    runtime_env = env if env is not None else build_runtime_env(runtime)
+    try:
+        edge_screenshot(html, screenshot, profile, max(width + 40, 600), max(height + 180, 600), env=runtime_env)
+        with Image.open(screenshot) as image:
+            if image.width < width or image.height < height:
+                raise CandidateError(f"Edge bitmap {image.size} smaller than SVG viewport {width}x{height}")
+            raster = image.crop((0, 0, width, height)).convert("RGB")
+        if raster.convert("L").getextrema()[0] > 245:
+            raise CandidateError("SVG renders blank")
+        html.unlink()
+        screenshot.unlink()
+        return values, raster
+    finally:
+        if own_profile:
+            _cleanup_dir(profile)
 
 
 def _trim_display_white_margin(image):
@@ -510,15 +840,17 @@ def svg_metrics(data):
 def compile_round(qid, number, png, reply, folder, runtime):
     meta = {"compile_ok": False, "svg_ok": False}
     raster = None
+    env = build_runtime_env(runtime)
     try:
         (folder / "figure.tex").write_text(extract_tex(reply), encoding="utf-8")
         process, meta["tex_seconds"] = run_process(
             [TEX_BIN / "xelatex.exe", "-no-shell-escape", "-interaction=nonstopmode",
-             "-file-line-error", "-halt-on-error", "-output-directory=.", "figure.tex"], folder, "xelatex",
+             "-file-line-error", "-halt-on-error", "-output-directory=.", "figure.tex"],
+            folder, "xelatex", env=env,
         )
         if process.returncode:
             raise CandidateError("XeLaTeX:\n" + diagnostics(process, contextual=True))
-        process, _ = run_process([MUTOOL, "info", "-F", "figure.pdf"], folder, "pdfinfo")
+        process, _ = run_process([MUTOOL, "info", "-F", "figure.pdf"], folder, "pdfinfo", env=env)
         if process.returncode or not re.search(rb"(?m)^Pages:\s*1\s*$", process.stdout):
             raise CandidateError("Expected exactly one PDF page:\n" + diagnostics(process))
         pdf_info_text = process.stdout.decode("utf-8", "replace")
@@ -529,12 +861,21 @@ def compile_round(qid, number, png, reply, folder, runtime):
             raise CandidateError(
                 f"Detected Computer Modern fallback font(s) in PDF: {', '.join(cm_leaks)}. "
                 "Load unicode-math with \\setmathfont{latinmodern-math.otf} and bind Times New Roman "
-                "for latin/num/operators (+-=()[]/<>±×÷°−≤≥≠≈)."
+                "for latin/num/operators (+-=()[]/<>±×÷°−≤≥≠≈, including \\minus,\\pm,\\times,\\div,\\leq,\\geq,\\ne,\\approx)."
+            )
+        glyph_leaks = detect_math_font_glyph_leaks(folder / "figure.pdf", env=env)
+        if glyph_leaks:
+            meta["glyph_font_leaks"] = glyph_leaks
+            detail = "; ".join(f"{f}: {''.join(chars)}" for f, chars in sorted(glyph_leaks.items()))
+            raise CandidateError(
+                f"Detected Times New Roman-bound glyph(s) leaking into math fallback font ({detail}). "
+                "Include \\minus,\\pm,\\times,\\div,\\leq,\\geq,\\ne,\\approx in "
+                "\\setmathfont{Times New Roman}[range={...}] or use fontspec text mode for negative ticks."
             )
         meta["compile_ok"] = True
         process, meta["dvisvgm_seconds"] = run_process(
             [TEX_BIN / "dvisvgm.exe", "--pdf", "--no-fonts", "--exact-bbox", "--precision=4",
-             "-o", "dvisvgm.svg", "figure.pdf"], folder, "dvisvgm",
+             "-o", "dvisvgm.svg", "figure.pdf"], folder, "dvisvgm", env=env,
         )
         if process.returncode:
             raise CandidateError("dvisvgm:\n" + diagnostics(process))
@@ -542,22 +883,32 @@ def compile_round(qid, number, png, reply, folder, runtime):
         meta["raw_dvisvgm_svg_bytes"] = len(original)
         # Strip the single declaration generated by dvisvgm before strict validation.
         raw = normalize_svg(re.sub(rb"^\s*<\?xml [^?]*\?>", b"", original, count=1))
-        box, raster = render(raw, folder, runtime, "raw")
-        trimmed_raw, trimmed = trim_svg_viewbox(raw, box, raster)
-        if trimmed:
-            raw = trimmed_raw
-            box, raster = render(raw, folder, runtime, "raw_trimmed")
+        validate_svg(raw)
+        try:
+            trimmed_raw, trimmed = trim_svg_1px_fitz(raw, folder=folder, env=env)
+            if trimmed:
+                raw = trimmed_raw
+            box, raster = render(raw, folder, runtime, "raw_trimmed" if trimmed else "raw", env=env)
+        except CandidateError:
+            raise
+        except Exception:
+            box, raster = render(raw, folder, runtime, "raw", env=env)
+            trimmed_raw, trimmed = trim_svg_viewbox(raw, box, raster)
+            if trimmed:
+                raw = trimmed_raw
+                box, raster = render(raw, folder, runtime, "raw_trimmed", env=env)
         meta["svg_trimmed_1px"] = trimmed
         (folder / "raw.svg").write_bytes(raw)
         selected = raw
         try:
-            process, meta["svgo_seconds"] = run_process(["node", OPTIMIZER], folder, "svgo", raw)
-            if process.returncode:
-                raise CandidateError(diagnostics(process))
-            candidate = normalize_svg(process.stdout)
+            opt_bytes, meta["svgo_seconds"] = optimize_svg_bytes(raw, folder, env=env)
+            candidate = normalize_svg(opt_bytes)
             (folder / "optimized.svg").write_bytes(candidate)
-            candidate_box, candidate_raster = render(candidate, folder, runtime, "optimized")
             meta["optimized_svg_bytes"] = len(candidate)
+            # Check size reduction BEFORE invoking Edge on optimized.svg (saves 1 Edge launch when not smaller).
+            if len(candidate) >= len(raw):
+                raise CandidateError("SVGO normalized output is not smaller")
+            candidate_box, candidate_raster = render(candidate, folder, runtime, "optimized", env=env)
             if candidate_box != box or candidate_raster.size != raster.size:
                 raise CandidateError("SVGO viewport geometry changed")
             diff = ImageChops.difference(raster, candidate_raster)
@@ -568,8 +919,6 @@ def compile_round(qid, number, png, reply, folder, runtime):
             meta.update(svgo_changed_fraction_over_24=changed, svgo_mean_channel_difference=mean)
             if changed > .002 or mean > .25:
                 raise CandidateError("SVGO raster difference over threshold")
-            if len(candidate) >= len(raw):
-                raise CandidateError("SVGO normalized output is not smaller")
             selected, raster = candidate, candidate_raster
             meta["optimization"] = "app_safe_p4"
         except CandidateError as exc:

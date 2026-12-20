@@ -6,6 +6,7 @@ business verdicts. Pure sync tools can run without `mcp` or `asyncio` installed.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Mapping
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -22,11 +23,19 @@ from common import GEMINI_LOCK, digest, lock, read, write
 
 MCP_SERVER_DIR = Path(r"D:\agent\mcp\gemini-web-mcp")
 MCP_PYTHON = MCP_SERVER_DIR / ".venv/Scripts/python.exe"
+MCP_CONFIG_PATH = Path.home() / ".gemini/config/mcp_config.json"
+DRIVE_ENV_KEYS = (
+    "GEMINI_MCP_DRIVE_REMOTE",
+    "GEMINI_MCP_DRIVE_MODE",
+    "GEMINI_MCP_DRIVE_PUBLIC_LINKS",
+)
 MAX_ATTACHMENTS = 10
+MAX_DRIVE_URL_ATTACHMENTS = 14  # 2 text docs + up to 12 individual canonical Drive URL PNGs
 DEFAULT_MIN_PACE_SECONDS = 9.0
 CONCURRENT_MIN_INTERVAL = 20.0
+DRIVE_CONCURRENT_MIN_INTERVAL = 7.0
 CONCURRENT_UPLOAD_SPACING = 20.0
-CONCURRENT_POLL_SLEEP = 3.0
+CONCURRENT_POLL_SLEEP = 1.0
 DEFAULT_WAIT_SECONDS = 90
 DEFAULT_MODEL = "gemini-neon-task"
 DEFAULT_PROXY = os.environ.get("GEMINI_MCP_PROXY", "http://127.0.0.1:7890")
@@ -38,6 +47,7 @@ UPLOAD_RATE_LIMIT_RE = re.compile(
 )
 TRANSIENT_UI_RE = re.compile(
     r"Could not find the ['\"].*mode toggle|Could not locate file upload input|"
+    r"MODEL_PICKER_UNAVAILABLE:|INCOMPLETE_JSON_RESPONSE:|"
     r"UPLOAD_FAILED:|TASK_NOT_STARTED:|Timeout \d+ms exceeded|Target .* closed|Execution context was destroyed|"
     r"net::ERR_|Page\.goto|Navigation failed|Connection reset|temporarily unavailable",
     re.I,
@@ -134,11 +144,177 @@ def sanitize_blocked_event(
     }
 
 
+def _load_mcp_config_gemini_env(mcp_config_path: Path | None = None) -> dict[str, str]:
+    """Read optional mcpServers['gemini-web']['env'] from mcp_config.json without failing if absent."""
+    cfg_path = mcp_config_path
+    if cfg_path is None:
+        override = os.environ.get("GEMINI_MCP_CONFIG_PATH", "").strip()
+        cfg_path = Path(override).expanduser() if override else MCP_CONFIG_PATH
+    try:
+        if not cfg_path.is_file():
+            return {}
+        raw = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+        servers = raw.get("mcpServers") if isinstance(raw, dict) else None
+        gw = servers.get("gemini-web") if isinstance(servers, dict) else None
+        env_block = gw.get("env") if isinstance(gw, dict) else None
+        if not isinstance(env_block, dict):
+            return {}
+        return {str(k): str(v) for k, v in env_block.items() if v is not None and str(v).strip() != ""}
+    except Exception:
+        return {}
+
+
+def resolve_gemini_mcp_env(
+    *,
+    base_env: Mapping[str, str] | None = None,
+    mcp_config_path: Path | None = None,
+) -> dict[str, str]:
+    """Build subprocess env inheriting os.environ first, falling back to mcp_config.json for Drive & proxy vars."""
+    env = dict(os.environ if base_env is None else base_env)
+    cfg_env = _load_mcp_config_gemini_env(mcp_config_path=mcp_config_path)
+    for key in DRIVE_ENV_KEYS:
+        if not str(env.get(key) or "").strip() and key in cfg_env:
+            env[key] = cfg_env[key]
+    if not str(env.get("GEMINI_MCP_PROXY") or "").strip():
+        if "GEMINI_MCP_PROXY" in cfg_env:
+            env["GEMINI_MCP_PROXY"] = cfg_env["GEMINI_MCP_PROXY"]
+        elif DEFAULT_PROXY:
+            env["GEMINI_MCP_PROXY"] = DEFAULT_PROXY
+    if not str(env.get("GEMINI_MCP_MIN_INTERVAL") or "").strip() and "GEMINI_MCP_MIN_INTERVAL" in cfg_env:
+        env["GEMINI_MCP_MIN_INTERVAL"] = cfg_env["GEMINI_MCP_MIN_INTERVAL"]
+    return env
+
+
+def is_drive_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """Return True when Google Drive staging is active (remote configured and mode != 'off')."""
+    src = env if env is not None else resolve_gemini_mcp_env()
+    remote = str(src.get("GEMINI_MCP_DRIVE_REMOTE") or "").strip()
+    if not remote:
+        return False
+    mode = str(src.get("GEMINI_MCP_DRIVE_MODE") or "").strip().lower()
+    if not mode:
+        return True  # Matches gemini_web_mcp/config.py: default 'auto' when remote is set.
+    return mode in ("auto", "always")
+
+
+_TREE_HEADER_RE = re.compile(r"^(?:JSON|Tree|树|树视图|代码|Code)$", re.I)
+_COPY_PATH_TOKENS = frozenset({"Copy path", "复制路径"})
+_BARE_JSON_WIDGET_RE = re.compile(
+    r"^\s*JSON(?:\s+(?:Tree|树|树视图))?(?:\s+(?:代码|Code))?\s*$",
+    re.I,
+)
+
+
+def _parse_gemini_tree_json(text: str) -> dict[str, Any]:
+    """Strictly parse Gemini web's unexpanded JSON Tree-view DOM dump if it slips past UI expansion.
+
+    Only activates when the text carries an explicit Gemini JSON Tree header + Copy path markers;
+    rejects bare 'JSON', corrupt/truncated tokens, or invalid scalar syntax.
+    """
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    if len(lines) < 5:
+        raise ValueError("Not a Gemini Tree-view JSON payload")
+    first_brace = next((idx for idx, ln in enumerate(lines[:8]) if ln == "{"), None)
+    if first_brace is None or first_brace < 2:
+        raise ValueError("Missing Gemini Tree-view header before root '{'")
+    header = lines[:first_brace]
+    has_json_hdr = any(h.upper() == "JSON" for h in header)
+    has_tree_hdr = any(h.lower() in ("tree", "树", "树视图") for h in header)
+    if not (has_json_hdr and has_tree_hdr) or not all(_TREE_HEADER_RE.match(h) for h in header):
+        raise ValueError("Unrecognized Gemini Tree-view header")
+    if not any(ln in _COPY_PATH_TOKENS for ln in lines[first_brace + 1 :]):
+        raise ValueError("Missing Copy path markers in Tree-view payload")
+
+    root: dict[str, Any] = {}
+    stack: list[dict[str, Any] | list[Any]] = [root]
+    i = first_brace + 1
+    n = len(lines)
+    parsed_fields = 0
+
+    while i < n:
+        tok = lines[i]
+        if tok in _COPY_PATH_TOKENS:
+            i += 1
+            continue
+        if tok == "}":
+            if len(stack) <= 1 or not isinstance(stack[-1], dict):
+                raise ValueError(f"Unexpected closing '}}' in Tree-view JSON at token {i}")
+            stack.pop()
+            i += 1
+            continue
+        if tok == "]":
+            if len(stack) <= 1 or not isinstance(stack[-1], list):
+                raise ValueError(f"Unexpected closing ']' in Tree-view JSON at token {i}")
+            stack.pop()
+            i += 1
+            continue
+        if i + 2 >= n or lines[i + 1] != ":":
+            raise ValueError(f"Malformed Tree-view key/value triple near token {i}: {tok!r}")
+        key_tok = tok
+        val_tok = lines[i + 2]
+        i += 3
+
+        push_container = False
+        if val_tok == "{":
+            val: Any = {}
+            push_container = True
+        elif val_tok == "[":
+            val = []
+            push_container = True
+        elif val_tok == "{}":
+            val = {}
+        elif val_tok == "[]":
+            val = []
+        else:
+            val = json.loads(val_tok)
+
+        if re.fullmatch(r"\d+", key_tok):
+            idx_num = int(key_tok)
+            target_pos = None
+            for pos in range(len(stack) - 1, -1, -1):
+                if isinstance(stack[pos], list) and len(stack[pos]) == idx_num:
+                    target_pos = pos
+                    break
+            if target_pos is None:
+                raise ValueError(f"Tree-view JSON array index {idx_num} does not match any open list")
+            del stack[target_pos + 1 :]
+            target_list = stack[-1]
+            assert isinstance(target_list, list)
+            target_list.append(val)
+            if push_container:
+                stack.append(val)
+        else:
+            if key_tok.startswith('"') and key_tok.endswith('"'):
+                key_str = json.loads(key_tok)
+                if not isinstance(key_str, str):
+                    raise ValueError(f"Invalid Tree-view JSON key: {key_tok!r}")
+            else:
+                if any(ch.isspace() or ord(ch) < 32 for ch in key_tok):
+                    raise ValueError(f"Invalid unquoted Tree-view key: {key_tok!r}")
+                key_str = key_tok
+            while len(stack) > 1 and isinstance(stack[-1], list):
+                stack.pop()
+            if not isinstance(stack[-1], dict):
+                raise ValueError(f"Tree-view key {key_str!r} has no open object container")
+            if key_str in stack[-1]:
+                raise ValueError(f"Duplicate or ambiguous Tree-view key {key_str!r}")
+            stack[-1][key_str] = val
+            if push_container:
+                stack.append(val)
+        parsed_fields += 1
+
+    if parsed_fields == 0 or not root:
+        raise ValueError("Empty Gemini Tree-view JSON object")
+    return root
+
+
 def extract_json_payload(text: str) -> dict[str, Any]:
-    """Extract a single JSON object from a model text reply (strict fenced or bare JSON)."""
+    """Extract a single JSON object from a model text reply (strict fenced, bare JSON, or strict Tree-view fallback)."""
     s = (text or "").strip()
     if not s:
         raise ValueError("Empty text response from model")
+    if _BARE_JSON_WIDGET_RE.match(s):
+        raise ValueError("Incomplete Gemini JSON widget placeholder without payload")
     fenced = re.findall(r"```(?:json)?\s*\r?\n(.*?)```", s, flags=re.I | re.S)
     if len(fenced) == 1:
         return json.loads(fenced[0].strip())
@@ -156,12 +332,25 @@ def extract_json_payload(text: str) -> dict[str, Any]:
             return objs[0]
         raise ValueError(f"Expected 1 JSON fenced block, found {len(fenced)}")
     if s.startswith("{"):
-        return json.loads(s)
+        try:
+            return json.loads(s)
+        except ValueError:
+            pass
     start = s.find("{")
     end = s.rfind("}")
     if start != -1 and end > start:
-        return json.loads(s[start : end + 1])
-    raise ValueError("Could not locate JSON object in model reply")
+        try:
+            return json.loads(s[start : end + 1])
+        except ValueError:
+            pass
+    # Strict fallback for Gemini's unexpanded JSON Tree-view widget.
+    try:
+        return _parse_gemini_tree_json(s)
+    except ValueError as tree_exc:
+        if start != -1 and end > start:
+            # Re-raise standard JSON decode failure when text looked like broken JSON rather than Tree view.
+            json.loads(s[start : end + 1])
+        raise ValueError(f"Could not locate JSON object in model reply ({tree_exc})") from tree_exc
 
 
 def validate_job_attachments(
@@ -169,10 +358,15 @@ def validate_job_attachments(
     *,
     allowed_roots: list[Path] | None = None,
     forbidden_substrings: list[str] | None = None,
+    max_attachments: int | None = None,
 ) -> list[str]:
-    """Enforce attachment count <= 10, exact SHA-256 verification, whitelist roots, and no forbidden paths."""
-    if len(job.files) > MAX_ATTACHMENTS:
-        raise ValueError(f"Job {job.job_id} has {len(job.files)} attachments (max {MAX_ATTACHMENTS})")
+    """Enforce attachment count <= limit (10 standard, up to 14 for opt-in Drive URL mode), SHA-256, and roots."""
+    if max_attachments is None:
+        limit = MAX_DRIVE_URL_ATTACHMENTS if job.metadata.get("individual_drive_urls") else MAX_ATTACHMENTS
+    else:
+        limit = int(max_attachments)
+    if len(job.files) > limit:
+        raise ValueError(f"Job {job.job_id} has {len(job.files)} attachments (max {limit})")
     resolved_roots = [Path(r).resolve() for r in (allowed_roots or [])]
     forbidden = [f.lower() for f in (forbidden_substrings or [])]
     out_paths: list[str] = []
@@ -301,11 +495,23 @@ class WebGeminiTransport:
         rate_limit_backoff: tuple[float, ...] = RATE_LIMIT_BACKOFF,
         transient_backoff: tuple[float, ...] = TRANSIENT_BACKOFF,
         tool_caller: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+        drive_enabled: bool | None = None,
+        upload_mode: str | None = None,
+        mcp_config_path: Path | None = None,
+        max_files: int | None = None,
     ) -> None:
         self.lock_path = Path(lock_path)
         self.workers = max(1, int(workers))
+        self._mcp_config_path = mcp_config_path
+        resolved_env = resolve_gemini_mcp_env(mcp_config_path=mcp_config_path)
+        self.drive_enabled = is_drive_enabled(resolved_env) if drive_enabled is None else bool(drive_enabled)
+        self.upload_mode = upload_mode if upload_mode is not None else ("drive" if self.drive_enabled else None)
+        self.max_files = max(MAX_ATTACHMENTS, int(max_files)) if max_files is not None else MAX_ATTACHMENTS
         if min_pace_seconds is None:
-            self.min_pace_seconds = DEFAULT_MIN_PACE_SECONDS if self.workers == 1 else 1.0
+            if self.workers == 1:
+                self.min_pace_seconds = DRIVE_CONCURRENT_MIN_INTERVAL if self.drive_enabled else DEFAULT_MIN_PACE_SECONDS
+            else:
+                self.min_pace_seconds = 1.0
         else:
             self.min_pace_seconds = max(0.0, float(min_pace_seconds))
         if upload_spacing is None:
@@ -326,6 +532,22 @@ class WebGeminiTransport:
         self._session_active = False
         self._checked_models: set[str] = set()
         self._blocked_error: TransportBlockedError | None = None
+
+    def _effective_job_upload_mode(self, job: TransportJob) -> str | None:
+        """Resolve wire-only upload_mode for a job (never part of job.input_sha256 or checkpoint equality)."""
+        override = job.metadata.get("upload_mode") if isinstance(job.metadata, dict) else None
+        if isinstance(override, str) and override.strip():
+            return override.strip().lower()
+        return self.upload_mode
+
+    def _is_drive_linked_job(self, *, files_list: list[str], upload_mode: str | None) -> bool:
+        if not files_list:
+            return False
+        if upload_mode == "drive":
+            return True
+        if upload_mode == "local":
+            return False
+        return self.drive_enabled
 
     def _check_shared_blocked(self) -> None:
         with self._state_lock:
@@ -348,7 +570,7 @@ class WebGeminiTransport:
                 return
             time.sleep(min(rem, 0.5))
 
-    def _wait_submit_window(self, *, has_files: bool) -> None:
+    def _wait_submit_window(self, *, has_files: bool, is_drive_upload: bool = False) -> None:
         with self._state_lock:
             if self._blocked_error is not None:
                 raise self._blocked_error
@@ -356,7 +578,8 @@ class WebGeminiTransport:
             target = max(now, self._rate_limit_until)
             if self._last_submit_ts > 0 and self.min_pace_seconds > 0:
                 target = max(target, self._last_submit_ts + self.min_pace_seconds)
-            if has_files and self.workers > 1 and self._upload_spacing > 0:
+            # Bypass 20s local upload stagger for 0-file jobs AND Drive-linked jobs.
+            if has_files and (not is_drive_upload) and self.workers > 1 and self._upload_spacing > 0:
                 target = max(target, self._next_upload_at)
                 self._next_upload_at = target + self._upload_spacing
             self._last_submit_ts = max(self._last_submit_ts, target)
@@ -461,14 +684,23 @@ class WebGeminiTransport:
             yield self
             return
 
-        mcp_min_interval = CONCURRENT_MIN_INTERVAL if self.workers > 1 else self.min_pace_seconds
+        if str(os.environ.get("GEMINI_MCP_MIN_INTERVAL") or "").strip():
+            mcp_min_interval: float | None = None
+        elif self.drive_enabled:
+            mcp_min_interval = DRIVE_CONCURRENT_MIN_INTERVAL
+        else:
+            mcp_min_interval = CONCURRENT_MIN_INTERVAL if self.workers > 1 else self.min_pace_seconds
         with lock(
             self.lock_path,
             legacy_init=False,
-            metadata={"consumer": "package_v2_web_runner", "workers": self.workers},
+            metadata={"consumer": "package_v2_web_runner", "workers": self.workers, "drive_enabled": self.drive_enabled},
         ):
             rpc_ctx = (
-                _PersistentMcpRpc(workers=self.workers, min_interval=mcp_min_interval)
+                _PersistentMcpRpc(
+                    workers=self.workers,
+                    min_interval=mcp_min_interval,
+                    max_files=self.max_files,
+                )
                 if self._tool_caller is None
                 else None
             )
@@ -623,6 +855,8 @@ class WebGeminiTransport:
                 f"verify remote task status before clearing"
             )
 
+        effective_upload_mode = self._effective_job_upload_mode(job)
+        is_drive_upload = self._is_drive_linked_job(files_list=files_list, upload_mode=effective_upload_mode)
         last_err = ""
         attempt = 1
         rl_attempt = 0
@@ -641,7 +875,7 @@ class WebGeminiTransport:
                 tid = pend["task_id"]
                 data = {"status": "running", "task_id": tid}
             else:
-                self._wait_submit_window(has_files=bool(files_list))
+                self._wait_submit_window(has_files=bool(files_list), is_drive_upload=is_drive_upload)
                 self._check_shared_blocked()
                 write(
                     submitting_path,
@@ -671,6 +905,8 @@ class WebGeminiTransport:
                 }
                 if files_list:
                     args["files"] = files_list
+                    if effective_upload_mode is not None:
+                        args["upload_mode"] = effective_upload_mode
                 try:
                     data = self._call_tool_sync("gemini_run_task", args)
                 except TransportBlockedError:
@@ -764,6 +1000,8 @@ class WebGeminiTransport:
 
             # Persist desensitized raw completion artifact before validation.
             pending_path.unlink(missing_ok=True)
+            linked_drive_files = data.get("linked_drive_files") or []
+            upload_routing = data.get("upload_routing")
             safe_raw = {
                 "job_id": job.job_id,
                 "stage": job.stage,
@@ -773,6 +1011,8 @@ class WebGeminiTransport:
                 "model": data.get("model") or job.model,
                 "ui_model_label": data.get("ui_model_label"),
                 "uploaded_files_count": len(data.get("uploaded_files") or []),
+                "linked_drive_files": linked_drive_files,
+                "upload_routing": upload_routing,
                 "run_seconds": data.get("run_seconds"),
                 "text": data.get("text") or "",
                 "error": data.get("error"),
@@ -787,7 +1027,7 @@ class WebGeminiTransport:
                     with self._state_lock:
                         now = time.monotonic()
                         self._rate_limit_until = max(self._rate_limit_until, now + delay)
-                        if self.workers > 1 and delay > 0:
+                        if (not is_drive_upload) and self.workers > 1 and delay > 0:
                             self._upload_spacing = max(self._upload_spacing, 45.0)
                             self._next_upload_at = max(self._next_upload_at, self._rate_limit_until)
                     print(
@@ -845,7 +1085,13 @@ class WebGeminiTransport:
                 attempt += 1
                 continue
 
-            print(f"  [{job.job_id} a{attempt}] DONE task_id={tid}", flush=True)
+            routing_bits = []
+            if upload_routing:
+                routing_bits.append(f"routing={upload_routing}")
+            if linked_drive_files:
+                routing_bits.append(f"drive_links={len(linked_drive_files)}")
+            routing_suffix = (" " + " ".join(routing_bits)) if routing_bits else ""
+            print(f"  [{job.job_id} a{attempt}] DONE task_id={tid}{routing_suffix}", flush=True)
             write(
                 done_path,
                 {
@@ -866,13 +1112,16 @@ class WebGeminiTransport:
 class _PersistentMcpRpc:
     """Keep a single MCP stdio server subprocess alive across all concurrent jobs/polls in one session."""
 
-    def __init__(self, *, workers: int = 1, min_interval: float | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        workers: int = 1,
+        min_interval: float | None = None,
+        max_files: int | None = None,
+    ) -> None:
         self.workers = max(1, int(workers))
-        self.min_interval = (
-            (CONCURRENT_MIN_INTERVAL if self.workers > 1 else DEFAULT_MIN_PACE_SECONDS)
-            if min_interval is None
-            else float(min_interval)
-        )
+        self.min_interval = None if min_interval is None else float(min_interval)
+        self.max_files = None if max_files is None else max(MAX_ATTACHMENTS, int(max_files))
         self._proc = None
         self._io_lock = threading.Lock()
         self._stderr_tail: deque[str] = deque(maxlen=120)
@@ -894,19 +1143,22 @@ class _PersistentMcpRpc:
         if not MCP_PYTHON.is_file():
             raise TransportUnavailableError(f"MCP venv python missing: {MCP_PYTHON}")
         self._stderr_tail.clear()
+        cmd = [
+            str(MCP_PYTHON),
+            "-B",
+            "-X",
+            "utf8",
+            str(Path(__file__).resolve()),
+            "--mcp-session-stdio",
+            "--workers",
+            str(self.workers),
+        ]
+        if self.min_interval is not None:
+            cmd.extend(["--min-interval", str(self.min_interval)])
+        if self.max_files is not None and self.max_files > MAX_ATTACHMENTS:
+            cmd.extend(["--max-files", str(self.max_files)])
         self._proc = subprocess.Popen(
-            [
-                str(MCP_PYTHON),
-                "-B",
-                "-X",
-                "utf8",
-                str(Path(__file__).resolve()),
-                "--mcp-session-stdio",
-                "--workers",
-                str(self.workers),
-                "--min-interval",
-                str(self.min_interval),
-            ],
+            cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -966,18 +1218,45 @@ class _PersistentMcpRpc:
                 self._proc = None
 
 
-def _mcp_server_params(*, workers: int = 1, min_interval: float | None = None):
-    from mcp import StdioServerParameters
-
+def build_mcp_server_env(
+    *,
+    workers: int = 1,
+    min_interval: float | None = None,
+    max_files: int | None = None,
+    base_env: Mapping[str, str] | None = None,
+    mcp_config_path: Path | None = None,
+) -> dict[str, str]:
+    """Construct subprocess env for gemini_web_mcp serve without clobbering user env vars."""
     workers = max(1, int(workers))
-    if min_interval is None:
-        min_interval = CONCURRENT_MIN_INTERVAL if workers > 1 else DEFAULT_MIN_PACE_SECONDS
-    env = dict(os.environ)
-    env["GEMINI_MCP_PROXY"] = DEFAULT_PROXY
+    env = resolve_gemini_mcp_env(base_env=base_env, mcp_config_path=mcp_config_path)
+    drive_on = is_drive_enabled(env)
     env["GEMINI_MCP_WORKERS"] = str(workers)
-    env["GEMINI_MCP_MIN_INTERVAL"] = str(min_interval)
+    # Never clobber explicit GEMINI_MCP_MIN_INTERVAL already set in caller env / config.
+    if not str(env.get("GEMINI_MCP_MIN_INTERVAL") or "").strip():
+        if min_interval is not None:
+            effective_interval = float(min_interval)
+        elif drive_on:
+            effective_interval = DRIVE_CONCURRENT_MIN_INTERVAL
+        else:
+            effective_interval = CONCURRENT_MIN_INTERVAL if workers > 1 else DEFAULT_MIN_PACE_SECONDS
+        env["GEMINI_MCP_MIN_INTERVAL"] = str(effective_interval)
+    if max_files is not None and int(max_files) > MAX_ATTACHMENTS:
+        existing_max = int(env.get("GEMINI_MCP_MAX_FILES") or MAX_ATTACHMENTS)
+        env["GEMINI_MCP_MAX_FILES"] = str(max(existing_max, int(max_files)))
     env["PYTHONUTF8"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def _mcp_server_params(
+    *,
+    workers: int = 1,
+    min_interval: float | None = None,
+    max_files: int | None = None,
+):
+    from mcp import StdioServerParameters
+
+    env = build_mcp_server_env(workers=workers, min_interval=min_interval, max_files=max_files)
     return StdioServerParameters(
         command=str(MCP_PYTHON),
         args=["-m", "gemini_web_mcp", "serve"],
@@ -1011,7 +1290,12 @@ def _call_real_mcp_sync(tool_name: str, arguments: dict[str, Any]) -> dict[str, 
         rpc.close()
 
 
-def _serve_persistent_mcp_stdio(*, workers: int = 1, min_interval: float | None = None) -> None:
+def _serve_persistent_mcp_stdio(
+    *,
+    workers: int = 1,
+    min_interval: float | None = None,
+    max_files: int | None = None,
+) -> None:
     """Worker entrypoint executed under MCP_PYTHON to hold one ClientSession for all parent RPC calls."""
     import asyncio
     import sys
@@ -1019,7 +1303,7 @@ def _serve_persistent_mcp_stdio(*, workers: int = 1, min_interval: float | None 
     from mcp.client.stdio import stdio_client
 
     async def _loop() -> None:
-        params = _mcp_server_params(workers=workers, min_interval=min_interval)
+        params = _mcp_server_params(workers=workers, min_interval=min_interval, max_files=max_files)
         async with stdio_client(params) as (read_stream, write_stream):
             async with ClientSession(read_stream, write_stream) as session:
                 await session.initialize()
@@ -1049,6 +1333,7 @@ if __name__ == "__main__":
     if "--mcp-session-stdio" in sys.argv:
         w = 1
         mi = None
+        mf = None
         if "--workers" in sys.argv:
             i = sys.argv.index("--workers")
             if i + 1 < len(sys.argv):
@@ -1057,4 +1342,8 @@ if __name__ == "__main__":
             i = sys.argv.index("--min-interval")
             if i + 1 < len(sys.argv):
                 mi = float(sys.argv[i + 1])
-        _serve_persistent_mcp_stdio(workers=w, min_interval=mi)
+        if "--max-files" in sys.argv:
+            i = sys.argv.index("--max-files")
+            if i + 1 < len(sys.argv):
+                mf = int(sys.argv[i + 1])
+        _serve_persistent_mcp_stdio(workers=w, min_interval=mi, max_files=mf)

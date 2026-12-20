@@ -415,12 +415,15 @@ impl Math {
 
     fn write_mathml_with_trailing_punct(&self, xml: &mut Xml, punct: &str) -> Result<()> {
         if let Self::Row { children } = self
-            && let Some((last, init)) = children.split_last()
+            && !children.is_empty()
         {
+            let last_idx = children.len() - 1;
             xml.start("mrow", &[])?;
-            for child in init {
-                child.write_mathml(xml)?;
+            for (idx, child) in children[..last_idx].iter().enumerate() {
+                let inferred = is_unary_sign_at(children, idx).then_some(OperatorForm::Prefix);
+                child.write_mathml_node(xml, inferred)?;
             }
+            let last = &children[last_idx];
             if matches!(last, Self::Row { children } if !children.is_empty()) {
                 last.write_mathml_with_trailing_punct(xml, punct)?;
             } else {
@@ -444,6 +447,10 @@ impl Math {
     }
 
     fn write_mathml(&self, xml: &mut Xml) -> Result<()> {
+        self.write_mathml_node(xml, None)
+    }
+
+    fn write_mathml_node(&self, xml: &mut Xml, inferred_form: Option<OperatorForm>) -> Result<()> {
         match self {
             Self::Token { text, style, role, form, stretchy } => {
                 let name = match role {
@@ -452,6 +459,11 @@ impl Math {
                     MathTokenKind::Operator => "mo",
                     MathTokenKind::Text => "mtext",
                 };
+                let effective_form = form.or(if *role == MathTokenKind::Operator {
+                    inferred_form
+                } else {
+                    None
+                });
                 let mixed = crate::fonts::relation_parts(text).nth(1).is_some();
                 if mixed { xml.start("mrow", &[])?; }
                 for (part, relation) in crate::fonts::relation_parts(text) {
@@ -460,7 +472,7 @@ impl Math {
                     } else { "normal" };
                     let mut attributes = vec![("mathvariant", variant)];
                     if let Some(glyph) = relation { attributes.push(("class", crate::fonts::relation_class(glyph))); }
-                    if let Some(form) = form { attributes.push(("form", form.as_str())); }
+                    if let Some(form) = effective_form { attributes.push(("form", form.as_str())); }
                     if let Some(stretchy) = stretchy {
                         attributes.push(("stretchy", if *stretchy { "true" } else { "false" }));
                     }
@@ -473,8 +485,9 @@ impl Math {
             }
             Self::Row { children } => {
                 xml.start("mrow", &[])?;
-                for child in children {
-                    child.write_mathml(xml)?;
+                for (idx, child) in children.iter().enumerate() {
+                    let inferred = is_unary_sign_at(children, idx).then_some(OperatorForm::Prefix);
+                    child.write_mathml_node(xml, inferred)?;
                 }
                 xml.end("mrow")?;
             }
@@ -574,11 +587,13 @@ impl Math {
 
     pub(crate) fn write_omml_with_trailing_punct(&self, xml: &mut Xml, punct: &str) -> Result<()> {
         if let Self::Row { children } = self
-            && let Some((last, init)) = children.split_last()
+            && !children.is_empty()
         {
-            for child in init {
-                child.write_omml(xml)?;
+            let last_idx = children.len() - 1;
+            for (idx, child) in children[..last_idx].iter().enumerate() {
+                child.write_omml_node(xml, is_unary_sign_at(children, idx))?;
             }
+            let last = &children[last_idx];
             if matches!(last, Self::Row { children } if !children.is_empty()) {
                 return last.write_omml_with_trailing_punct(xml, punct);
             }
@@ -606,18 +621,28 @@ impl Math {
     }
 
     pub(crate) fn write_omml(&self, xml: &mut Xml) -> Result<()> {
+        self.write_omml_node(xml, false)
+    }
+
+    fn write_omml_node(&self, xml: &mut Xml, unary_sign: bool) -> Result<()> {
         match self {
             Self::Row { children } => {
-                for child in children {
-                    child.write_omml(xml)?;
+                for (idx, child) in children.iter().enumerate() {
+                    child.write_omml_node(xml, is_unary_sign_at(children, idx))?;
                 }
             }
-            Self::Token { text, style, .. } => {
+            Self::Token { text, style, role, form, .. } => {
+                let tight_unary = *role == MathTokenKind::Operator
+                    && is_sign_operator(text)
+                    && (unary_sign || *form == Some(OperatorForm::Prefix));
                 for (run_text, family) in xml.font_runs(text) {
                     for (sub_text, is_han) in split_han_runs(&run_text) {
                         xml.start("m:r", &[])?;
                         xml.start("m:rPr", &[])?;
-                        if is_han || sub_text.chars().all(|c| crate::relation_glyph(c).is_some()) {
+                        if is_han
+                            || tight_unary
+                            || sub_text.chars().all(|c| crate::relation_glyph(c).is_some())
+                        {
                             xml.empty("m:nor", &[])?;
                         }
                         xml.empty(
@@ -1290,6 +1315,98 @@ fn convert(node: &ParsedNode, inherited: Option<MathStyle>) -> Result<Math> {
         }
         _ => Err(RenderError::Unsupported(format!("MathML元素 {}", node.tag))),
     }
+}
+
+pub(crate) fn is_sign_operator(text: &str) -> bool {
+    matches!(text.trim(), "−" | "-" | "+" | "±" | "∓")
+}
+
+pub(crate) fn is_prefix_trigger_operator(text: &str) -> bool {
+    matches!(
+        text.trim(),
+        "=" | "≠" | "<" | ">" | "≤" | "≥" | "≈" | "≡" | "≌" | "∽" | "∝"
+            | "+" | "−" | "-" | "×" | "÷" | "·" | "⋅" | "*" | "/" | "±" | "∓"
+            | "," | "，" | ";" | "；" | ":" | "："
+            | "→" | "⇒" | "⇔" | "↔"
+            | "(" | "[" | "{" | "（" | "【" | "⟨"
+            | "∵" | "∴"
+    )
+}
+
+pub(crate) fn can_follow_unary_sign_operator(text: &str) -> bool {
+    matches!(
+        text.trim(),
+        "(" | "[" | "{" | "（" | "【" | "⟨" | "|" | "∥"
+            | "−" | "-" | "+" | "±" | "∓"
+            | "∠" | "△"
+    )
+}
+
+fn is_space_like_math(node: &Math) -> bool {
+    match unwrap_single_row(node) {
+        Math::Space { .. } => true,
+        Math::Token { text, .. } => text.trim().is_empty(),
+        _ => false,
+    }
+}
+
+fn can_be_unary_operand(node: &Math) -> bool {
+    match unwrap_single_row(node) {
+        Math::Space { .. } => false,
+        Math::Token {
+            role: MathTokenKind::Operator,
+            text,
+            ..
+        } => can_follow_unary_sign_operator(text),
+        Math::Token { text, .. } => !text.trim().is_empty(),
+        Math::Row { children } => !children.is_empty(),
+        _ => true,
+    }
+}
+
+fn is_preceded_by_prefix_trigger(children: &[Math], idx: usize) -> bool {
+    let prev_idx = (0..idx).rev().find(|&j| !is_space_like_math(&children[j]));
+    let Some(p) = prev_idx else {
+        return true;
+    };
+    match unwrap_single_row(&children[p]) {
+        Math::Token {
+            role: MathTokenKind::Operator,
+            text,
+            ..
+        } => {
+            if is_prefix_trigger_operator(text) {
+                true
+            } else if matches!(text.trim(), "|" | "∥") {
+                is_preceded_by_prefix_trigger(children, p)
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+fn is_unary_sign_at(children: &[Math], idx: usize) -> bool {
+    let Math::Token {
+        text,
+        role: MathTokenKind::Operator,
+        form,
+        ..
+    } = &children[idx]
+    else {
+        return false;
+    };
+    if !is_sign_operator(text) {
+        return false;
+    }
+    if let Some(explicit) = form {
+        return *explicit == OperatorForm::Prefix;
+    }
+    let has_operand = (idx + 1..children.len())
+        .find(|&j| !is_space_like_math(&children[j]))
+        .is_some_and(|j| can_be_unary_operand(&children[j]));
+    has_operand && is_preceded_by_prefix_trigger(children, idx)
 }
 
 fn unwrap_transparent_row(mut value: &Math) -> &[Math] {

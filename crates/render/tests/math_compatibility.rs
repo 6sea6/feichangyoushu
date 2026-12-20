@@ -107,3 +107,51 @@ fn explicit_stretchy_attribute_roundtrips_strictly_without_auto_fencing() {
     assert!(!matches!(fixed_fence, math_bank_render::Math::Fenced { .. }));
     assert!(fixed_fence.to_mathml().unwrap().contains("stretchy=\"false\""));
 }
+
+#[test]
+fn unary_sign_operators_emit_prefix_mathml_and_tight_omml_without_affecting_binary_minus() {
+    // Leading unary minus (-1^2026) and post-relation unary minus (b = -1) get form="prefix" in MathML
+    // and <m:nor/> in OMML; binary subtraction (a - b, |x| - 1, (a - 1) - 2) stays infix.
+    let eq_neg = parse_mathml("<math><mrow><mi>b</mi><mo>=</mo><mo>−</mo><mn>1</mn></mrow></math>").unwrap();
+    let eq_neg_ml = eq_neg.to_mathml().unwrap();
+    assert!(eq_neg_ml.contains("form=\"prefix\">−</mo>"), "{eq_neg_ml}");
+    let mut doc = prototype_document();
+    doc.questions.truncate(1);
+    doc.questions[0].blocks = vec![Block::Paragraph {
+        content: vec![
+            math_bank_render::Inline::Formula { value: eq_neg.clone() },
+            math_bank_render::Inline::Text { text: ".".into(), style: math_bank_render::TextStyle::Normal },
+        ],
+    }];
+    let html_punct = math_bank_render::print_html(&doc).unwrap();
+    assert!(html_punct.contains("form=\"prefix\">−</mo>"), "{html_punct}");
+
+    let pow_neg = parse_mathml("<math><mrow><mo>−</mo><msup><mn>1</mn><mn>2026</mn></msup><mo>+</mo><mn>2</mn></mrow></math>").unwrap();
+    let pow_neg_ml = pow_neg.to_mathml().unwrap();
+    assert_eq!(pow_neg_ml.matches("form=\"prefix\"").count(), 1, "{pow_neg_ml}");
+    assert!(pow_neg_ml.contains("form=\"prefix\">−</mo>"), "{pow_neg_ml}");
+
+    let abs_mix = parse_mathml("<math><mrow><mo>|</mo><mo>−</mo><mn>5</mn><mo>|</mo><mo>−</mo><mn>1</mn></mrow></math>").unwrap();
+    let abs_mix_ml = abs_mix.to_mathml().unwrap();
+    assert_eq!(abs_mix_ml.matches("form=\"prefix\"").count(), 1, "only unary minus inside |−5| is prefix: {abs_mix_ml}");
+
+    let binary_only = parse_mathml("<math><mrow><mo>(</mo><mi>a</mi><mo>−</mo><mn>1</mn><mo>)</mo><mo>−</mo><mn>2</mn></mrow></math>").unwrap();
+    let binary_ml = binary_only.to_mathml().unwrap();
+    assert!(!binary_ml.contains("form=\"prefix\""), "binary subtraction must stay infix: {binary_ml}");
+
+    // OMML: unary minus gets <m:nor/> while binary subtraction stays a normal math operator.
+    let unary_xml = document_xml(&[
+        "<math><mrow><mi>b</mi><mo>=</mo><mo>−</mo><mn>1</mn></mrow></math>",
+        "<math><mrow><mo>−</mo><msup><mn>1</mn><mn>2026</mn></msup></mrow></math>",
+    ]);
+    assert!(
+        unary_xml.contains("<m:nor/><m:sty m:val=\"p\"/></m:rPr>")
+            && unary_xml.contains("<m:t xml:space=\"preserve\">−</m:t>"),
+        "unary minus in OMML must emit m:nor: {unary_xml}"
+    );
+    let binary_xml = document_xml(&["<math><mrow><mi>a</mi><mo>−</mo><mi>b</mi></mrow></math>"]);
+    assert!(
+        !binary_xml.contains("<m:nor/>"),
+        "binary minus in OMML must not emit m:nor: {binary_xml}"
+    );
+}

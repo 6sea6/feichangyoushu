@@ -1,12 +1,16 @@
+import base64
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import Any
 from PIL import Image, ImageChops, ImageDraw, ImageStat
@@ -17,6 +21,13 @@ from tikz_svg_flattener import flatten_tikz_svg, resolve_print_attrs
 TRIM_POLICY_VERSION = "ink_lt252_margin_0.75pt_v1"
 APPROVAL_RULES_VERSION = "visual_review_v1"
 PROOF_DPI = 300
+DEFAULT_COMPILE_WORKERS = 4
+_TC_LOAD_LOCK = threading.Lock()
+_TC_MODULE_CACHE: Any = None
+_FALLBACK_LM_MATH_RE = re.compile(r"(?:LatinModernMath|LMMath|CM(?:R|MI|SY|EX|BX|TI|TT|SS)|LMRoman)", re.I)
+_FALLBACK_TNR_GLYPHS = set(
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+-−=()[].,°±×÷≤≥≠≈"
+)
 
 
 def _canon_sha(obj: Any) -> str:
@@ -86,15 +97,207 @@ def embed_question_figures(
 
 
 def _load_tikz_compiler_module():
-    compiler_path = PROJECT / "pipelines/png2svg/tikz_compiler.py"
-    if not compiler_path.is_file():
-        raise FileNotFoundError(f"Missing deterministic TikZ compiler module: {compiler_path}")
-    spec = importlib.util.spec_from_file_location("_pkg_v2_tikz_compiler", compiler_path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"Unable to load {compiler_path}")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    global _TC_MODULE_CACHE
+    with _TC_LOAD_LOCK:
+        if _TC_MODULE_CACHE is not None:
+            return _TC_MODULE_CACHE
+        compiler_path = PROJECT / "pipelines/png2svg/tikz_compiler.py"
+        if not compiler_path.is_file():
+            raise FileNotFoundError(f"Missing deterministic TikZ compiler module: {compiler_path}")
+        spec = importlib.util.spec_from_file_location("_pkg_v2_tikz_compiler", compiler_path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"Unable to load {compiler_path}")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _TC_MODULE_CACHE = mod
+        return mod
+
+
+def _detect_math_font_glyph_leaks(tc_mod, pdf_path: Path, *, env: dict[str, str] | None = None) -> dict[str, list[str]]:
+    """Invoke png2svg/tikz_compiler.detect_math_font_glyph_leaks with graceful PyMuPDF fallback."""
+    fn = getattr(tc_mod, "detect_math_font_glyph_leaks", None)
+    if callable(fn):
+        try:
+            return fn(pdf_path, env=env) or {}
+        except TypeError:
+            return fn(pdf_path) or {}
+    try:
+        import fitz  # type: ignore
+    except Exception:
+        return {}
+    leaks: dict[str, set[str]] = {}
+    with fitz.open(pdf_path) as doc:
+        if len(doc) < 1:
+            return {}
+        raw = doc[0].get_text("rawdict")
+        for block in raw.get("blocks", []):
+            for line in block.get("lines", []):
+                for span in line.get("spans", []):
+                    font_name = span.get("font", "")
+                    if not _FALLBACK_LM_MATH_RE.search(font_name):
+                        continue
+                    for ch in span.get("chars", []):
+                        c = ch.get("c", "")
+                        if c in _FALLBACK_TNR_GLYPHS:
+                            leaks.setdefault(font_name, set()).add(c)
+    return {k: sorted(v) for k, v in leaks.items()}
+
+
+def _build_tikz_subprocess_env(tc_mod, runtime_dir: Path) -> dict[str, str]:
+    """Build an isolated per-figure subprocess env dict without mutating global os.environ."""
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    for name in ("TEMP", "TMP", "TMPDIR", "SQLITE_TMPDIR", "TEXMFVAR", "TEXMFCACHE", "TEXMFCONFIG", "TEXMFOUTPUT"):
+        folder = runtime_dir / ("temp" if name in {"TEMP", "TMP", "TMPDIR", "SQLITE_TMPDIR"} else name)
+        folder.mkdir(exist_ok=True)
+        env[name] = str(folder)
+    texmfhome = getattr(tc_mod, "TEXMFHOME", None)
+    if texmfhome is not None and (Path(texmfhome).is_dir() or os.environ.get("PNG2SVG_TEXMFHOME", "").strip()):
+        env["TEXMFHOME"] = str(texmfhome)
+    env.update(
+        openin_any="p",
+        openout_any="p",
+        MKTEXPK="0",
+        MKTEXTFM="0",
+        PYTHONUTF8="1",
+        PYTHONDONTWRITEBYTECODE="1",
+    )
+    mutool = getattr(tc_mod, "MUTOOL", None)
+    if mutool is not None:
+        env["PATH"] = str(Path(mutool).parent) + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def _run_subproc(
+    args: list[Any],
+    folder: Path,
+    name: str,
+    *,
+    env: dict[str, str],
+    data: bytes | None = None,
+    timeout: int = 90,
+    edge: bool = False,
+) -> tuple[subprocess.CompletedProcess, float]:
+    started = time.monotonic()
+    try:
+        result = subprocess.run(
+            [str(a) for a in args],
+            cwd=folder,
+            input=data,
+            capture_output=True,
+            timeout=timeout,
+            env=env,
+            creationflags=subprocess.CREATE_NO_WINDOW if (edge and hasattr(subprocess, "CREATE_NO_WINDOW")) else 0,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f"{name} exceeded {timeout} seconds") from exc
+    (folder / f"{name}.stdout").write_bytes(result.stdout)
+    (folder / f"{name}.stderr").write_bytes(result.stderr)
+    return result, round(time.monotonic() - started, 2)
+
+
+def _trim_svg_1px_fitz(
+    tc_mod,
+    raw: bytes,
+    *,
+    folder: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> tuple[bytes, bool, bool]:
+    """Trim SVG outer whitespace to 1px (0.75pt) via PyMuPDF/mutool without launching Edge.
+
+    Returns (svg_bytes, trimmed, fitz_used).
+    """
+    fn = getattr(tc_mod, "trim_svg_1px_fitz", None)
+    if callable(fn):
+        try:
+            try:
+                res = fn(raw, folder=folder, env=env)
+            except TypeError:
+                res = fn(raw)
+            if isinstance(res, tuple) and len(res) >= 2:
+                return res[0], bool(res[1]), True
+        except Exception:
+            pass
+    try:
+        import fitz  # type: ignore
+    except Exception:
+        return raw, False, False
+    try:
+        box = tc_mod.validate_svg(raw)
+        doc = fitz.open(stream=raw, filetype="svg")
+        try:
+            pix = doc[0].get_pixmap(dpi=384, alpha=False)
+            im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        finally:
+            doc.close()
+        trimmed_raw, trimmed = tc_mod.trim_svg_viewbox(raw, box, im)
+        return trimmed_raw, bool(trimmed), True
+    except Exception:
+        return raw, False, False
+
+
+def _edge_render_svg(
+    tc_mod,
+    svg: bytes,
+    folder: Path,
+    name: str,
+    *,
+    env: dict[str, str],
+) -> tuple[Any, Image.Image]:
+    """Render SVG in headless Edge using a strictly isolated per-render --user-data-dir."""
+    values = tc_mod.validate_svg(svg)
+    width, height = tc_mod.fit_size(values[2:])
+    html = folder / f"{name}.render.html"
+    screenshot = folder / f"{name}.render.png"
+    profile = folder / f".edge-profile-{name}"
+    profile.mkdir(parents=True, exist_ok=True)
+    uri = base64.b64encode(svg).decode("ascii")
+    html.write_text(
+        '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" '
+        'content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'">'
+        f'<img style="position:absolute;left:0;top:0" width="{width}" height="{height}" '
+        f'src="data:image/svg+xml;base64,{uri}">',
+        encoding="utf-8",
+    )
+    screenshot.unlink(missing_ok=True)
+    try:
+        result, _ = _run_subproc(
+            [
+                tc_mod.EDGE,
+                "--headless=new",
+                "--disable-gpu",
+                "--disable-background-networking",
+                "--disable-crash-reporter",
+                "--disable-breakpad",
+                "--disable-extensions",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--force-device-scale-factor=1",
+                "--hide-scrollbars",
+                f"--user-data-dir={profile}",
+                f"--window-size={max(width + 40, 600)},{max(height + 180, 600)}",
+                f"--screenshot={screenshot}",
+                html.as_uri(),
+            ],
+            folder,
+            screenshot.stem + ".edge",
+            env=env,
+            timeout=50,
+            edge=True,
+        )
+        if result.returncode or not screenshot.is_file():
+            raise ValueError(f"Edge screenshot failed: {tc_mod.diagnostics(result)}")
+        with Image.open(screenshot) as image:
+            if image.width < width or image.height < height:
+                raise ValueError(f"Edge bitmap {image.size} smaller than SVG viewport {width}x{height}")
+            raster = image.crop((0, 0, width, height)).convert("RGB")
+        if raster.convert("L").getextrema()[0] > 245:
+            raise ValueError("SVG renders blank")
+        return values, raster
+    finally:
+        html.unlink(missing_ok=True)
+        screenshot.unlink(missing_ok=True)
+        shutil.rmtree(profile, ignore_errors=True)
 
 
 def compute_compile_key(
@@ -176,8 +379,13 @@ def compile_single_tikz_figure(
     tikz_root: Path,
     tmp_dir: Path,
     renderer: Path | None = None,
+    render_preview: bool = True,
 ) -> dict[str, Any]:
-    """Deterministically compile one .tex -> PDF -> dvisvgm SVG -> 1px trim -> SVGO -> flat SVG + 300 dpi proof PNG."""
+    """Deterministically compile one .tex -> PDF -> dvisvgm SVG -> 1px trim -> SVGO -> flat SVG + 300 dpi proof PNG.
+
+    Thread-safe: passes explicit per-figure subprocess env (zero global os.environ mutation) and
+    uses an isolated per-figure Edge --user-data-dir.
+    """
     tc = _load_tikz_compiler_module()
     tex_path = Path(tex_path).resolve()
     tex_raw = tex_path.read_text(encoding="utf-8")
@@ -218,127 +426,147 @@ def compile_single_tikz_figure(
     for folder in (rendered_svg_path.parent, flat_svg_path.parent, proof_png_path.parent, preview_png_path.parent, cache_meta_path.parent):
         folder.mkdir(parents=True, exist_ok=True)
 
-    saved_env = {k: os.environ.get(k) for k in ("TEMP", "TMP", "TMPDIR", "SQLITE_TMPDIR")}
-    try:
-        with tempfile.TemporaryDirectory(dir=tmp_dir) as work_stage:
-            stage = Path(work_stage)
-            runtime_dir = stage / "runtime"
-            tc.configure_runtime(runtime_dir)
-            build_dir = stage / "build"
-            build_dir.mkdir(parents=True, exist_ok=True)
-            (build_dir / "figure.tex").write_text(tex_clean, encoding="utf-8")
+    tmp_dir = Path(tmp_dir).resolve()
+    tmp_dir.mkdir(parents=True, exist_ok=True)
 
-            proc, tex_sec = tc.run_process(
-                [
-                    str(tc.TEX_BIN / "xelatex.exe"),
-                    "-no-shell-escape",
-                    "-recorder",
-                    "-interaction=nonstopmode",
-                    "-file-line-error",
-                    "-halt-on-error",
-                    "-output-directory=.",
-                    "figure.tex",
-                ],
-                build_dir,
-                "xelatex",
-                timeout=90,
-            )
-            if proc.returncode:
-                raise ValueError(f"{stem} XeLaTeX failed:\n{tc.diagnostics(proc, contextual=True)}")
+    with tempfile.TemporaryDirectory(dir=tmp_dir) as work_stage:
+        stage = Path(work_stage)
+        runtime_dir = stage / "runtime"
+        sub_env = _build_tikz_subprocess_env(tc, runtime_dir)
+        build_dir = stage / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        (build_dir / "figure.tex").write_text(tex_clean, encoding="utf-8")
 
-            pdf_path = build_dir / "figure.pdf"
-            if not pdf_path.is_file():
-                raise ValueError(f"{stem} XeLaTeX did not produce figure.pdf")
-            pdf_sha = digest(pdf_path)
+        proc, _tex_sec = _run_subproc(
+            [
+                str(tc.TEX_BIN / "xelatex.exe"),
+                "-no-shell-escape",
+                "-recorder",
+                "-interaction=nonstopmode",
+                "-file-line-error",
+                "-halt-on-error",
+                "-output-directory=.",
+                "figure.tex",
+            ],
+            build_dir,
+            "xelatex",
+            env=sub_env,
+            timeout=90,
+        )
+        if proc.returncode:
+            raise ValueError(f"{stem} XeLaTeX failed:\n{tc.diagnostics(proc, contextual=True)}")
 
-            # Single-page & CM font fallback check via mutool.
-            info_proc, _ = tc.run_process([str(tc.MUTOOL), "info", "-F", "figure.pdf"], build_dir, "pdfinfo")
-            if info_proc.returncode or not re.search(rb"(?m)^Pages:\s*1\s*$", info_proc.stdout):
-                raise ValueError(f"{stem} expected exactly 1 PDF page:\n{tc.diagnostics(info_proc)}")
-            pdf_fonts = sorted(set(tc.PDF_FONT_RE.findall(info_proc.stdout.decode("utf-8", "replace"))))
-            cm_leaks = [f for f in pdf_fonts if tc.CM_FALLBACK_RE.search(f)]
-            if cm_leaks:
-                raise ValueError(f"{stem} Computer Modern fallback font detected: {cm_leaks}")
+        pdf_path = build_dir / "figure.pdf"
+        if not pdf_path.is_file():
+            raise ValueError(f"{stem} XeLaTeX did not produce figure.pdf")
+        pdf_sha = digest(pdf_path)
 
-            # 300 dpi proof PNG directly from exact compiled PDF via mutool draw.
-            proof_tmp = build_dir / "proof_300.png"
-            draw_proc, _ = tc.run_process(
-                [str(tc.MUTOOL), "draw", "-r", str(PROOF_DPI), "-F", "png", "-o", str(proof_tmp), "figure.pdf", "1"],
-                build_dir,
-                "mutool_draw",
-            )
-            if draw_proc.returncode or not proof_tmp.is_file():
-                raise ValueError(f"{stem} mutool 300 dpi proof render failed: {tc.diagnostics(draw_proc)}")
+        # Single-page, CM fallback, and per-glyph TNR font-leak gate parity with Stage 3.
+        info_proc, _ = _run_subproc([str(tc.MUTOOL), "info", "-F", "figure.pdf"], build_dir, "pdfinfo", env=sub_env)
+        if info_proc.returncode or not re.search(rb"(?m)^Pages:\s*1\s*$", info_proc.stdout):
+            raise ValueError(f"{stem} expected exactly 1 PDF page:\n{tc.diagnostics(info_proc)}")
+        pdf_fonts = sorted(set(tc.PDF_FONT_RE.findall(info_proc.stdout.decode("utf-8", "replace"))))
+        cm_leaks = [f for f in pdf_fonts if tc.CM_FALLBACK_RE.search(f)]
+        if cm_leaks:
+            raise ValueError(f"{stem} Computer Modern fallback font detected: {cm_leaks}")
+        glyph_leaks = _detect_math_font_glyph_leaks(tc, pdf_path, env=sub_env)
+        if glyph_leaks:
+            raise ValueError(f"{stem} TNR-bound glyph(s) leaked into CM/LM-Math font: {glyph_leaks}")
 
-            # dvisvgm --pdf --no-fonts --exact-bbox
-            dvi_proc, dvi_sec = tc.run_process(
-                [
-                    str(tc.TEX_BIN / "dvisvgm.exe"),
-                    "--pdf",
-                    "--no-fonts",
-                    "--exact-bbox",
-                    "--precision=4",
-                    "-o",
-                    "dvisvgm.svg",
-                    "figure.pdf",
-                ],
-                build_dir,
-                "dvisvgm",
-            )
-            if dvi_proc.returncode:
-                raise ValueError(f"{stem} dvisvgm failed:\n{tc.diagnostics(dvi_proc)}")
+        # 300 dpi proof PNG directly from exact compiled PDF via mutool draw.
+        proof_tmp = build_dir / "proof_300.png"
+        draw_proc, _ = _run_subproc(
+            [str(tc.MUTOOL), "draw", "-r", str(PROOF_DPI), "-F", "png", "-o", str(proof_tmp), "figure.pdf", "1"],
+            build_dir,
+            "mutool_draw",
+            env=sub_env,
+        )
+        if draw_proc.returncode or not proof_tmp.is_file():
+            raise ValueError(f"{stem} mutool 300 dpi proof render failed: {tc.diagnostics(draw_proc)}")
 
-            raw = tc.normalize_svg(re.sub(rb"^\s*<\?xml [^?]*\?>", b"", (build_dir / "dvisvgm.svg").read_bytes(), count=1))
-            box, raster = tc.render(raw, build_dir, runtime_dir, "raw")
+        # dvisvgm --pdf --no-fonts --exact-bbox
+        dvi_proc, _dvi_sec = _run_subproc(
+            [
+                str(tc.TEX_BIN / "dvisvgm.exe"),
+                "--pdf",
+                "--no-fonts",
+                "--exact-bbox",
+                "--precision=4",
+                "-o",
+                "dvisvgm.svg",
+                "figure.pdf",
+            ],
+            build_dir,
+            "dvisvgm",
+            env=sub_env,
+        )
+        if dvi_proc.returncode:
+            raise ValueError(f"{stem} dvisvgm failed:\n{tc.diagnostics(dvi_proc)}")
+
+        raw = tc.normalize_svg(re.sub(rb"^\s*<\?xml [^?]*\?>", b"", (build_dir / "dvisvgm.svg").read_bytes(), count=1))
+
+        # Initial 1px (0.75pt) whitespace trim via PyMuPDF/mutool (skips Edge #1); fallback to Edge #1 if unavailable.
+        trimmed_raw, trimmed, fitz_used = _trim_svg_1px_fitz(tc, raw, folder=build_dir, env=sub_env)
+        if fitz_used:
+            raw = trimmed_raw
+            box, raster = _edge_render_svg(tc, raw, build_dir, "raw_trimmed", env=sub_env)
+        else:
+            box, raster = _edge_render_svg(tc, raw, build_dir, "raw", env=sub_env)
             trimmed_raw, trimmed = tc.trim_svg_viewbox(raw, box, raster)
             if trimmed:
                 raw = trimmed_raw
-                box, raster = tc.render(raw, build_dir, runtime_dir, "raw_trimmed")
+                box, raster = _edge_render_svg(tc, raw, build_dir, "raw_trimmed", env=sub_env)
 
-            selected = raw
-            opt_note = "raw_retained"
-            if Path(tc.OPTIMIZER).is_file():
-                try:
-                    opt_proc, _ = tc.run_process(["node", str(tc.OPTIMIZER)], build_dir, "svgo", raw)
+        selected = raw
+        opt_note = "raw_retained"
+        if Path(tc.OPTIMIZER).is_file():
+            try:
+                opt_fn = getattr(tc, "optimize_svg_bytes", None)
+                cand_raw: bytes | None = None
+                if callable(opt_fn):
+                    cand_raw, _ = opt_fn(raw, folder=build_dir, env=sub_env)
+                else:
+                    opt_proc, _ = _run_subproc(["node", str(tc.OPTIMIZER)], build_dir, "svgo", env=sub_env, data=raw)
                     if opt_proc.returncode == 0:
-                        cand = tc.normalize_svg(opt_proc.stdout)
-                        cand_box, cand_raster = tc.render(cand, build_dir, runtime_dir, "optimized")
+                        cand_raw = opt_proc.stdout
+                if cand_raw is not None:
+                    cand = tc.normalize_svg(cand_raw)
+                    # Check byte reduction BEFORE launching Edge #3; preserve real Edge pixel-diff guard when smaller.
+                    if len(cand) < len(raw):
+                        cand_box, cand_raster = _edge_render_svg(tc, cand, build_dir, "optimized", env=sub_env)
                         if cand_box == box and cand_raster.size == raster.size:
                             diff = ImageChops.difference(raster, cand_raster)
                             r_c, g_c, b_c = diff.split()
                             bins = ImageChops.lighter(ImageChops.lighter(r_c, g_c), b_c).histogram()
                             changed = sum(bins[25:]) / (raster.width * raster.height)
                             mean = max(ImageStat.Stat(diff).mean)
-                            if changed <= 0.002 and mean <= 0.25 and len(cand) < len(raw):
+                            if changed <= 0.002 and mean <= 0.25:
                                 selected = cand
                                 opt_note = "app_safe_p4"
-                except Exception as exc:
-                    opt_note = f"raw_retained:{exc}"
+                    else:
+                        opt_note = "not_smaller"
+            except Exception as exc:
+                opt_note = f"raw_retained:{exc}"
 
-            metrics = tc.svg_metrics(selected)
-            if metrics.get("nonUniform"):
-                raise ValueError(f"{stem} SVG contains non-uniform scaling or shear transform")
+        metrics = tc.svg_metrics(selected)
+        if metrics.get("nonUniform"):
+            raise ValueError(f"{stem} SVG contains non-uniform scaling or shear transform")
 
-            rendered_svg_path.write_bytes(selected)
-            flat_svg = flatten_tikz_svg(selected.decode("utf-8"), figure_spec=figure_spec)
-            flat_svg_path.write_text(flat_svg, encoding="utf-8")
+        rendered_svg_path.write_bytes(selected)
+        flat_svg = flatten_tikz_svg(selected.decode("utf-8"), figure_spec=figure_spec)
+        flat_svg_path.write_text(flat_svg, encoding="utf-8")
 
-            # Save 300 dpi proof PNG at exact physical pt * 300 / 72 target size (or PDF proof).
-            with Image.open(proof_tmp) as im:
-                im.convert("RGB").save(proof_png_path, dpi=(PROOF_DPI, PROOF_DPI))
+        # Save 300 dpi proof PNG at exact physical pt * 300 / 72 target size (or PDF proof).
+        with Image.open(proof_tmp) as im:
+            im.convert("RGB").save(proof_png_path, dpi=(PROOF_DPI, PROOF_DPI))
 
-            preview_sha = ""
+        preview_sha = ""
+        if render_preview:
             svg_bin = Path(renderer) if renderer is not None else SVG
             if svg_bin.is_file():
                 render([flat_svg_path], preview_png_path.parent, renderer=svg_bin, tmp_dir=tmp_dir)
                 if preview_png_path.is_file():
                     preview_sha = digest(preview_png_path)
-    finally:
-        for k, v in saved_env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
 
     rec = {
         "stem": stem,
@@ -373,8 +601,9 @@ def compile_package_figures(
     tmp_dir: Path,
     renderer: Path | None = None,
     compiler_fn=None,
+    max_workers: int | None = None,
 ) -> dict[str, Any]:
-    """Compile all figures listed in figure_manifest (supports injectable compiler_fn for unit/smoke tests)."""
+    """Compile all figures listed in figure_manifest in parallel + batched svg_previews.exe."""
     work_dir = Path(work_dir).resolve()
     tikz_root = work_dir / "tikz"
     if not figure_manifest:
@@ -391,14 +620,29 @@ def compile_package_figures(
     if missing_tex:
         return {"status": "wait_tex", "missing_tex": missing_tex, "records": {}}
 
-    compile_one = compiler_fn or compile_single_tikz_figure
-    records: dict[str, dict[str, Any]] = {}
-    errors: list[dict[str, Any]] = []
-    for fig in figure_manifest:
+    use_builtin_compiler = compiler_fn is None
+    compile_one = compile_single_tikz_figure if use_builtin_compiler else compiler_fn
+    worker_count = (
+        max(1, min(int(max_workers), len(figure_manifest)))
+        if max_workers is not None
+        else max(1, min(DEFAULT_COMPILE_WORKERS, os.cpu_count() or 2, len(figure_manifest)))
+    )
+
+    def _compile_task(fig: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         stem = fig["stem"]
         tex_p = Path(fig.get("tex_source_path") or (tikz_root / "src" / f"{stem}.tex"))
         spec = fig["figure_specs"][0]
-        try:
+        if use_builtin_compiler:
+            comp = compile_single_tikz_figure(
+                tex_path=tex_p,
+                stem=stem,
+                figure_spec=spec,
+                tikz_root=tikz_root,
+                tmp_dir=tmp_dir,
+                renderer=renderer,
+                render_preview=False,
+            )
+        else:
             comp = compile_one(
                 tex_path=tex_p,
                 stem=stem,
@@ -407,31 +651,93 @@ def compile_package_figures(
                 tmp_dir=tmp_dir,
                 renderer=renderer,
             )
-            ans_sha = hashlib.sha256(fig["answer_html"].encode("utf-8")).hexdigest()
-            review_key = compute_review_key(
-                source_key=fig["source_key"],
-                scope=fig.get("scope") or spec["scope"],
-                stem=stem,
-                content_digest=fig["content_digest"],
-                answer_html_sha256=ans_sha,
-                figure_spec=spec,
-                compile_key=comp["compile_key"],
-                svg_sha256=comp["svg_sha256"],
-                flat_sha256=comp["flat_sha256"],
-                proof_png_sha256=comp["png_sha256"],
-                preview_png_sha256=comp.get("preview_png_sha256") or "",
-            )
-            records[stem] = {
-                **comp,
-                "qid": fig["qid"],
-                "source_key": fig["source_key"],
-                "scope": fig.get("scope") or spec["scope"],
-                "slot": fig.get("slot") or stem,
-                "figure_spec": spec,
-                "review_key": review_key,
-            }
-        except Exception as exc:
-            errors.append({"stem": stem, "error": str(exc)})
+        return stem, comp
+
+    compiled_by_stem: dict[str, dict[str, Any]] = {}
+    errors: list[dict[str, Any]] = []
+
+    if worker_count == 1 or len(figure_manifest) == 1:
+        for fig in figure_manifest:
+            try:
+                stem, comp = _compile_task(fig)
+                compiled_by_stem[stem] = comp
+            except Exception as exc:
+                errors.append({"stem": fig["stem"], "error": str(exc)})
+    else:
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            fut_map = {pool.submit(_compile_task, fig): fig for fig in figure_manifest}
+            for fut in as_completed(fut_map):
+                fig = fut_map[fut]
+                try:
+                    stem, comp = fut.result()
+                    compiled_by_stem[stem] = comp
+                except Exception as exc:
+                    errors.append({"stem": fig["stem"], "error": str(exc)})
+
+    # Batch-render all missing/fresh preview PNGs in ONE svg_previews.exe invocation.
+    if use_builtin_compiler and compiled_by_stem:
+        svg_bin = Path(renderer) if renderer is not None else SVG
+        if svg_bin.is_file():
+            preview_dir = tikz_root / "preview"
+            need_preview_stems: list[str] = []
+            need_preview_svgs: list[Path] = []
+            for fig in figure_manifest:
+                stem = fig["stem"]
+                comp = compiled_by_stem.get(stem)
+                if not comp:
+                    continue
+                prev_p = preview_dir / f"{stem}.png"
+                if (not comp.get("preview_png_sha256")) or (not prev_p.is_file()):
+                    flat_p = Path(comp["flat_svg"])
+                    if flat_p.is_file():
+                        need_preview_stems.append(stem)
+                        need_preview_svgs.append(flat_p)
+            if need_preview_svgs:
+                render(need_preview_svgs, preview_dir, renderer=svg_bin, tmp_dir=tmp_dir)
+                for stem in need_preview_stems:
+                    prev_p = preview_dir / f"{stem}.png"
+                    if prev_p.is_file():
+                        comp = dict(compiled_by_stem[stem])
+                        comp["preview_png_sha256"] = digest(prev_p)
+                        comp["preview_png"] = str(prev_p.resolve())
+                        compiled_by_stem[stem] = comp
+                        cache_p = tikz_root / "cache" / f"{stem}.json"
+                        if cache_p.is_file():
+                            saved_meta = read(cache_p)
+                            saved_meta["preview_png_sha256"] = comp["preview_png_sha256"]
+                            saved_meta["preview_png"] = comp["preview_png"]
+                            write(cache_p, saved_meta)
+
+    records: dict[str, dict[str, Any]] = {}
+    for fig in figure_manifest:
+        stem = fig["stem"]
+        if stem not in compiled_by_stem:
+            continue
+        comp = compiled_by_stem[stem]
+        spec = fig["figure_specs"][0]
+        ans_sha = hashlib.sha256(fig["answer_html"].encode("utf-8")).hexdigest()
+        review_key = compute_review_key(
+            source_key=fig["source_key"],
+            scope=fig.get("scope") or spec["scope"],
+            stem=stem,
+            content_digest=fig["content_digest"],
+            answer_html_sha256=ans_sha,
+            figure_spec=spec,
+            compile_key=comp["compile_key"],
+            svg_sha256=comp["svg_sha256"],
+            flat_sha256=comp["flat_sha256"],
+            proof_png_sha256=comp["png_sha256"],
+            preview_png_sha256=comp.get("preview_png_sha256") or "",
+        )
+        records[stem] = {
+            **comp,
+            "qid": fig["qid"],
+            "source_key": fig["source_key"],
+            "scope": fig.get("scope") or spec["scope"],
+            "slot": fig.get("slot") or stem,
+            "figure_spec": spec,
+            "review_key": review_key,
+        }
 
     report = {
         "status": "pass" if not errors else "fail",

@@ -1167,13 +1167,17 @@ class TestManualCompareAndBlockedStateMachine(unittest.TestCase):
 
     def test_shared_web_runner_workers_default_session_reuse_and_cached_skip(self) -> None:
         from common import digest
-        from run_package_v2 import DEFAULT_WEB_WORKERS, _SharedWebRunner, build_parser
+        from run_package_v2 import DEFAULT_WEB_WORKERS, _SharedWebRunner, build_parser, default_web_workers
         from web_runner import TransportJob
 
         ap = build_parser()
         args_run = ap.parse_args(["run", "--batch-dir", "F:/tmp/x"])
         self.assertEqual(args_run.workers, DEFAULT_WEB_WORKERS)
-        self.assertEqual(args_run.workers, 3)
+        self.assertEqual(default_web_workers(env={"GEMINI_MCP_DRIVE_MODE": "off"}), 3)
+        self.assertEqual(
+            default_web_workers(env={"GEMINI_MCP_DRIVE_REMOTE": "gdrive:cache", "GEMINI_MCP_DRIVE_MODE": "always"}),
+            4,
+        )
         args_res = ap.parse_args(["resume", "--batch-dir", "F:/tmp/x", "--workers", "4"])
         self.assertEqual(args_res.workers, 4)
 
@@ -1343,12 +1347,13 @@ class TestManualCompareAndBlockedStateMachine(unittest.TestCase):
             encoding="utf-8",
         )
         summary = prepare_batch(export_json=export_path, work_dir=d / "solve_work", data_dir=ws)
-        # 4 text -> 1 text batch; 12 img (18 figs total) -> 2 img batches (8 + 4) instead of 3-4!
+        # 4 text -> 1 text batch; 12 img (18 figs total) -> 2 evenly balanced img batches (6 + 6) instead of 8 + 4!
         self.assertEqual(summary["batch_count"], 3)
         manifest = json.loads((d / "solve_work/batches/manifest.json").read_text(encoding="utf-8"))
-        # First img batch has 8 questions (14 figs) packed into 4 2x2 SHEET_*.png files (< 7 slots)
+        # First img batch has 6 questions (12 figs) packed into 3 2x2 SHEET_*.png files (< 7 slots)
         img_b1 = manifest[1]
-        self.assertEqual(img_b1["count"], 8)
+        img_b2 = manifest[2]
+        self.assertEqual([img_b1["count"], img_b2["count"]], [6, 6])
         self.assertLessEqual(img_b1["n_images"], 7)
         self.assertTrue(any(Path(u["path"]).name.startswith("SHEET_") for u in img_b1["upload_files"]))
 
@@ -1415,6 +1420,111 @@ class TestManualCompareAndBlockedStateMachine(unittest.TestCase):
         t_batch1 = {tk for _, tk in edge_jobs[1].metadata["expected_pairs"]}
         self.assertEqual(t_batch0, {"course:t:q1"})
         self.assertEqual(t_batch1, {"course:t:q2"})
+
+    def test_resume_published_batch_short_circuits_without_web_session(self) -> None:
+        from unittest.mock import patch
+        from common import digest
+        from package_store import CLONE_MARKER_NAME, snapshot_source_dir
+        import run_package_v2 as rpv2
+
+        d = _fresh_dir("resume_published_short_circuit")
+        base_dir = d / "base"
+        base_dir.mkdir(parents=True, exist_ok=True)
+        (base_dir / "bank.sqlite3").write_bytes(b"sqlite-base")
+        snap = snapshot_source_dir(base_dir)
+
+        w_dir = d / "workspaces/W"
+        b0_dir = d / "workspaces/B0"
+        w_dir.mkdir(parents=True, exist_ok=True)
+        b0_dir.mkdir(parents=True, exist_ok=True)
+        (w_dir / "bank.sqlite3").write_bytes(b"sqlite-w")
+        (w_dir / CLONE_MARKER_NAME).write_text(
+            json.dumps({"schema_version": 1, "run_id": "run_pub_test", "base_data_dir": str(base_dir)}),
+            encoding="utf-8",
+        )
+
+        fake_exe = d / "fake-feichang.exe"
+        fake_exe.write_bytes(b"exe")
+        pub = d / "publish"
+        pub.mkdir(parents=True, exist_ok=True)
+        (pub / "audit.json").write_text(json.dumps({"skip_edges": False}), encoding="utf-8")
+        (pub / "package_edges_v1.json").write_text(json.dumps({"entries": []}), encoding="utf-8")
+        commit_doc = {
+            "run_id": "run_pub_test",
+            "deliverables_sha256": {
+                "audit.json": digest(pub / "audit.json"),
+                "package_edges_v1.json": digest(pub / "package_edges_v1.json"),
+            },
+        }
+        (pub / "commit.json").write_text(json.dumps(commit_doc), encoding="utf-8")
+
+        manifest = {
+            "schema_version": 1,
+            "run_id": "run_pub_test",
+            "mode": "package",
+            "state": "PUBLISHED",
+            "tmp_dir": str(d / "tmp"),
+            "base_data_dir": str(base_dir),
+            "w": str(w_dir),
+            "b0": str(b0_dir),
+            "source_snapshot": snap,
+            "exe": {"resolved_path": str(fake_exe), "sha256": digest(fake_exe)},
+            "commit_sha256": digest(pub / "commit.json"),
+            "blocked_event": None,
+            "stages": {},
+        }
+        (d / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+        def _forbid_web(*args, **kwargs):
+            raise AssertionError("Published resume must never invoke web or stages")
+
+        with patch.object(rpv2, "_SharedWebRunner", side_effect=_forbid_web):
+            res = rpv2.cmd_run(
+                batch_dir=d,
+                provider="web",
+                web_scopes=["new", "old", "ref"],
+                workers=3,
+            )
+        self.assertEqual(res["state"], "PUBLISHED")
+        self.assertEqual(res["commit_sha256"], digest(pub / "commit.json"))
+
+    def test_t5_compact_trailing_sheets_and_clean_chinese_labels(self) -> None:
+        from PIL import Image
+        from prepare_package_batch import pack_labeled_pngs_for_job, sanitize_image_label
+
+        # Clean ASCII label normalization (no '__' or '___7' artifacts from '图①'/'图②')
+        self.assertEqual(sanitize_image_label("图①"), "fig1")
+        self.assertEqual(sanitize_image_label("图②"), "fig2")
+        self.assertEqual(sanitize_image_label("选项A"), "optA")
+        self.assertEqual(sanitize_image_label("示意图", fallback="fig2"), "fig2")
+        self.assertEqual(sanitize_image_label("图 10"), "fig10")
+
+        d = _fresh_dir("t5_compact_sheets")
+        src_dir = d / "src"
+        src_dir.mkdir(parents=True, exist_ok=True)
+        imgs: list[tuple[str, Path]] = []
+        for idx in range(6):
+            p = src_dir / f"f{idx}.png"
+            Image.new("RGB", (200, 120), "white").save(p, "PNG")
+            imgs.append((f"Q{idx}_fig{idx + 1}", p))
+
+        # 5 images with max_attachments=2 -> SHEET_01 (2x2: 1600x1204) + SHEET_02 (compact 1x1: 800x602)
+        att5, loc5 = pack_labeled_pngs_for_job(labeled_pngs=imgs[:5], out_dir=d / "out5", max_attachments=2)
+        self.assertEqual(len(att5), 2)
+        with Image.open(att5[0]["path"]) as s1, Image.open(att5[1]["path"]) as s2:
+            self.assertEqual(s1.size, (1600, 1204))
+            self.assertEqual(s2.size, (800, 602))
+        self.assertEqual(loc5["Q0_fig1"], "SHEET_01.png[TL]")
+        self.assertEqual(loc5["Q4_fig5"], "SHEET_02.png")
+
+        # 6 images with max_attachments=2 -> SHEET_01 (2x2: 1600x1204) + SHEET_02 (compact 2x1: 1600x602)
+        att6, loc6 = pack_labeled_pngs_for_job(labeled_pngs=imgs[:6], out_dir=d / "out6", max_attachments=2)
+        self.assertEqual(len(att6), 2)
+        with Image.open(att6[0]["path"]) as s1, Image.open(att6[1]["path"]) as s2:
+            self.assertEqual(s1.size, (1600, 1204))
+            self.assertEqual(s2.size, (1600, 602))
+        self.assertEqual(loc6["Q4_fig5"], "SHEET_02.png[TL]")
+        self.assertEqual(loc6["Q5_fig6"], "SHEET_02.png[TR]")
 
 
 if __name__ == "__main__":

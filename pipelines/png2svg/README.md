@@ -53,17 +53,17 @@ $job = "$scratch/png2svg_job"
 & $python -B "$pipe/run_png2svg_loop.py" --qid 1 --png "$job/input/source.png" --question "$job/input/question.md" --skill "$pipe/latex_tikz_skill.md" --work-dir "$job/single" --html-out "$job/single/viewer.html"
 ~~~
 
---max-rounds 可取 1–3，默认 3。--model 和 --judge-model 默认均为 gemini-neon-task，执行前按动态列表核实。可选 --whitelist-json 仅为 HTML 统计提供数据，不会过滤清单。
+--max-rounds 可取 1–3，默认 3。--model 和 --judge-model 默认均为 gemini-neon-task，执行前按动态列表核实。可选 --whitelist-json 仅为 HTML 统计提供数据，不会过滤清单；可选 `--asset-catalog` 指向跨包只读 SQLite 目录（如 `F:/LAB/AGENT/antigravity/asset_catalog/catalog.sqlite`），支持精确 `source_sha256` 复用及 64 位感知 `dHash` 参考 TeX 种子（绝不盲批感知相似项）。
 
 ## 批次与断点
 
 - 全库扩展时读取 png_936_whitelist.json，仅选 decision 为 whitelist_math_svg 的条目。按文件名去重，用现有只读导出材料取得完整题干。若同题有多个独立白名单图片，为每张图分配唯一正整数运行 ID，在 desc 中保留原题号及图片索引。按小批次写独立清单和工作目录，使用同一账号锁串行跑。
 - 中断后原命令续跑。已完成的题和已落盘的阶段自动复用，模型、输入路径或内容、轮数或提示契约版本变更会拒绝使用旧断点。当前 MCP 的在途任务 ID 只存在服务进程内，重启后若明确返回 unknown task_id，脚本会保留原请求 ID 并重新提交该阶段一次。提交后、返回 ID 前若进程退出，服务端是否受理没有可查询的证据。
 - --force 归档并重跑已完成题，在途题仍使用原断点。遇到共享 `.build/.gemini_web.lock` 只核实 PID 和进程归属后再处理遗留锁。
-- 批次并发支持 `--concurrency 1..6`（默认 `1`；稳态建议 `3`）：单 MCP 进程内部启动多个 Playwright 任务协程，同一题图的 Drawer/编译/Judge 严格顺序且按 `conversation_id` 加锁防串话；多槽有附件提交预约错峰 `20s`，限流后提高至至少 45 秒，本地 XeLaTeX/Edge 编译通过 asyncio.Lock 和 asyncio.to_thread串行避免共享 `edge-profile` 争用；任一槽位触发 `ProcessFile 1095` 会触发全槽位共享冷却，触发账号阻断（退出码 10）立即清空待启队列并写 `blocked.json`。
+- 批次并发支持 `--concurrency 1..6`（默认 `1`；启用 Drive 通道后稳态可取 `3..5`）：单 MCP 进程内部启动多个 Playwright 任务协程，同一题图的 Drawer/编译/Judge 严格顺序且按 `conversation_id` 加锁防串话；本地 XeLaTeX/dvisvgm/SVGO（`--json-lines` 持久守护）/Edge 编译按轮目录隔离 `.edge-profile-*` 与显式子进程 `env` 并行执行（无全局 `os.environ` 修改、无全局 `compile_lock`）；仅本地直传通道保留多槽 `20s` 上传错峰及 `ProcessFile 1095` 后 `45s` 限速，0 附件与 Drive 链接调用免除上传错峰；单轮 Judge 解析异常时自动以全新独立会话对同一 `compare.png` 重试 Judge 一次，不将 `judge_error` 反馈给 Drawer 误触发重绘；触发账号阻断（退出码 10）立即清空待启队列并写 `blocked.json`。
 - 退出码 10 和 blocked.json 表示硬停（含认证/配额阻断，以及 Gemini `ProcessFile` 限流 `BardErrorInfo 1095` 在 120s/240s 冷却退避后仍持续触发的情形）。为将 `ProcessFile` 调用量降低 ~73%，纯文本题干/TikZ 规范/上轮源码直接内联至提示词，每次 Drawer/Judge 仅上传 0–1 张图片（首轮 `source.png`，复审/修订 `compare.png`，同会话编译报错修订 0 附件）。原目录保留断点，原命令再次执行仍返回 10。检查账户与 MCP 状态由操作人员处理。程序不会切换账户、模型或代理。退出码 4 表示库 SHA-256 或 assets 文件数变化，同时硬停时优先返回 10。0 表示流程完成，未必全图 PASS。参数和未捕获异常另行报错。
 
-- [gemini_client.py](gemini_client.py) 覆盖子进程代理为 http://127.0.0.1:7890，worker 数同槽数，最小请求间隔单槽 12 秒、多槽 20 秒，日志 INFO，输入根为工作目录和输入父目录，输出限制在 runtime/gemini-outputs。提交立即返回，单槽查询等 90 秒，多槽立即查询并每 3 秒轮询。故障重试与会话回退见[客户端契约](D:/agent/skills/gemini-web/references/solidified-workflows.md#批处理契约)。
+- [gemini_client.py](gemini_client.py) 继承父环境中的 `GEMINI_MCP_DRIVE_REMOTE` / `GEMINI_MCP_DRIVE_MODE` / `GEMINI_MCP_DRIVE_PUBLIC_LINKS`（未设时自动回退读取 `~/.gemini/config/mcp_config.json` 中 `gemini-web` 的 env），未显式覆盖时代理默认 `http://127.0.0.1:7890`，Drive 通道启用时默认 `GEMINI_MCP_MIN_INTERVAL=7.0`（否则单槽 12 秒、多槽 20 秒），支持线缆级 `upload_mode` 参数（不写入断点比对键，兼容旧断点），多槽轮询间隔 1 秒并记录 `linked_drive_files` / `upload_routing`。故障重试与会话回退见[客户端契约](D:/agent/skills/gemini-web/references/solidified-workflows.md#批处理契约)。
 
 ## 结果判读
 
