@@ -251,7 +251,10 @@ impl ReadOnlySnapshot {
     }
     pub fn retrieval_question(&self,id:i64)->Result<Value,CoreError>{self.workspace.retrieval_question(id)}
     pub fn retrieval_validate_source(&self,s:&crate::retrieval::Sidecar)->Result<Value,CoreError>{self.workspace.retrieval_validate_source(s)}
-    pub fn retrieval_candidates(&self,ids:&[i64],top_k:usize)->Result<Value,CoreError>{self.workspace.retrieval_candidates(ids,top_k)}
+    pub fn retrieval_candidates(&self,id:&[i64],top_k:usize)->Result<Value,CoreError>{self.workspace.retrieval_candidates(id,top_k)}
+    pub fn retrieval_candidates_v2(&self,ids:&[i64],opts:crate::retrieval::CandidateOptions)->Result<Value,CoreError>{self.workspace.retrieval_candidates_v2(ids,opts)}
+    pub fn retrieval_preclassify(&self,ids:&[i64])->Result<Value,CoreError>{self.workspace.retrieval_preclassify(ids)}
+    pub fn retrieval_audit_graph(&self)->Result<Value,CoreError>{self.workspace.retrieval_audit_graph()}
     pub fn retrieval_edges_preview(&self,s:&crate::retrieval::edges::EdgeFile)->Result<Value,CoreError>{self.workspace.retrieval_edges_preview(s)}
     pub fn retrieval_edges_export(&self)->Result<Value,CoreError>{self.workspace.retrieval_edges_export()}
 
@@ -461,7 +464,7 @@ impl Workspace {
             )
             .optional()?;
         let consistent: bool = transaction.query_row(
-            "SELECT (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_index) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_catalog) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_documents) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_geometry) AND (SELECT COUNT(*) FROM question_formulas)=(SELECT COUNT(*) FROM question_formula_roles)",
+            "SELECT (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_index) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_catalog) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_documents) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_geometry) AND (SELECT COUNT(*) FROM questions)=(SELECT COUNT(*) FROM question_features) AND (SELECT COUNT(*) FROM question_formulas)=(SELECT COUNT(*) FROM question_formula_roles)",
             [],
             |row| row.get(0),
         )?;
@@ -596,10 +599,10 @@ impl Workspace {
         let status:String=tx.query_row("PRAGMA integrity_check",[],|r|r.get(0))?;
         if status!="ok"{return Err(CoreError::InvalidInput(status));}
         let mut counts=serde_json::json!({});
-        for table in ["questions","question_index","question_catalog","question_documents","question_geometry","question_postings","question_tags","question_formulas","question_formula_roles","question_methods","question_knowledge","question_curriculum","question_search_entries","question_search_summary","practice_materials"] {
+        for table in ["questions","question_index","question_catalog","question_documents","question_geometry","question_features","question_postings","question_tags","question_formulas","question_formula_roles","question_methods","question_knowledge","question_curriculum","question_search_entries","question_search_summary","practice_materials"] {
             let count:i64=tx.query_row(&format!("SELECT count(*) FROM {table}"),[],|r|r.get(0))?;
             counts[table]=count.into();
-            if matches!(table,"question_index"|"question_catalog"|"question_documents"|"question_geometry") &&
+            if matches!(table,"question_index"|"question_catalog"|"question_documents"|"question_geometry"|"question_features") &&
                 (counts[table]!=counts["questions"] || tx.query_row(&format!("SELECT EXISTS(SELECT id FROM questions EXCEPT SELECT question_id FROM {table})"),[],|r|r.get::<_,bool>(0))?) {
                 return Err(CoreError::InvalidInput(format!("投影缺失 {table}")));
             }

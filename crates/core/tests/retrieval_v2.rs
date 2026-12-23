@@ -37,7 +37,7 @@ fn lean_protocol_model_pairing_and_quality_gates(){
     let mut bad=pa.clone();bad["solution_draft"]["html"]="<p>解：<math><msub><mi>A</mi></msub></math></p>".into();
     assert!(retrieval::parse(&serde_json::to_vec(&json!({"format":"math-bank-retrieval","version":2,"entries":[bad]})).unwrap()).is_err());
     let catalogue=retrieval::models::catalogue();
-    assert!((46..=70).contains(&catalogue.len()));
+    assert!((95..=140).contains(&catalogue.len()));
     assert!(!retrieval::models::get("composite_unassigned").unwrap().auto_pair_default);
 }
 #[test]
@@ -46,7 +46,13 @@ fn static_edge_priority_directedness_quarantine_and_preview_atomicity(){
     let ai=a["id"].as_i64().unwrap();let bi=b["id"].as_i64().unwrap();
     let pa=profile(&w,&a,"distance_pythagoras");let pb=profile(&w,&b,"distance_pythagoras");
     apply(&w,&side(vec![pa.clone(),pb.clone()]));
+    // Default (!directed) reject applies symmetrically to both directions.
     let reject=edges(edge(&pa,&pb,"reject"));assert_eq!(apply_edges(&w,&reject)["applied"],1);assert_eq!(apply_edges(&w,&reject)["unchanged"],1);
+    let r=w.recommendations_list(ai,50).unwrap();assert!(!contains(&r,"items",bi));assert!(!contains(&r,"references",bi));
+    assert!(!contains(&w.recommendations_list(bi,50).unwrap(),"items",ai),"undirected reject must apply symmetrically");
+    // Explicit directed: true reject applies strictly one-way (source -> target only).
+    let mut directed_reject=edge(&pa,&pb,"reject");directed_reject.directed=true;
+    apply_edges(&w,&EdgeFile{format:"math-bank-edges".into(),version:2,entries:vec![directed_reject]});
     let r=w.recommendations_list(ai,50).unwrap();assert!(!contains(&r,"items",bi));assert!(!contains(&r,"references",bi));
     assert!(contains(&w.recommendations_list(bi,50).unwrap(),"items",ai),"directed reject must not invent reverse judgement");
     let related=edges(edge(&pa,&pb,"related"));let preview=w.retrieval_edges_preview(&related).unwrap();
@@ -141,7 +147,7 @@ fn compact_backup_roundtrip_and_legacy_restore(){
     let backup=ValidatedBackup::open(&mut AbsoluteFile::open(&path).unwrap(),d.path(),&NoMedia,||false).unwrap();
     apply_edges(&w,&edges(edge(&pa,&pb,"reject")));w.backup_restore(&backup,||false).unwrap();
     assert_eq!(w.retrieval_edges_export().unwrap()["entries"][0]["tier"],"variant");
-    for version in [Some(1), None] {
+    for version in [Some(2u32), Some(1), None] {
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
         let legacy = d.path().join(format!("legacy-{version:?}.zip"));
         let mut out = zip::ZipWriter::new(std::fs::File::create(&legacy).unwrap());
@@ -152,7 +158,7 @@ fn compact_backup_roundtrip_and_legacy_restore(){
             input.read_to_end(&mut bytes).unwrap();
             if name == "manifest.json" {
                 let mut manifest: Value = serde_json::from_slice(&bytes).unwrap();
-                assert_eq!(manifest["edges_version"], 2);
+                assert_eq!(manifest["edges_version"], 3);
                 if let Some(version) = version {
                     manifest["edges_version"] = version.into();
                 } else {
@@ -164,11 +170,15 @@ fn compact_backup_roundtrip_and_legacy_restore(){
                 let database = d.path().join(format!("legacy-{version:?}.sqlite3"));
                 std::fs::write(&database, &bytes).unwrap();
                 let c = rusqlite::Connection::open(&database).unwrap();
-                revert_edge_schema(&c, version.map(|_| &file.entries[0]));
-                for source in [&pa["source_key"], &pb["source_key"]] {
-                    let source = source.as_str().unwrap();
-                    let draft = String::from_utf8(read_draft_bytes(&c, source)).unwrap();
-                    c.execute("UPDATE solution_drafts SET payload=? WHERE id=?", (draft, source)).unwrap();
+                if version == Some(2) {
+                    revert_edge_schema_v2(&c);
+                } else {
+                    revert_edge_schema(&c, version.map(|_| &file.entries[0]));
+                    for source in [&pa["source_key"], &pb["source_key"]] {
+                        let source = source.as_str().unwrap();
+                        let draft = String::from_utf8(read_draft_bytes(&c, source)).unwrap();
+                        c.execute("UPDATE solution_drafts SET payload=? WHERE id=?", (draft, source)).unwrap();
+                    }
                 }
                 drop(c);
                 bytes = std::fs::read(database).unwrap();
@@ -282,7 +292,7 @@ fn part_taxonomy_intent_is_strict_and_pair_reject_is_not_term_reject(){
         pb["parts"][0]["taxonomy_intents"]=v;
         assert!(retrieval::parse(&serde_json::to_vec(&json!({"format":"math-bank-retrieval","version":2,"entries":[pb.clone()]})).unwrap()).is_err());
     }
-    for m in retrieval::models::catalogue(){assert!(m.taxonomy_intents.iter().all(|s|retrieval::models::TAXONOMY_INTENTS.contains(&s.as_str())));}
+    for m in retrieval::models::catalogue(){assert!(m.default_taxonomy_intents.iter().all(|s|retrieval::models::TAXONOMY_INTENTS.contains(&s.as_str())));}
 }
 
 #[test]
@@ -430,6 +440,28 @@ fn read_draft_bytes(db: &rusqlite::Connection, key: &str) -> Vec<u8> {
             _ => panic!("unexpected draft storage"),
         })
     }).unwrap()
+}
+
+fn revert_edge_schema_v2(db: &rusqlite::Connection) {
+    db.execute_batch(
+        "DROP INDEX IF EXISTS edge_target_lookup;
+         ALTER TABLE recommendation_edges RENAME TO recommendation_edges_v3;
+         CREATE TABLE recommendation_edges(
+            source_binding_id INTEGER NOT NULL REFERENCES recommendation_edge_bindings(id),
+            source_scope TEXT NOT NULL,
+            target_binding_id INTEGER NOT NULL REFERENCES recommendation_edge_bindings(id),
+            target_scope TEXT NOT NULL,
+            tier TEXT NOT NULL,
+            reason_zh TEXT NOT NULL,
+            diff_zh TEXT NOT NULL,
+            judged_at TEXT NOT NULL,
+            provenance_id INTEGER NOT NULL REFERENCES recommendation_edge_provenances(id),
+            UNIQUE(source_binding_id, source_scope, target_binding_id, target_scope)
+        );
+        CREATE INDEX edge_reverse_reject ON recommendation_edges(target_binding_id) WHERE tier = 'reject';
+        INSERT INTO recommendation_edges SELECT source_binding_id,source_scope,target_binding_id,target_scope,tier,reason_zh,diff_zh,judged_at,provenance_id FROM recommendation_edges_v3;
+        DROP TABLE recommendation_edges_v3;"
+    ).unwrap();
 }
 
 fn revert_edge_schema(db: &rusqlite::Connection, edge: Option<&Edge>) {

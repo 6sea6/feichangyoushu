@@ -137,7 +137,7 @@ pub(super) fn track(db:&Connection)->Result<(),CoreError>{
     let key=row_key(db)?;
     clear(db)?;
     db.update_hook(Some(move |_:rusqlite::hooks::Action, _: &str, table:&str, _:i64| {
-        if matches!(table,"question_documents"|"question_geometry"|"practice_materials"|"questions"|"retrieval_profiles"|"recommendation_edges"|"recommendation_edge_bindings"|"recommendation_feedback"|"solution_drafts") {
+        if matches!(table,"question_documents"|"question_geometry"|"question_features"|"question_clusters"|"cluster_members"|"cluster_quotient_edges"|"practice_materials"|"questions"|"retrieval_profiles"|"recommendation_edges"|"recommendation_edge_bindings"|"recommendation_feedback"|"solution_drafts") {
             if let Some(entry)=ROWS.lock().unwrap().get_mut(&key){
                 entry.generation=entry.generation.wrapping_add(1);
             }

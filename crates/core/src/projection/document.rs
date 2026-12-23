@@ -253,6 +253,8 @@ pub(super) fn project(db: &Connection, id: i64, record: &Value) -> Result<(), Co
     }
     let profile=crate::geometry_evidence::analyze(&doc.text,record);
     db.execute("INSERT INTO question_geometry VALUES (?,?) ON CONFLICT(question_id) DO UPDATE SET payload=excluded.payload",params![id,serde_json::to_string(&profile)?])?;
+    let qfeatures=crate::retrieval::features::extract_question_features(record);
+    db.execute("INSERT INTO question_features VALUES (?,?) ON CONFLICT(question_id) DO UPDATE SET payload=excluded.payload",params![id,serde_json::to_string(&qfeatures)?])?;
     let terms = frequencies(&crate::geometry_evidence::search_text(&doc.text,profile.geometry));
     let length: usize = terms.values().sum();
     db.execute(

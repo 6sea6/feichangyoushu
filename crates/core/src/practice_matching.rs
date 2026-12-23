@@ -1,88 +1,15 @@
 //! Whole-question retrieval from the current workspace transaction.
 use crate::projection::{bm25, idf};
 use crate::{
-    CoreError, export_tree,
+    CoreError,
     taxonomy::{TaxonomyTerm, TermKind, WeightTier},
 };
-use regex::Regex;
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    sync::LazyLock,
-};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) fn original_scopes(question: &Value) -> Vec<String> {
-    static NUMBER: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"[（(]\s*([1-9][0-9]?)\s*[)）]").unwrap());
-    fn prose(node: &export_tree::Node, output: &mut String) {
-        if export_tree::SKIP_TAGS.contains(&node.tag.as_str())
-            || matches!(node.tag.as_str(), "math" | "svg" | "sup" | "sub")
-        {
-            return;
-        }
-        if export_tree::BLOCK_TAGS.contains(&node.tag.as_str()) || node.tag == "br" {
-            output.push(' ');
-        }
-        for child in &node.children {
-            match child {
-                export_tree::Tree::Text(t) => output.push_str(t),
-                export_tree::Tree::Element(n) => prose(n, output),
-            }
-        }
-    }
-    let mut body = String::new();
-    let pages: Vec<_> = question["pages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|p| p["html"].as_str())
-        .filter(|s| !s.trim().is_empty())
-        .collect();
-    if pages.is_empty() {
-        prose(
-            &export_tree::parse(question["stem_html"].as_str().unwrap_or("")),
-            &mut body,
-        );
-    } else {
-        for html in pages {
-            prose(&export_tree::parse(html), &mut body);
-            body.push(' ');
-        }
-    }
-    let text = if body.trim().is_empty()
-        && question["stem_html"]
-            .as_str()
-            .unwrap_or("")
-            .trim()
-            .is_empty()
-    {
-        question["plain_text"].as_str().unwrap_or("")
-    } else {
-        &body
-    };
-    let mut scopes = Vec::new();
-    for mark in NUMBER.captures_iter(text) {
-        let span = mark.get(0).unwrap();
-        if text[..span.start()].ends_with(|c: char| c.is_ascii_alphanumeric())
-            || ["第", "由", "根据", "利用", "结合"]
-                .iter()
-                .any(|s| text[..span.start()].trim_end().ends_with(s))
-            || ["问", "的结论", "所得"]
-                .iter()
-                .any(|s| text[span.end()..].trim_start().starts_with(s))
-        {
-            continue;
-        }
-        let expected = scopes.len() + 1;
-        if mark[1].parse::<usize>() == Ok(expected) {
-            scopes.push(format!("第（{expected}）问"));
-        }
-    }
-    if scopes.is_empty() {
-        scopes.push("整题".into());
-    }
-    scopes
+    crate::retrieval::scopes::top_level_scopes(question)
 }
 
 pub(crate) struct EvidenceRows(HashMap<i64,Doc>,HashMap<i64,crate::geometry_evidence::Profile>);
@@ -385,38 +312,138 @@ pub(crate) fn rank_with_context(db: &Connection, id:i64, limit:usize, inspect:&[
     })?;
     let EvidenceRows(docs,profiles)=&*evidence;
     let original = docs.get(&id).ok_or(CoreError::NotFound(id))?;
-    let enrichment=&context.profiles;
-    let feedback=&context.feedback;
-    let geometry = enrichment.get(&id).map(|p|crate::retrieval::domain(p)=="geometry").unwrap_or(profiles[&id].geometry);
-    let decisions:HashMap<_,_> = profiles.keys().map(|&other| (other, {
-        if context.quarantined.contains(&other) {
-            crate::geometry_evidence::Decision {eligible:false,conflict:true,reason:"题目检索描述待复核，暂停推荐".into(),original_scope:"整题".into(),candidate_scope:"整题".into(),match_kind:"insufficient".into()}
-        } else if let Some(d)=feedback.get(&other).or_else(||context.edges.get(&other)){ d.clone() } else {
-        context.fallback(id,other,&profiles[&id],&profiles[&other])
-        }
-    })).collect();
-    let decision=|other:i64|decisions[&other].clone();
-    let row=|other:i64,e:&Evidence,t:Option<Tier>,reprint:bool|{
-        let d=decision(other);let mut result=e.row(other,if d.eligible{t}else{None},reprint);
-        result["match_kind"]=d.match_kind.into();result["original_scope"]=d.original_scope.into();result["candidate_scope"]=d.candidate_scope.into();
-        if !d.reason.is_empty(){result["recommendation_reason"]=d.reason.clone().into();result["step"]=d.reason.into();}
-        result["evidence"]["geometry_eligible"]=d.eligible.into();result["evidence"]["geometry_conflict"]=d.conflict.into();result
-    };
+    let enrichment = &context.profiles;
+    let feedback = &context.feedback;
+    let v2_source = enrichment.get(&id).is_some_and(|p| p.semantic_version >= 2);
+    let geometry = enrichment
+        .get(&id)
+        .map(|p| crate::retrieval::domain(p) == "geometry")
+        .unwrap_or(profiles[&id].geometry);
+
     let avg = (docs.values().map(|d| d.length).sum::<f64>() / docs.len() as f64).max(1.);
     let mut hits = HashMap::new();
     tags(db, id, docs.len() as f64, &mut hits)?;
     let query_words = lexical(db, id, &docs, avg, &mut hits)?;
     formulas(db, id, docs.len() as f64, &mut hits)?;
-    let semantic_pair=|other:i64|context.semantic_pair(id,other,false,true).is_some();
-    for &other in profiles.keys(){if (geometry||semantic_pair(other)||feedback.get(&other).is_some_and(|d|d.eligible)||context.edges.get(&other).is_some_and(|d|d.eligible))&&decision(other).eligible{hits.entry(other).or_default();}}
-    let v2_source = enrichment.get(&id).is_some_and(|p| p.semantic_version == 2);
-    let tier=|other:i64,e:&Evidence|if (geometry||semantic_pair(other)||feedback.get(&other).is_some_and(|d|d.eligible)||context.edges.get(&other).is_some_and(|d|d.eligible))&&decision(other).eligible{Some(Tier::Focused)}else{
-        let t = e.tier(&query_words);
-        if v2_source && t == Some(Tier::Topic) && decision(other).match_kind == "text_reference" {
-            let (lexical, structure, _) = e.lexical_or_structure(&query_words);
-            if lexical || structure { Some(Tier::Text) } else { None }
+
+    // Sub-linear candidate set for V2/V3 profiled sources (avoid O(N) full-bank decisions).
+    let mut candidate_ids: HashSet<i64> = HashSet::new();
+    if v2_source {
+        candidate_ids.extend(hits.keys().copied());
+        candidate_ids.extend(feedback.keys().copied());
+        candidate_ids.extend(context.edges.keys().copied());
+        candidate_ids.extend(context.inferred_edges.keys().copied());
+        candidate_ids.extend(inspect.iter().copied());
+        let auto_models: HashSet<&str> = enrichment[&id]
+            .parts
+            .iter()
+            .filter_map(|pt| pt.model_id.as_deref().and_then(crate::retrieval::models::get))
+            .filter(|m| m.auto_pair_default && m.id != "composite_unassigned")
+            .map(|m| m.id.as_str())
+            .collect();
+        if !auto_models.is_empty() {
+            for (&other, cand) in enrichment {
+                if other != id
+                    && cand.semantic_version >= 2
+                    && cand.parts.iter().any(|pt| {
+                        pt.model_id
+                            .as_deref()
+                            .and_then(crate::retrieval::models::get)
+                            .is_some_and(|m| auto_models.contains(m.id.as_str()))
+                    })
+                {
+                    candidate_ids.insert(other);
+                }
+            }
+        }
+        candidate_ids.retain(|cid| profiles.contains_key(cid));
+    } else {
+        candidate_ids.extend(profiles.keys().copied());
+    }
+
+    let decisions: HashMap<_, _> = candidate_ids
+        .iter()
+        .map(|&other| {
+            let d = if context.quarantined.contains(&other) {
+                crate::geometry_evidence::Decision {
+                    eligible: false,
+                    conflict: true,
+                    reason: "题目检索描述待复核，暂停推荐".into(),
+                    original_scope: "整题".into(),
+                    candidate_scope: "整题".into(),
+                    match_kind: "insufficient".into(),
+                }
+            } else if let Some(d) = feedback
+                .get(&other)
+                .or_else(|| context.edges.get(&other))
+                .or_else(|| context.inferred_edges.get(&other))
+            {
+                d.clone()
+            } else {
+                context.fallback(id, other, &profiles[&id], &profiles[&other])
+            };
+            (other, d)
+        })
+        .collect();
+    let decision = |other: i64| decisions[&other].clone();
+    let edge_tier = |other: i64, d: &crate::geometry_evidence::Decision| -> &'static str {
+        if context.equivalent_edges.contains(&other) {
+            "equivalent"
+        } else if context.edges.contains_key(&other) {
+            if d.eligible { "variant" } else { "related" }
+        } else if context.inferred_equivalent.contains(&other) {
+            "inferred_equivalent"
+        } else if context.inferred_edges.contains_key(&other) {
+            "inferred_variant"
         } else {
-            t
+            "fallback"
+        }
+    };
+    let row = |other: i64, e: &Evidence, t: Option<Tier>, reprint: bool| {
+        let d = decision(other);
+        let et = edge_tier(other, &d);
+        let mut result = e.row(other, if d.eligible { t } else { None }, reprint);
+        result["match_kind"] = d.match_kind.into();
+        result["edge_tier"] = et.into();
+        result["original_scope"] = d.original_scope.into();
+        result["candidate_scope"] = d.candidate_scope.into();
+        if !d.reason.is_empty() {
+            result["recommendation_reason"] = d.reason.clone().into();
+            result["step"] = d.reason.into();
+        }
+        result["evidence"]["geometry_eligible"] = d.eligible.into();
+        result["evidence"]["geometry_conflict"] = d.conflict.into();
+        result
+    };
+
+    let semantic_pair = |other: i64| context.semantic_pair(id, other, false, true).is_some();
+    let explicitly_supported = |other: i64| {
+        geometry
+            || semantic_pair(other)
+            || feedback.get(&other).is_some_and(|d| d.eligible)
+            || context.edges.get(&other).is_some_and(|d| d.eligible)
+            || context.inferred_edges.get(&other).is_some_and(|d| d.eligible)
+    };
+    for &other in &candidate_ids {
+        if explicitly_supported(other) && decision(other).eligible {
+            hits.entry(other).or_default();
+        }
+    }
+    let tier = |other: i64, e: &Evidence| {
+        if explicitly_supported(other) && decision(other).eligible {
+            Some(Tier::Focused)
+        } else {
+            let t = e.tier(&query_words);
+            if v2_source && t == Some(Tier::Topic) && decision(other).match_kind == "text_reference" {
+                let (lexical, structure, _) = e.lexical_or_structure(&query_words);
+                if lexical || structure {
+                    Some(Tier::Text)
+                } else {
+                    None
+                }
+            } else {
+                t
+            }
         }
     };
     let is_reprint =
@@ -425,7 +452,7 @@ pub(crate) fn rank_with_context(db: &Connection, id:i64, limit:usize, inspect:&[
     for &other in inspect {
         if docs.contains_key(&other) {
             let e = hits.entry(other).or_default();
-            pairs.insert(other, row(other,e,tier(other,e),is_reprint(other)));
+            pairs.insert(other, row(other, e, tier(other, e), is_reprint(other)));
         }
     }
     let mut ranked = Vec::new();
@@ -433,16 +460,32 @@ pub(crate) fn rank_with_context(db: &Connection, id:i64, limit:usize, inspect:&[
         if other == id || original.material || docs[&other].material || is_reprint(other) {
             continue;
         }
-        if !decision(other).eligible { continue; }
-        if let Some(t) = tier(other,e) {
+        if !decisions.contains_key(&other) || !decision(other).eligible {
+            continue;
+        }
+        if let Some(t) = tier(other, e) {
             ranked.push((t, e.score(t), other));
         }
     }
     ranked.sort_unstable_by(|a, b| {
-        {
-                let priority=|id| if feedback.contains_key(&id){0}else if context.equivalent_edges.contains(&id){1}else if context.edges.contains_key(&id){2}else{3};
-                priority(a.2).cmp(&priority(b.2))
-            }.then(a.0.cmp(&b.0))
+        let priority = |qid| {
+            if feedback.contains_key(&qid) {
+                0
+            } else if context.equivalent_edges.contains(&qid) {
+                1
+            } else if context.edges.contains_key(&qid) {
+                2
+            } else if context.inferred_equivalent.contains(&qid) {
+                3
+            } else if context.inferred_edges.contains_key(&qid) {
+                4
+            } else {
+                5
+            }
+        };
+        priority(a.2)
+            .cmp(&priority(b.2))
+            .then(a.0.cmp(&b.0))
             .then_with(|| b.1.total_cmp(&a.1))
             .then(a.2.cmp(&b.2))
     });

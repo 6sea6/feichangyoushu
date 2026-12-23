@@ -331,12 +331,21 @@ export function RecommendationFeedbackButtons({
   );
 }
 
-export function RelatedPractice({ id, onOpen }: { id: number; onOpen: (id: number) => void }) {
+export function RelatedPractice({
+  id,
+  onOpen,
+  references,
+}: {
+  id: number;
+  onOpen: (id: number) => void;
+  references?: Question[];
+}) {
   const [open, setOpen] = useState(false);
-  const [items, setItems] = useState<Question[] | null>(null);
+  const [fetched, setFetched] = useState<Question[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const supplied = references !== undefined;
 
   useEffect(
     () =>
@@ -348,15 +357,18 @@ export function RelatedPractice({ id, onOpen }: { id: number; onOpen: (id: numbe
   );
 
   useEffect(() => {
-    setItems(null);
+    setFetched(null);
     setError("");
-    if (!open) return;
+    if (!open || supplied) {
+      setLoading(false);
+      return;
+    }
     const controller = new AbortController();
     setLoading(true);
     commands.recommendations_list({ questionId: id, limit: 12 }, controller.signal).then(
       (r) => {
         if (!controller.signal.aborted) {
-          setItems(r.references || []);
+          setFetched(r.references || []);
           setLoading(false);
         }
       },
@@ -368,7 +380,9 @@ export function RelatedPractice({ id, onOpen }: { id: number; onOpen: (id: numbe
       },
     );
     return () => controller.abort();
-  }, [id, open, refresh]);
+  }, [id, open, refresh, supplied]);
+
+  const items = supplied ? references : fetched;
 
   return (
     <details

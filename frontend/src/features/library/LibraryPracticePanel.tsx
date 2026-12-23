@@ -25,15 +25,22 @@ export function LibraryPracticePanel({ questionId, store, refresh, selected, app
   const original = questions[questionId];
   const [group, setGroup] = useState("全部");
   const [items, setItems] = useState<Question[] | null>(null);
+  const [references, setReferences] = useState<Question[] | undefined>(undefined);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
     setItems(null);
+    setReferences(undefined);
     setError("");
     commands.recommendations_list({ questionId, limit: 12 }, controller.signal).then(
-      result => { if (!controller.signal.aborted) setItems(result.items); },
+      result => {
+        if (!controller.signal.aborted) {
+          setItems(result.items);
+          setReferences(result.references || []);
+        }
+      },
       reason => { if (!controller.signal.aborted) setError(reason.message); },
     );
     return () => controller.abort();
@@ -70,7 +77,7 @@ export function LibraryPracticePanel({ questionId, store, refresh, selected, app
             </div>
           </article>
         ))}
-        <RelatedPractice id={questionId} onOpen={onEdit} />
+        <RelatedPractice id={questionId} onOpen={onEdit} references={references} />
         <CurriculumBrowse
           id={questionId}
           onOpen={onEdit}

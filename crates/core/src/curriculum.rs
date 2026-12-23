@@ -264,6 +264,9 @@ fn normalize_title(s: &str) -> String {
         .filter(|c| !c.is_whitespace() && !matches!(c, '：' | ':' | '·' | '（' | '）' | '(' | ')'))
         .collect()
 }
+pub(crate) fn automatic_nodes(q: &Value) -> (Vec<String>, &'static str) {
+    automatic(q)
+}
 fn automatic(q: &Value) -> (Vec<String>, &'static str) {
     let lesson = q["lesson"].as_str().unwrap_or("");
     let title = normalize_title(lesson);
@@ -321,23 +324,34 @@ fn retrieval_v2_nodes(db: &Connection, source_key: &str) -> Result<Vec<String>, 
     let state = stored["state"].as_str().unwrap_or("");
     let profile = &stored["profile"];
     let status = profile["status"].as_str().unwrap_or("");
-    if state == "abstained" || status == "abstained" {
+    if state != "usable" || status != "usable" {
         return Ok(vec![]);
     }
-    let Some(nodes) = profile["curriculum_nodes"].as_array() else {
-        return Ok(vec![]);
-    };
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    for id in nodes.iter().filter_map(Value::as_str) {
-        if !seen.insert(id) {
-            continue;
+    let mut push_node = |id: &str| {
+        if !seen.insert(id.to_owned()) {
+            return;
         }
         if seed()
             .iter()
             .any(|n| n.id == id && !matches!(n.kind.as_str(), "edition" | "volume"))
         {
             out.push(id.to_owned());
+        }
+    };
+    if let Some(nodes) = profile["curriculum_nodes"].as_array() {
+        for id in nodes.iter().filter_map(Value::as_str) {
+            push_node(id);
+        }
+    }
+    if let Some(parts) = profile["parts"].as_array() {
+        for part in parts {
+            if let Some(pnodes) = part["part_curriculum_nodes"].as_array() {
+                for id in pnodes.iter().filter_map(Value::as_str) {
+                    push_node(id);
+                }
+            }
         }
     }
     Ok(out)
@@ -352,7 +366,12 @@ pub(crate) fn effective(db: &Connection, q: &Value) -> Result<Value, CoreError> 
     let (base, base_origin) = if let Some(ids) = inherited {
         (ids.clone(), "lesson_confirmed")
     } else if !auto.is_empty() && origin != "chapter_range" {
-        (auto, origin)
+        let v2 = retrieval_v2_nodes(db, source)?;
+        if crate::retrieval::features::curriculum_index().refines(&v2, &auto) {
+            (v2, "retrieval_v2")
+        } else {
+            (auto, origin)
+        }
     } else {
         let v2 = retrieval_v2_nodes(db, source)?;
         if !v2.is_empty() {

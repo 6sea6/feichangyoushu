@@ -82,9 +82,10 @@ def write(path, value):
     tmp.replace(path)
 
 
-def payload(entries, edges=False):
+def payload(entries, edges=False, version=None):
+    default_ver = 1 if edges else 2
     return dict(format="math-bank-edges" if edges else "math-bank-retrieval",
-                version=1 if edges else 2, entries=entries)
+                version=default_ver if version is None else int(version), entries=entries)
 
 
 def digest(path):

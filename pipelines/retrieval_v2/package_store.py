@@ -566,6 +566,41 @@ def resolve_exe(
     }
 
 
+def ensure_clone_projection_current(
+    *,
+    ws: Path,
+    exe: Path,
+    tmp_dir: Path,
+    expected_run_id: str | None = None,
+) -> bool:
+    """Upgrade rebuildable SQLite projection/edges schema on a marked writable clone W if EXE requires a newer version.
+
+    Never mutates base_data_dir or frozen B0. Uses a 0-entry `edges-import` (`Workspace::open`) followed by
+    `checkpoint(ws)` so subsequent `ReadOnlySnapshot` commands (`validate`, `edges-validate`, `candidates`,
+    `preclassify`, `audit-graph`, `inspect-snapshot`) succeed on clones taken from older-projection DBs.
+    """
+    ws = Path(ws).resolve()
+    exe = Path(exe).resolve()
+    assert_marked_writable_ws(ws, expected_run_id=expected_run_id)
+    with tempfile.TemporaryDirectory(dir=tmp_dir) as stage:
+        empty_edges = Path(stage) / "empty_edges.json"
+        write(empty_edges, payload([], edges=True))
+        try:
+            native("edges-validate", ws, "--sidecar", empty_edges, exe=exe, tmp_dir=tmp_dir)
+            return False
+        except ValueError as exc:
+            msg = str(exc)
+            if not any(tok in msg for tok in ("投影版本过旧", "投影版本", "升级", "schema")):
+                raise
+        # Open via Workspace::open with a 0-entry edges-import (0 data mutations; rebuilds projections cleanly).
+        native("edges-import", ws, "--sidecar", empty_edges, exe=exe, tmp_dir=tmp_dir)
+        checkpoint(ws)
+        edge_rep = native("edges-validate", ws, "--sidecar", empty_edges, exe=exe, tmp_dir=tmp_dir)
+        if edge_rep.get("valid") is not True or edge_rep.get("source_checked") is not True:
+            raise StoreError(f"Clone projection upgrade failed post-check: {edge_rep}", exit_code=3)
+        return True
+
+
 def probe_exe_capabilities(
     *,
     exe: Path,
@@ -923,12 +958,16 @@ def read_curriculum_nodes_from_ws(ws: Path) -> dict[str, Any]:
         )
 
     raw_bytes = json.dumps(nodes, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    kind_by_id = {n["id"]: str(n.get("kind") or "") for n in nodes}
+    teachable_ids = [nid for nid in valid_ids if kind_by_id.get(nid) not in ("edition", "volume")]
     return {
         "count": len(nodes),
         "db_only_ids": sorted(set(db_nodes.keys()) - set(seed_by_id.keys())),
         "seed_only_ids": sorted(set(seed_by_id.keys()) - set(db_nodes.keys())),
         "nodes_sha256": hashlib.sha256(raw_bytes).hexdigest(),
         "valid_ids": valid_ids,
+        "teachable_ids": teachable_ids,
+        "kind_by_id": kind_by_id,
         "nodes": nodes,
         "hierarchy": hierarchy,
     }
@@ -1052,6 +1091,128 @@ def run_candidates_full(
     return doc
 
 
+def run_candidates_v3(
+    *,
+    ws: Path,
+    dest: Path,
+    exe: Path,
+    tmp_dir: Path,
+    top_k: int = 12,
+    ids: list[int] | None = None,
+    cluster_aware: bool = True,
+    exclude_judged: bool = True,
+    per_part: bool = True,
+) -> dict[str, Any]:
+    """Run upgraded V3 `retrieval candidates --cluster-aware --exclude-judged --per-part` (V3_CONTRACT Section 5.2)."""
+    extra: list[str] = ["--top-k", str(top_k)]
+    if ids:
+        extra.extend(["--ids", ",".join(map(str, ids))])
+    if cluster_aware:
+        extra.append("--cluster-aware")
+    if exclude_judged:
+        extra.append("--exclude-judged")
+    if per_part:
+        extra.append("--per-part")
+    doc = native_file("candidates", ws, dest, *extra, exe=exe, tmp_dir=tmp_dir)
+    if doc.get("format") != "math-bank-candidates":
+        raise StoreError(f"Unexpected V3 candidates output format: {doc.get('format')}", exit_code=1)
+    return doc
+
+
+def run_preclassify(
+    *,
+    ws: Path,
+    dest: Path,
+    exe: Path,
+    tmp_dir: Path,
+    ids: list[int] | None = None,
+    budget_units: int = UTF16_CMD_BUDGET,
+) -> dict[str, Any]:
+    """Run Rust `retrieval preclassify` (V3_CONTRACT Section 5.1) with UTF-16 chunking when ids are large."""
+    ws = Path(ws).resolve()
+    exe = Path(exe).resolve()
+    dest = Path(dest).resolve()
+    if ids is not None and not ids:
+        empty = {"format": "math-bank-preclassify", "version": 1, "catalogue_version": 2, "items": []}
+        write(dest, empty)
+        return empty
+    if not ids:
+        doc = native_file("preclassify", ws, dest, exe=exe, tmp_dir=tmp_dir)
+        if doc.get("format") != "math-bank-preclassify":
+            raise StoreError(f"Unexpected preclassify output format: {doc.get('format')}", exit_code=1)
+        return doc
+
+    merged_items: list[dict[str, Any]] = []
+    meta_doc: dict[str, Any] = {}
+    with tempfile.TemporaryDirectory(dir=tmp_dir) as stage:
+        stage_dir = Path(stage)
+        sample_out = str(stage_dir / "pre_chunk_9999.json")
+        chunks = chunk_ids_for_argv(
+            ids,
+            prefix_argv=[str(exe), "retrieval", "preclassify", "--data-dir", str(ws)],
+            suffix_argv=["--output", sample_out],
+            budget_units=budget_units,
+            max_per_chunk=EXPORT_MAX_IDS_PER_CHUNK,
+        )
+        for idx, chunk in enumerate(chunks, 1):
+            out_file = stage_dir / f"pre_chunk_{idx:04d}.json"
+            part = native_file(
+                "preclassify",
+                ws,
+                out_file,
+                "--ids",
+                ",".join(map(str, chunk)),
+                exe=exe,
+                tmp_dir=tmp_dir,
+            )
+            if part.get("format") != "math-bank-preclassify":
+                raise StoreError(f"Unexpected preclassify chunk format: {part.get('format')}", exit_code=1)
+            if not meta_doc:
+                meta_doc = {k: v for k, v in part.items() if k != "items"}
+            merged_items.extend(part.get("items") or [])
+    final_doc = {**meta_doc, "items": merged_items}
+    write(dest, final_doc)
+    return final_doc
+
+
+def run_audit_graph(
+    *,
+    ws: Path,
+    dest: Path,
+    exe: Path,
+    tmp_dir: Path,
+) -> dict[str, Any]:
+    """Run Rust `retrieval audit-graph` (V3_CONTRACT Section 5.3)."""
+    doc = native_file("audit-graph", ws, dest, exe=exe, tmp_dir=tmp_dir)
+    if doc.get("format") != "math-bank-graph-audit":
+        raise StoreError(f"Unexpected audit-graph output format: {doc.get('format')}", exit_code=1)
+    return doc
+
+
+def detect_v3_cli_capabilities(exe: Path) -> dict[str, bool]:
+    """Probe whether `feichang-math.exe` recognizes V3 retrieval subcommands & flags without relying on `--help`.
+
+    Rust `retrieval_cli.rs` validates subcommand & CLI flags before checking `--data-dir`:
+    recognized V3 invocations fail with `缺少--data-dir`, whereas unsupported ones fail with
+    `未知retrieval子命令` or `不支持或重复的CLI参数`.
+    """
+    caps = {"preclassify": False, "audit_graph": False, "cluster_aware_candidates": False}
+    exe_str = str(Path(exe).resolve())
+
+    def _recognized(args: list[str]) -> bool:
+        try:
+            res = subprocess.run([exe_str, "retrieval", *args], capture_output=True, text=True, encoding="utf-8")
+            msg = (res.stdout or "") + "\n" + (res.stderr or "")
+            return ("缺少--data-dir" in msg) and ("未知retrieval子命令" not in msg) and ("不支持或重复的CLI参数" not in msg)
+        except Exception:
+            return False
+
+    caps["preclassify"] = _recognized(["preclassify"])
+    caps["audit_graph"] = _recognized(["audit-graph"])
+    caps["cluster_aware_candidates"] = _recognized(["candidates", "--cluster-aware", "--exclude-judged", "--per-part"])
+    return caps
+
+
 def strict_validate_sidecar(
     *,
     ws: Path,
@@ -1105,6 +1266,20 @@ def import_profiles_twice(
     return [first, second]
 
 
+def _canon_edge_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Normalize optional Rust Edge serde defaults (`directed=false`, empty/None `origin`/`inferred_from`) for round-trip equality."""
+    out = dict(row)
+    if bool(out.get("directed", False)):
+        out["directed"] = True
+    else:
+        out.pop("directed", None)
+    if not out.get("origin"):
+        out.pop("origin", None)
+    if not out.get("inferred_from"):
+        out.pop("inferred_from", None)
+    return out
+
+
 def import_edges_twice_and_verify(
     *,
     ws: Path,
@@ -1138,11 +1313,13 @@ def import_edges_twice_and_verify(
     if val.get("valid") is not True or val.get("source_checked") is not True:
         raise StoreError(f"edges-validate failed: {val}", exit_code=2)
 
-    expected_after = dict(pre_edges_by_k)
-    expected_after.update(delta_by_k)
+    pre_canon = {k: _canon_edge_row(v) for k, v in pre_edges_by_k.items()}
+    delta_canon = {k: _canon_edge_row(v) for k, v in delta_by_k.items()}
+    expected_after = dict(pre_canon)
+    expected_after.update(delta_canon)
 
     expected_first_applied = sum(
-        1 for k, e in delta_by_k.items() if k not in pre_edges_by_k or pre_edges_by_k[k] != e
+        1 for k, e in delta_canon.items() if k not in pre_canon or pre_canon[k] != e
     )
 
     first = native("edges-import", ws, "--sidecar", sidecar_path, exe=exe, tmp_dir=tmp_dir)
@@ -1164,10 +1341,17 @@ def import_edges_twice_and_verify(
             f"Second edges-import was not idempotent: first={first} second={second}",
             exit_code=1,
         )
-    if e1 != expected_after or e2 != expected_after:
+    e1_canon = {k: _canon_edge_row(v) for k, v in e1.items()}
+    e2_canon = {k: _canon_edge_row(v) for k, v in e2.items()}
+    if e1_canon != expected_after or e2_canon != expected_after:
+        diff_keys = [
+            k for k in sorted(set(e1_canon) | set(expected_after))
+            if e1_canon.get(k) != expected_after.get(k)
+        ][:5]
         raise StoreError(
             f"Semantic round-trip mismatch after edges-import: E0={len(pre_edges_by_k)} "
-            f"delta={len(delta_by_k)} E1={len(e1)} E2={len(e2)} expected={len(expected_after)}",
+            f"delta={len(delta_by_k)} E1={len(e1)} E2={len(e2)} expected={len(expected_after)} "
+            f"sample_diff_keys={diff_keys}",
             exit_code=1,
         )
 

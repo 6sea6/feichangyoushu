@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, ListChecks } from "lucide-react";
 import type { Question } from "./types";
@@ -155,7 +155,9 @@ export function ListInput({
       .map((v) => v.trim())
       .filter(Boolean);
   const [text, setText] = useState(() => values.join("，"));
+  const composingRef = useRef(false);
   useEffect(() => {
+    if (composingRef.current) return;
     setText((current) =>
       parse(current).join("\u0000") === values.join("\u0000") ? current : values.join("，"),
     );
@@ -163,9 +165,19 @@ export function ListInput({
   return (
     <input
       value={text}
+      onCompositionStart={() => {
+        composingRef.current = true;
+      }}
+      onCompositionEnd={(e) => {
+        composingRef.current = false;
+        const next = e.currentTarget.value;
+        setText(next);
+        onChange(parse(next));
+      }}
       onChange={(e) => {
-        setText(e.target.value);
-        onChange(parse(e.target.value));
+        const next = e.target.value;
+        setText(next);
+        if (!composingRef.current) onChange(parse(next));
       }}
       onBlur={() => setText(values.join("，"))}
     />

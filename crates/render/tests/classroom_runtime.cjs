@@ -56,6 +56,31 @@ function scene(count,lines,id,manual=false){
  await setup(2,5,'moved');
  const moved=await page.evaluate(()=>{const s=document.querySelector('.slide'),g=s.querySelector('.figure-group');g.dataset.autoPositioned='1';g.dataset.autoLastLeft='0';g.dataset.autoLastTop='350';g.dataset.autoLastWidth='320';const before=g.getAttribute('style');MathBankLayout.position(s,true);return {same:g.getAttribute('style')===before,compact:s.classList.contains('auto-compact-figure-text')}});
  assert.equal(moved.same,true);assert.equal(moved.compact,false);
+ // Card-directory layout diagnostics: pass on dynamic 4x5 & 5x7 2-line & 3-digit numbers, catch overflow/wrap/touch/bounds.
+ const cardScene=(gridStyle,cards,groupAttr='')=>`<!DOCTYPE html>${style}<div id="viewport"><div id="deck" style="left:0;top:0;transform:none"><section id="dir-syn" class="slide directory card-directory active"${groupAttr}><div class="dir-head"><h1>合成目录</h1></div><div class="card-grid"${gridStyle?` style="${gridStyle}"`:''}>${cards.map(([no,t])=>`<button class="card" data-jump="x"><div class="card-no">${no}</div><div class="card-title">${t}</div></button>`).join('')}</div></section></div></div><div id="toolbar" style="width:1160px;height:70px"><button>工具栏</button></div>`;
+ const dirResults=[];
+ for(const [name,gridStyle,cards,groupAttr] of [
+  ['4x5_17','--card-cols:4;--card-height:98px;--card-gap-y:12px;--card-gap-x:16px;--card-pad-y:8px;--card-pad-x:14px;--card-gap:10px;--card-font:30px;--card-no-font:26px;--card-no-width:36px',Array.from({length:17},(_,i)=>[String(i+1).padStart(2,'0'),`第${i+1}周周末作业`]),' data-group-id="weekend-homework"'],
+  ['5x7_35_two_line','--card-cols:5;--card-height:72px;--card-gap-y:8px;--card-gap-x:14px;--card-pad-y:4px;--card-pad-x:11px;--card-gap:8px;--card-font:24px;--card-no-font:22px;--card-no-width:44px',Array.from({length:35},(_,i)=>[String(i+66),`第十四章整式乘法专题${i+1}`]),''],
+ ]){
+  await page.setContent(cardScene(gridStyle,cards,groupAttr));
+  await page.evaluate(policy=>globalThis.MathBankOptionPolicy=policy,require(path.join(resources,'option_policy.json')));
+  await page.addScriptTag({path:path.join(resources,'layout.js')});
+  await page.evaluate(async()=>{await document.fonts.ready;});
+  const diag=await page.evaluate(()=>MathBankLayout.inspect(document.querySelector('.slide')));
+  assert.equal(diag.passed,true,name+': '+JSON.stringify(diag.issues));
+  dirResults.push({name,passed:diag.passed});
+ }
+ // Negative diagnostic checks: overflow, out-of-bounds, and small touch target must fail.
+ await page.setContent(cardScene('--card-cols:5;--card-height:36px;--card-gap-y:8px;--card-gap-x:14px;--card-pad-y:8px;--card-pad-x:11px;--card-gap:8px;--card-font:30px;--card-no-font:28px;--card-no-width:30px',[['100','超长标题溢出测试内容超长标题溢出测试内容']]));
+ await page.evaluate(policy=>globalThis.MathBankOptionPolicy=policy,require(path.join(resources,'option_policy.json')));
+ await page.addScriptTag({path:path.join(resources,'layout.js')});
+ await page.evaluate(async()=>{await document.fonts.ready;});
+ const badDir=await page.evaluate(()=>MathBankLayout.inspect(document.querySelector('.slide')));
+ assert.equal(badDir.passed,false,'Overflowing/tiny card must fail inspect');
+ const badReasons=new Set(badDir.issues.map(i=>i.reason));
+ assert.ok(badReasons.has('card_touch_target_too_small'),JSON.stringify(badDir.issues));
+ assert.ok(badReasons.has('card_text_outside_button')||badReasons.has('card_item_overflow'),JSON.stringify(badDir.issues));
  await context.close();
  // Save a real exported page with an original, a copy and a legacy missing copy.
  const original=await browser.newContext({viewport:{width:1366,height:768},acceptDownloads:true}),p=await original.newPage();
@@ -85,5 +110,5 @@ function scene(count,lines,id,manual=false){
  await fresh.close();await original.close();await browser.close();assert.deepEqual(errors,[]);
  const resolved=fs.realpathSync(dir),tempRoot=fs.realpathSync(require('node:os').tmpdir());
  assert.equal(path.dirname(resolved),tempRoot);assert.ok(path.basename(resolved).startsWith('math-classroom-runtime-'));
- fs.rmSync(resolved,{recursive:true,force:true});console.log(JSON.stringify({captions,geometry,rollback:true,manual_geometry:true,moved_geometry:true,original_and_copy_reopened:true,missing_legacy_copy_skipped:true}));
+ fs.rmSync(resolved,{recursive:true,force:true});console.log(JSON.stringify({captions,geometry,dirResults,badReasons:[...badReasons],rollback:true,manual_geometry:true,moved_geometry:true,original_and_copy_reopened:true,missing_legacy_copy_skipped:true}));
 })().catch(e=>{console.error(e);process.exit(1)});

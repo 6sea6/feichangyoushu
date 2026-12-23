@@ -25,21 +25,38 @@ from math_text import html_to_readable
 from prepare_package_batch import (
     balanced_chunks,
     extract_ordered_page_assets,
+    pack_balanced_constrained,
     pack_labeled_pngs_for_job,
     render_approved_assets_to_png,
     sanitize_image_label,
 )
 from scopes import native_original_scopes
+from symbolic_compare import (
+    compare_symbolic_unordered_sets,
+    extract_terminal_conclusion,
+    parse_symbolic_math_branches,
+    split_html_by_numbered_scopes,
+)
 from web_runner import MAX_ATTACHMENTS, TransportJob
 
-RULES_VERSION = "package_v2_2026_12_17_r3"
+RULES_VERSION = "package_v3_2026_12_21_r1"
 MODELS_SEED_PATH = PROJECT / "content/retrieval.models.seed.json"
 ANCHORS_SEED_PATH = PROJECT / "content/retrieval.anchors.seed.json"
+SCHEMA_PATH = PROJECT / "content/retrieval.schema.json"
 ANSWER_RULES_PATH = PIPE / "ANSWER_RULES_V2.md"
 SKILL_RETRIEVAL_DOC = Path("D:/agent/skills/create-math-data-package/references/retrieval.md")
 
-VALID_DOMAINS = frozenset({"geometry", "algebra", "mixed"})
+VALID_DOMAINS = frozenset({"geometry", "algebra", "statistics", "mixed"})
 VALID_STATUSES = frozenset({"usable", "needs_review", "abstained"})
+VALID_ATTRIBUTION_SOURCES = frozenset({"local_rule", "llm_inline", "llm_audit", "manual"})
+PROOF_OR_DRAW_CUE_RE = re.compile(
+    r"证明|求证|说明理由|为什么|画(?:出|图|一个)|作图|尺规作图|补全|猜想|探究|说明.*关系|判断.*并说明|略",
+    re.S,
+)
+VOLUME_ORDER_LIST = ("7a", "7b", "8a", "8b", "9a", "9b")
+_NODE_VOL_RE = re.compile(r"^pep:(7a|7b|8a|8b|9a|9b):")
+_NODE_CH_RE = re.compile(r":(?:ch)?([1-9]|[12][0-9]|3[0-4])(?:\b|\.)")
+DEFAULT_AUDIT_TEXT_BATCH_SIZE = 24
 VALID_GOALS = frozenset(
     {
         "min_path",
@@ -136,9 +153,123 @@ def canonical_json_sha256(obj: Any) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def load_models_seed_doc() -> dict[str, Any]:
+    return read(MODELS_SEED_PATH)
+
+
 def load_models_catalogue() -> dict[str, dict[str, Any]]:
-    doc = read(MODELS_SEED_PATH)
+    doc = load_models_seed_doc()
     return {m["id"]: m for m in doc["models"]}
+
+
+def load_legacy_model_alias_map(models: dict[str, dict[str, Any]] | None = None) -> dict[str, str]:
+    cat = models if models is not None else load_models_catalogue()
+    aliases: dict[str, str] = {}
+    for mid, m in cat.items():
+        for la in m.get("legacy_aliases") or []:
+            las = str(la).strip()
+            if las and las not in cat:
+                aliases[las] = mid
+    return aliases
+
+
+def resolve_model_entry(
+    model_id: str,
+    models: dict[str, dict[str, Any]],
+    *,
+    allow_legacy_alias: bool = True,
+) -> tuple[str, dict[str, Any]] | None:
+    mid = str(model_id or "").strip()
+    if mid in models:
+        return mid, models[mid]
+    if allow_legacy_alias:
+        amap = load_legacy_model_alias_map(models)
+        if mid in amap:
+            target = amap[mid]
+            return target, models[target]
+    return None
+
+
+def load_goal_aliases() -> dict[str, str]:
+    doc = load_models_seed_doc()
+    aliases = dict(doc.get("goal_aliases") or {})
+    if not aliases:
+        aliases = {
+            "find_length": "length",
+            "find_angle": "angle",
+            "find_area": "area",
+            "find_perimeter": "perimeter",
+            "find_coordinate": "coordinate",
+            "max": "extremum",
+            "maximize": "extremum",
+            "min": "extremum",
+            "minimize": "extremum",
+            "min_area": "extremum",
+            "min_perimeter": "extremum",
+            "factor_identity": "factor",
+        }
+    return aliases
+
+
+def normalize_goal(goal: str | None) -> str:
+    g = str(goal or "").strip()
+    return load_goal_aliases().get(g, g)
+
+
+def model_label_zh(m: dict[str, Any]) -> str:
+    return str(m.get("label_zh") or m.get("label") or m.get("id") or "")
+
+
+def load_valid_taxonomy_intents(models: dict[str, dict[str, Any]] | None = None) -> set[str]:
+    doc = load_models_seed_doc()
+    intents = set(VALID_TAXONOMY_INTENTS)
+    for ti in doc.get("taxonomy_intents") or []:
+        s = str(ti).strip()
+        if s:
+            intents.add(s)
+    cat = models if models is not None else {m["id"]: m for m in doc["models"]}
+    for m in cat.values():
+        for ti in m.get("default_taxonomy_intents") or []:
+            s = str(ti).strip()
+            if s:
+                intents.add(s)
+    return intents
+
+
+def load_valid_goals(models: dict[str, dict[str, Any]] | None = None, *, canonical_only: bool = False) -> set[str]:
+    doc = load_models_seed_doc()
+    canon = {str(g).strip() for g in (doc.get("canonical_goals") or []) if str(g).strip()}
+    if canonical_only and canon:
+        return canon
+    goals = set(VALID_GOALS) | canon | set((doc.get("goal_aliases") or {}).keys())
+    cat = models if models is not None else {m["id"]: m for m in doc["models"]}
+    for m in cat.values():
+        for g in m.get("allowed_goals") or []:
+            s = str(g).strip()
+            if s:
+                goals.add(s)
+    return goals
+
+
+def load_valid_technique_tags() -> set[str]:
+    doc = load_models_seed_doc()
+    tags = {str(t).strip() for t in (doc.get("technique_tags") or []) if str(t).strip()}
+    if tags:
+        return tags
+    if SCHEMA_PATH.is_file():
+        try:
+            schema = read(SCHEMA_PATH)
+            for t in (
+                ((schema.get("definitions") or {}).get("technique_tag") or {}).get("enum")
+                or ((schema.get("$defs") or {}).get("technique_tag") or {}).get("enum")
+                or []
+            ):
+                s = str(t).strip()
+                if s:
+                    tags.add(s)
+        except Exception:
+            pass
+    return tags
 
 
 def load_anchors_catalogue() -> dict[str, dict[str, Any]]:
@@ -175,7 +306,11 @@ def run_preflight_audit(selected_items: list[dict[str, Any]], exp_by_id: dict[in
     }
 
 
-def build_combined_answer_rules_doc(dest: Path) -> dict[str, str]:
+def build_combined_answer_rules_doc(
+    dest: Path,
+    *,
+    inline_catalog_text: str | None = None,
+) -> dict[str, str]:
     """Write a single clean versioned rules + 8-category examples attachment for solve batches."""
     parts = [
         f"# 数学课程包答案编写规范（规则版本：{RULES_VERSION}）",
@@ -196,6 +331,18 @@ def build_combined_answer_rules_doc(dest: Path) -> dict[str, str]:
         if idx != -1:
             end = skill_txt.find("## 推荐边制作", idx)
             parts.append("\n---\n" + (skill_txt[idx:end] if end != -1 else skill_txt[idx:]))
+    if inline_catalog_text:
+        parts.extend(
+            [
+                "\n---\n",
+                "## 附：随手归属微词表（可选字段 `draft_attribution`，零额外请求）",
+                "请在每道题的 `answers[]` 对象中同步附加 `draft_attribution`：",
+                '```json\n{"domain":"geometry|algebra|statistics|mixed","curriculum_nodes":["pep:..."],"parts":[{"scope":"整题","goal":"...","model_id":"...","secondary_models":[],"technique_tags":[],"solution_summary":"15-80字核心路线","anchors":[],"taxonomy_intents":[]}]}\n```',
+                "所有 `curriculum_nodes`、`model_id`、`goal`、`taxonomy_intents` 必须严格来自下方微词表；不要在 `draft_attribution` 中写 `status` 或 `reasons`。",
+                "",
+                inline_catalog_text,
+            ]
+        )
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     text = "\n".join(parts)
@@ -207,17 +354,34 @@ def build_solve_jobs(
     *,
     work_dir: Path,
     model: str = "gemini-neon-task",
+    curriculum_info: dict[str, Any] | None = None,
+    include_draft_attribution: bool = False,
 ) -> list[TransportJob]:
     """Construct strict blind-solve TransportJobs from prepare_package_batch manifest (zero private leaks)."""
     work_dir = Path(work_dir).resolve()
     manifest = read(work_dir / "batches/manifest.json")
-    rules_file = build_combined_answer_rules_doc(work_dir / "public/rules/answer_rules_combined.md")
+    inline_cat_text: str | None = None
+    if include_draft_attribution and curriculum_info is not None:
+        all_qs = [q for b in manifest for q in (b.get("questions") or [])]
+        inline_cat_text = render_scoped_classify_catalog_text(
+            curriculum_info=curriculum_info,
+            items=all_qs,
+        )
+    rules_file = build_combined_answer_rules_doc(
+        work_dir / "public/rules/answer_rules_combined.md",
+        inline_catalog_text=inline_cat_text,
+    )
     jobs: list[TransportJob] = []
     for batch in manifest:
         bid = batch["batch_id"]
         files = [rules_file, *batch["upload_files"]]
         if len(files) > MAX_ATTACHMENTS:
             raise ValueError(f"Solve batch {bid} exceeds {MAX_ATTACHMENTS} attachments ({len(files)})")
+        inline_attr_line = (
+            "\n9. 同步按附件末尾《随手归属微词表》为每题填写 `draft_attribution`（含 `domain`、`curriculum_nodes`、逐分问 `parts[]` 与 `taxonomy_intents`），节点与模型须精确命中词表；仍严禁输出 `origin/verification/status/provenance/reasons`。"
+            if inline_cat_text
+            else ""
+        )
         prompt = (
             f"请根据附件《answer_rules_combined.md》和《questions.md》（批次 {bid}，共 {batch['count']} 题），"
             f"独立完成全部题目的标准教材体例解析并输出单个严格 JSON 代码块。\n"
@@ -230,6 +394,7 @@ def build_solve_jobs(
             f"6. 一题多解务必克制：仅当某题/小问确有难度与步骤量相近且不超纲的不同解法时才按需列出 2~3 种（不限于 2 种），用独立段落 `方法一：`、`方法二：`、`方法三：` 等区分，严禁为普通计算、常规证明、常规选择/填空题硬凑绕远或伪多解；单一最优解最简洁的题保持一种解法即可。\n"
             f"7. 凡作图题或几何题（含选择/填空/解答）解析中涉及添加辅助线，必须在对应位置放 `<!--TIKZ:<stem>-->` 并在 `figure_specs[]` 写齐 `qid/stem/slot/scope/kind/description/role/complexity`（组合图必填 `panel_grid`），严禁手写 `<svg>`；同一题不同辅助线解法须各自配独立槽位（如 `q<qid>_m1`、`q<qid>_m2`、`q<qid>_m3`），且 `scope` 严格取源题分问（`整题`/`第（N）问`，勿填 `方法一`）。\n"
             f"8. 为每题填写 `scope_conclusions` 和 `self_check`；禁止输出 `origin/verification/status/provenance/reasons`。"
+            f"{inline_attr_line}"
         )
         input_sha = canonical_json_sha256(
             {"stage": "solve", "batch_id": bid, "model": model, "prompt": prompt, "files": [f["sha256"] for f in files]}
@@ -243,7 +408,7 @@ def build_solve_jobs(
                 prompt=prompt,
                 files=files,
                 fresh_conversation=True,
-                metadata={"batch_id": bid, "qids": batch["qids"]},
+                metadata={"batch_id": bid, "qids": batch["qids"], "include_draft_attribution": bool(inline_cat_text)},
             )
         )
     return jobs
@@ -321,6 +486,7 @@ def freeze_blind_outputs(
             "self_check": a.get("self_check") or {},
             "soft_warnings": sw,
             "figure_stems": [f["stem"] for f in all_figures if f["source_key"] == sk],
+            **({"draft_attribution": a["draft_attribution"]} if a.get("draft_attribution") is not None else {}),
         }
 
     lock_doc = {
@@ -634,6 +800,48 @@ def _parse_blank_slot_set(slot_html: str) -> tuple[frozenset[tuple[Fraction, str
     return frozenset(vals), "ok"
 
 
+def _parse_blank_slot_symbolic_set(slot_html: str) -> tuple[list[tuple[Any, str]] | None, str]:
+    """Parse one blank slot into exact symbolic (ParsedMath, unit) branches (handling '或' and '±')."""
+    text_plain = html_to_readable(slot_html)
+    if CONDITIONAL_OR_RE.search(text_plain):
+        return None, "conditional_branch_text"
+    alts = [a.strip() for a in re.split(r"\s*或\s*", slot_html) if a.strip()]
+    if not alts:
+        return None, "empty_slot"
+    branches: list[tuple[Any, str]] = []
+    for alt in alts:
+        parsed = parse_symbolic_math_branches(
+            alt,
+            unit_canonical=UNIT_CANONICAL,
+            unit_keys_desc=UNIT_KEYS_DESC,
+        )
+        if not parsed:
+            return None, "unparseable_symbolic_atom"
+        branches.extend(parsed)
+    return branches, "ok"
+
+
+def _compare_single_math_conclusion(
+    *,
+    blind_text: str,
+    ref_text: str,
+    stem_text: str,
+) -> tuple[str, str, str]:
+    """Compare two single-scope terminal mathematical expressions via exact SymPy symbolic parser."""
+    if PROOF_OR_DRAW_CUE_RE.search(stem_text or "") or PROOF_OR_DRAW_CUE_RE.search(ref_text or ""):
+        return "uncertain", "local_symbolic_guard", "含证明/作图/说理关键词，转独立核对"
+    b_conc = extract_terminal_conclusion(blind_text)
+    r_conc = extract_terminal_conclusion(ref_text)
+    if not b_conc or not r_conc:
+        return "uncertain", "local_symbolic_guard", "缺少可解析的独立最终数学结论，转独立核对"
+    b_branches, b_err = _parse_blank_slot_symbolic_set(b_conc)
+    r_branches, r_err = _parse_blank_slot_symbolic_set(r_conc)
+    if b_branches is None or r_branches is None:
+        return "uncertain", "local_symbolic_guard", f"最终结论超出精确符号白名单（{b_err}/{r_err}），转独立核对"
+    verdict, basis = compare_symbolic_unordered_sets(b_branches, r_branches, stem_text=stem_text)
+    return verdict, "local_symbolic_sympy", basis
+
+
 def compare_question_reference(
     *,
     question_type: str,
@@ -643,28 +851,46 @@ def compare_question_reference(
     reference_answer_html: str,
     stem_blank_count: int | None = None,
 ) -> dict[str, Any]:
-    """Deterministic whitelist comparison for one question against its sealed reference answer.
+    """Deterministic exact comparison (rational whitelist + zero-eval SymPy symbolic) against sealed reference.
 
     Returns per-scope verdicts in {'agree', 'conflict', 'uncertain'} with explicit basis.
-    Never modifies blind_answer_html.
+    Never modifies blind_answer_html; strictly fails closed to 'uncertain' on proofs/prose/drawings/ambiguous forms.
     """
     ref = (reference_answer_html or "").strip()
     if not ref:
         return {"has_reference": False, "covered_scopes": [], "scope_verdicts": {}}
 
-    # Only whole-question deterministic whitelist for choice and fill-in-the-blank questions.
+    # Multi-part per-scope exact symbolic alignment (only when both sides cleanly align by numbered scopes).
     if scopes != ["整题"]:
+        blind_by_sc = split_html_by_numbered_scopes(blind_answer_html, scopes)
+        ref_by_sc = split_html_by_numbered_scopes(ref, scopes)
+        stem_by_sc = split_html_by_numbered_scopes(stem_text or "", scopes) or {}
+        if not blind_by_sc or not ref_by_sc:
+            return {
+                "has_reference": True,
+                "covered_scopes": list(scopes),
+                "scope_verdicts": {
+                    sc: {
+                        "verdict": "uncertain",
+                        "method": "local_whitelist",
+                        "basis": "多小问参考无法按精确分问号一一对齐，本机不自动签发，转独立核对",
+                    }
+                    for sc in scopes
+                },
+            }
+        scope_verdicts: dict[str, dict[str, Any]] = {}
+        for sc in scopes:
+            sc_stem = stem_by_sc.get(sc) or stem_text
+            verdict, method, basis = _compare_single_math_conclusion(
+                blind_text=blind_by_sc[sc],
+                ref_text=ref_by_sc[sc],
+                stem_text=sc_stem,
+            )
+            scope_verdicts[sc] = {"verdict": verdict, "method": method, "basis": basis}
         return {
             "has_reference": True,
             "covered_scopes": list(scopes),
-            "scope_verdicts": {
-                sc: {
-                    "verdict": "uncertain",
-                    "method": "local_whitelist",
-                    "basis": "多小问参考需按分问覆盖清单做独立核对，本机白名单不自动签发",
-                }
-                for sc in scopes
-            },
+            "scope_verdicts": scope_verdicts,
         }
 
     key_html, sol_html = split_answer_sections(blind_answer_html)
@@ -780,57 +1006,76 @@ def compare_question_reference(
             }
         parsed_blind = [_parse_blank_slot_set(s) for s in blind_slots]
         parsed_ref = [_parse_blank_slot_set(s) for s in ref_slots]
-        if any(v is None for v, _ in parsed_blind) or any(v is None for v, _ in parsed_ref):
-            return {
-                "has_reference": True,
-                "covered_scopes": ["整题"],
-                "scope_verdicts": {
-                    "整题": {
-                        "verdict": "uncertain",
-                        "method": "local_fill_whitelist",
-                        "basis": "含非精确有理数/代数式/根式或非常规单位，超出本机白名单，转独立核对",
-                    }
-                },
-            }
-        # Verify exact unit compatibility per slot before comparing values.
-        for (bs, _), (rs, _) in zip(parsed_blind, parsed_ref):
-            assert bs is not None and rs is not None
-            b_units = {u for _, u in bs}
-            r_units = {u for _, u in rs}
-            if b_units != r_units:
-                # One side missing unit while other has unit -> uncertain (don't falsely claim conflict if unit was printed in stem).
-                if "" in b_units or "" in r_units:
+        used_symbolic = False
+        for b_slot, r_slot, (bs, _), (rs, _) in zip(blind_slots, ref_slots, parsed_blind, parsed_ref):
+            if bs is not None and rs is not None:
+                b_units = {u for _, u in bs}
+                r_units = {u for _, u in rs}
+                if b_units != r_units:
+                    # One side missing unit while other has unit -> uncertain (don't falsely claim conflict if unit was printed in stem).
+                    if "" in b_units or "" in r_units:
+                        return {
+                            "has_reference": True,
+                            "covered_scopes": ["整题"],
+                            "scope_verdicts": {
+                                "整题": {
+                                    "verdict": "uncertain",
+                                    "method": "local_fill_whitelist",
+                                    "basis": f"一侧带单位一侧未带单位（{sorted(b_units)} vs {sorted(r_units)}），需核对题面预印单位",
+                                }
+                            },
+                        }
                     return {
                         "has_reference": True,
                         "covered_scopes": ["整题"],
                         "scope_verdicts": {
                             "整题": {
-                                "verdict": "uncertain",
+                                "verdict": "conflict",
                                 "method": "local_fill_whitelist",
-                                "basis": f"一侧带单位一侧未带单位（{sorted(b_units)} vs {sorted(r_units)}），需核对题面预印单位",
+                                "basis": f"单位不一致：{sorted(b_units)} vs {sorted(r_units)}",
                             }
                         },
                     }
+                if bs != rs:
+                    return {
+                        "has_reference": True,
+                        "covered_scopes": ["整题"],
+                        "scope_verdicts": {
+                            "整题": {
+                                "verdict": "conflict",
+                                "method": "local_fill_whitelist",
+                                "basis": f"精确有理数值不一致：{sorted(str(x) for x in bs)} vs {sorted(str(x) for x in rs)}",
+                            }
+                        },
+                    }
+                continue
+
+            # Exact SymPy symbolic fallback for algebraic/radical/coordinate/equation/inequality blanks.
+            used_symbolic = True
+            b_sym, b_err = _parse_blank_slot_symbolic_set(b_slot)
+            r_sym, r_err = _parse_blank_slot_symbolic_set(r_slot)
+            if b_sym is None or r_sym is None:
                 return {
                     "has_reference": True,
                     "covered_scopes": ["整题"],
                     "scope_verdicts": {
                         "整题": {
-                            "verdict": "conflict",
-                            "method": "local_fill_whitelist",
-                            "basis": f"单位不一致：{sorted(b_units)} vs {sorted(r_units)}",
+                            "verdict": "uncertain",
+                            "method": "local_fill_symbolic",
+                            "basis": f"含非常规文本或不可安全符号解析片段（{b_err}/{r_err}），转独立核对",
                         }
                     },
                 }
-            if bs != rs:
+            s_verdict, s_basis = compare_symbolic_unordered_sets(b_sym, r_sym, stem_text=stem_text)
+            if s_verdict != "agree":
                 return {
                     "has_reference": True,
                     "covered_scopes": ["整题"],
                     "scope_verdicts": {
                         "整题": {
-                            "verdict": "conflict",
-                            "method": "local_fill_whitelist",
-                            "basis": f"精确有理数值不一致：{sorted(str(x) for x in bs)} vs {sorted(str(x) for x in rs)}",
+                            "verdict": s_verdict,
+                            "method": "local_fill_symbolic",
+                            "basis": s_basis,
                         }
                     },
                 }
@@ -840,21 +1085,31 @@ def compare_question_reference(
             "scope_verdicts": {
                 "整题": {
                     "verdict": "agree",
-                    "method": "local_fill_whitelist",
-                    "basis": f"全部 {len(blind_slots)} 空精确有理数及单位完全一致",
+                    "method": "local_fill_symbolic" if used_symbolic else "local_fill_whitelist",
+                    "basis": (
+                        f"全部 {len(blind_slots)} 空经精确符号等价验证完全一致"
+                        if used_symbolic
+                        else f"全部 {len(blind_slots)} 空精确有理数及单位完全一致"
+                    ),
                 }
             },
         }
 
-    # Proofs, calculations, drawings, applications, etc. never auto-approved locally.
+    # Single-part pure calculation / simplification / equation questions: try exact symbolic terminal conclusion
+    # comparison ONLY when neither stem nor reference has proof/draw/explain cues (strictly fail-closed).
+    verdict, method, basis = _compare_single_math_conclusion(
+        blind_text=html_to_readable(sol_html or blind_answer_html),
+        ref_text=html_to_readable(ref_target),
+        stem_text=stem_text,
+    )
     return {
         "has_reference": True,
         "covered_scopes": ["整题"],
         "scope_verdicts": {
             "整题": {
-                "verdict": "uncertain",
-                "method": "local_whitelist",
-                "basis": f"题型 {question_type or '未知'} 属于表达式/推理/作图类，转独立核对",
+                "verdict": verdict,
+                "method": method,
+                "basis": basis,
             }
         },
     }
@@ -891,11 +1146,61 @@ def build_verify_jobs(
     exp_by_key: dict[str, dict[str, Any]],
     model: str = "gemini-neon-task",
     batch_size: int = 16,
+    data_dir: Path | None = None,
+    approved_images_by_key: dict[str, list[str]] | None = None,
 ) -> tuple[list[TransportJob], dict[str, Any]]:
-    """Build isolated secondary verification jobs ONLY for uncertain covered scopes (never alters blind HTML)."""
+    """Build isolated multimodal secondary verification jobs ONLY for uncertain covered scopes (never alters blind HTML)."""
     work_dir = Path(work_dir).resolve()
     uncertain_tasks: list[dict[str, Any]] = []
     token_map: dict[str, str] = {}
+    img_by_key_paths: dict[str, list[tuple[str, Path]]] = {}
+    all_img_paths: list[Path] = []
+    sha_by_path: dict[str, str] = {}
+
+    def _resolve_approved_for_key(sk: str, exp: dict[str, Any]) -> list[tuple[str, Path]]:
+        if sk in img_by_key_paths:
+            return img_by_key_paths[sk]
+        raw_paths: list[Path] = []
+        if approved_images_by_key and sk in approved_images_by_key:
+            raw_paths = [Path(p).resolve() for p in approved_images_by_key[sk] if Path(p).is_file()]
+        elif exp.get("approved_images"):
+            raw_paths = [Path(p).resolve() for p in (exp.get("approved_images") or []) if Path(p).is_file()]
+        else:
+            candidate_asset_dirs = []
+            if data_dir is not None:
+                candidate_asset_dirs.append(Path(data_dir).resolve() / "assets")
+            candidate_asset_dirs.append(work_dir / "workspaces/W/assets")
+            for rel in (exp.get("asset_hashes") or {}).keys():
+                nm = Path(rel).name
+                for adir in candidate_asset_dirs:
+                    cand = adir / nm
+                    if cand.is_file():
+                        raw_paths.append(cand.resolve())
+                        break
+        by_name = {p.name: p for p in raw_paths}
+        ah = exp.get("asset_hashes") or {}
+        sha_by_name = {Path(rel).name: sha for rel, sha in ah.items()}
+        ordered_rels = extract_ordered_page_assets(exp.get("pages") or [], ah)
+        ordered: list[tuple[str, Path]] = []
+        used: set[str] = set()
+        for rel, lbl in ordered_rels:
+            nm = Path(rel).name
+            if nm in by_name and nm not in used:
+                used.add(nm)
+                rp = by_name[nm]
+                ordered.append((lbl, rp))
+                all_img_paths.append(rp)
+                if nm in sha_by_name:
+                    sha_by_path[str(rp)] = sha_by_name[nm]
+        for p in raw_paths:
+            if p.name not in used:
+                used.add(p.name)
+                ordered.append((f"fig{len(ordered) + 1}", p))
+                all_img_paths.append(p)
+                if p.name in sha_by_name:
+                    sha_by_path[str(p)] = sha_by_name[p.name]
+        img_by_key_paths[sk] = ordered
+        return ordered
 
     for idx, (sk, cmp_rec) in enumerate(sorted(local_compare.items()), 1):
         if not cmp_rec.get("has_reference"):
@@ -909,6 +1214,8 @@ def build_verify_jobs(
         blind = blind_lock["items"][sk]
         ref = sealed_refs[sk]
         exp = exp_by_key[sk]
+        resolved_imgs = _resolve_approved_for_key(sk, exp)
+        fig_hashes = sorted((exp.get("asset_hashes") or {}).values()) if resolved_imgs else []
         for sc in need_scopes:
             uncertain_tasks.append(
                 {
@@ -920,31 +1227,113 @@ def build_verify_jobs(
                     "blind_html_sha256": blind["answer_html_sha256"],
                     "reference_text": html_to_readable(ref["reference_answer_html"]),
                     "reference_sha256": hashlib.sha256(ref["reference_answer_html"].encode("utf-8")).hexdigest(),
+                    "image_count": len(resolved_imgs),
                     "compare_key": compute_compare_key(
                         source_key=sk,
                         scope=sc,
                         stem_digest=exp["content_digest"],
                         blind_html_sha256=blind["answer_html_sha256"],
                         reference_answer_sha256=hashlib.sha256(ref["reference_answer_html"].encode("utf-8")).hexdigest(),
+                        figure_hashes=fig_hashes,
                     ),
                 }
             )
 
+    png_map = (
+        render_approved_assets_to_png(
+            all_img_paths,
+            work_dir / "public/_img_png_cache",
+            tmp_dir=work_dir / "tmp",
+            asset_sha_by_path=sha_by_path,
+        )
+        if all_img_paths
+        else {}
+    )
+
+    max_img_slots = MAX_ATTACHMENTS - 1  # 1 packet.md + up to 9 image/sheet attachments (<=36 figs)
+    max_figs_per_job = max_img_slots * 4
+
+    if all_img_paths:
+        # Pack respecting both batch_size and unique-figure cap per verify job.
+        chunks: list[list[dict[str, Any]]] = []
+        cur: list[dict[str, Any]] = []
+        cur_keys: set[str] = set()
+        cur_figs = 0
+        for t in uncertain_tasks:
+            sk = t["source_key"]
+            add_figs = 0 if sk in cur_keys else len(img_by_key_paths.get(sk) or [])
+            if cur and (len(cur) >= batch_size or cur_figs + add_figs > max_figs_per_job):
+                chunks.append(cur)
+                cur, cur_keys, cur_figs = [], set(), 0
+                add_figs = len(img_by_key_paths.get(sk) or [])
+            cur.append(t)
+            if sk not in cur_keys:
+                cur_keys.add(sk)
+                cur_figs += add_figs
+        if cur:
+            chunks.append(cur)
+    else:
+        chunks = balanced_chunks(uncertain_tasks, batch_size)
+
     jobs: list[TransportJob] = []
     verify_dir = work_dir / "private/verify_jobs"
     verify_dir.mkdir(parents=True, exist_ok=True)
-    for b_idx, chunk in enumerate(balanced_chunks(uncertain_tasks, batch_size), 1):
+    for b_idx, chunk in enumerate(chunks, 1):
         jid = f"verify_{b_idx:03d}"
+        j_dir = verify_dir / jid
+
+        labeled_pngs: list[tuple[str, Path]] = []
+        seen_paths: dict[str, str] = {}
+        tok_img_pairs: dict[str, list[tuple[str, str]]] = {}
+        for t in chunk:
+            sk = t["source_key"]
+            tok = t["question_token"]
+            if tok in tok_img_pairs:
+                continue
+            pairs: list[tuple[str, str]] = []
+            used_lbls = {k for k, _ in labeled_pngs}
+            for f_i, (lbl, rp) in enumerate(img_by_key_paths.get(sk) or [], 1):
+                rendered = png_map.get(str(rp), rp)
+                rkey = str(rendered.resolve())
+                if rkey not in seen_paths:
+                    safe_lbl = sanitize_image_label(lbl, fallback=f"fig{f_i}", max_len=24)
+                    uniq = f"{tok}_{safe_lbl}"
+                    if uniq in used_lbls:
+                        uniq = f"{tok}_{safe_lbl}_{f_i}"
+                    used_lbls.add(uniq)
+                    seen_paths[rkey] = uniq
+                    labeled_pngs.append((uniq, rendered))
+                pairs.append((lbl, seen_paths[rkey]))
+            tok_img_pairs[tok] = pairs
+
+        attach_imgs, loc_by_label = (
+            pack_labeled_pngs_for_job(
+                labeled_pngs=labeled_pngs,
+                out_dir=j_dir,
+                max_attachments=max_img_slots,
+            )
+            if labeled_pngs
+            else ([], {})
+        )
+
         lines = [
             "# 独立盲解答案二次等价核对任务",
             "仅判定每项冻结盲解结论与原卷参考是否数学等价，**严禁改写或重写解答 HTML**。",
+            *(
+                ["本批附有对应题图 PNG（或 2×2 拼图 SHEET_*.png），核对几何/图像/标志题时必须结合实图判定。"]
+                if attach_imgs
+                else []
+            ),
             '仅返回严格 JSON：`{"items":[{"question_token":"x1","scope":"整题","verdict":"agree|conflict|uncertain","basis":"..."}]}`',
             "",
         ]
         for t in chunk:
+            tok = t["question_token"]
+            img_refs = [f"{lbl}={loc_by_label[uniq]}" for lbl, uniq in tok_img_pairs.get(tok, []) if uniq in loc_by_label]
             lines.extend(
                 [
-                    f"## {t['question_token']} | {t['scope']}",
+                    f"## {tok} | {t['scope']}",
+                    *(["- 题图附件：" + "；".join(img_refs)] if img_refs else []),
                     f"- 题干：\n{t['stem_text']}",
                     f"- 已冻结盲解：\n{t['blind_answer_text']}",
                     f"- 原卷参考：\n{t['reference_text']}",
@@ -953,9 +1342,10 @@ def build_verify_jobs(
             )
         pfile = verify_dir / f"{jid}_packet.md"
         pfile.write_text("\n".join(lines), encoding="utf-8")
-        files = [{"path": str(pfile.resolve()), "sha256": digest(pfile)}]
+        files = [{"path": str(pfile.resolve()), "sha256": digest(pfile)}, *attach_imgs]
+        img_note = "（附有题图 PNG/拼图，请核图判定）" if attach_imgs else ""
         prompt = (
-            f"请阅读附件 {pfile.name}，逐项判定冻结盲解与原卷参考的数学一致性。"
+            f"请阅读附件 {pfile.name}{img_note}，逐项判定冻结盲解与原卷参考的数学一致性。"
             f"只输出严格 JSON：`{{\"items\":[{{\"question_token\":\"...\",\"scope\":\"...\",\"verdict\":\"agree|conflict|uncertain\",\"basis\":\"...\"}}]}}`，"
             f"禁止返回未知字段，禁止改写解答。"
         )
@@ -963,12 +1353,17 @@ def build_verify_jobs(
             TransportJob(
                 job_id=jid,
                 stage="verify_ref",
-                input_sha256=canonical_json_sha256({"jid": jid, "model": model, "file_sha": files[0]["sha256"]}),
+                input_sha256=canonical_json_sha256(
+                    {"jid": jid, "model": model, "files": [f["sha256"] for f in files]}
+                ),
                 model=model,
                 prompt=prompt,
                 files=files,
                 fresh_conversation=True,
-                metadata={"expected_pairs": [(t["question_token"], t["scope"]) for t in chunk]},
+                metadata={
+                    "expected_pairs": [(t["question_token"], t["scope"]) for t in chunk],
+                    "image_attachment_count": len(attach_imgs),
+                },
             )
         )
 
@@ -1222,46 +1617,463 @@ def reduce_question_verdict(
 # Stage 3: Dynamic V2 Classification (zero silent truncation/dropping)
 # ---------------------------------------------------------------------------
 
+def _infer_target_volumes_for_items(
+    items: list[dict[str, Any]],
+    preclassify_by_key: dict[str, dict[str, Any]] | None = None,
+) -> set[str]:
+    """Infer PEP volume keys (7a..9b) from package course_id/source_key/chapter/lesson/preclassify hints."""
+    vols: set[str] = set()
+    vol_cues = (
+        (re.compile(r"(?:g7|七年级|初一).*(?:term1|上|7a)|(?<![a-z0-9])7a(?![a-z0-9])", re.I), "7a"),
+        (re.compile(r"(?:g7|七年级|初一).*(?:term2|下|7b)|(?<![a-z0-9])7b(?![a-z0-9])", re.I), "7b"),
+        (re.compile(r"(?:g8|八年级|初二).*(?:term1|上|8a)|(?<![a-z0-9])8a(?![a-z0-9])", re.I), "8a"),
+        (re.compile(r"(?:g8|八年级|初二).*(?:term2|下|8b)|(?<![a-z0-9])8b(?![a-z0-9])", re.I), "8b"),
+        (re.compile(r"(?:g9|九年级|初三).*(?:term1|上|9a)|(?<![a-z0-9])9a(?![a-z0-9])", re.I), "9a"),
+        (re.compile(r"(?:g9|九年级|初三).*(?:term2|下|9b)|(?<![a-z0-9])9b(?![a-z0-9])", re.I), "9b"),
+    )
+    for item in items:
+        blob = " ".join(
+            str(item.get(k) or "") for k in ("source_key", "course_id", "chapter", "lesson")
+        )
+        for rx, v in vol_cues:
+            if rx.search(blob):
+                vols.add(v)
+        # Bare Chinese short markers: 七上/七下/八上/八下/九上/九下
+        for ch_tag, v in (("七上", "7a"), ("七下", "7b"), ("八上", "8a"), ("八下", "8b"), ("九上", "9a"), ("九下", "9b")):
+            if ch_tag in blob:
+                vols.add(v)
+        # Explicit PEP chapter number range inference (e.g. 第16章 -> 8a, 第20章 -> 8b)
+        for m_ch in re.finditer(r"第\s*(\d{1,2})\s*章", blob):
+            ch_n = int(m_ch.group(1))
+            if 1 <= ch_n <= 6:
+                vols.add("7a")
+            elif 7 <= ch_n <= 12:
+                vols.add("7b")
+            elif 13 <= ch_n <= 18:
+                vols.add("8a")
+            elif 19 <= ch_n <= 24:
+                vols.add("8b")
+            elif 25 <= ch_n <= 29:
+                vols.add("9a")
+            elif 30 <= ch_n <= 34:
+                vols.add("9b")
+        if preclassify_by_key:
+            pc = preclassify_by_key.get(str(item.get("source_key") or "")) or {}
+            for nid in pc.get("curriculum_nodes") or pc.get("candidate_curriculum_nodes") or []:
+                m_nid = re.match(r"^pep:([789][ab]):", str(nid))
+                if m_nid:
+                    vols.add(m_nid.group(1))
+
+    if not vols:
+        return set()
+    # Include immediate prerequisite volume so review/bridging questions always have legal nodes.
+    expanded = set(vols)
+    for v in list(vols):
+        idx = VOLUME_ORDER_LIST.index(v)
+        if idx > 0:
+            expanded.add(VOLUME_ORDER_LIST[idx - 1])
+    return expanded
+
+
+def render_scoped_classify_catalog_text(
+    *,
+    curriculum_info: dict[str, Any],
+    items: list[dict[str, Any]] | None = None,
+    preclassify_by_key: dict[str, dict[str, Any]] | None = None,
+    scoped: bool = True,
+    include_allowed_goals: bool = True,
+) -> str:
+    """Render full or volume-scoped Retrieval V3 classification catalog (~6-10 KB when scoped)."""
+    models = load_models_catalogue()
+    anchors = load_anchors_catalogue()
+    valid_goals = load_valid_goals(models, canonical_only=True)
+    valid_intents = load_valid_taxonomy_intents(models)
+    tech_tags = load_valid_technique_tags()
+
+    target_vols = _infer_target_volumes_for_items(items or [], preclassify_by_key) if scoped else set()
+    hierarchy = [
+        h
+        for h in (curriculum_info.get("hierarchy") or [])
+        if str(h.get("kind") or "").strip().lower() not in ("edition", "volume")
+    ]
+    if target_vols:
+        filtered_nodes = [
+            h
+            for h in hierarchy
+            if str(h.get("volume") or "").strip().lower() in target_vols
+            or any(str(h.get("id") or "").startswith(f"pep:{v}:") for v in target_vols)
+        ]
+        # Never produce an empty node table if hierarchy uses non-standard volume tags.
+        selected_nodes = filtered_nodes if filtered_nodes else hierarchy
+    else:
+        selected_nodes = hierarchy
+
+    scope_desc = (
+        f"按册次裁剪（{','.join(sorted(target_vols))}，{len(selected_nodes)}/{len(hierarchy)} 项）"
+        if target_vols and len(selected_nodes) < len(hierarchy)
+        else f"全六册动态导出（共 {len(selected_nodes)} 项）"
+    )
+    lines = [
+        f"# Retrieval V3 动态分类词表（规则版本：{RULES_VERSION}）",
+        f"- curriculum_nodes_sha256: `{curriculum_info['nodes_sha256']}` | {scope_desc}",
+        f"- models_count: `{len(models)}` | anchors_count: `{len(anchors)}`",
+        "",
+        "## 分类、预检与摘要核对红线",
+        "- 含题图/答案图的题目必须逐张查看所附 PNG，编写 `solution_summary` 时严禁编造或沿用未在实图中核实的图形性质（如把非中心对称标志误称“中心对称干扰项”）。",
+        "- 凡卡片附带 `预检告警（preflight_audit）` 时，必须逐项核实；若确认存在题干残缺、图题矛盾、数据错漏、多问缺失或答案硬错，严禁标 `usable`，必须标 `needs_review` 并在 `reasons` 写明具体缺陷。",
+        "- 教材节点须核准人教版实际节次：如八下“最简二次根式”概念与化简归属 `pep:8b:19.2`（兼考 √(a²)=|a| 可并标 `pep:8b:19.1`），八上十字相乘法可补标 `pep:8a:ch17:reading0`。",
+        "",
+        "## 允许领域（domain）",
+        "- `geometry`、`algebra`、`statistics`、`mixed`",
+        "",
+        "## 允许分问目标（goal）",
+        "- " + "、".join(f"`{g}`" for g in sorted(valid_goals)),
+        "",
+        "## 允许词条意图（taxonomy_intents，每问显式填数组，不声明请填 `[]`）",
+        "- " + "、".join(f"`{t}`" for t in sorted(valid_intents)),
+    ]
+    if tech_tags:
+        lines.extend(
+            [
+                "",
+                "## 允许微观技法标签（technique_tags，可选数组）",
+                "- " + "、".join(f"`{t}`" for t in sorted(tech_tags)),
+            ]
+        )
+    def _format_model_line(mid: str, m: dict[str, Any]) -> str:
+        extra = f" | tk={m['task_kind']}" if m.get("task_kind") else ""
+        goals_part = (
+            f" | goals=[{','.join(m['allowed_goals'])}]"
+            if (include_allowed_goals and m.get("allowed_goals"))
+            else ""
+        )
+        return f"- `{mid}` ({m['domain']}{extra}{goals_part}): {model_label_zh(m)}"
+
+    if target_vols:
+        priority_models: list[tuple[str, dict[str, Any]]] = []
+        fallback_models: list[tuple[str, dict[str, Any]]] = []
+        for mid, m in sorted(models.items()):
+            hints = m.get("curriculum_node_hints") or []
+            if any(
+                (mv := _NODE_VOL_RE.match(str(h))) is not None and mv.group(1) in target_vols
+                for h in hints
+            ):
+                priority_models.append((mid, m))
+            else:
+                fallback_models.append((mid, m))
+        if priority_models and fallback_models:
+            lines.extend(["", f"## 当前册次优先模型（{len(priority_models)} 项，匹配册次 {','.join(sorted(target_vols))}）"])
+            for mid, m in priority_models:
+                lines.append(_format_model_line(mid, m))
+            lines.extend(["", f"## 跨册备用模型（{len(fallback_models)} 项，仅当题干确属跨册复习或前修知识时选用）"])
+            for mid, m in fallback_models:
+                lines.append(_format_model_line(mid, m))
+        else:
+            lines.extend(["", f"## 核心模型清单（{len(models)} 项）"])
+            for mid, m in sorted(models.items()):
+                lines.append(_format_model_line(mid, m))
+    else:
+        lines.extend(["", f"## 核心模型清单（{len(models)} 项）"])
+        for mid, m in sorted(models.items()):
+            lines.append(_format_model_line(mid, m))
+    lines.extend(["", f"## 教材锚点清单（{len(anchors)} 项）"])
+    for aid, a in sorted(anchors.items()):
+        lines.append(f"- `{aid}`: {a['title']} — {a['boundary']}")
+    lines.extend(["", f"## 教材节点清单（{scope_desc}）"])
+    for h in selected_nodes:
+        lines.append(f"- `{h['id']}` ({h.get('volume') or ''}/{h.get('kind') or ''}): {h['path_zh']}")
+    return "\n".join(lines)
+
+
 def build_dynamic_classify_catalog(
     *,
     curriculum_info: dict[str, Any],
     dest: Path,
+    include_allowed_goals: bool = True,
 ) -> dict[str, str]:
-    """Generate versioned dynamic classification catalog (live 333 nodes + 63 models + 14 anchors)."""
-    models = load_models_catalogue()
-    anchors = load_anchors_catalogue()
-    lines = [
-        f"# Retrieval V2 动态分类词表（规则版本：{RULES_VERSION}）",
-        f"- curriculum_nodes_sha256: `{curriculum_info['nodes_sha256']}`（共 {curriculum_info['count']} 项）",
-        f"- models_count: `{len(models)}` | anchors_count: `{len(anchors)}`",
-        "",
-        "## 分类与摘要核对红线",
-        "- 含题图/答案图的题目必须逐张查看所附 PNG，编写 `solution_summary` 时严禁编造或沿用未在实图中核实的图形性质（如把非中心对称标志误称“中心对称干扰项”）。",
-        "- 教材节点须核准人教版实际节次：如八下“最简二次根式”概念与化简归属 `pep:8b:19.2`（兼考 √(a²)=|a| 可并标 `pep:8b:19.1`），八上十字相乘法可补标 `pep:8a:ch17:reading0`。",
-        "",
-        "## 允许领域（domain）",
-        "- `geometry`、`algebra`、`mixed`",
-        "",
-        "## 允许分问目标（goal）",
-        "- " + "、".join(f"`{g}`" for g in sorted(VALID_GOALS)),
-        "",
-        "## 允许词条意图（taxonomy_intents，每问显式填数组，不声明请填 `[]`）",
-        "- " + "、".join(f"`{t}`" for t in sorted(VALID_TAXONOMY_INTENTS)),
-        "",
-        "## 核心模型清单（63 项）",
-    ]
-    for mid, m in sorted(models.items()):
-        lines.append(f"- `{mid}` ({m['domain']}): {m['label_zh']}")
-    lines.extend(["", "## 教材锚点清单（14 项）"])
-    for aid, a in sorted(anchors.items()):
-        lines.append(f"- `{aid}`: {a['title']} — {a['boundary']}")
-    lines.extend(["", "## 教材节点清单（全六册动态导出）"])
-    for h in curriculum_info["hierarchy"]:
-        lines.append(f"- `{h['id']}` ({h.get('volume') or ''}/{h.get('kind') or ''}): {h['path_zh']}")
-
+    """Generate versioned dynamic classification catalog (full 6-vol nodes + live models + anchors)."""
+    text = render_scoped_classify_catalog_text(
+        curriculum_info=curriculum_info,
+        scoped=False,
+        include_allowed_goals=include_allowed_goals,
+    )
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text("\n".join(lines), encoding="utf-8")
+    dest.write_text(text, encoding="utf-8")
     return {"path": str(dest.resolve()), "sha256": digest(dest)}
+
+
+def build_scoped_classify_catalog(
+    *,
+    curriculum_info: dict[str, Any],
+    items: list[dict[str, Any]],
+    dest: Path,
+    preclassify_by_key: dict[str, dict[str, Any]] | None = None,
+    include_allowed_goals: bool = True,
+) -> dict[str, str]:
+    """Generate compact grade/chapter-scoped micro-catalog (~6-10 KB) for classify_audit / inline solve."""
+    text = render_scoped_classify_catalog_text(
+        curriculum_info=curriculum_info,
+        items=items,
+        preclassify_by_key=preclassify_by_key,
+        scoped=True,
+        include_allowed_goals=include_allowed_goals,
+    )
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(text, encoding="utf-8")
+    return {"path": str(dest.resolve()), "sha256": digest(dest)}
+
+
+def triage_attribution_with_preclassify(
+    *,
+    ready_answers: list[dict[str, Any]],
+    exp_by_id: dict[int, dict[str, Any]],
+    verdicts_by_key: dict[str, dict[str, Any]],
+    valid_curriculum_ids: set[str],
+    preclassify_by_key: dict[str, dict[str, Any]] | None = None,
+    preflight_by_key: dict[str, dict[str, Any]] | None = None,
+    tikz_pngs_by_key: dict[str, list[dict[str, Any]]] | None = None,
+    semantic_version: int = 2,
+    curriculum_kind_by_id: dict[str, str] | None = None,
+    consensus_min_score: float = 0.62,
+    consensus_min_margin: float = 0.08,
+    mega_bucket_models: frozenset[str] = frozenset(
+        {"polynomial_operations", "multiplication_identity", "fraction_operations", "radical_operations", "composite_unassigned"}
+    ),
+) -> dict[str, Any]:
+    """Gate attribution between zero-LLM auto-accept and focused `classify_audit`.
+
+    Auto-accepts ONLY under strict safety invariants (zero preflight hard/soft flags, zero new TikZ
+    figures, verdict max_status == 'usable', zero answer soft_warnings, full strict V3/V2 schema
+    hydration pass, non-empty teachable curriculum_nodes, primary model NOT in mega-buckets/unassigned,
+    < 3 parts) via TWO strictly calibrated paths:
+      (a) High-Confidence Preclassify (`pc_conf == 'high'`, `pc_needs_llm is not True`, no images)
+          agreeing with `draft_attribution` (or providing complete high-confidence parts when absent).
+      (b) Double-Independent Consensus (requires inline multimodal Gemini `solve` `draft_attribution`):
+          `pc_conf in {'high', 'medium'}` AND Rust `preclassify` independently predicts the EXACT SAME
+          `domain` AND EXACT SAME `top_1 model_id` on EVERY part with `confidence_score >= consensus_min_score`
+          (`0.62`), `margin >= consensus_min_margin` (`0.08`), and `curriculum_nodes` overlap > 0.
+    """
+    ready_by_key = {a["source_key"]: a for a in ready_answers}
+    pre_map = preclassify_by_key or {}
+    pf_map = preflight_by_key or {}
+    tikz_map = tikz_pngs_by_key or {}
+
+    auto_accepted_entries: list[dict[str, Any]] = []
+    needs_audit_answers: list[dict[str, Any]] = []
+    audit_reasons_by_key: dict[str, list[str]] = {}
+    auto_accept_paths: Counter[str] = Counter()
+
+    def _pc_part_score_margin(pp: dict[str, Any], pc_obj: dict[str, Any]) -> tuple[float, float]:
+        mc = pp.get("model_candidates") or []
+        if pp.get("confidence_score") is not None:
+            s1 = float(pp["confidence_score"])
+        elif mc and isinstance(mc[0], dict) and mc[0].get("score") is not None:
+            s1 = float(mc[0]["score"])
+        else:
+            s1 = float(pc_obj.get("confidence_score") or 0.0)
+        if pp.get("margin") is not None:
+            mg = float(pp["margin"])
+        elif len(mc) >= 2 and isinstance(mc[0], dict) and isinstance(mc[1], dict):
+            mg = float(mc[0].get("score") or 0.0) - float(mc[1].get("score") or 0.0)
+        elif len(mc) == 1:
+            mg = s1
+        else:
+            mg = 0.0
+        return s1, mg
+
+    for a in ready_answers:
+        sk = a["source_key"]
+        qid = int(a["qid"])
+        reasons: list[str] = []
+
+        pf = pf_map.get(sk) or {}
+        if pf.get("hard_flags"):
+            reasons.append("preflight_hard_flags")
+        if pf.get("soft_flags"):
+            reasons.append("preflight_soft_flags")
+        if tikz_map.get(sk):
+            reasons.append("has_new_tikz_figure")
+        if a.get("soft_warnings"):
+            reasons.append("answer_soft_warnings")
+
+        verdict = verdicts_by_key.get(sk) or {}
+        if verdict.get("max_status") != "usable":
+            reasons.append(f"verdict_not_usable:{verdict.get('max_status')}")
+
+        draft_attr = a.get("draft_attribution")
+        pc = pre_map.get(sk) or {}
+        pc_conf = str(pc.get("confidence_band") or pc.get("confidence") or "").strip().lower()
+        pc_needs_llm = pc.get("needs_llm")
+
+        def _preclassify_parts_to_raw(pc_obj: dict[str, Any]) -> list[dict[str, Any]]:
+            out_p: list[dict[str, Any]] = []
+            for pp in pc_obj.get("parts") or []:
+                if not isinstance(pp, dict):
+                    continue
+                mid = str(pp.get("suggested_model_id") or pp.get("model_id") or "").strip()
+                goal = normalize_goal(pp.get("suggested_goal") or pp.get("goal") or "")
+                summary = str(pp.get("solution_summary") or "").strip()
+                if not summary:
+                    m_info = load_models_catalogue().get(mid)
+                    summary = f"依据局部结构与同型近邻共识归属{model_label_zh(m_info)}（目标：{goal}）。" if m_info else ""
+                out_p.append(
+                    {
+                        "scope": str(pp.get("scope") or "整题"),
+                        "goal": goal,
+                        "model_id": mid,
+                        "secondary_models": list(pp.get("suggested_secondary_models") or pp.get("secondary_models") or []),
+                        "solution_summary": summary,
+                        "anchors": list(pp.get("anchors") or []),
+                        "taxonomy_intents": list(pp.get("suggested_taxonomy_intents") or pp.get("taxonomy_intents") or []),
+                        "technique_tags": list(pp.get("suggested_technique_tags") or pp.get("technique_tags") or []),
+                        "part_curriculum_nodes": list(pp.get("suggested_part_curriculum_nodes") or pp.get("part_curriculum_nodes") or []),
+                        "attribution_source": "local_rule",
+                    }
+                )
+            return out_p
+
+        candidate_raw: dict[str, Any] | None = None
+        accepted_via: str | None = None
+
+        if not reasons:
+            if not pc:
+                reasons.append("no_preclassify_signal")
+            elif isinstance(draft_attr, dict):
+                candidate_raw = {
+                    "qid": qid,
+                    "source_key": sk,
+                    "status": "usable",
+                    "reasons": [],
+                    **draft_attr,
+                    "attribution_source": "llm_inline",
+                }
+                pc_domain = str(pc.get("domain") or "").strip()
+                da_domain = str(draft_attr.get("domain") or "").strip()
+                pc_nodes = {str(n).strip() for n in (pc.get("curriculum_nodes") or []) if str(n).strip()}
+                da_nodes = {str(n).strip() for n in (draft_attr.get("curriculum_nodes") or []) if str(n).strip()}
+                pc_parts = [pp for pp in (pc.get("parts") or []) if isinstance(pp, dict)]
+                da_parts = [dp for dp in (draft_attr.get("parts") or []) if isinstance(dp, dict)]
+
+                # Path (a): High-confidence preclassify agreement (no images, needs_llm != True).
+                path_a_errs: list[str] = []
+                if pc.get("has_images"):
+                    path_a_errs.append("preclassify_has_images")
+                if pc_needs_llm is True:
+                    path_a_errs.append("preclassify_needs_llm")
+                if pc_conf != "high":
+                    path_a_errs.append(f"preclassify_not_high:{pc_conf or 'missing'}")
+                if pc_domain and da_domain and pc_domain != da_domain and "mixed" not in (pc_domain, da_domain):
+                    path_a_errs.append(f"preclassify_domain_disagree:{pc_domain}!={da_domain}")
+                pc_models = {
+                    str(pp.get("suggested_model_id") or pp.get("model_id") or "").strip()
+                    for pp in pc_parts
+                    if str(pp.get("suggested_model_id") or pp.get("model_id") or "").strip()
+                }
+                if pc.get("model_id"):
+                    pc_models.add(str(pc["model_id"]))
+                da_models = {str(dp.get("model_id") or "").strip() for dp in da_parts if str(dp.get("model_id") or "").strip()}
+                band_tag = pc_conf or "missing"
+                if pc_models and da_models and not (pc_models & da_models):
+                    path_a_errs.append(f"preclassify_{band_tag}_model_disagree:{sorted(pc_models)}!={sorted(da_models)}")
+                if not da_nodes:
+                    path_a_errs.append("empty_curriculum_nodes")
+                elif pc_nodes and not (pc_nodes & da_nodes):
+                    path_a_errs.append(f"preclassify_{band_tag}_curriculum_disagree")
+
+                # Path (b): Double-Independent Consensus (high/medium preclassify + multimodal solve inline draft).
+                path_b_ok = False
+                if path_a_errs and pc_conf in ("high", "medium") and pc_domain and da_domain == pc_domain and da_nodes and (pc_nodes & da_nodes) and pc_parts and da_parts:
+                    pc_by_scope = {str(pp.get("scope") or "整题").strip(): pp for pp in pc_parts}
+                    da_by_scope = {str(dp.get("scope") or "整题").strip(): dp for dp in da_parts}
+                    if set(pc_by_scope.keys()) == set(da_by_scope.keys()):
+                        all_parts_agree = True
+                        for sc_k, pp in pc_by_scope.items():
+                            pc_top1 = str(pp.get("suggested_model_id") or pp.get("model_id") or "").strip()
+                            da_mid = str(da_by_scope[sc_k].get("model_id") or "").strip()
+                            s1, mg = _pc_part_score_margin(pp, pc)
+                            if (
+                                not pc_top1
+                                or pc_top1 != da_mid
+                                or s1 < consensus_min_score
+                                or mg < consensus_min_margin
+                            ):
+                                all_parts_agree = False
+                                break
+                        path_b_ok = all_parts_agree
+
+                if not path_a_errs:
+                    accepted_via = "high_preclassify"
+                elif path_b_ok:
+                    accepted_via = "double_consensus"
+                else:
+                    reasons.extend(path_a_errs)
+            else:
+                # No inline draft_attribution: strictly require Path (a) high-confidence preclassify.
+                if pc.get("has_images"):
+                    reasons.append("preclassify_has_images")
+                if pc_needs_llm is True:
+                    reasons.append("preclassify_needs_llm")
+                if pc_conf != "high":
+                    reasons.append(f"preclassify_not_high:{pc_conf or 'missing'}")
+                if not reasons and pc.get("parts") and pc.get("curriculum_nodes"):
+                    candidate_raw = {
+                        "qid": qid,
+                        "source_key": sk,
+                        "domain": pc.get("domain"),
+                        "curriculum_nodes": list(pc.get("curriculum_nodes") or []),
+                        "status": "usable",
+                        "reasons": [],
+                        "parts": _preclassify_parts_to_raw(pc),
+                        "attribution_source": "local_rule",
+                    }
+                    accepted_via = "high_preclassify"
+                elif not reasons:
+                    reasons.append("preclassify_incomplete_for_auto_accept")
+
+        if not reasons and candidate_raw is not None:
+            # Check non-empty curriculum_nodes, mega-bucket, or complex multi-part guard.
+            cand_parts = candidate_raw.get("parts") or []
+            if not (candidate_raw.get("curriculum_nodes") or []):
+                reasons.append("empty_curriculum_nodes")
+            elif any(str(p.get("model_id") or "") in mega_bucket_models for p in cand_parts if isinstance(p, dict)):
+                reasons.append("mega_bucket_or_unassigned_model")
+            elif len(cand_parts) >= 3:
+                reasons.append("complex_multipart_3plus")
+
+        if not reasons and candidate_raw is not None:
+            try:
+                hydrate_and_validate_classification(
+                    raw_entries=[candidate_raw],
+                    ready_by_key={sk: ready_by_key[sk]},
+                    exp_by_id=exp_by_id,
+                    verdicts_by_key={sk: verdict},
+                    valid_curriculum_ids=valid_curriculum_ids,
+                    semantic_version=semantic_version,
+                    curriculum_kind_by_id=curriculum_kind_by_id,
+                )
+            except Exception as exc:
+                reasons.append(f"hydration_failed:{exc}")
+
+        if reasons:
+            needs_audit_answers.append(a)
+            audit_reasons_by_key[sk] = reasons
+        else:
+            assert candidate_raw is not None
+            auto_accepted_entries.append(candidate_raw)
+            auto_accept_paths[accepted_via or "high_preclassify"] += 1
+
+    return {
+        "auto_accepted_entries": auto_accepted_entries,
+        "needs_audit_answers": needs_audit_answers,
+        "audit_reasons_by_key": audit_reasons_by_key,
+        "stats": {
+            "total": len(ready_answers),
+            "auto_accepted": len(auto_accepted_entries),
+            "auto_accept_paths": dict(auto_accept_paths),
+            "needs_audit": len(needs_audit_answers),
+            "reason_counts": dict(Counter(r.split(":")[0] for rs in audit_reasons_by_key.values() for r in rs)),
+        },
+    }
 
 
 def build_classify_jobs(
@@ -1274,16 +2086,35 @@ def build_classify_jobs(
     model: str = "gemini-neon-task",
     batch_size: int = 8,
     text_batch_size: int = 12,
+    preflight_by_key: dict[str, dict[str, Any]] | None = None,
+    scoped_catalog: bool = False,
+    audit_mode: bool = False,
+    preclassify_by_key: dict[str, dict[str, Any]] | None = None,
+    audit_reasons_by_key: dict[str, list[str]] | None = None,
+    include_allowed_goals: bool = True,
 ) -> list[TransportJob]:
-    """Pack dynamic classification jobs supporting multi-slot tikz_pngs[] & 2x2 grid sheets within <= 10 attachments."""
+    """Pack dynamic classification / classify_audit jobs supporting preflight injection, scoped catalog & 2x2 grid sheets."""
     if not ready_answers:
         return []
     work_dir = Path(work_dir).resolve()
     pub_cls = work_dir / "public/classify"
     pub_cls.mkdir(parents=True, exist_ok=True)
-    catalog_file = build_dynamic_classify_catalog(
-        curriculum_info=curriculum_info,
-        dest=pub_cls / "classify_catalog_dynamic.md",
+    if scoped_catalog:
+        catalog_file = build_scoped_classify_catalog(
+            curriculum_info=curriculum_info,
+            items=ready_answers,
+            dest=pub_cls / "classify_catalog_scoped.md",
+            preclassify_by_key=preclassify_by_key,
+            include_allowed_goals=include_allowed_goals,
+        )
+    else:
+        catalog_file = build_dynamic_classify_catalog(
+            curriculum_info=curriculum_info,
+            dest=pub_cls / "classify_catalog_dynamic.md",
+            include_allowed_goals=include_allowed_goals,
+        )
+    effective_text_batch_size = (
+        DEFAULT_AUDIT_TEXT_BATCH_SIZE if (audit_mode and text_batch_size == 12) else text_batch_size
     )
 
     # Reserve 2 attachments for catalog + packet.md -> max 8 attachment slots (up to 32 figures via 2x2 sheets).
@@ -1340,7 +2171,7 @@ def build_classify_jobs(
             out.append(cur)
         return out
 
-    t_cap = max(1, text_batch_size)
+    t_cap = max(1, effective_text_batch_size)
     full_text_count = (len(text_answers) // t_cap) * t_cap
     groups: list[list[dict[str, Any]]] = [
         text_answers[i : i + t_cap] for i in range(0, full_text_count, t_cap)
@@ -1503,10 +2334,17 @@ def build_classify_jobs(
             )
         uses_grid_sheets = any("SHEET_" in Path(item["path"]).name for item in attach_imgs)
 
+        pf_map = preflight_by_key or {}
+        pc_map = preclassify_by_key or {}
+        ar_map = audit_reasons_by_key or {}
+        catalog_name = Path(catalog_file["path"]).name
+        mode_title = "Retrieval V3 精审归属批次" if audit_mode else "Retrieval V2 分类批次"
         lines = [
-            f"# Retrieval V2 分类批次 {jid}（共 {len(grp)} 题）",
-            "请严格依据动态词表输出单个 JSON：`{\"batch_id\":\"...\",\"entries\":[{\"qid\":1,\"source_key\":\"...\",\"domain\":\"...\",\"curriculum_nodes\":[],\"status\":\"usable|needs_review|abstained\",\"reasons\":[],\"parts\":[{\"scope\":\"...\",\"goal\":\"...\",\"model_id\":\"...\",\"secondary_models\":[],\"solution_summary\":\"...\",\"anchors\":[],\"variants\":[],\"taxonomy_intents\":[]}]}]}`。",
+            f"# {mode_title} {jid}（共 {len(grp)} 题）",
+            "请严格依据动态词表输出单个 JSON：`{\"batch_id\":\"...\",\"entries\":[{\"qid\":1,\"source_key\":\"...\",\"domain\":\"...\",\"curriculum_nodes\":[],\"status\":\"usable|needs_review|abstained\",\"reasons\":[],\"parts\":[{\"scope\":\"...\",\"goal\":\"...\",\"model_id\":\"...\",\"secondary_models\":[],\"part_curriculum_nodes\":[],\"technique_tags\":[],\"solution_summary\":\"...\",\"anchors\":[],\"variants\":[],\"taxonomy_intents\":[]}]}]}`。",
             "严禁篡改解答、严禁将多小问折叠成整题、严禁编造不在词表中的节点/模型/意图；无匹配教材节点时用 `[]` 并给具体 `reasons`。",
+            "若一道多问综合题跨多个册次（如同时含 `pep:8a:*` 与 `pep:8b:*`），请在各分问显式填写 `part_curriculum_nodes`（取自整题 `curriculum_nodes` 对应子集）以防单问被误判为跨册；单册题可省略或填 `[]`。",
+            "若某题附有 `预检告警（preflight_audit）`，必须逐条核验：凡确认存在题干残缺、图题不符、条件矛盾或解答硬错者，严禁判为 `usable`，必须标 `needs_review` 并写入明确 `reasons`。",
             "若某分问含 `方法一`/`方法二` 等价多解，`model_id` 取主解法核心模型，`secondary_models` 可补充另一核心模型（同领域且互异、至多 2 个），`solution_summary` 简洁概括主要路线。",
             "务必核对所附 PNG 题图/答案图与人教版准确教材节次，切勿在 `solution_summary` 中写入未在实图核实的对称性或几何性质。",
             *(
@@ -1525,11 +2363,51 @@ def build_classify_jobs(
             ans_read = html_to_readable(a.get("answer_html") or "")
             q_img_refs = [f"{lbl}={loc_by_label[uniq]}" for lbl, uniq in q_orig_keys[qid] if uniq in loc_by_label]
             ans_img_refs = [f"{stem}={loc_by_label[uniq]}" for stem, uniq in q_ans_keys[qid] if uniq in loc_by_label]
+            pf_rec = pf_map.get(sk) or {}
+            hard_f = list(pf_rec.get("hard_flags") or [])
+            soft_f = list(pf_rec.get("soft_flags") or [])
+            pf_lines: list[str] = []
+            if scopes == ["整题"] and re.search(r"[（(]\s*1\s*[）)]", stem_read):
+                pf_lines.append(
+                    "- 【分问硬红线】本题系统合法分问仅有 `['整题']`（题干中的 `(1)/(2)` 位于公式内部而非独立小问），"
+                    "禁止拆分公式编号为多问，`parts` 必须且仅能输出单条 `\"scope\":\"整题\"`！"
+                )
+            if hard_f or soft_f:
+                pf_lines.append(
+                    f"- 预检告警（preflight_audit）：hard={hard_f} | soft={soft_f}（若核实属实请判 needs_review 并填具体 reasons）"
+                )
+            if sk in ar_map and ar_map[sk]:
+                pf_lines.append(f"- 精审触发原因：{ar_map[sk]}")
+            if sk in pc_map and pc_map[sk]:
+                pc = pc_map[sk]
+                top_nodes = [
+                    nc.get("node_id") for nc in (pc.get("node_candidates") or [])[:5] if isinstance(nc, dict)
+                ] or list(pc.get("curriculum_nodes") or [])
+                part_hints = []
+                for pp in pc.get("parts") or []:
+                    if not isinstance(pp, dict):
+                        continue
+                    mcands = [mc.get("model_id") for mc in (pp.get("model_candidates") or [])[:6] if isinstance(mc, dict)]
+                    part_hints.append(
+                        f"{pp.get('scope')}:{pp.get('suggested_model_id') or pp.get('model_id')}"
+                        f"(goal={pp.get('suggested_goal') or pp.get('goal')},cand={mcands})"
+                    )
+                pf_lines.append(
+                    f"- 本地预归属参考（仅供参考，以题干/解答/实图为准）：band={pc.get('confidence_band') or pc.get('confidence')}, "
+                    f"domain={pc.get('domain')}, node_candidates={top_nodes}, parts={part_hints or pc.get('top_models')}"
+                )
+            if isinstance(a.get("draft_attribution"), dict):
+                da = a["draft_attribution"]
+                pf_lines.append(
+                    f"- 求解阶段初稿归属（仅供参考，核误请纠偏）：domain={da.get('domain')}, "
+                    f"nodes={da.get('curriculum_nodes')}, parts={[(p.get('scope'), p.get('goal'), p.get('model_id')) for p in (da.get('parts') or []) if isinstance(p, dict)]}"
+                )
             lines.extend(
                 [
                     f"## Q{qid} | {a.get('question_type') or ''} | {sk}",
                     f"- 章节：{a.get('chapter') or ''} / {a.get('lesson') or ''} | 必覆盖分问：{scopes}",
                     f"- 题图附件（按题面顺序）：{'；'.join(q_img_refs) if q_img_refs else '无'} | 答案图附件：{'；'.join(ans_img_refs) if ans_img_refs else '无'}",
+                    *pf_lines,
                     f"- 题干：\n{stem_read}",
                     f"- 已审解答：\n{ans_read}",
                     "",
@@ -1541,9 +2419,9 @@ def build_classify_jobs(
         files = [catalog_file, {"path": str(pkt.resolve()), "sha256": digest(pkt)}, *attach_imgs]
         sheet_hint = "（本批附有 2×2 标注拼图 SHEET_*.png，请按象限核图）" if uses_grid_sheets else ""
         prompt = (
-            f"请根据附件《classify_catalog_dynamic.md》和《{pkt.name}》完成 {len(grp)} 道题的 Retrieval V2 分类{sheet_hint}，"
+            f"请根据附件《{catalog_name}》和《{pkt.name}》完成 {len(grp)} 道题的 Retrieval 归属判定{sheet_hint}，"
             f"返回单个严格 JSON 代码块，所有节点、模型、锚点、意图必须精确来自词表，每问显式提供 `taxonomy_intents` 数组。"
-            f"请逐张核对所附 PNG 题图与准确教材节次（如最简二次根式归属 pep:8b:19.2），确保 `solution_summary` 严格忠实于实图与解答。"
+            f"请逐张核对所附 PNG 题图、预检告警（preflight_audit）与准确教材节次（如最简二次根式归属 pep:8b:19.2），确保 `solution_summary` 严格忠实于实图与解答。"
         )
         jobs.append(
             TransportJob(
@@ -1556,7 +2434,7 @@ def build_classify_jobs(
                 prompt=prompt,
                 files=files,
                 fresh_conversation=True,
-                metadata={"batch_id": jid, "qids": [int(a["qid"]) for a in grp]},
+                metadata={"batch_id": jid, "qids": [int(a["qid"]) for a in grp], "audit_mode": bool(audit_mode)},
             )
         )
     return jobs
@@ -1571,45 +2449,66 @@ def hydrate_and_validate_classification(
     valid_curriculum_ids: set[str],
     binding_mode: str = "content",
     model_name: str = "gemini-neon-task",
+    auto_enforce_default_intents: bool = True,
+    semantic_version: int = 2,
+    curriculum_kind_by_id: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Strictly validate classification entries (zero silent filtering/truncation) and assemble final V2 sidecar."""
+    """Strictly validate classification entries (zero silent filtering/truncation) and assemble final V2/V3 sidecar."""
     models = load_models_catalogue()
     anchors = load_anchors_catalogue()
+    is_v3 = int(semantic_version) >= 3
+    valid_goals = load_valid_goals(models, canonical_only=False)
+    valid_intents = load_valid_taxonomy_intents(models)
+    valid_tech_tags = load_valid_technique_tags()
+    kind_map = curriculum_kind_by_id or {}
 
     seen_keys: set[str] = set()
     final_entries: list[dict[str, Any]] = []
+    errors: list[str] = []
 
     for ent in raw_entries:
+        if not isinstance(ent, dict):
+            errors.append("Malformed classification entry (expected JSON object)")
+            continue
         sk = str(ent.get("source_key") or "").strip()
         if sk not in ready_by_key:
-            raise ValueError(f"Classification output contains unknown source_key: {sk!r}")
+            errors.append(f"Classification output contains unknown source_key: {sk!r}")
+            continue
         if sk in seen_keys:
-            raise ValueError(f"Duplicate classification entry for {sk}")
+            errors.append(f"Duplicate classification entry for {sk}")
+            continue
         seen_keys.add(sk)
 
         row = ready_by_key[sk]
         qid = int(row["qid"])
-        if ent.get("qid") is not None and int(ent["qid"]) != qid:
-            raise ValueError(f"{sk} classification qid mismatch: {ent.get('qid')} != {qid}")
+        if ent.get("qid") is not None:
+            try:
+                if int(ent["qid"]) != qid:
+                    errors.append(f"{sk} classification qid mismatch: {ent.get('qid')} != {qid}")
+            except (TypeError, ValueError):
+                errors.append(f"{sk} classification invalid qid: {ent.get('qid')!r}")
         e = exp_by_id[qid]
         verdict = verdicts_by_key[sk]
 
         # Ensure classifier never mutated answer_html if echoed.
         if "solution_draft" in ent and isinstance(ent["solution_draft"], dict):
             if ent["solution_draft"].get("html") != row.get("answer_html"):
-                raise ValueError(f"{sk} classifier attempted to alter frozen solution_draft.html")
-
-        domain = str(ent.get("domain") or "").strip()
-        if domain not in VALID_DOMAINS:
-            raise ValueError(f"{sk} invalid domain {domain!r}; expected {sorted(VALID_DOMAINS)}")
+                errors.append(f"{sk} classifier attempted to alter frozen solution_draft.html")
 
         cls_status = str(ent.get("status") or "").strip()
         if cls_status not in VALID_STATUSES:
-            raise ValueError(f"{sk} invalid status {cls_status!r}")
+            errors.append(f"{sk} invalid status {cls_status!r}")
+            final_status = "usable"
+        else:
+            # Conservative status floor: classifier can lower status, never raise above verdict max_status.
+            max_status = verdict["max_status"]
+            final_status = cls_status if STATUS_RANK[cls_status] <= STATUS_RANK[max_status] else max_status
 
-        # Conservative status floor: classifier can lower status, never raise above verdict max_status.
-        max_status = verdict["max_status"]
-        final_status = cls_status if STATUS_RANK[cls_status] <= STATUS_RANK[max_status] else max_status
+        domain = str(ent.get("domain") or "").strip()
+        if domain == "unknown" and final_status != "usable":
+            pass
+        elif domain not in VALID_DOMAINS:
+            errors.append(f"{sk} invalid domain {domain!r}; expected {sorted(VALID_DOMAINS)}")
 
         reasons: list[str] = list(verdict.get("reasons") or [])
         for r in ent.get("reasons") or []:
@@ -1617,97 +2516,143 @@ def hydrate_and_validate_classification(
             if rs and rs not in reasons:
                 reasons.append(rs)
 
-        # Strict curriculum_nodes validation (zero silent dropping).
+        # Strict curriculum_nodes validation (zero silent dropping; reject edition/volume per V3_CONTRACT Section 3).
         raw_nodes = ent.get("curriculum_nodes")
-        if not isinstance(raw_nodes, list):
-            raise ValueError(f"{sk} curriculum_nodes must be a list")
         nodes: list[str] = []
-        for nid in raw_nodes:
-            ns = str(nid).strip()
-            if ns not in valid_curriculum_ids:
-                raise ValueError(f"{sk} unknown curriculum_node {ns!r} (refusing silent filter)")
-            if ns in nodes:
-                raise ValueError(f"{sk} duplicate curriculum_node {ns!r}")
-            nodes.append(ns)
+        if not isinstance(raw_nodes, list):
+            errors.append(f"{sk} curriculum_nodes must be a list")
+        else:
+            for nid in raw_nodes:
+                ns = str(nid).strip()
+                if ns not in valid_curriculum_ids:
+                    errors.append(f"{sk} unknown curriculum_node {ns!r} (refusing silent filter)")
+                    continue
+                if kind_map.get(ns) in ("edition", "volume"):
+                    errors.append(f"{sk} curriculum_node {ns!r} has non-teachable kind={kind_map.get(ns)!r}")
+                    continue
+                if ns in nodes:
+                    errors.append(f"{sk} duplicate curriculum_node {ns!r}")
+                    continue
+                nodes.append(ns)
 
         # Strict parts validation & scope alignment (zero silent collapsing of multi-part questions).
         raw_parts = ent.get("parts")
-        if not isinstance(raw_parts, list):
-            raise ValueError(f"{sk} parts must be a list")
-        if final_status == "usable" and not raw_parts:
-            raise ValueError(f"{sk} usable profile requires non-empty parts")
-        if len(raw_parts) > 50:
-            raise ValueError(f"{sk} exceeds 50 parts ({len(raw_parts)})")
-
         native_scopes = native_original_scopes(e)
         allowed_scopes = {"整题", *native_scopes, *(s.split("·")[0] for s in native_scopes)}
         seen_part_scopes: set[str] = set()
         clean_parts: list[dict[str, Any]] = []
+        if not isinstance(raw_parts, list):
+            errors.append(f"{sk} parts must be a list")
+            raw_parts = []
+        else:
+            if final_status == "usable" and not raw_parts:
+                errors.append(f"{sk} usable profile requires non-empty parts")
+            if len(raw_parts) > 50:
+                errors.append(f"{sk} exceeds 50 parts ({len(raw_parts)})")
+
+        q_vols = {m.group(1) for n in nodes if (m := _NODE_VOL_RE.match(n))}
+        is_multi_vol_multi_part = is_v3 and len(q_vols) > 1 and len(raw_parts) > 1
 
         for p in raw_parts:
             if not isinstance(p, dict):
-                raise ValueError(f"{sk} malformed part object")
+                errors.append(f"{sk} malformed part object")
+                continue
             scope = str(p.get("scope") or "").strip()
             m_lbl = re.fullmatch(r"(?:第)?[（(](\d+)[）)](?:问)?(·[①②③④⑤⑥⑦⑧⑨⑩])?", scope)
             if m_lbl:
                 scope = f"第（{m_lbl.group(1)}）问" + (m_lbl.group(2) or "")
+            if scope not in allowed_scopes and allowed_scopes == {"整题"} and len(raw_parts) == 1 and scope == "第（1）问":
+                scope = "整题"
             if scope not in allowed_scopes:
-                raise ValueError(f"{sk} invalid part scope {scope!r}; allowed={sorted(allowed_scopes)}")
-            if scope in seen_part_scopes:
-                raise ValueError(f"{sk} duplicate part scope {scope!r}")
-            seen_part_scopes.add(scope)
+                errors.append(f"{sk} invalid part scope {scope!r}; allowed={sorted(allowed_scopes)}")
+            elif scope in seen_part_scopes:
+                errors.append(f"{sk} duplicate part scope {scope!r}")
+            else:
+                seen_part_scopes.add(scope)
 
-            goal = str(p.get("goal") or "").strip()
-            if goal not in VALID_GOALS:
-                raise ValueError(f"{sk} {scope} invalid goal {goal!r}")
-            if final_status == "usable" and goal == "unknown":
-                raise ValueError(f"{sk} {scope} usable profile forbids goal='unknown'")
+            raw_goal = str(p.get("goal") or "").strip()
+            goal = normalize_goal(raw_goal) if is_v3 else raw_goal
+            if raw_goal not in valid_goals:
+                errors.append(f"{sk} {scope} invalid goal {raw_goal!r}")
+            elif final_status == "usable" and normalize_goal(goal) == "unknown":
+                errors.append(f"{sk} {scope} usable profile forbids goal='unknown'")
 
-            mid = str(p.get("model_id") or "").strip()
-            if mid not in models:
-                raise ValueError(f"{sk} {scope} unknown model_id {mid!r}")
-            m_info = models[mid]
-            if m_info["domain"] != "mixed" and domain != "mixed" and m_info["domain"] != domain:
-                raise ValueError(f"{sk} {scope} model {mid} domain={m_info['domain']} conflicts with domain={domain}")
+            raw_mid = str(p.get("model_id") or "").strip()
+            resolved_m = resolve_model_entry(raw_mid, models, allow_legacy_alias=(not is_v3))
+            if resolved_m is None:
+                errors.append(f"{sk} {scope} unknown model_id {raw_mid!r}")
+                mid = raw_mid
+                m_info: dict[str, Any] | None = None
+            else:
+                mid, m_info = (resolved_m[0], resolved_m[1]) if is_v3 else (raw_mid, resolved_m[1])
+                if m_info["domain"] != "mixed" and domain not in ("mixed", "unknown") and m_info["domain"] != domain:
+                    errors.append(f"{sk} {scope} model {mid} domain={m_info['domain']} conflicts with domain={domain}")
+                if is_v3 and final_status == "usable":
+                    allowed_m_goals = set(m_info.get("allowed_goals") or [])
+                    if allowed_m_goals and goal not in allowed_m_goals:
+                        errors.append(
+                            f"{sk} {scope} canonical goal {goal!r} not in {mid}.allowed_goals={sorted(allowed_m_goals)}"
+                        )
 
             sec_raw = p.get("secondary_models")
             if sec_raw is None:
                 sec_raw = []
-            if not isinstance(sec_raw, list) or len(sec_raw) > 2:
-                raise ValueError(f"{sk} {scope} secondary_models must be a list of 0..2 models")
             sec: list[str] = []
-            for sm in sec_raw:
-                sms = str(sm).strip()
-                if sms not in models or sms == mid or sms == "composite_unassigned" or sms in sec:
-                    raise ValueError(f"{sk} {scope} invalid secondary_model {sms!r}")
-                sec.append(sms)
+            if not isinstance(sec_raw, list) or len(sec_raw) > 2:
+                errors.append(f"{sk} {scope} secondary_models must be a list of 0..2 models")
+            else:
+                for sm in sec_raw:
+                    sms = str(sm).strip()
+                    res_sm = resolve_model_entry(sms, models, allow_legacy_alias=(not is_v3))
+                    if res_sm is None or sms == mid or res_sm[0] == mid or sms == "composite_unassigned" or sms in sec:
+                        errors.append(f"{sk} {scope} invalid secondary_model {sms!r}")
+                    else:
+                        sec.append(res_sm[0] if is_v3 else sms)
 
             summary = str(p.get("solution_summary") or "").strip()
             if not summary or len(summary) > 400:
-                raise ValueError(f"{sk} {scope} solution_summary must be 1..400 chars (got {len(summary)})")
+                errors.append(f"{sk} {scope} solution_summary must be 1..400 chars (got {len(summary)})")
 
-            if "taxonomy_intents" not in p or not isinstance(p["taxonomy_intents"], list):
-                raise ValueError(f"{sk} {scope} must explicitly provide taxonomy_intents list (use [] if none)")
             intents: list[str] = []
-            for ti in p["taxonomy_intents"]:
-                tis = str(ti).strip()
-                if tis not in VALID_TAXONOMY_INTENTS or tis in intents:
-                    raise ValueError(f"{sk} {scope} invalid or duplicate taxonomy_intent {tis!r}")
-                intents.append(tis)
+            if "taxonomy_intents" not in p or not isinstance(p["taxonomy_intents"], list):
+                errors.append(f"{sk} {scope} must explicitly provide taxonomy_intents list (use [] if none)")
+            else:
+                for ti in p["taxonomy_intents"]:
+                    tis = str(ti).strip()
+                    if tis not in valid_intents or tis in intents:
+                        errors.append(f"{sk} {scope} invalid or duplicate taxonomy_intent {tis!r}")
+                    else:
+                        intents.append(tis)
+            if auto_enforce_default_intents and m_info is not None:
+                for dti in m_info.get("default_taxonomy_intents") or []:
+                    dtis = str(dti).strip()
+                    if dtis and dtis in valid_intents and dtis not in intents:
+                        intents.append(dtis)
 
             part_anchors_raw = p.get("anchors") or []
-            if not isinstance(part_anchors_raw, list):
-                raise ValueError(f"{sk} {scope} part anchors must be list of anchor IDs")
             part_anchors: list[str] = []
-            for aid in part_anchors_raw:
-                as_str = str(aid).strip()
-                if as_str not in anchors:
-                    raise ValueError(f"{sk} {scope} unknown anchor ID {as_str!r}")
-                if as_str not in part_anchors:
-                    part_anchors.append(as_str)
+            if not isinstance(part_anchors_raw, list):
+                errors.append(f"{sk} {scope} part anchors must be list of anchor IDs")
+            else:
+                for aid in part_anchors_raw:
+                    as_str = str(aid).strip()
+                    if as_str not in anchors:
+                        errors.append(f"{sk} {scope} unknown anchor ID {as_str!r}")
+                    elif as_str not in part_anchors:
+                        part_anchors.append(as_str)
 
-            clean_parts.append(
-                {
+            if is_v3:
+                part_obj: dict[str, Any] = {
+                    "scope": scope,
+                    "goal": goal,
+                    "model_id": mid,
+                    "secondary_models": sec,
+                    "solution_summary": summary,
+                    "anchors": part_anchors,
+                    "taxonomy_intents": intents,
+                }
+            else:
+                part_obj = {
                     "scope": scope,
                     "goal": goal,
                     "model_id": mid,
@@ -1719,37 +2664,103 @@ def hydrate_and_validate_classification(
                     "conditions": list(p.get("conditions") or []),
                     "routes": list(p.get("routes") or []),
                 }
-            )
+            if p.get("technique_tags"):
+                raw_tags = p["technique_tags"]
+                if not isinstance(raw_tags, list) or len(raw_tags) > 6:
+                    errors.append(f"{sk} {scope} technique_tags must be a list of 0..6 tags")
+                else:
+                    clean_tags: list[str] = []
+                    for tg in raw_tags:
+                        tgs = str(tg).strip()
+                        if not tgs:
+                            continue
+                        if valid_tech_tags and tgs not in valid_tech_tags:
+                            errors.append(f"{sk} {scope} unknown technique_tag {tgs!r}")
+                        elif tgs not in clean_tags:
+                            clean_tags.append(tgs)
+                    if clean_tags:
+                        part_obj["technique_tags"] = clean_tags
+            if p.get("part_curriculum_nodes"):
+                raw_pnodes = p["part_curriculum_nodes"]
+                if not isinstance(raw_pnodes, list) or len(raw_pnodes) > 8:
+                    errors.append(f"{sk} {scope} part_curriculum_nodes must be a list of 0..8 nodes")
+                else:
+                    clean_pnodes: list[str] = []
+                    for pn in raw_pnodes:
+                        pns = str(pn).strip()
+                        if pns not in valid_curriculum_ids:
+                            errors.append(f"{sk} {scope} unknown part_curriculum_node {pns!r}")
+                        elif kind_map.get(pns) in ("edition", "volume"):
+                            errors.append(f"{sk} {scope} non-teachable part_curriculum_node {pns!r}")
+                        elif pns not in clean_pnodes:
+                            clean_pnodes.append(pns)
+                    if clean_pnodes:
+                        part_obj["part_curriculum_nodes"] = clean_pnodes
+            if is_multi_vol_multi_part and not part_obj.get("part_curriculum_nodes") and m_info is not None:
+                hint_set: set[str] = {str(h).strip() for h in (m_info.get("curriculum_node_hints") or []) if str(h).strip()}
+                for sm_id in sec:
+                    sm_info = models.get(sm_id)
+                    if sm_info:
+                        hint_set.update(str(h).strip() for h in (sm_info.get("curriculum_node_hints") or []) if str(h).strip())
+                if hint_set:
+                    matched_pnodes = [n for n in nodes if n in hint_set]
+                    if not matched_pnodes:
+                        hint_vc: set[tuple[str, str]] = set()
+                        for h in hint_set:
+                            mv, mc = _NODE_VOL_RE.match(h), _NODE_CH_RE.search(h)
+                            if mv and mc:
+                                hint_vc.add((mv.group(1), mc.group(1)))
+                        if hint_vc:
+                            matched_pnodes = [
+                                n
+                                for n in nodes
+                                if (mv := _NODE_VOL_RE.match(n)) is not None
+                                and (mc := _NODE_CH_RE.search(n)) is not None
+                                and (mv.group(1), mc.group(1)) in hint_vc
+                            ]
+                    if matched_pnodes and len(matched_pnodes) < len(nodes):
+                        part_obj["part_curriculum_nodes"] = matched_pnodes
+            attr_src = str(p.get("attribution_source") or ent.get("attribution_source") or "").strip()
+            if attr_src:
+                if attr_src not in VALID_ATTRIBUTION_SOURCES:
+                    errors.append(f"{sk} {scope} invalid attribution_source {attr_src!r}")
+                else:
+                    part_obj["attribution_source"] = attr_src
+
+            clean_parts.append(part_obj)
 
         # For usable multi-part questions, verify every explicit native leaf scope is covered (no silent collapse).
         if final_status == "usable" and native_scopes != ["整题"]:
             missing_leaves = [s for s in native_scopes if s not in seen_part_scopes]
             if missing_leaves:
-                raise ValueError(
+                errors.append(
                     f"{sk} usable multi-part question missing native leaf scopes: {missing_leaves} "
                     f"(got {sorted(seen_part_scopes)})"
                 )
 
         if final_status != "usable" and not reasons:
-            raise ValueError(f"{sk} non-usable status={final_status} requires explicit reasons")
+            errors.append(f"{sk} non-usable status={final_status} requires explicit reasons")
 
         top_anchors: list[dict[str, Any]] = []
         if ent.get("anchors"):
             if not isinstance(ent["anchors"], list):
-                raise ValueError(f"{sk} top-level anchors must be a list")
-            for aobj in ent["anchors"]:
-                if not isinstance(aobj, dict):
-                    raise ValueError(f"{sk} top-level anchor item must be an object")
-                aid = str(aobj.get("id") or "").strip()
-                ascope = str(aobj.get("scope") or "").strip()
-                arel = str(aobj.get("relation") or "").strip()
-                if aid not in anchors:
-                    raise ValueError(f"{sk} unknown top-level anchor id {aid!r}")
-                if ascope not in seen_part_scopes:
-                    raise ValueError(f"{sk} top-level anchor scope {ascope!r} not in parts {sorted(seen_part_scopes)}")
-                if arel not in VALID_ANCHOR_RELATIONS:
-                    raise ValueError(f"{sk} invalid top-level anchor relation {arel!r}")
-                top_anchors.append({"id": aid, "scope": ascope, "relation": arel})
+                errors.append(f"{sk} top-level anchors must be a list")
+            else:
+                for aobj in ent["anchors"]:
+                    if not isinstance(aobj, dict):
+                        errors.append(f"{sk} top-level anchor item must be an object")
+                        continue
+                    aid = str(aobj.get("id") or "").strip()
+                    ascope = str(aobj.get("scope") or "").strip()
+                    arel = str(aobj.get("relation") or "").strip()
+                    if aid not in anchors:
+                        errors.append(f"{sk} unknown top-level anchor id {aid!r}")
+                    elif ascope not in seen_part_scopes:
+                        errors.append(f"{sk} top-level anchor scope {ascope!r} not in parts {sorted(seen_part_scopes)}")
+                    elif arel not in VALID_ANCHOR_RELATIONS:
+                        errors.append(f"{sk} invalid top-level anchor relation {arel!r}")
+                    else:
+                        top_anchors.append({"id": aid, "scope": ascope, "relation": arel})
 
         provenance = f"{verdict['provenance_summary']}；分类模型={model_name}；规则={RULES_VERSION}"
         entry: dict[str, Any] = {
@@ -1757,14 +2768,14 @@ def hydrate_and_validate_classification(
             **{k: e[k] for k in BINDINGS},
             "binding_mode": binding_mode,
             "profile_revision": int(e["profile_revision"]),
-            "semantic_version": 2,
-            "quality_version": 1,
+            "semantic_version": 3 if is_v3 else 2,
+            "quality_version": 2 if is_v3 else 1,
             "status": final_status,
             "domain": domain,
             "reasons": reasons,
             "curriculum_nodes": nodes,
             "parts": clean_parts,
-            "anchors": top_anchors,
+            **({} if is_v3 else {"anchors": top_anchors}),
             "provenance": provenance,
         }
         if row.get("answer_html") is not None:
@@ -1774,11 +2785,22 @@ def hydrate_and_validate_classification(
                 "verification": verdict["verification"],
             }
         elif final_status == "usable":
-            raise ValueError(f"{sk} usable entry cannot omit solution_draft")
+            errors.append(f"{sk} usable entry cannot omit solution_draft")
         final_entries.append(entry)
 
     missing_keys = set(ready_by_key.keys()) - seen_keys
     if missing_keys:
-        raise ValueError(f"Classification output missing source_keys: {sorted(missing_keys)[:10]}")
+        errors.append(f"Classification output missing source_keys: {sorted(missing_keys)[:10]}")
 
-    return payload(final_entries)
+    if errors:
+        if len(errors) == 1:
+            raise ValueError(errors[0])
+        shown = errors[:20]
+        extra = f"\n... (+{len(errors) - len(shown)} more)" if len(errors) > len(shown) else ""
+        raise ValueError(
+            f"Classification batch failed with {len(errors)} validation errors:\n"
+            + "\n".join(f"- {err}" for err in shown)
+            + extra
+        )
+
+    return payload(final_entries, version=(3 if is_v3 else 2))

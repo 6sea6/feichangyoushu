@@ -423,7 +423,15 @@ VALID_FIGURE_KINDS = frozenset({"construction", "grid", "coordinate", "auxiliary
 STRICT_ROLES = frozenset({"diagram", "grid", "composite", "flowchart"})
 STRICT_COMPLEXITIES = frozenset({"simple", "standard", "complex"})
 ALLOWED_SOLVE_ANSWER_KEYS = frozenset(
-    {"qid", "source_key", "answer_html", "scope_conclusions", "self_check", "no_figure_reason"}
+    {
+        "qid",
+        "source_key",
+        "answer_html",
+        "scope_conclusions",
+        "self_check",
+        "no_figure_reason",
+        "draft_attribution",
+    }
 )
 
 
@@ -569,6 +577,11 @@ def strict_entries_for(batch: dict, data: dict) -> tuple[list[dict], list[dict]]
         }
         if a.get("no_figure_reason"):
             merged["no_figure_reason"] = str(a["no_figure_reason"]).strip()
+        if "draft_attribution" in a and a["draft_attribution"] is not None:
+            da = a["draft_attribution"]
+            if not isinstance(da, dict):
+                raise ValueError(f"Q{qid} draft_attribution must be a JSON object when provided")
+            merged["draft_attribution"] = da
         answers.append(merged)
 
         spec_by_stem = {sp["stem"]: sp for sp in norm_specs}

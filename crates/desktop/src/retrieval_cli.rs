@@ -32,15 +32,45 @@ pub(crate) fn run(
         .ok_or_else(|| invalid("retrieval validate/import/export/inspect/review/preview"))?;
     let mut values = BTreeMap::new();
     let mut teacher = false;
+    let mut cluster_aware = false;
+    let mut exclude_judged = false;
+    let mut per_part = false;
     let mut i = 2;
     while i < args.len() {
-        if args[i] == "--teacher" {
-            if teacher {
-                return Err(invalid("参数重复").into());
+        match args[i].as_str() {
+            "--teacher" => {
+                if teacher {
+                    return Err(invalid("参数重复").into());
+                }
+                teacher = true;
+                i += 1;
+                continue;
             }
-            teacher = true;
-            i += 1;
-            continue;
+            "--cluster-aware" => {
+                if cluster_aware {
+                    return Err(invalid("参数重复").into());
+                }
+                cluster_aware = true;
+                i += 1;
+                continue;
+            }
+            "--exclude-judged" => {
+                if exclude_judged {
+                    return Err(invalid("参数重复").into());
+                }
+                exclude_judged = true;
+                i += 1;
+                continue;
+            }
+            "--per-part" => {
+                if per_part {
+                    return Err(invalid("参数重复").into());
+                }
+                per_part = true;
+                i += 1;
+                continue;
+            }
+            _ => {}
         }
         if !["--sidecar", "--data-dir", "--output", "--ids", "--request", "--top-k", "--answer-layout", "--basket-id"]
             .contains(&args[i].as_str())
@@ -58,6 +88,8 @@ pub(crate) fn run(
         "edges-import" => vec!["--sidecar","--data-dir"],
         "edges-export" => vec!["--data-dir","--output"],
         "candidates" => vec!["--data-dir","--output","--ids","--top-k"],
+        "preclassify" => vec!["--data-dir","--ids","--output"],
+        "audit-graph" => vec!["--data-dir","--output"],
         "import" => vec!["--sidecar", "--data-dir"],
         "export" => vec!["--data-dir", "--ids", "--output"],
         "inspect" | "inspect-snapshot" => vec!["--data-dir", "--ids"],
@@ -65,7 +97,10 @@ pub(crate) fn run(
         "preview" => vec!["--data-dir", "--ids", "--output", "--answer-layout", "--basket-id"],
         _ => return Err(invalid("未知retrieval子命令").into()),
     };
-    if values.keys().any(|k| !allowed.contains(&k.as_str())) || teacher && command != "preview" {
+    if values.keys().any(|k| !allowed.contains(&k.as_str()))
+        || teacher && command != "preview"
+        || (cluster_aware || exclude_judged || per_part) && command != "candidates"
+    {
         return Err(invalid("该命令不接受提供的参数").into());
     }
     let path = |key: &str| {
@@ -102,7 +137,7 @@ pub(crate) fn run(
             .map(|s| s.parse().map_err(invalid))
             .collect()
     };
-    if ["candidates","edges-validate","edges-export","edges-import"].contains(&command.as_str()) {
+    if ["candidates","preclassify","audit-graph","edges-validate","edges-export","edges-import"].contains(&command.as_str()) {
         let edge_file=||->Result<retrieval::edges::EdgeFile,CoreError>{
             retrieval::edges::parse(&std::fs::read(path("--sidecar")?)?)
         };
@@ -118,8 +153,20 @@ pub(crate) fn run(
             let out=match command.as_str(){
                 "edges-validate"=>{let s=edge_file()?;reader.retrieval_edges_preview(&s)?;json!({"valid":true,"entries":s.entries.len(),"source_checked":true})},
                 "edges-export"=>reader.retrieval_edges_export()?,
-                _=>reader.retrieval_candidates(&if values.contains_key("--ids"){ids()?}else{vec![]},
-                    values.get("--top-k").map(|s|s.parse::<usize>().map_err(invalid)).transpose()?.unwrap_or(12))?,
+                "preclassify"=>reader.retrieval_preclassify(&if values.contains_key("--ids"){ids()?}else{vec![]})?,
+                "audit-graph"=>reader.retrieval_audit_graph()?,
+                _=>{
+                    let top_k=values.get("--top-k").map(|s|s.parse::<usize>().map_err(invalid)).transpose()?.unwrap_or(12);
+                    reader.retrieval_candidates_v2(
+                        &if values.contains_key("--ids"){ids()?}else{vec![]},
+                        retrieval::CandidateOptions {
+                            top_k,
+                            cluster_aware,
+                            exclude_judged,
+                            per_part,
+                        },
+                    )?
+                },
             };
             if values.contains_key("--output"){
                 math_bank_core::output::write_atomic(&config,&path("--output")?,&serde_json::to_vec_pretty(&out)?,false)?;

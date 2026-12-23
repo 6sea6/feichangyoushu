@@ -22,13 +22,15 @@ function QuestionPicker({snapshot, replaceId, onPick}: {
   const [input, setInput] = useState('');
   const [search, setSearch] = useState<{text: string; page: number} | null>(null);
   const [result, setResult] = useState<{items: Question[]; total: number} | null>(null);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const composingRef = useRef(false);
   const size = 8;
   useEffect(() => {
     if (!search) return;
     const controller = new AbortController();
     const {signal} = controller;
-    setResult(null); setError('');
+    setLoading(true); setError('');
     const filter = {q: search.text, page: search.page, page_size: size};
     async function load() {
       try {
@@ -36,6 +38,8 @@ function QuestionPicker({snapshot, replaceId, onPick}: {
         if (!signal.aborted) setResult(data);
       } catch (e) {
         if (!signal.aborted) setError((e as Error).message);
+      } finally {
+        if (!signal.aborted) setLoading(false);
       }
     }
     void load();
@@ -44,15 +48,23 @@ function QuestionPicker({snapshot, replaceId, onPick}: {
   return <section className="practice-picker" aria-label="选择本库题">
     <form className="practice-search" onSubmit={e => {
       e.preventDefault();
+      if (composingRef.current) return;
       if (input.trim()) setSearch({text: input.trim(), page: 1});
     }}>
-      <input aria-label="题干关键词或本库题号" placeholder="题干关键词或本库题号" value={input}
+      <input aria-label="搜索题号、教材节名或模型" placeholder="搜索题号、教材节名或模型" value={input}
+        onCompositionStart={() => { composingRef.current = true; }}
+        onCompositionEnd={e => { composingRef.current = false; setInput(e.currentTarget.value); }}
+        onKeyDown={e => {
+          if (e.key === 'Enter' && (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229)) {
+            e.preventDefault();
+          }
+        }}
         onChange={e => setInput(e.target.value)} />
       <Button type="submit" disabled={!input.trim()}>搜索题库</Button>
     </form>
     {error && <p className="note-error" role="alert">题库搜索失败：{error}</p>}
-    {search && !result && !error && <p role="status">正在搜索…</p>}
-    {result && <div>
+    {loading && !result && !error && <p role="status">正在搜索…</p>}
+    {result && <div aria-busy={loading} style={loading ? {opacity: 0.62} : undefined}>
       {!result.items.length && <p>没有匹配的本库题。</p>}
       {result.items.map(q => {
         const reason = q.id === snapshot.question_id ? '原错题' : q.id === replaceId ? '待替换题'

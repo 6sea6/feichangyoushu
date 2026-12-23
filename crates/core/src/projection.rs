@@ -9,7 +9,7 @@ use crate::workspace::{CoreError, decode_question};
 mod document;
 pub(crate) use document::{bm25, frequencies, idf};
 
-pub(crate) const VERSION: &str = "17";
+pub(crate) const VERSION: &str = "20";
 
 pub(crate) const PROJECTION_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS question_curriculum(question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,node_id TEXT NOT NULL,scope TEXT NOT NULL,origin TEXT NOT NULL,PRIMARY KEY(question_id,node_id,scope));
@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS question_search_entries(question_id INTEGER NOT NULL 
 CREATE INDEX IF NOT EXISTS search_entry_lookup ON question_search_entries(kind,ref_id,question_id);
 CREATE TABLE IF NOT EXISTS question_search_summary(question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,summary_text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS question_geometry(question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS question_features(question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS question_clusters(cluster_id TEXT PRIMARY KEY,domain TEXT NOT NULL,primary_model TEXT NOT NULL,goal TEXT NOT NULL,medoid_qid INTEGER NOT NULL,medoid_scope TEXT NOT NULL,member_count INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS cluster_members(question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,scope TEXT NOT NULL,cluster_id TEXT NOT NULL REFERENCES question_clusters(cluster_id) ON DELETE CASCADE,is_medoid INTEGER NOT NULL,cohesion REAL NOT NULL,PRIMARY KEY(question_id,scope));
+CREATE INDEX IF NOT EXISTS cluster_member_lookup ON cluster_members(cluster_id,question_id);
+CREATE TABLE IF NOT EXISTS cluster_quotient_edges(src_cluster TEXT NOT NULL,dst_cluster TEXT NOT NULL,tier TEXT NOT NULL,directed INTEGER NOT NULL DEFAULT 0,support_count INTEGER NOT NULL,conflict_count INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(src_cluster,dst_cluster,tier,directed));
 CREATE TABLE IF NOT EXISTS question_formula_roles(question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,position INTEGER NOT NULL,role TEXT NOT NULL,PRIMARY KEY(question_id,position));
 CREATE TABLE IF NOT EXISTS practice_materials (question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS taxonomy_labels (
@@ -174,6 +179,10 @@ DROP TABLE IF EXISTS question_curriculum;
 DROP TABLE IF EXISTS question_search_entries;
 DROP TABLE IF EXISTS question_search_summary;
 DROP TABLE IF EXISTS question_geometry;
+DROP TABLE IF EXISTS question_features;
+DROP TABLE IF EXISTS cluster_quotient_edges;
+DROP TABLE IF EXISTS cluster_members;
+DROP TABLE IF EXISTS question_clusters;
 DROP TABLE IF EXISTS question_formula_roles;
 DROP TABLE IF EXISTS question_documents;
 DROP TABLE IF EXISTS question_postings;
@@ -377,7 +386,7 @@ fn project_edit_internal(
     let unchanged=previous.and_then(Value::as_object).zip(record.as_object()).is_some_and(|(old,new)|{
         old.keys().chain(new.keys()).all(|k|matches!(k.as_str(),"id"|"revision"|"updated_at"|"reviewed"|"answer_reviewed"|"notes"|"difficulty") || old.get(k)==new.get(k))
     });
-    if !unchanged || !connection.prepare_cached("SELECT EXISTS(SELECT 1 FROM question_documents JOIN question_geometry USING(question_id) WHERE question_id=?)")?.query_row([identity],|r|r.get::<_,bool>(0))? {
+    if !unchanged || !connection.prepare_cached("SELECT EXISTS(SELECT 1 FROM question_documents JOIN question_geometry USING(question_id) JOIN question_features USING(question_id) WHERE question_id=?)")?.query_row([identity],|r|r.get::<_,bool>(0))? {
         document::project(connection, identity, record)?;
     }
     crate::curriculum::project(connection, identity, record)?;
@@ -397,7 +406,7 @@ pub(crate) fn preview_models_from_profile_json(raw: &str) -> Vec<String> {
     let state = stored["state"].as_str().unwrap_or("");
     let profile = &stored["profile"];
     let status = profile["status"].as_str().unwrap_or("");
-    if state == "abstained" || status == "abstained" {
+    if state != "usable" || status != "usable" {
         return Vec::new();
     }
     let Some(parts) = profile["parts"].as_array() else {
@@ -589,7 +598,7 @@ pub(crate) fn refresh_search_text(db: &Connection, id: Option<i64>) -> Result<()
             .query_map([qid], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<_>>()?;
 
-        // 2. Retrieval V2 profile: 63 controlled model Chinese labels + aliases + profile curriculum_nodes + solution_summary
+        // 2. Retrieval V3 profile: controlled model Chinese labels + curated aliases + profile curriculum_nodes + solution_summary
         if has_profiles && !sk.is_empty() {
             let profile_raw: Option<String> = db
                 .prepare_cached("SELECT payload FROM retrieval_profiles WHERE id=?")?
@@ -600,7 +609,7 @@ pub(crate) fn refresh_search_text(db: &Connection, id: Option<i64>) -> Result<()
                     let state = stored["state"].as_str().unwrap_or("");
                     let profile = &stored["profile"];
                     let status = profile["status"].as_str().unwrap_or("");
-                    if state != "abstained" && status != "abstained" {
+                    if state == "usable" && status == "usable" {
                         if let Some(cnodes) = profile["curriculum_nodes"].as_array() {
                             for n in cnodes.iter().filter_map(Value::as_str) {
                                 curr_ids.push(n.to_owned());
@@ -614,10 +623,13 @@ pub(crate) fn refresh_search_text(db: &Connection, id: Option<i64>) -> Result<()
                                     }
                                     if let Some(m) = crate::retrieval::models::get(mid) {
                                         push_tok(&m.label_zh);
-                                        for &alias in crate::search::model_aliases(mid) {
+                                        for alias in &m.aliases {
                                             push_tok(alias);
                                         }
-                                        push_entry("model", mid, weight);
+                                        for &alias in crate::search::model_aliases(&m.id) {
+                                            push_tok(alias);
+                                        }
+                                        push_entry("model", &m.id, weight);
                                     }
                                 };
                                 if let Some(mid) = part["model_id"].as_str() {
@@ -626,6 +638,11 @@ pub(crate) fn refresh_search_text(db: &Connection, id: Option<i64>) -> Result<()
                                 if let Some(secs) = part["secondary_models"].as_array() {
                                     for sec in secs.iter().filter_map(Value::as_str) {
                                         push_model(sec, 1);
+                                    }
+                                }
+                                if let Some(pnodes) = part["part_curriculum_nodes"].as_array() {
+                                    for n in pnodes.iter().filter_map(Value::as_str) {
+                                        curr_ids.push(n.to_owned());
                                     }
                                 }
                                 if let Some(sum) = part["solution_summary"].as_str() {
@@ -715,7 +732,7 @@ pub(crate) fn rebuild(connection: &Connection) -> Result<(), CoreError> {
     crate::taxonomy::rebuild(connection)?;
     connection.execute_batch(
         "DELETE FROM question_index; DELETE FROM question_knowledge; DELETE FROM question_methods; DELETE FROM question_catalog;
-         DELETE FROM question_curriculum; DELETE FROM question_search_entries; DELETE FROM question_search_summary; DELETE FROM question_geometry; DELETE FROM question_formula_roles; DELETE FROM practice_materials; DELETE FROM question_documents; DELETE FROM question_postings; DELETE FROM question_formulas; DELETE FROM question_tags;",
+         DELETE FROM question_curriculum; DELETE FROM question_search_entries; DELETE FROM question_search_summary; DELETE FROM question_geometry; DELETE FROM question_features; DELETE FROM cluster_quotient_edges; DELETE FROM cluster_members; DELETE FROM question_clusters; DELETE FROM question_formula_roles; DELETE FROM practice_materials; DELETE FROM question_documents; DELETE FROM question_postings; DELETE FROM question_formulas; DELETE FROM question_tags;",
     )?;
     let mut statement = connection.prepare("SELECT id,payload FROM questions ORDER BY id")?;
     let mut rows = statement.query([])?;
@@ -727,6 +744,7 @@ pub(crate) fn rebuild(connection: &Connection) -> Result<(), CoreError> {
     drop(rows);
     drop(statement);
     refresh_search_text(connection, None)?;
+    crate::retrieval::clusters::rebuild(connection)?;
     connection.execute(
         "INSERT INTO workspace_meta(key,value) VALUES ('projection_version',?) \
          ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -1125,7 +1143,7 @@ mod tests {
             tx.execute("UPDATE questions SET payload=? WHERE id=?",rusqlite::params![next.to_string(),id]).unwrap();
             super::project_edit(&tx,id,&next,Some(&old)).unwrap();
             assert_eq!(tx.query_row("SELECT count(*) FROM touched",[],|r|r.get::<_,i64>(0)).unwrap(),i64::from(body));
-            let tables=["question_catalog","question_index","question_geometry","question_documents","question_postings","question_formulas","question_formula_roles","practice_materials","question_knowledge","question_methods","question_tags","question_curriculum","question_search_entries","question_search_summary"];
+            let tables=["question_catalog","question_index","question_geometry","question_features","question_documents","question_postings","question_formulas","question_formula_roles","practice_materials","question_knowledge","question_methods","question_tags","question_curriculum","question_search_entries","question_search_summary"];
             for table in tables {tx.execute_batch(&format!("CREATE TEMP TABLE before_{table} AS SELECT * FROM {table}")).unwrap();}
             super::rebuild(&tx).unwrap();
             for table in tables {

@@ -339,17 +339,18 @@ fn search_matches_id_curriculum_and_v2_models_without_legacy_knowledge_or_stem_n
     workspace.question_insert(second).unwrap();
 
     // Attach a Retrieval V2 profile with controlled model_ids & curriculum_nodes to question 2.
+    let q2_info = workspace.retrieval_question(2).unwrap();
     let db = Connection::open(workspace.config().database_path()).unwrap();
     let rp = json!({
         "state": "usable",
         "profile": {
             "source_key": "beta",
-            "expected_revision": 1,
+            "expected_revision": q2_info["expected_revision"],
             "binding_mode": "revision",
             "profile_revision": 1,
-            "content_digest": "0000000000000000000000000000000000000000000000000000000000000000",
-            "asset_hashes": {},
-            "answer_digest": "",
+            "content_digest": q2_info["content_digest"],
+            "asset_hashes": q2_info["asset_hashes"],
+            "answer_digest": q2_info["answer_digest"],
             "semantic_version": 2,
             "quality_version": 1,
             "status": "usable",
@@ -412,7 +413,7 @@ fn search_matches_id_curriculum_and_v2_models_without_legacy_knowledge_or_stem_n
         assert_eq!(page.items[0]["id"], 2, "{query}");
         assert_eq!(
             page.items[0]["preview_models"],
-            json!(["折叠保距与勾股方程", "单直线反射最短路径", "综合多步与分组十字分解"])
+            json!(["折叠保距与勾股方程求边", "单直线反射最短路径（将军饮马）", "综合多步、分组与十字相乘分解"])
         );
     }
 
@@ -447,7 +448,7 @@ fn search_matches_id_curriculum_and_v2_models_without_legacy_knowledge_or_stem_n
     assert_eq!(cards[0]["preview_models"], json!([]));
     assert_eq!(
         cards[1]["preview_models"],
-        json!(["折叠保距与勾股方程", "单直线反射最短路径", "综合多步与分组十字分解"])
+        json!(["折叠保距与勾股方程求边", "单直线反射最短路径（将军饮马）", "综合多步、分组与十字相乘分解"])
     );
 
     // 5. Exact structured filter dropdowns (including backward-compatible filter fields) still work
@@ -746,17 +747,18 @@ fn fuzzy_search_supports_aliases_abbreviations_typos_summaries_ranking_and_sugge
     let q4 = workspace.question_insert(record("fuzzy:4")).unwrap()["id"].as_i64().unwrap();
     let q5 = workspace.question_insert(record("fuzzy:5")).unwrap()["id"].as_i64().unwrap();
 
-    let insert_profile = |db: &Connection, sk: &str, domain: &str, cnodes: Vec<&str>, model_id: &str, sec: Vec<&str>, summary: &str| {
+    let insert_profile = |db: &Connection, qid: i64, sk: &str, domain: &str, cnodes: Vec<&str>, model_id: &str, sec: Vec<&str>, summary: &str| {
+        let info = workspace.retrieval_question(qid).unwrap();
         let rp = json!({
             "state": "usable",
             "profile": {
                 "source_key": sk,
-                "expected_revision": 1,
+                "expected_revision": info["expected_revision"],
                 "binding_mode": "revision",
                 "profile_revision": 1,
-                "content_digest": "0".repeat(64),
-                "asset_hashes": {},
-                "answer_digest": "0".repeat(64),
+                "content_digest": info["content_digest"],
+                "asset_hashes": info["asset_hashes"],
+                "answer_digest": info["answer_digest"],
                 "semantic_version": 2,
                 "quality_version": 1,
                 "status": "usable",
@@ -787,11 +789,11 @@ fn fuzzy_search_supports_aliases_abbreviations_typos_summaries_ranking_and_sugge
     };
 
     let db = Connection::open(workspace.config().database_path()).unwrap();
-    insert_profile(&db, "fuzzy:1", "geometry", vec!["pep:8a:15.1.2"], "reflection_shortest", vec!["rotation_congruence"], "作对称点拉直折线求最小值，结合半角模型转化。");
-    insert_profile(&db, "fuzzy:2", "geometry", vec!["pep:8a:15.3.1"], "isosceles_angles", vec![], "由等腰三角形底角相等求顶角。");
-    insert_profile(&db, "fuzzy:3", "geometry", vec!["pep:8a:15.3.2"], "equilateral_properties", vec![], "利用等边三角形性质求边长，顺便提及手拉手旋转。");
-    insert_profile(&db, "fuzzy:4", "algebra", vec!["pep:8a:17.2", "pep:8a:18.2"], "factorization_multi_step", vec!["fraction_operations"], "先十字相乘分解因式，再分母有理化并检验增根。");
-    insert_profile(&db, "fuzzy:5", "algebra", vec!["pep:8a:17.2"], "factorization_common_factor", vec![], "提取公因式完成因式分解。");
+    insert_profile(&db, q1, "fuzzy:1", "geometry", vec!["pep:8a:15.1.2"], "reflection_shortest", vec!["rotation_congruence"], "作对称点拉直折线求最小值，结合半角模型转化。");
+    insert_profile(&db, q2, "fuzzy:2", "geometry", vec!["pep:8a:15.3.1"], "isosceles_angles", vec![], "由等腰三角形底角相等求顶角。");
+    insert_profile(&db, q3, "fuzzy:3", "geometry", vec!["pep:8a:15.3.2"], "equilateral_properties", vec![], "利用等边三角形性质求边长，顺便提及手拉手旋转。");
+    insert_profile(&db, q4, "fuzzy:4", "algebra", vec!["pep:8a:17.2", "pep:8a:18.2"], "factorization_multi_step", vec!["fraction_add_sub_eval"], "先十字相乘分解因式，再分母有理化并检验增根。");
+    insert_profile(&db, q5, "fuzzy:5", "algebra", vec!["pep:8a:17.2"], "factorization_common_factor", vec![], "提取公因式完成因式分解。");
     drop(db);
     workspace.rebuild_projections().unwrap();
 
@@ -805,7 +807,7 @@ fn fuzzy_search_supports_aliases_abbreviations_typos_summaries_ranking_and_sugge
     let r_ym = run("将军饮马");
     assert_eq!(r_ym.total, 1);
     assert_eq!(r_ym.items[0]["id"], q1);
-    assert!(r_ym.suggestions.iter().any(|s| s.kind == "model" && s.label == "单直线反射最短路径" && s.matched_alias.as_deref() == Some("将军饮马") && s.count == 1));
+    assert!(r_ym.suggestions.iter().any(|s| s.kind == "model" && s.id == "reflection_shortest" && s.count == 1));
 
     // 中垂线 matches curriculum 15.1.2 线段的垂直平分线
     assert_eq!(run("中垂线").items[0]["id"], q1);
@@ -836,7 +838,7 @@ fn fuzzy_search_supports_aliases_abbreviations_typos_summaries_ranking_and_sugge
     let r_typo = run("将军饮吗");
     assert_eq!(r_typo.total, 1);
     assert_eq!(r_typo.items[0]["id"], q1);
-    assert!(r_typo.suggestions.iter().any(|s| s.match_kind == "typo" && s.label == "单直线反射最短路径"));
+    assert!(r_typo.suggestions.iter().any(|s| s.match_kind == "typo" && s.id == "reflection_shortest"));
 
     assert_eq!(run("垂真平分线").items[0]["id"], q1);
     // Exact `等边三角形` must NOT pull `等腰三角形` (q2) via edit-distance-1!
@@ -853,4 +855,339 @@ fn fuzzy_search_supports_aliases_abbreviations_typos_summaries_ranking_and_sugge
     // 6. ID shortcut & empty query return no suggestions
     assert!(run(&q2.to_string()).suggestions.is_empty());
     assert!(run("").suggestions.is_empty());
+}
+
+#[test]
+fn search_v3_split_aliases_techniques_ranking_review_exclusion_and_backup_clean() {
+    use math_bank_core::{
+        archive::AbsoluteFile,
+        backup_restore::{BackupBinaryValidator, ValidatedBackup},
+    };
+    struct NoopValidator;
+    impl BackupBinaryValidator for NoopValidator {
+        fn validate_asset(&self, _: &str, _: std::fs::File) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn validate_original(&self, _: &str, _: std::fs::File) -> Result<(), CoreError> {
+            Ok(())
+        }
+    }
+
+    let (directory, workspace) = workspace();
+    let q_frac_reduce = workspace.question_insert(record("v3s:1")).unwrap()["id"].as_i64().unwrap();
+    let q_frac_eval = workspace.question_insert(record("v3s:2")).unwrap()["id"].as_i64().unwrap();
+    let q_rat_eq = workspace.question_insert(record("v3s:3")).unwrap()["id"].as_i64().unwrap();
+    let q_rat_app = workspace.question_insert(record("v3s:4")).unwrap()["id"].as_i64().unwrap();
+    let q_rad_simp = workspace.question_insert(record("v3s:5")).unwrap()["id"].as_i64().unwrap();
+    let q_rad_mix = workspace.question_insert(record("v3s:6")).unwrap()["id"].as_i64().unwrap();
+    let q_poly_eval = workspace.question_insert(record("v3s:7")).unwrap()["id"].as_i64().unwrap();
+    let q_sci = workspace.question_insert(record("v3s:8")).unwrap()["id"].as_i64().unwrap();
+    let q_bracket = workspace.question_insert(record("v3s:9")).unwrap()["id"].as_i64().unwrap();
+    let q_compass = workspace.question_insert(record("v3s:10")).unwrap()["id"].as_i64().unwrap();
+    let q_trans = workspace.question_insert(record("v3s:11")).unwrap()["id"].as_i64().unwrap();
+    let q_iso_tech = workspace.question_insert(record("v3s:12")).unwrap()["id"].as_i64().unwrap();
+    let q_summary_only = workspace.question_insert(record("v3s:13")).unwrap()["id"].as_i64().unwrap();
+    let q_needs_review = workspace.question_insert(record("v3s:14")).unwrap()["id"].as_i64().unwrap();
+
+    let insert_v3 = |db: &Connection,
+                     qid: i64,
+                     sk: &str,
+                     state: &str,
+                     status: &str,
+                     domain: &str,
+                     cnodes: Vec<&str>,
+                     model_id: &str,
+                     goal: &str,
+                     tags: Vec<&str>,
+                     summary: &str| {
+        let info = workspace.retrieval_question(qid).unwrap();
+        let rp = json!({
+            "state": state,
+            "profile": {
+                "source_key": sk,
+                "expected_revision": info["expected_revision"],
+                "binding_mode": "revision",
+                "profile_revision": 1,
+                "content_digest": info["content_digest"],
+                "asset_hashes": info["asset_hashes"],
+                "answer_digest": info["answer_digest"],
+                "semantic_version": 3,
+                "quality_version": 2,
+                "status": status,
+                "domain": domain,
+                "reasons": if status == "usable" { json!([]) } else { json!(["待教师复核"]) },
+                "curriculum_nodes": cnodes,
+                "entities": [],
+                "facts": [],
+                "anchors": [],
+                "provenance": "test",
+                "parts": [{
+                    "scope": "整题",
+                    "goal": goal,
+                    "conditions": [],
+                    "variants": [],
+                    "routes": [],
+                    "model_id": model_id,
+                    "secondary_models": [],
+                    "technique_tags": tags,
+                    "solution_summary": summary
+                }]
+            }
+        });
+        db.execute(
+            "INSERT INTO retrieval_profiles(id, payload) VALUES (?1, ?2)",
+            params![sk, rp.to_string()],
+        )
+        .unwrap();
+    };
+
+    let db = Connection::open(workspace.config().database_path()).unwrap();
+    insert_v3(&db, q_frac_reduce, "v3s:1", "usable", "usable", "algebra", vec!["pep:8a:18.1.2"], "fraction_reduce_common", "calculate", vec!["fraction_cancel", "common_denominator"], "化简分式并通分。");
+    insert_v3(&db, q_frac_eval, "v3s:2", "usable", "usable", "algebra", vec!["pep:8a:18.3"], "fraction_add_sub_eval", "calculate", vec!["whole_substitution"], "分式化简求值。");
+    insert_v3(&db, q_rat_eq, "v3s:3", "usable", "usable", "algebra", vec!["pep:8a:18.5"], "rational_equation_solve", "solve", vec!["clear_denom_check"], "去分母求解并检验。");
+    insert_v3(&db, q_rat_app, "v3s:4", "usable", "usable", "algebra", vec!["pep:8a:18.5"], "rational_equation_application", "model", vec!["clear_denom_check"], "列分式方程解行程问题。");
+    insert_v3(&db, q_rad_simp, "v3s:5", "usable", "usable", "algebra", vec!["pep:8b:19.2"], "radical_simplify_rationalize", "calculate", vec!["rationalize_denom"], "化简根式。");
+    insert_v3(&db, q_rad_mix, "v3s:6", "usable", "usable", "algebra", vec!["pep:8b:19.3"], "radical_add_sub_mixed", "calculate", vec!["combine_like_radicals"], "合并同类根式。");
+    insert_v3(&db, q_poly_eval, "v3s:7", "usable", "usable", "algebra", vec!["pep:8a:16.2"], "polynomial_eval_sub", "calculate", vec!["symmetric_sum_prod", "complete_the_square"], "整体代入化简求值。");
+    insert_v3(&db, q_sci, "v3s:8", "usable", "usable", "algebra", vec!["pep:8a:18.4"], "scientific_notation", "calculate", vec!["sci_notation_shift"], "表示极小数。");
+    insert_v3(&db, q_bracket, "v3s:9", "usable", "usable", "algebra", vec!["pep:8a:16.3"], "bracketing_grouping", "calculate", vec!["bracketing_sign"], "分组后套用公式。");
+    insert_v3(&db, q_compass, "v3s:10", "usable", "usable", "geometry", vec!["pep:8a:14.2"], "compass_construction", "construct", vec![], "作等角。");
+    insert_v3(&db, q_trans, "v3s:11", "usable", "usable", "geometry", vec!["pep:7b:9.2.2"], "coordinate_translation", "coordinate", vec!["coord_translation_shift"], "坐标平移求新点。");
+    insert_v3(&db, q_iso_tech, "v3s:12", "usable", "usable", "geometry", vec!["pep:8a:15.3.1"], "isosceles_axis", "prove", vec!["isosceles_three_in_one"], "利用等腰三角形三线合一证明垂直。");
+    insert_v3(&db, q_summary_only, "v3s:13", "usable", "usable", "algebra", vec!["pep:8b:19.1"], "radical_concept_domain", "domain", vec![], "先分母有理化再判断范围，并注意增根。");
+    // needs_review MUST NOT leak models or summaries into search!
+    insert_v3(&db, q_needs_review, "v3s:14", "needs_review", "needs_review", "geometry", vec!["pep:8a:14.2"], "rotation_congruence", "prove", vec!["hand_in_hand_rotation", "rationalize_denom"], "手拉手旋转并分母有理化。");
+    drop(db);
+    workspace.rebuild_projections().unwrap();
+
+    // Verify zero `kind = 'technique'` rows exist in `question_search_entries`
+    let db = Connection::open(workspace.config().database_path()).unwrap();
+    let tech_count: i64 = db
+        .query_row("SELECT COUNT(*) FROM question_search_entries WHERE kind='technique'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(tech_count, 0, "search entries must only contain model & curriculum");
+    drop(db);
+
+    let run = |q: &str| {
+        workspace
+            .questions_list(&QuestionFilter { q: q.into(), ..Default::default() })
+            .unwrap()
+    };
+
+    // 1. All split V3 model oral aliases work with zero dead legacy arms
+    assert!(run("约分通分").items.iter().any(|x| x["id"] == q_frac_reduce));
+    assert!(run("分式化简求值").items.iter().any(|x| x["id"] == q_frac_eval));
+    assert!(run("分式混合运算").items.iter().any(|x| x["id"] == q_frac_eval));
+    assert!(run("解分式方程").items.iter().any(|x| x["id"] == q_rat_eq));
+    assert!(run("分式方程应用题").items.iter().any(|x| x["id"] == q_rat_app));
+    assert!(run("二次根式化简").items.iter().any(|x| x["id"] == q_rad_simp));
+    assert!(run("根式运算").items.iter().any(|x| x["id"] == q_rad_mix));
+    assert!(run("整式化简").items.iter().any(|x| x["id"] == q_poly_eval));
+    assert!(run("科学记数法").items.iter().any(|x| x["id"] == q_sci));
+    assert!(run("添括号").items.iter().any(|x| x["id"] == q_bracket));
+    assert!(run("尺规作图").items.iter().any(|x| x["id"] == q_compass));
+    assert!(run("坐标平移").items.iter().any(|x| x["id"] == q_trans));
+
+    // 2. Merged model-alias search: ONLY `[模型]` / `[教材]` suggestions, structured > summary ranking
+    let r_rat = run("分母有理化");
+    assert_eq!(r_rat.total, 2, "model-matched q_rad_simp + summary-only q_summary_only (excluding needs_review)");
+    assert_eq!(r_rat.items[0]["id"], q_rad_simp, "exact alias model hit (score 95) must rank above summary-only hit (200)");
+    assert_eq!(r_rat.items[1]["id"], q_summary_only);
+    assert!(r_rat.suggestions.iter().all(|s| s.kind == "model" || s.kind == "curriculum"));
+    assert!(
+        r_rat.suggestions.iter().any(|s| s.kind == "model" && s.id == "radical_simplify_rationalize" && s.count == 1),
+        "expected model suggestion for radical_simplify_rationalize, got {:?}",
+        r_rat.suggestions
+    );
+
+    let r_zg = run("增根");
+    assert_eq!(r_zg.total, 2, "q_rat_eq (model rational_equation_solve) + q_summary_only (summary)");
+    assert_eq!(r_zg.items[0]["id"], q_rat_eq);
+    assert_eq!(r_zg.items[1]["id"], q_summary_only);
+    assert!(r_zg.suggestions.iter().all(|s| s.kind == "model" || s.kind == "curriculum"));
+    assert!(
+        r_zg.suggestions.iter().any(|s| s.kind == "model" && s.id == "rational_equation_solve" && s.count == 1),
+        "expected model suggestion for rational_equation_solve, got {:?}",
+        r_zg.suggestions
+    );
+
+    // Absorbed micro-technique queries hit `[模型]` cleanly
+    for (q, expected_id, model_id) in [
+        ("三线合一", q_iso_tech, "isosceles_axis"),
+        ("整体代入", q_poly_eval, "polynomial_eval_sub"),
+        ("去分母验根", q_rat_eq, "rational_equation_solve"),
+    ] {
+        let res = run(q);
+        assert!(res.items.iter().any(|x| x["id"] == expected_id), "query {q} missed expected question");
+        assert!(res.suggestions.iter().all(|s| s.kind == "model" || s.kind == "curriculum"));
+        assert!(
+            res.suggestions.iter().any(|s| s.kind == "model" && s.id == model_id && s.count >= 1),
+            "query {q} missing model suggestion {model_id}: {:?}",
+            res.suggestions
+        );
+    }
+
+    // Multi-term AND combining curriculum + model alias
+    let r_and = run("分式 增根");
+    assert_eq!(r_and.total, 1);
+    assert_eq!(r_and.items[0]["id"], q_rat_eq);
+
+    // 3. `needs_review` profile strictly excluded from model/summary search
+    assert_eq!(run("手拉手").total, 0);
+    assert!(r_rat.items.iter().all(|x| x["id"] != q_needs_review));
+
+    // 4. Backup roundtrip has ZERO derived leaks and rebuilds cleanly to projection_version=20
+    let backup_zip = directory.path().join("search-v3.zip");
+    workspace.backup_create(&backup_zip, || false).unwrap();
+    let stage = directory.path().join("stage");
+    std::fs::create_dir(&stage).unwrap();
+    let checked = ValidatedBackup::open(
+        &mut AbsoluteFile::open(&backup_zip).unwrap(),
+        &stage,
+        &NoopValidator,
+        || false,
+    )
+    .unwrap();
+    let unpack = directory.path().join("inspect-backup");
+    math_bank_core::archive::extract_to_new_directory(
+        &mut AbsoluteFile::open(&backup_zip).unwrap(),
+        &unpack,
+        math_bank_core::archive::ArchiveLimits::backup(),
+        || false,
+    )
+    .unwrap();
+    let snap_db = Connection::open(unpack.join("bank.sqlite3")).unwrap();
+    let leaked_tables: Vec<String> = snap_db
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'question_search_%'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(leaked_tables.is_empty(), "derived search tables leaked into backup: {leaked_tables:?}");
+    drop(snap_db);
+
+    // Restore and confirm projection_version=20 + merged model search works identically
+    workspace.backup_restore(&checked, || false).unwrap();
+    let db = Connection::open(workspace.config().database_path()).unwrap();
+    let ver: String = db
+        .query_row("SELECT value FROM workspace_meta WHERE key='projection_version'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(ver, "20");
+    drop(db);
+    assert_eq!(run("分母有理化").total, 2);
+    assert_eq!(run("三线合一").total, 1);
+    assert_eq!(run("手拉手").total, 0);
+}
+
+#[test]
+#[ignore]
+fn smoke_live_search_ab() {
+    use math_bank_core::{
+        archive::AbsoluteFile,
+        backup_restore::{BackupBinaryValidator, ValidatedBackup},
+    };
+    struct PassValidator;
+    impl BackupBinaryValidator for PassValidator {
+        fn validate_asset(&self, _: &str, _: std::fs::File) -> Result<(), CoreError> { Ok(()) }
+        fn validate_original(&self, _: &str, _: std::fs::File) -> Result<(), CoreError> { Ok(()) }
+    }
+
+    let ws_path = std::env::var("SEARCH_BENCH_WS").expect("set SEARCH_BENCH_WS to isolated clone");
+    let t_open = std::time::Instant::now();
+    let ws = Workspace::open(WorkspaceConfig::new(&ws_path).unwrap())
+        .unwrap()
+        .with_backup_validator(std::sync::Arc::new(PassValidator));
+    let open_ms = t_open.elapsed().as_secs_f64() * 1000.0;
+    println!("OPEN+UPGRADE_MS={open_ms:.1}");
+
+    let db = Connection::open(ws.config().database_path()).unwrap();
+    let proj_ver: String = db.query_row("SELECT value FROM workspace_meta WHERE key='projection_version'", [], |r| r.get(0)).unwrap();
+    let tech_rows: i64 = db.query_row("SELECT COUNT(*) FROM question_search_entries WHERE kind='technique'", [], |r| r.get(0)).unwrap();
+    let model_rows: i64 = db.query_row("SELECT COUNT(*) FROM question_search_entries WHERE kind='model'", [], |r| r.get(0)).unwrap();
+    let curr_rows: i64 = db.query_row("SELECT COUNT(*) FROM question_search_entries WHERE kind='curriculum'", [], |r| r.get(0)).unwrap();
+    println!("PROJ_VER={proj_ver} TECH_ROWS={tech_rows} MODEL_ROWS={model_rows} CURR_ROWS={curr_rows}");
+    assert_eq!(proj_ver, "20");
+    assert_eq!(tech_rows, 0, "technique entries must be merged out of question_search_entries");
+    drop(db);
+
+    let queries = [
+        "手拉手",
+        "将军饮马",
+        "中垂线",
+        "十字相乘",
+        "约分通分",
+        "根式运算",
+        "整式化简",
+        "整式乘除",
+        "分式化简求值",
+        "解分式方程",
+        "分式方程应用题",
+        "二次根式化简",
+        "科学记数法",
+        "添括号",
+        "尺规作图",
+        "坐标平移",
+        "分母有理化",
+        "增根",
+        "三线合一",
+        "配方法",
+        "知二求二",
+        "整体代入",
+        "割补法",
+        "倍长中线",
+        "截长补短",
+        "一线三垂直",
+        "30度角",
+        "勾古定理",
+        "分式 增根",
+        "等腰 三线合一",
+    ];
+    let mut latencies_ms = Vec::new();
+    for q in queries {
+        let _ = ws.questions_list_cards(&QuestionFilter { q: q.into(), ..Default::default() }).unwrap();
+        let mut res = None;
+        for _ in 0..5 {
+            let t0 = std::time::Instant::now();
+            let page = ws.questions_list_cards(&QuestionFilter { q: q.into(), ..Default::default() }).unwrap();
+            latencies_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            res = Some(page);
+        }
+        let page = res.unwrap();
+        assert!(
+            page.suggestions.iter().all(|s| s.kind == "model" || s.kind == "curriculum"),
+            "unexpected suggestion kind for {q}: {:?}",
+            page.suggestions
+        );
+        let suggs: Vec<String> = page.suggestions.iter().take(4).map(|s| format!("{}:{}({})", s.kind, s.display, s.count)).collect();
+        let top_ids: Vec<i64> = page.items.iter().take(3).filter_map(|x| x["id"].as_i64()).collect();
+        println!("Q={q} | total={} | top3={top_ids:?} | sugg=[{}]", page.total, suggs.join(", "));
+    }
+    latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let p50 = latencies_ms[latencies_ms.len() / 2];
+    let p95 = latencies_ms[(latencies_ms.len() * 95) / 100];
+    let max = *latencies_ms.last().unwrap();
+    println!("LATENCY_MS p50={p50:.2} p95={p95:.2} max={max:.2}");
+
+    let backup_dir = std::path::Path::new(&ws_path).parent().unwrap();
+    let zip_path = backup_dir.join("real_smoke_backup.zip");
+    if zip_path.exists() { std::fs::remove_file(&zip_path).unwrap(); }
+    ws.backup_create(&zip_path, || false).unwrap();
+    let stage = backup_dir.join("real_smoke_stage");
+    if stage.exists() { std::fs::remove_dir_all(&stage).unwrap(); }
+    std::fs::create_dir_all(&stage).unwrap();
+    let _checked = ValidatedBackup::open(&mut AbsoluteFile::open(&zip_path).unwrap(), &stage, &PassValidator, || false).unwrap();
+    let unpack = backup_dir.join("real_smoke_unpack");
+    if unpack.exists() { std::fs::remove_dir_all(&unpack).unwrap(); }
+    math_bank_core::archive::extract_to_new_directory(&mut AbsoluteFile::open(&zip_path).unwrap(), &unpack, math_bank_core::archive::ArchiveLimits::backup(), || false).unwrap();
+    let snap = Connection::open(unpack.join("bank.sqlite3")).unwrap();
+    let derived_leaks: Vec<String> = snap
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('question_index','question_catalog','question_curriculum','question_search_entries','question_search_summary','question_geometry','question_features','question_clusters','cluster_members','cluster_quotient_edges','question_formula_roles','practice_materials','taxonomy_labels','question_tags','question_documents','question_postings','question_formulas','question_knowledge','question_methods','workspace_meta','projection_state')")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    println!("BACKUP_DERIVED_LEAKS={derived_leaks:?}");
+    assert!(derived_leaks.is_empty());
 }

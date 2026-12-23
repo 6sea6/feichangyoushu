@@ -38,11 +38,10 @@ test('legacy knowledge UI is removed across workspace and cards display V2 previ
   const click = (name, root = page) => root.getByRole('button', {name, exact: true}).click();
   await page.goto(url);
 
-  // 1. Library search placeholder & card tags use V2 models, not legacy knowledge
-  await page.getByPlaceholder('搜索题号、教材节名、模型或俗称').waitFor();
+  // 1. Library search placeholder & card tags use V2/V3 models, not legacy knowledge
+  await page.getByPlaceholder('搜索题号、教材节名或模型').waitFor();
   await page.getByText('因式分解概念与公因式辨析', {exact: true}).waitFor();
   assert.equal(await page.getByText('旧知识点不应展示').count(), 0);
-  await page.getByText('更多筛选', {exact: true}).click();
   assert.equal(await page.getByText('旧知识点（兼容）').count(), 0);
 
   // 2. Curriculum workspace stays clean with 0 taxonomy_list calls
@@ -103,7 +102,7 @@ test('library search dropdown displays fuzzy/alias suggestions and applies selec
   await input.fill('将军饮马');
   const listbox = page.getByRole('listbox', {name: '搜索建议'});
   await listbox.waitFor();
-  await listbox.getByText('俗称：将军饮马', {exact: true}).waitFor();
+  await listbox.getByText('单直线反射最短路径', {exact: true}).waitFor();
   await listbox.getByText('25 题', {exact: true}).waitFor();
   await listbox.getByRole('option').first().click();
   assert.equal(await input.inputValue(), '单直线反射最短路径');

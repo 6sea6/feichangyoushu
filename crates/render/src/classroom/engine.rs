@@ -1,7 +1,7 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use math_bank_core::{
-    classroom_catalog::{CatalogNode, plan_columns},
+    classroom_catalog::{CatalogNode, plan_cards, plan_columns},
     export_tree::{Node, Tree},
 };
 use regex::Regex;
@@ -1201,31 +1201,72 @@ impl Builder<'_> {
             self.chain(&ids);
             return Ok(ids[0].clone());
         }
-        let count = node.children.len() + node.questions.len();
-        let mut ids = (0..count.div_ceil(15).max(1))
+        let item_titles: Vec<String> = node
+            .children
+            .iter()
+            .map(|child| child.title.clone())
+            .chain(
+                node.questions
+                    .iter()
+                    .map(|question| self.labels[question].clone()),
+            )
+            .collect();
+        let plan = plan_cards(&node.title, None, &item_titles, tabs.is_some())
+            .map_err(|error| invalid(error.to_string()))?;
+        let mut ids = (0..plan.pages.len())
             .map(|index| self.unique(&format!("{}-catalog-{}", node.id, index + 1)))
             .collect::<Vec<_>>();
         if let Some(first) = first_id {
             ids[0] = first.into();
         }
+        let mut item_page = vec![0usize; item_titles.len()];
+        for (page_index, page) in plan.pages.iter().enumerate() {
+            for item_index in page.start..page.end {
+                item_page[item_index] = page_index;
+            }
+        }
         let mut cards = vec![];
         for (index, child) in node.children.iter().enumerate() {
             let target =
-                self.catalog(child, Some(&ids[index / 15]), None, None, true, depth + 1)?;
+                self.catalog(child, Some(&ids[item_page[index]]), None, None, true, depth + 1)?;
             cards.push((target, child.title.clone()));
         }
         for (index, question) in node.questions.iter().enumerate() {
-            let target =
-                self.render_question(*question, &ids[(index + node.children.len()) / 15])?;
+            let target = self.render_question(
+                *question,
+                &ids[item_page[index + node.children.len()]],
+            )?;
             cards.push((target, self.labels[question].clone()));
         }
-        for (index, pid) in ids.iter().enumerate() {
+        for (index, (pid, page)) in ids.iter().zip(&plan.pages).enumerate() {
+            let grid_style = if page.layout.is_default {
+                String::new()
+            } else {
+                format!(
+                    " style=\"--card-cols:{};--card-height:{:.0}px;--card-gap-y:{:.0}px;--card-gap-x:{:.0}px;--card-pad-y:{:.0}px;--card-pad-x:{:.0}px;--card-gap:{:.0}px;--card-font:{:.0}px;--card-no-font:{:.0}px;--card-no-width:{:.0}px\"",
+                    page.layout.columns,
+                    page.layout.card_height,
+                    page.layout.gap_y,
+                    page.layout.gap_x,
+                    page.layout.pad_y,
+                    page.layout.pad_x,
+                    page.layout.card_gap,
+                    page.layout.font_size,
+                    page.layout.number_font_size,
+                    page.layout.number_width,
+                )
+            };
             let mut content = format!(
-                "<section class=\"slide directory card-directory\" id=\"{pid}\">{}{}<div class=\"card-grid\">",
+                "<section class=\"slide directory card-directory\" id=\"{pid}\">{}{}<div class=\"card-grid\"{grid_style}>",
                 head(node, false),
                 tabs.unwrap_or("")
             );
-            for (ordinal, (target, label)) in cards.iter().enumerate().skip(index * 15).take(15) {
+            for (ordinal, (target, label)) in cards
+                .iter()
+                .enumerate()
+                .skip(page.start)
+                .take(page.end - page.start)
+            {
                 content.push_str(&format!("<button class=\"card\" data-jump=\"{}\"><div class=\"card-no\">{:02}</div><div class=\"card-title\">{}</div></button>",esc(target),ordinal+1,esc(label)));
             }
             content.push_str(&format!(

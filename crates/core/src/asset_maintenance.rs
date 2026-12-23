@@ -644,7 +644,7 @@ fn compact_status(conn: &Connection, path: &Path, schema: u8) -> Result<Value, C
     };
     Ok(json!({
         "database_bytes": fs::metadata(path)?.len(),
-        "edges_schema": match schema { 1 => "v1", 2 => "v2", _ => "absent" },
+        "edges_schema": match schema { 1 => "v1", 2 => "v2", 3 => "v3", _ => "absent" },
         "solution_drafts_compressed_rows": compressed,
         "freelist_count": free,
     }))
@@ -990,7 +990,7 @@ impl Workspace {
         if results != ["ok"] {
             return Err(invalid(format!("数据库完整性校验失败：{}", results.join("；"))));
         }
-        let after = compact_status(&conn, &path, 2)?;
+        let after = compact_status(&conn, &path, 3)?;
         let bytes = |status: &Value| status["database_bytes"].as_u64().unwrap_or_default();
         Ok(json!({
             "mode": "applied",
@@ -1127,7 +1127,7 @@ impl Workspace {
         {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-            let compact_edges = edges::schema_version(&tx)? == 2;
+            let compact_edges = edges::schema_version(&tx)? >= 2;
             let mut rebindings = AssetRebindings::default();
 
             // Tables with (id, payload) JSON columns
@@ -1425,7 +1425,7 @@ mod tests {
             let target = edges::intern_binding(&conn, "other", &digest, &BTreeMap::new()).unwrap();
             let provenance = edges::intern_provenance(&conn, "test").unwrap();
             for (binding, scope) in [(old, "整题"), (existing, "分问")] {
-                conn.execute("INSERT INTO recommendation_edges VALUES (?, ?, ?, '整题', 'related', ?, '', '2026', ?)",
+                conn.execute("INSERT INTO recommendation_edges(source_binding_id,source_scope,target_binding_id,target_scope,tier,reason_zh,diff_zh,judged_at,provenance_id) VALUES (?, ?, ?, '整题', 'related', ?, '', '2026', ?)",
                     rusqlite::params![binding, scope, target, format!("参照 {old_ref}"), provenance]).unwrap();
             }
             let draft_only = write_asset(&ws, b"draft-only", "png");
@@ -1567,7 +1567,7 @@ mod tests {
             let dst_b = edges::intern_binding(&conn, "other:1", &"b".repeat(64), &BTreeMap::new()).unwrap();
             let prov = edges::intern_provenance(&conn, "test").unwrap();
             conn.execute(
-                "INSERT INTO recommendation_edges VALUES (?, '整题', ?, '整题', 'related', '同构', '', '2026', ?)",
+                "INSERT INTO recommendation_edges(source_binding_id,source_scope,target_binding_id,target_scope,tier,reason_zh,diff_zh,judged_at,provenance_id) VALUES (?, '整题', ?, '整题', 'related', '同构', '', '2026', ?)",
                 rusqlite::params![src_b, dst_b, prov],
             )
             .unwrap();

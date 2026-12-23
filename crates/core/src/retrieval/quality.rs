@@ -10,7 +10,7 @@ use std::{collections::{BTreeMap,BTreeSet},sync::LazyLock};
 /// shared by authoring exports and gates; original HTML is never rewritten.
 pub fn semantic_text(html:&str)->String { render(&export_tree::parse(html),false) }
 
-fn render(n:&Node, prose_only:bool)->String {
+pub(super) fn render(n:&Node, prose_only:bool)->String {
     if export_tree::SKIP_TAGS.contains(&n.tag.as_str()) || matches!(n.tag.as_str(),"img"|"svg") {return String::new();}
     if prose_only && ["options","choices","option","choice","figure-caption"].iter().any(|c|n.has_class(c)){return String::new();}
     if prose_only && (matches!(n.tag.as_str(),"math"|"sup"|"sub") || n.has_class("fraction")) {return "~".into();}
@@ -39,15 +39,14 @@ fn compact(s:&str)->String{s.chars().filter(|c|!c.is_whitespace()).collect()}
 fn citation(s:&str)->String { compact(s).replace("())^", ")^") }
 // Preserve byte offsets into the readable answer while hiding formula operands
 // from the subquestion lexer. A denominator '(2)' is not a second question.
-fn label_mask(n:&Node)->String {
+pub(super) fn label_mask(n:&Node)->String {
     if matches!(n.tag.as_str(),"math"|"sup"|"sub") || n.has_class("fraction") {let len=render(n,false).len();return if len==0 {String::new()}else{format!("~{}"," ".repeat(len-1))};}
     if export_tree::SKIP_TAGS.contains(&n.tag.as_str()) || matches!(n.tag.as_str(),"img"|"svg") {return String::new();}
     let s=n.children.iter().map(|t|match t{Tree::Text(t)=>t.clone(),Tree::Element(n)=>label_mask(n)}).collect::<String>();
     if export_tree::BLOCK_TAGS.contains(&n.tag.as_str()) || n.has_class("option") || n.has_class("choice") {format!("\n{s}\n")}else{s}
 }
 pub(super) fn source_html(q:&Value)->String {
-    q["pages"].as_array().filter(|a|!a.is_empty()).map(|a|a.iter().filter_map(|p|p["html"].as_str()).collect::<Vec<_>>().join("\n"))
-        .unwrap_or_else(||q["stem_html"].as_str().unwrap_or("").into())
+    super::scopes::source_html(q)
 }
 fn markup(n:&Node)->Result<(),CoreError>{
     if ["msub","msup","mfrac"].contains(&n.tag.as_str()) {
@@ -195,71 +194,11 @@ fn balanced_math(s:&str)->Result<(),CoreError>{
     if !stack.is_empty(){return Err(invalid("解析数学括号未闭合"));}Ok(())
 }
 /// Label positions are retained so action citations cannot borrow a different part.
-fn labels(html:&str)->Vec<(String,usize,usize)> {
-    let plain=render(&export_tree::parse(html),true);
-    // Worked examples may themselves number their solving steps. Only an
-    // explicit subsequent exercise directive changes the source task boundary.
-    static EXERCISE:LazyLock<Regex>=LazyLock::new(||Regex::new(r"(?:仿照|模仿|尝试|应用|练习|请完成)[^。；\n]{0,80}[：:]").unwrap());
-    static AFTER_STEPS:LazyLock<Regex>=LazyLock::new(||Regex::new(r"(?:根据|按照|由)上述").unwrap());
-    let mut start=if ["示例","阅读理解","阅读材料","解法示范"].iter().any(|s|plain.contains(s)) {
-        EXERCISE.find_iter(&plain).last().map(|m|m.end()).unwrap_or(0)
-    }else{0};
-    if ["过程如下","步骤如下"].iter().any(|s|plain[start..].contains(s)) {
-        if let Some(m)=AFTER_STEPS.find(&plain[start..]) {
-            start += m.start();
-        } else if plain[start..].contains("步骤如下") {
-            // Declarative numbered procedure steps (e.g. "步骤如下：(1)...____ (2)...____ (3)...过程.")
-            // where at least one step has no blank and no question mark are a single whole-question fill/card.
-            let raw=labels_plain(&plain[start..]);
-            let has_declarative_step=raw.iter().enumerate().any(|(i,(_,_,end))|{
-                let next=raw.get(i+1).map(|m|m.1).unwrap_or(plain[start..].len());
-                let seg=&plain[start+*end..start+next];
-                !seg.contains('_') && !seg.contains('＿') && !seg.contains('?') && !seg.contains('？')
-                    && !["求值","求解","求证:","求证：","计算","请写出","请证明"].iter().any(|k|seg.contains(k))
-            });
-            if has_declarative_step { return vec![]; }
-        }
-    }
-    labels_plain(&plain[start..])
-}
-fn labels_plain(plain:&str)->Vec<(String,usize,usize)> {
-    static MARK:LazyLock<Regex>=LazyLock::new(||Regex::new(r"[（(]([1-9][0-9]?)[）)]|[①②③④⑤⑥⑦⑧⑨⑩]").unwrap());
-    static FIG_REF:LazyLock<Regex>=LazyLock::new(||Regex::new(r"图(?:(?:[（(][1-9][0-9]?[)）]|[①②③④⑤⑥⑦⑧⑨⑩])[、和与或至到\-—～]?)*$").unwrap());
-    static CHOICE_LIST_CUE:LazyLock<Regex>=LazyLock::new(||Regex::new(r"填序号|选填|选择正确的|下列[^。\n]{0,12}(?:结论|说法|命题)|正确的结论|其中正确的").unwrap());
-    let mut out=vec![];let mut parent=String::new();let mut parent_start=0usize;let mut seen=BTreeSet::new();
-    for c in MARK.captures_iter(plain){
-        let m=c.get(0).unwrap();let prefix=plain[..m.start()].trim_end();
-        let prefix_clean=prefix.trim_end_matches(['：',':']).trim_end();
-        if ["由","根据","利用","第","问","见","结论","上述"].iter().any(|s|prefix_clean.ends_with(s)){continue;}
-        if FIG_REF.is_match(prefix_clean){continue;}
-        if c.get(1).is_none() && plain[m.end()..].split('\n').next().unwrap_or("").trim().is_empty() {continue;}
-        let label=if let Some(n)=c.get(1){
-            let line_prefix=plain[..m.start()].rsplit('\n').next().unwrap_or("").trim_end();
-            let opt_prefix=line_prefix.trim_end_matches(['.','．','、',':','：',' ']);
-            let is_option_item=line_prefix!=opt_prefix
-                && opt_prefix.ends_with(|ch:char|('A'..='H').contains(&ch))
-                && {
-                    let before=opt_prefix[..opt_prefix.len()-1].trim_end();
-                    before.is_empty() || before.ends_with([')','）',';','；'])
-                };
-            if line_prefix.ends_with([')','）'])
-                || is_option_item
-                || plain[m.end()..].split('\n').next().unwrap_or("").trim().is_empty()
-            {continue;}
-            parent=format!("第（{}）问",n.as_str());parent_start=m.end();parent.clone()
-        } else if !parent.is_empty(){
-            if CHOICE_LIST_CUE.is_match(&plain[parent_start..m.start()]) {continue;}
-            format!("{parent}·{}",&c[0])
-        } else {continue};
-        if seen.insert(label.clone()){out.push((label,m.start(),m.end()));}
-    }
-    out
-}
-fn leaves(labels:&[(String,usize,usize)])->BTreeSet<String>{
-    labels.iter().filter(|(s,_,_)|!labels.iter().any(|(other,_,_)|other.starts_with(&format!("{s}·")))).map(|(s,_,_)|s.clone()).collect()
-}
+fn labels(html:&str)->Vec<(String,usize,usize)> { super::scopes::labels(html) }
+fn labels_plain(plain:&str)->Vec<(String,usize,usize)> { super::scopes::labels_plain(plain) }
+fn leaves(found:&[(String,usize,usize)])->BTreeSet<String>{ super::scopes::leaves(found) }
 pub(super) fn profile(p:&Profile)->Result<(),CoreError>{
-    if p.quality_version>1 {return Err(invalid("未知制包质量门禁版本"));}
+    if p.quality_version>2 {return Err(invalid("未知制包质量门禁版本"));}
     if p.quality_version==0 || p.status!="usable" {return Ok(());}
     let Some(draft)=p.solution_draft.as_ref() else{return Ok(());};
     let plain=render(&export_tree::parse(&draft.html),false);

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { description, enabled, matches, useTerms } from "./terms";
 import "./taxonomy.css";
 
@@ -12,7 +12,9 @@ export function TermPicker({
   onChange: (v: string[]) => void;
 }) {
   const { terms, error, retry } = useTerms();
+  const [input, setInput] = useState("");
   const [q, setQ] = useState("");
+  const composingRef = useRef(false);
   const items = terms.filter(
     (t) =>
       (facet === "knowledge" ? t.kind === "topic" || t.kind === "subtopic" : t.kind === "method") &&
@@ -24,8 +26,21 @@ export function TermPicker({
       <input
         aria-label="检索有效词条"
         placeholder="按名称或别名检索"
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
+        value={input}
+        onCompositionStart={() => {
+          composingRef.current = true;
+        }}
+        onCompositionEnd={(e) => {
+          composingRef.current = false;
+          const next = e.currentTarget.value;
+          setInput(next);
+          setQ(next);
+        }}
+        onChange={(e) => {
+          const next = e.target.value;
+          setInput(next);
+          if (!composingRef.current) setQ(next);
+        }}
       />
       {error && (
         <p role="alert" className="error-panel">

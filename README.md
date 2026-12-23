@@ -1,6 +1,6 @@
 # 斐常有数（本地离线中学数学题库与统一排版引擎）
 
-**斐常有数**是一套基于 **Rust + Tauri 2 + React/Vite** 的 Windows 离线桌面数学教学工作台，集题库检索、原资料目录与原稿 PDF 留存、组卷题篮、错题本、**Retrieval V2 类题推荐**与**统一 Word / PDF / 课堂触控 HTML 导出引擎**于一体。
+**斐常有数**是一套基于 **Rust + Tauri 2 + React/Vite** 的 Windows 离线桌面数学教学工作台（当前源码与个人打包版本 **v1.1.1**），集题库检索、原资料目录与原稿 PDF 留存、组卷题篮、错题本、**Retrieval V3 原子模型与聚类类题推荐**与**统一 Word / PDF / 课堂触控 HTML 导出引擎**于一体。
 
 - **纯本地离线运行**：题库、题图、原卷 PDF 与个人题篮/错题全部保存在本地 `data/workspace` 目录，日常备课与导出不依赖云端服务或 Python/Word 环境。
 - **面向体验与教学**：[GitHub Releases](https://github.com/6sea6/feichangyoushu/releases) 提供开箱即用的 Windows x64 安装包，内置 **6 套精选八年级数学示例试卷（134 题，含矢量图、AI 解析草稿、329 条互相推荐边与 6 份原卷 PDF）**，安装后即可直接体验搜索、组卷、类题推荐、原卷对照与三格式导出。
@@ -39,7 +39,7 @@
 | **可选 WPS 真渲染对照** | `powershell -NoProfile -ExecutionPolicy Bypass -File migration\convert-word-to-pdf.ps1 -DocumentPath <绝对docx> -OutputDirectory <独立目录>` | 日常以内置 Rust 引擎原生 PDF / 课堂 HTML / DOCX OMML 检查为主；需核验外部 WPS 渲染差异时按需调用，或直接拖放至 [Word转PDF.cmd](Word转PDF.cmd) |
 
 > **开发环境**：Windows 10/11 x64、Rust 1.94.0 GNU（MinGW-w64）、Node.js 20+、Python 3.12+（仅用于历史内容兼容工具、离线校验脚本与固化制作流水线，程序运行与排版导出不依赖 Python）。
-> **正式题库保护**：本机完整开发题库位于被 Git 忽略的 `dev-runtime/test-data/workspace`（当前 `2,259` 题、`1,117` 批准资产、`118` 份压缩原稿 PDF）。一切自动测试、试导入、排版验收与维护演练均应在独立临时目录中运行，不直接修改正式工作区。
+> **正式题库保护**：本机完整开发题库位于被 Git 忽略的 `dev-runtime/test-data/workspace`（当前 `2,259` 题、`1,117` 批准资产、`118` 份压缩原稿 PDF，投影版本 `v20`，含 `2,534` 个分问聚类与 `36,714` 条推荐边）。一切自动测试、试导入、排版验收与维护演练均应在独立临时目录中运行，不直接修改正式工作区。
 
 ---
 
@@ -50,7 +50,7 @@
 ├── frontend/             # React + TypeScript + Vite 桌面前端源码与 Playwright 测试
 ├── backend/              # 历史 Python 内容解析、转录校验与 course CLI 兼容转发层（无排版实现）
 ├── tests/                # Python 内容语义与路由兼容测试
-├── content/              # 内容交换与检索协议：schema.json、retrieval*.schema.json、63 模型与六册人教版教材目录种子
+├── content/              # 内容交换与检索协议：schema.json、retrieval*.schema.json、120 原子模型与六册人教版教材目录种子
 ├── dev-runtime/          # 开发版可执行程序与本机工作区（Git 忽略）
 ├── pipelines/            # 固化自动化流水线：png2svg/（数学图转曲闭环）与 retrieval_v2/（制包、答案审校与 V2 批处理）
 ├── docs/                 # 分类归档的里程碑验收总报告、架构审查报告与公式/排版标准研究文档
@@ -67,7 +67,7 @@
 
 ### 1. 受控模糊搜索、实时联想与教材体系（`crates/core/src/search.rs`、`projection.rs`）
 - **四层受控检索**：精确编号/题号直达 → 精确/核验俗称同义词（`将军饮马`、`造桥选址`、`蚂蚁爬行`、`手拉手`、`K字型`、`双勾股`、`等面积法`、`中垂线`、`翻折`、`HL`、`十字相乘`、`分组分解`等）→ 紧跨度词内有序简称（屏蔽 2 字跨字误匹配）→ 零命中时的单字 Damerau-Levenshtein 纠错回退（屏蔽章节编号与短词）+ Retrieval V2 解法摘要低权重精确召回（支持 `半角`、`分母有理化`、`增根`、`SAS` 等细分技法）。
-- **相关度分层与实时下拉**：主模型对口题优先于整章粗归属综合题；搜索框提供带实时题数与匹配类型的联想下拉，支持鼠标与键盘上下键选择。
+- **相关度分层、中文输入防抖与实时下拉**：主模型对口题优先于整章粗归属综合题；顶部搜索框支持 IME 组合输入防抖、带实时题数与匹配类型的联想下拉，教材节点候选可直接切换目录筛选。
 - **六册人教版教材归位**：结合人工归位、课时自然归位与 Retrieval V2 模型节点回退，将周末作业、月考与测评卷自动映射到对应教材章节。
 
 ### 2. 统一存储、完整性与安全基线（`crates/core`）
@@ -80,12 +80,13 @@
 - **三入口共用引擎**：目录导出、组卷题篮、制作预览 `course preview` 统一经 `ExportService` 执行，完全无 Python 排版依赖。
 - **题篮分值与答案排版**：题篮默认不继承原卷分值，支持按大题自动汇总选填统一分值标题；支持学生版零答案泄漏与教师版三种答案排布（`inline_full`、`end_compact`、`end_full`），含递等式等号竖直对齐、作图题答题区自适应网格尺寸放大与跨页合页算法。
 - **Word（DOCX）**：原生可编辑正文与 **OMML** 数学公式（含一元正负号紧凑间距与上下标兼容处理），支持并行 SVG 栅格化合白与流式 ZIP 写入。完整排版与尺寸规则见 [打印图片规则.md](打印图片规则.md)。
-- **原生 PDF 与离线课堂 HTML**：原生 A4 PDF 经独立 WebView2 与固定哈希 **PDFium** 校验后原子发布；单文件离线课堂 HTML 内嵌全部图片，支持原目录直达、多来源切换、续页、板书与题图拖动缩放/复位及保存重开。
+- **原生 PDF 与离线课堂 HTML**：原生 A4 PDF 经独立 WebView2 与固定哈希 **PDFium** 校验后原子发布；单文件离线课堂 HTML 内嵌全部图片，支持原目录直达、**卡片目录动态多列自适应布局**（≤15 项保留经典 3×5，16–35 项按标题宽与视口安全底线自动择优 4×5 至 5×7 单页展示，超量自动均衡分页并内建三尺寸布局诊断）、多来源切换、续页、板书与题图拖动缩放/复位及保存重开。
 
-### 4. Retrieval V2 推荐边与自动化流水线（`pipelines/`）
-- **双协议与三层答案隔离**：外部独立交付 `math-bank-retrieval` v2（基于 [63 核心模型种子](content/retrieval.models.seed.json)）与可选 `math-bank-edges` v1 推荐边包；正式答案、AI 待审草稿与检索骨架严格分离，数据库内以 gzip 与 compact edges v2 紧凑存储。
+### 4. Retrieval V3 原子模型、聚类推荐与自动化流水线（`pipelines/`）
+- **V3 原子模型体系与聚类推荐图谱**：内置 [120 核心原子模型种子](content/retrieval.models.seed.json)（含 20 规范求解目标、34 分类意图与 60 技法标签）；支持分问级 `(question_id, scope)` 等价聚类、中心原型选举、聚类商图与守卫 1-hop 闭包、六册/概念防线与 `preclassify` / `audit-graph` 离线图谱审计。
+- **双协议与三层答案隔离**：外部独立交付 `math-bank-retrieval`（兼容 v2/v3）与可选 `math-bank-edges` 推荐边包；正式答案、AI 待审草稿与检索骨架严格分离，数据库内以 gzip 与 compact edges 紧凑存储。
 - [pipelines/png2svg/](pipelines/png2svg/README.md)：数学题图 PNG → TikZ → 转曲 SVG 自动闭环（支持多并发、字体字号门禁与视觉复核）。
-- [pipelines/retrieval_v2/](pipelines/retrieval_v2/README.md)：新课包 V2 制包流水线（`run_package_v2.py`，支持盲解、答案图制图与局部签收、分类、枢纽聚类推荐边与幂等续跑）及存量题库答案审校工具（`answer_audit_rewrite.py`）。
+- [pipelines/retrieval_v2/](pipelines/retrieval_v2/README.md)：新课包 V2/V3 制包流水线（`run_package_v2.py`）、V3 题库外科升级与留出基准工具（`upgrade_bank_v3.py`）及存量题库答案审校工具（`answer_audit_rewrite.py`）。
 
 ---
 
@@ -101,8 +102,10 @@ $exe = 'D:\Lab\1\dev-runtime\feichang-math.exe'
 & $exe course validate <绝对课程.zip>
 & $exe course preview <绝对课程.zip> --output <绝对预览目录> --formats html docx pdf
 
-# 2. Retrieval V2 与推荐边校验/导入（离线只读快照须无 WAL/SHM/journal）
+# 2. Retrieval V2/V3 与推荐边校验/审计（离线只读快照须无 WAL/SHM/journal）
 & $exe retrieval inspect-snapshot --data-dir <绝对隔离工作区>
+& $exe retrieval preclassify --data-dir <绝对隔离工作区> --output <绝对preclassify.json>
+& $exe retrieval audit-graph --data-dir <绝对隔离工作区> --output <绝对audit.json>
 & $exe retrieval validate --sidecar <绝对retrieval_v2.json> --data-dir <绝对隔离工作区>
 & $exe retrieval edges-validate --sidecar <绝对edges.json> --data-dir <绝对隔离工作区>
 
@@ -123,7 +126,7 @@ $exe = 'D:\Lab\1\dev-runtime\feichang-math.exe'
 | [数据包协议.md](数据包协议.md) | `math-bank-course` v3 协议、导入预览、整题打印结构、无损去重与独立检索 sidecar 边界 |
 | [打印图片规则.md](打印图片规则.md) | Word / PDF / 屏幕预览 / 课堂 HTML 统一图文尺寸、作图区网格规则、局部图带与页尾紧凑规则 |
 | [项目AI填写说明.md](项目AI填写说明.md) | 本地 JSON 交换协议、安全边界与八类教材级答案 MathML 范本 |
-| [content/README.md](content/README.md) | 内容交换 Schema、教材目录与 63 核心模型种子说明 |
+| [content/README.md](content/README.md) | 内容交换 Schema、教材目录与 120 原子模型种子说明 |
 | [migration/README.md](migration/README.md) | 构建、测试、离线依赖（WebView2/PDFium/字体）、WPS 转 PDF 与发行打包指南 |
 | [migration/current-status.md](migration/current-status.md) | 当前各模块实现与验证状态总表 |
 | [migration/统一导出引擎.md](migration/统一导出引擎.md) | `ExportService` 调用链、打印回归与测试归属 |

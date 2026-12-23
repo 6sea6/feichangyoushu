@@ -57,12 +57,11 @@ export function Library({
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [activeSuggest, setActiveSuggest] = useState(-1);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const composingRef = useRef(false);
+  const debounceTimerRef = useRef<number | null>(null);
   const [filters, setFilters] = useState<Record<string, string>>({
     question_type: "",
-    chapter: "",
-    lesson: "",
     curriculum_node: "",
-    method: "",
     difficulty: "",
   });
   const [page, setPage] = useState(1);
@@ -97,28 +96,40 @@ export function Library({
     data.items.map((item) => item.id),
     false,
   );
+  const hasEverLoaded = loadedKey !== undefined;
   const hasCurrentPage = loadedKey === listKey;
+  const isRefreshing = hasEverLoaded && (loading || !hasCurrentPage);
   const listVisible = visible && libraryView === "questions";
   const loadedRequest = useRef<{ key: string; version: number; retry: number } | null>(null);
 
   useEffect(() => {
-    setHydratedCount(4);
-  }, [listKey]);
-  useEffect(() => {
-    if (!listVisible || !hasCurrentPage || hydratedCount >= data.items.length) return;
+    if (!listVisible || !hasEverLoaded || hydratedCount >= data.items.length) return;
     const frame = requestAnimationFrame(() =>
       setHydratedCount((c) => Math.min(data.items.length, c + 4)),
     );
     return () => cancelAnimationFrame(frame);
-  }, [listVisible, hasCurrentPage, hydratedCount, data.items.length]);
-  useEffect(() => {
-    if (q === query) return;
-    const t = setTimeout(() => {
-      setQuery(q);
+  }, [listVisible, hasEverLoaded, hydratedCount, data.items.length]);
+  const cancelPendingSearch = () => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  };
+  const scheduleCommit = (nextValue: string) => {
+    cancelPendingSearch();
+    if (composingRef.current || nextValue === query) return;
+    debounceTimerRef.current = window.setTimeout(() => {
+      debounceTimerRef.current = null;
+      setQuery(nextValue);
       setPage(1);
-    }, 180);
-    return () => clearTimeout(t);
-  }, [q, query]);
+    }, 400);
+  };
+  const commitNow = (nextValue: string) => {
+    cancelPendingSearch();
+    setQuery(nextValue);
+    setPage(1);
+  };
+  useEffect(() => cancelPendingSearch, []);
   useEffect(() => {
     if (!suggestOpen) return;
     const onPointerDown = (event: MouseEvent) => {
@@ -130,13 +141,26 @@ export function Library({
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [suggestOpen]);
-  const suggestions = q.trim() ? (data.suggestions ?? []) : [];
+  const suggestions =
+    !composingRef.current && q.trim().length > 0 && query === q && loadedKey === listKey
+      ? (data.suggestions ?? [])
+      : [];
   useEffect(() => {
     setActiveSuggest(-1);
   }, [query, suggestions.length]);
   const applySuggestion = (item: SearchSuggestion) => {
+    cancelPendingSearch();
     const trimmedEnd = q.trimEnd();
     const lastSpace = Math.max(trimmedEnd.lastIndexOf(" "), trimmedEnd.lastIndexOf("\u3000"));
+    if (item.kind === "curriculum" && lastSpace < 0) {
+      setFilters((f) => ({ ...f, curriculum_node: item.id }));
+      setQ("");
+      setQuery("");
+      setPage(1);
+      setSuggestOpen(false);
+      setActiveSuggest(-1);
+      return;
+    }
     const next = lastSpace >= 0 ? `${trimmedEnd.slice(0, lastSpace + 1)}${item.label}` : item.label;
     setQ(next);
     setQuery(next);
@@ -256,34 +280,57 @@ export function Library({
                   aria-expanded={suggestOpen && suggestions.length > 0}
                   aria-autocomplete="list"
                   value={q}
-                  onFocus={() => { if (q.trim()) setSuggestOpen(true); }}
+                  onFocus={() => { if (!composingRef.current && q.trim()) setSuggestOpen(true); }}
+                  onCompositionStart={() => {
+                    composingRef.current = true;
+                    cancelPendingSearch();
+                    setSuggestOpen(false);
+                    setActiveSuggest(-1);
+                  }}
+                  onCompositionEnd={(e) => {
+                    composingRef.current = false;
+                    const next = e.currentTarget.value;
+                    setQ(next);
+                    setSuggestOpen(next.trim().length > 0);
+                    scheduleCommit(next);
+                  }}
                   onChange={(e) => {
                     const next = e.target.value;
                     setQ(next);
+                    if (composingRef.current) return;
                     setSuggestOpen(next.trim().length > 0);
+                    scheduleCommit(next);
                   }}
                   onKeyDown={(e) => {
-                    if (!suggestOpen || !suggestions.length) return;
-                    if (e.key === "ArrowDown") {
+                    if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (e.key === "ArrowDown" && suggestOpen && suggestions.length > 0) {
                       e.preventDefault();
                       setActiveSuggest((i) => (i + 1) % suggestions.length);
-                    } else if (e.key === "ArrowUp") {
+                    } else if (e.key === "ArrowUp" && suggestOpen && suggestions.length > 0) {
                       e.preventDefault();
                       setActiveSuggest((i) => (i <= 0 ? suggestions.length - 1 : i - 1));
-                    } else if (e.key === "Enter" && activeSuggest >= 0 && suggestions[activeSuggest]) {
+                    } else if (e.key === "Enter") {
                       e.preventDefault();
-                      applySuggestion(suggestions[activeSuggest]);
+                      if (suggestOpen && activeSuggest >= 0 && suggestions[activeSuggest]) {
+                        applySuggestion(suggestions[activeSuggest]);
+                      } else {
+                        commitNow(q);
+                      }
                     } else if (e.key === "Escape") {
                       setSuggestOpen(false);
                       setActiveSuggest(-1);
                     }
                   }}
-                  placeholder="搜索题号、教材节名、模型或俗称"
+                  placeholder="搜索题号、教材节名或模型"
                 />
+                {isRefreshing && q.trim().length > 0 && (
+                  <LoaderCircle size={15} className="spin search-spinner" aria-hidden="true" />
+                )}
                 {q && (
                   <button
                     aria-label="清空搜索"
                     onClick={() => {
+                      cancelPendingSearch();
                       setQ("");
                       setQuery("");
                       setPage(1);
@@ -296,37 +343,25 @@ export function Library({
                 )}
                 {suggestOpen && suggestions.length > 0 && (
                   <div className="search-suggestions" role="listbox" aria-label="搜索建议">
-                    {suggestions.map((item, idx) => {
-                      const hint = item.matched_alias
-                        ? `俗称：${item.matched_alias}`
-                        : item.match_kind === "typo"
-                          ? "纠错匹配"
-                          : item.match_kind === "fuzzy"
-                            ? "略写匹配"
-                            : "";
-                      return (
-                        <button
-                          key={`${item.kind}:${item.id}`}
-                          type="button"
-                          role="option"
-                          aria-selected={idx === activeSuggest}
-                          className={cx("search-suggestion-item", idx === activeSuggest && "active")}
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            applySuggestion(item);
-                          }}
-                        >
-                          <span className={cx("search-suggestion-kind", item.kind)}>
-                            {item.kind === "model" ? "模型" : "教材"}
-                          </span>
-                          <span className="search-suggestion-text">
-                            <span className="search-suggestion-display">{item.display}</span>
-                            {hint && <span className="search-suggestion-hint">{hint}</span>}
-                          </span>
-                          <span className="search-suggestion-count">{item.count} 题</span>
-                        </button>
-                      );
-                    })}
+                    {suggestions.map((item, idx) => (
+                      <button
+                        key={`${item.kind}:${item.id}`}
+                        type="button"
+                        role="option"
+                        aria-selected={idx === activeSuggest}
+                        className={cx("search-suggestion-item", idx === activeSuggest && "active")}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          applySuggestion(item);
+                        }}
+                      >
+                        <span className={cx("search-suggestion-kind", item.kind)}>
+                          {item.kind === "model" ? "模型" : "教材"}
+                        </span>
+                        <span className="search-suggestion-display">{item.display}</span>
+                        <span className="search-suggestion-count">{item.count} 题</span>
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
@@ -355,43 +390,13 @@ export function Library({
                   </option>
                 ))}
               </select>
-              <details className="more-filters">
-                <summary>
-                  更多筛选
-                  {[filters.chapter, filters.lesson, filters.method].filter(Boolean).length > 0 &&
-                    " · 已启用"}
-                </summary>
-                <div className="filter-row">
-                  <Select
-                    value={filters.chapter}
-                    onChange={(v) => filter("chapter", v)}
-                    options={meta.chapters}
-                    placeholder="全部章节"
-                  />
-                  <Select
-                    value={filters.lesson}
-                    onChange={(v) => filter("lesson", v)}
-                    options={meta.lessons}
-                    placeholder="全部课时"
-                  />
-                  <Select
-                    value={filters.method}
-                    onChange={(v) => filter("method", v)}
-                    options={meta.methods}
-                    placeholder="全部方法"
-                  />
-                </div>
-              </details>
               {active > 0 && (
                 <button
                   className="text-link"
                   onClick={() => {
                     setFilters({
                       question_type: "",
-                      chapter: "",
-                      lesson: "",
                       curriculum_node: "",
-                      method: "",
                       difficulty: "",
                     });
                     setPage(1);
@@ -413,7 +418,7 @@ export function Library({
               <Button onClick={() => setRetry((value) => value + 1)}>检查连接</Button>
             </div>
           )}
-          {!hasCurrentPage ? (
+          {!hasEverLoaded ? (
             error ? null : (
               <div className="loading">
                 <LoaderCircle className="spin" /> 正在加载题目…
@@ -429,7 +434,7 @@ export function Library({
               }
             />
           ) : (
-            <div className="question-grid" aria-busy={loading}>
+            <div className={cx("question-grid", isRefreshing && "refreshing")} aria-busy={isRefreshing}>
               {data.items
                 .map((item) => listed[item.id] ?? item)
                 .map((question, index) => (

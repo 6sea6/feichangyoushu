@@ -43,15 +43,19 @@ from package_content import (
     parse_verify_output,
     reduce_question_verdict,
     run_preflight_audit,
+    triage_attribution_with_preclassify,
     validate_and_index_manual_compare,
 )
 from package_edges import (
+    DEFAULT_EDGE_INDIVIDUAL_DRIVE_URL_THRESHOLD,
     EDGE_RULES_VERSION,
     apply_mirrors_for_plan_b,
     build_directed_edge_plan,
     build_dual_edge_deliverables,
     build_edge_jobs,
+    build_v3_cluster_edge_plan,
     edge_logical_key,
+    expand_v3_cluster_decisions,
     hydrate_and_validate_edge_output,
     lint_and_firewall_edges,
     prepare_bidirectional_plan,
@@ -61,6 +65,8 @@ from package_store import (
     StoreError,
     assert_marked_writable_ws,
     clone_workspace_to_b0_and_w,
+    detect_v3_cli_capabilities,
+    ensure_clone_projection_current,
     export_edges_map,
     export_questions_chunked,
     import_edges_twice_and_verify,
@@ -72,9 +78,12 @@ from package_store import (
     read_curriculum_nodes_from_ws,
     reconcile_course_import,
     resolve_exe,
+    run_audit_graph,
     run_candidates_full,
+    run_candidates_v3,
     run_course_import,
     run_course_preview,
+    run_preclassify,
     select_existing_keys,
     strict_validate_sidecar,
     verify_source_unchanged,
@@ -103,9 +112,19 @@ def default_web_workers(
     env: Mapping[str, str] | None = None,
     mcp_config_path: Path | None = None,
 ) -> int:
-    """Default to 4 concurrent workers when Drive mode is active, else 3."""
+    """Default to 3 concurrent workers (proven zero-block pacing; --workers 4 remains opt-in)."""
+    _ = resolve_gemini_mcp_env(base_env=env, mcp_config_path=mcp_config_path)
+    return 3
+
+
+def default_edge_individual_drive_urls(
+    *,
+    env: Mapping[str, str] | None = None,
+    mcp_config_path: Path | None = None,
+) -> bool:
+    """Default edge_individual_drive_urls ON whenever GEMINI_MCP_DRIVE_MODE=always (with Drive remote active)."""
     resolved = resolve_gemini_mcp_env(base_env=env, mcp_config_path=mcp_config_path)
-    return 4 if is_drive_enabled(resolved) else 3
+    return is_drive_enabled(resolved) and str(resolved.get("GEMINI_MCP_DRIVE_MODE") or "").strip().lower() == "always"
 
 
 DEFAULT_WEB_WORKERS = default_web_workers()
@@ -360,9 +379,10 @@ def cmd_plan(
         w = Path(clone_info["w"])
 
         try:
-            probe_info = probe_exe_capabilities(exe=exe, probe_ws=b0, mode=mode, tmp_dir=tmp_dir)
+            ensure_clone_projection_current(ws=w, exe=exe, tmp_dir=tmp_dir, expected_run_id=run_id)
+            probe_info = probe_exe_capabilities(exe=exe, probe_ws=w, mode=mode, tmp_dir=tmp_dir)
             pre_edges_list, pre_edges_by_k = export_edges_map(
-                ws=b0,
+                ws=w,
                 dest=private_dir / "baseline_edges_e0.json",
                 exe=exe,
                 tmp_dir=tmp_dir,
@@ -602,8 +622,11 @@ def cmd_run(
     compiler_fn=None,
     gemini_lock_path: Path = GEMINI_LOCK,
     judged_at: str | None = None,
-    edge_individual_drive_urls: bool = False,
+    edge_individual_drive_urls: bool | None = None,
+    edge_individual_drive_url_threshold: int | None = None,
+    max_figs_per_img_job: int | None = None,
     bidirectional_edges: bool = True,
+    v3_mode: bool = False,
 ) -> dict[str, Any]:
     batch_dir = Path(batch_dir).resolve()
     manifest = read(_manifest_path(batch_dir))
@@ -635,6 +658,21 @@ def cmd_run(
         _save_manifest(batch_dir, manifest)
 
     effective_workers = max(1, min(MAX_WEB_WORKERS, int(default_web_workers() if workers is None else workers)))
+    effective_drive_urls = (
+        bool(edge_individual_drive_urls)
+        if edge_individual_drive_urls is not None
+        else (default_edge_individual_drive_urls() if provider == "web" else False)
+    )
+    effective_drive_url_threshold = (
+        max(1, int(edge_individual_drive_url_threshold))
+        if edge_individual_drive_url_threshold is not None
+        else DEFAULT_EDGE_INDIVIDUAL_DRIVE_URL_THRESHOLD
+    )
+    needed_max_files = (
+        max(MAX_DRIVE_URL_ATTACHMENTS, effective_drive_url_threshold + 2)
+        if effective_drive_urls
+        else MAX_ATTACHMENTS
+    )
     if provider == "web":
         scopes_set = {s.strip() for s in (web_scopes or []) if s.strip()}
         if not scopes_set:
@@ -682,7 +720,7 @@ def cmd_run(
                 lock_path=gemini_lock_path,
                 workers=effective_workers,
                 tool_caller=tool_caller,
-                max_files=MAX_DRIVE_URL_ATTACHMENTS if edge_individual_drive_urls else MAX_ATTACHMENTS,
+                max_files=needed_max_files,
             ) as shared_web:
                 if mode == "package":
                     _run_package_content_stages(
@@ -703,6 +741,7 @@ def cmd_run(
                         gemini_lock_path=gemini_lock_path,
                         web_workers=effective_workers,
                         shared_web=shared_web if provider == "web" else None,
+                        v3_mode=v3_mode,
                     )
                     if until_stage in ("BLIND", "COMPARE", "FIGURES", "READY", "CLASSIFY", "IMPORT_PROFILES") or skip_edges:
                         if skip_edges:
@@ -725,8 +764,11 @@ def cmd_run(
                     judged_at=today_str,
                     web_workers=effective_workers,
                     shared_web=shared_web if provider == "web" else None,
-                    edge_individual_drive_urls=edge_individual_drive_urls,
+                    edge_individual_drive_urls=effective_drive_urls,
+                    edge_individual_drive_url_threshold=effective_drive_url_threshold,
+                    max_figs_per_img_job=max_figs_per_img_job,
                     bidirectional_edges=bidirectional_edges,
+                    v3_mode=v3_mode,
                 )
                 if until_stage not in ("RECALL", "JUDGE_NEW", "MIRROR", "JUDGE_REMAINING", "VERIFY_EDGES"):
                     _write_commit_and_audit(batch_dir, manifest, w, skip_edges=False)
@@ -771,6 +813,7 @@ def _run_package_content_stages(
     gemini_lock_path: Path,
     web_workers: int = DEFAULT_WEB_WORKERS,
     shared_web: _SharedWebRunner | None = None,
+    v3_mode: bool = False,
 ) -> None:
     private_dir = batch_dir / "private"
     public_dir = batch_dir / "public"
@@ -794,7 +837,17 @@ def _run_package_content_stages(
     # --- BLIND SOLVE & FREEZE ---
     blind_lock_path = private_dir / "blind.lock.json"
     if not blind_lock_path.is_file():
-        solve_jobs = build_solve_jobs(work_dir=batch_dir, model=model)
+        curr_info_for_solve = (
+            read(private_dir / "curriculum_nodes_dynamic.json")
+            if (v3_mode and (private_dir / "curriculum_nodes_dynamic.json").is_file())
+            else None
+        )
+        solve_jobs = build_solve_jobs(
+            work_dir=batch_dir,
+            model=model,
+            curriculum_info=curr_info_for_solve,
+            include_draft_attribution=bool(v3_mode and curr_info_for_solve is not None),
+        )
         from answers import strict_entries_for
 
         def _val_solve(job: TransportJob, parsed: dict[str, Any]) -> None:
@@ -851,6 +904,7 @@ def _run_package_content_stages(
         local_compare=local_cmp,
         exp_by_key=exp_by_key,
         model=model,
+        data_dir=w,
     )
     secondary_verdicts: dict[tuple[str, str], dict[str, Any]] = {}
     if verify_jobs and not local_compare_only:
@@ -1054,20 +1108,70 @@ def _run_package_content_stages(
     if manual_compare_path is not None:
         manifest.get("stages", {}).pop("import_profiles", None)
 
-    # --- CLASSIFY & STRICT VALIDATE + DOUBLE IDEMPOTENT IMPORT ---
+    # --- CLASSIFY / V3 PRECLASSIFY-GATED CLASSIFY_AUDIT & STRICT VALIDATE + DOUBLE IDEMPOTENT IMPORT ---
     sidecar_out = publish_dir / "package_retrieval_v2.json"
     if not sidecar_out.is_file() or manifest.get("stages", {}).get("import_profiles", {}).get("status") != "done":
         curr_info = read(private_dir / "curriculum_nodes_dynamic.json")
         ready_by_key = {a["source_key"]: a for a in ready_answers}
+        valid_nodes = set(curr_info.get("teachable_ids") or curr_info["valid_ids"])
+        kind_by_id = curr_info.get("kind_by_id") or {}
+
+        preflight_by_key: dict[str, dict[str, Any]] = {}
+        pf_path = private_dir / "preflight_audit.json"
+        if pf_path.is_file():
+            pf_doc = read(pf_path)
+            preflight_by_key = {x["source_key"]: x for x in (pf_doc.get("items") or [])}
+
+        preclassify_by_key: dict[str, dict[str, Any]] = {}
+        auto_accepted_raw: list[dict[str, Any]] = []
+        audit_reasons_by_key: dict[str, list[str]] = {}
+        answers_for_llm = list(ready_answers)
+        triage_stats: dict[str, Any] = {}
+        use_v3_sidecar = False
+
+        if v3_mode:
+            v3_caps = detect_v3_cli_capabilities(exe)
+            if v3_caps.get("preclassify"):
+                pc_doc = run_preclassify(
+                    ws=w,
+                    dest=private_dir / "preclassify_results.json",
+                    exe=exe,
+                    tmp_dir=tmp_dir,
+                    ids=[int(a["qid"]) for a in ready_answers],
+                )
+                preclassify_by_key = {x["source_key"]: x for x in (pc_doc.get("items") or []) if x.get("source_key")}
+                use_v3_sidecar = True
+            triage = triage_attribution_with_preclassify(
+                ready_answers=ready_answers,
+                exp_by_id=exp_by_id,
+                verdicts_by_key=verdicts_by_key,
+                valid_curriculum_ids=valid_nodes,
+                preclassify_by_key=preclassify_by_key,
+                preflight_by_key=preflight_by_key,
+                tikz_pngs_by_key=tikz_pngs_by_key,
+                semantic_version=(3 if use_v3_sidecar else 2),
+                curriculum_kind_by_id=kind_by_id,
+            )
+            write(private_dir / "classify_triage.json", triage)
+            auto_accepted_raw = list(triage["auto_accepted_entries"])
+            answers_for_llm = list(triage["needs_audit_answers"])
+            audit_reasons_by_key = dict(triage["audit_reasons_by_key"])
+            triage_stats = dict(triage["stats"])
+
         cls_jobs = build_classify_jobs(
             work_dir=batch_dir,
-            ready_answers=ready_answers,
+            ready_answers=answers_for_llm,
             exp_by_id=exp_by_id,
             curriculum_info=curr_info,
             tikz_pngs_by_key=tikz_pngs_by_key,
             model=model,
+            preflight_by_key=preflight_by_key,
+            scoped_catalog=bool(v3_mode),
+            audit_mode=bool(v3_mode),
+            preclassify_by_key=preclassify_by_key if v3_mode else None,
+            audit_reasons_by_key=audit_reasons_by_key if v3_mode else None,
         )
-        valid_nodes = set(curr_info["valid_ids"])
+        sem_ver = 3 if use_v3_sidecar else 2
 
         def _val_cls(job: TransportJob, parsed: dict[str, Any]) -> None:
             entries = parsed.get("entries")
@@ -1081,6 +1185,8 @@ def _run_package_content_stages(
                 verdicts_by_key=verdicts_by_key,
                 valid_curriculum_ids=valid_nodes,
                 model_name=model,
+                semantic_version=sem_ver,
+                curriculum_kind_by_id=kind_by_id,
             )
 
         cls_outputs = _execute_jobs(
@@ -1096,7 +1202,12 @@ def _run_package_content_stages(
             web_workers=web_workers,
             shared_web=shared_web,
         )
-        all_raw_cls = [ent for job in cls_jobs for ent in cls_outputs[job.job_id]["entries"]]
+        llm_raw_cls = [
+            ({**ent, "attribution_source": "llm_audit"} if (v3_mode and "attribution_source" not in ent) else ent)
+            for job in cls_jobs
+            for ent in cls_outputs[job.job_id]["entries"]
+        ]
+        all_raw_cls = [*auto_accepted_raw, *llm_raw_cls]
         final_sidecar = hydrate_and_validate_classification(
             raw_entries=all_raw_cls,
             ready_by_key=ready_by_key,
@@ -1105,6 +1216,8 @@ def _run_package_content_stages(
             valid_curriculum_ids=valid_nodes,
             binding_mode="content",
             model_name=model,
+            semantic_version=sem_ver,
+            curriculum_kind_by_id=kind_by_id,
         )
         write(sidecar_out, final_sidecar)
 
@@ -1119,6 +1232,9 @@ def _run_package_content_stages(
         manifest["stages"]["classify"] = {
             "status": "done",
             "entries": len(final_sidecar["entries"]),
+            "semantic_version": sem_ver,
+            "classify_jobs": len(cls_jobs),
+            "triage_stats": triage_stats,
             "status_counts": dict(Counter(e["status"] for e in final_sidecar["entries"])),
             "sidecar_sha256": digest(sidecar_out),
             "validate": val_final,
@@ -1190,18 +1306,34 @@ def _run_edge_stages(
     web_workers: int = DEFAULT_WEB_WORKERS,
     shared_web: _SharedWebRunner | None = None,
     edge_individual_drive_urls: bool = False,
+    edge_individual_drive_url_threshold: int = DEFAULT_EDGE_INDIVIDUAL_DRIVE_URL_THRESHOLD,
+    max_figs_per_img_job: int | None = None,
     bidirectional_edges: bool = True,
+    v3_mode: bool = False,
 ) -> None:
     private_dir = batch_dir / "private"
     publish_dir = batch_dir / "publish"
     run_id = manifest["run_id"]
     selected_keys = list(manifest["selected_keys"])
     changed_keys = set(manifest.get("changed_evidence_keys") or [])
+    v3_caps = detect_v3_cli_capabilities(exe) if v3_mode else {}
+    use_v3_edges = bool(v3_mode)
 
     # --- RECALL (single full-bank candidates --top-k K, cached cleanly across resume) ---
-    cand_path = private_dir / "candidates_full.json"
+    cand_path = private_dir / ("candidates_v3.json" if use_v3_edges else "candidates_full.json")
     if cand_path.is_file() and manifest.get("stages", {}).get("recall", {}).get("status") == "done":
         candidates_doc = read(cand_path)
+    elif use_v3_edges and v3_caps.get("cluster_aware_candidates"):
+        candidates_doc = run_candidates_v3(
+            ws=w,
+            dest=cand_path,
+            exe=exe,
+            tmp_dir=tmp_dir,
+            top_k=int(manifest.get("top_k", 12)),
+            cluster_aware=True,
+            exclude_judged=True,
+            per_part=True,
+        )
     else:
         candidates_doc = run_candidates_full(
             ws=w,
@@ -1249,35 +1381,62 @@ def _run_edge_stages(
         if baseline_cand_path.is_file():
             baseline_cand_doc = read(baseline_cand_path)
         else:
-            baseline_cand_doc = run_candidates_full(
-                ws=b0,
-                dest=baseline_cand_path,
-                exe=exe,
-                tmp_dir=tmp_dir,
-                top_k=int(manifest.get("top_k", 12)),
-            )
+            try:
+                baseline_cand_doc = run_candidates_full(
+                    ws=b0,
+                    dest=baseline_cand_path,
+                    exe=exe,
+                    tmp_dir=tmp_dir,
+                    top_k=int(manifest.get("top_k", 12)),
+                )
+            except ValueError as exc:
+                if "投影版本" not in str(exc):
+                    raise
+                # Upgrade a throwaway copy of B0 inside tmp_dir so immutable B0 stays byte-identical.
+                import shutil as _shutil
+                import tempfile as _tempfile
+                from package_store import CLONE_MARKER_NAME as _MARKER_NAME
 
-    edge_plan = build_directed_edge_plan(
-        candidates_doc=candidates_doc,
-        selected_keys=selected_keys,
-        profiles_by_key=live_profiles,
-        existing_edges=pre_edges_list,
-        changed_evidence_keys=changed_keys,
-        baseline_candidates_doc=baseline_cand_doc,
-    )
-    write(private_dir / "edge_plan.json", edge_plan)
-    manifest["stages"]["recall"] = {"status": "done", "counts": edge_plan["counts"]}
-    manifest["state"] = "RECALLED"
-    _save_manifest(batch_dir, manifest)
+                with _tempfile.TemporaryDirectory(dir=tmp_dir) as _b0_stage:
+                    _b0_copy = Path(_b0_stage) / "b0_upgraded"
+                    _b0_copy.mkdir(parents=True, exist_ok=True)
+                    _shutil.copy2(b0 / "bank.sqlite3", _b0_copy / "bank.sqlite3")
+                    write(
+                        _b0_copy / _MARKER_NAME,
+                        {
+                            "schema_version": 1,
+                            "run_id": run_id,
+                            "base_data_dir": manifest["base_data_dir"],
+                        },
+                    )
+                    ensure_clone_projection_current(ws=_b0_copy, exe=exe, tmp_dir=tmp_dir, expected_run_id=run_id)
+                    baseline_cand_doc = run_candidates_full(
+                        ws=_b0_copy,
+                        dest=baseline_cand_path,
+                        exe=exe,
+                        tmp_dir=tmp_dir,
+                        top_k=int(manifest.get("top_k", 12)),
+                    )
 
-    if until_stage == "RECALL":
-        return
+    if use_v3_edges:
+        v3_plan = build_v3_cluster_edge_plan(
+            candidates_doc=candidates_doc,
+            selected_keys=selected_keys,
+            profiles_by_key=live_profiles,
+            existing_edges=pre_edges_list,
+            changed_evidence_keys=changed_keys,
+        )
+        write(private_dir / "edge_plan_v3.json", v3_plan)
+        manifest["stages"]["recall"] = {"status": "done", "v3_mode": True, "counts": v3_plan["counts"]}
+        manifest["state"] = "RECALLED"
+        _save_manifest(batch_dir, manifest)
+        if until_stage == "RECALL":
+            return
 
-    docs_by_key = {d["source_key"]: d for d in candidates_doc["documents"]}
-    provenance_str = f"package_v2:{model}:{EDGE_RULES_VERSION}"
+        docs_by_key = {d["source_key"]: d for d in candidates_doc["documents"]}
+        provenance_str = f"package_v3:{model}:{EDGE_RULES_VERSION}"
 
-    def _val_edge_factory():
-        def _val(job: TransportJob, parsed: dict[str, Any]) -> None:
+        def _val_v3_edge(job: TransportJob, parsed: dict[str, Any]) -> None:
             entries = hydrate_and_validate_edge_output(
                 job=job,
                 parsed=parsed,
@@ -1285,144 +1444,26 @@ def _run_edge_stages(
                 profiles_by_key=live_profiles,
                 judged_at=judged_at,
                 provenance=provenance_str,
+                strict_v3=True,
             )
             lrep = lint_and_firewall_edges(
                 entries=entries,
                 docs_by_key=docs_by_key,
                 profiles_by_key=live_profiles,
                 prior_edges=pre_edges_list,
+                strict_v3=True,
             )
             if not lrep["passed"]:
                 raise ValueError(
-                    f"Edge firewall/lint violations in {job.job_id}: "
-                    f"errors={lrep['all_errors'][:5]} blocking_warnings={lrep['blocking_warnings'][:5]}"
+                    f"V3 edge firewall/lint violations in {job.job_id}: "
+                    f"errors={lrep['all_errors'][:20]} blocking_warnings={lrep['blocking_warnings'][:20]}"
                 )
-        return _val
 
-    # --- JUDGE_NEW (Plan A: N -> All, with single-pass bidirectional mutual pairs) ---
-    # Plus eager pipelining of non-mutual Plan B jobs in the same worker pool (removes drain bubble!).
-    bidir_plan = prepare_bidirectional_plan(edge_plan) if bidirectional_edges else None
-    plan_a_for_jobs = bidir_plan["plan_a_items"] if bidir_plan is not None else edge_plan["plan_A"]
-
-    jobs_a = build_edge_jobs(
-        work_dir=batch_dir,
-        stage_name="edges_a",
-        planned_items=plan_a_for_jobs,
-        docs_by_key=docs_by_key,
-        questions_by_key=ws_state["questions_by_key"],
-        drafts_by_key=ws_state["drafts_by_key"],
-        profiles_by_key=live_profiles,
-        model=model,
-        tmp_dir=tmp_dir,
-        edge_individual_drive_urls=edge_individual_drive_urls,
-    )
-
-    eager_b_jobs: list[TransportJob] = []
-    eager_b_pair_set: set[tuple[str, str]] = set()
-    if bidir_plan is not None and until_stage not in ("JUDGE_NEW", "MIRROR"):
-        pre_non_mutual_mirror = apply_mirrors_for_plan_b(
-            plan_b=bidir_plan["plan_b_non_mutual"],
-            finalized_a_edges=[],
-            existing_edges=pre_edges_list,
-            docs_by_key=docs_by_key,
-            profiles_by_key=live_profiles,
-        )
-        eager_b_items = pre_non_mutual_mirror["remaining_plan_b"]
-        if eager_b_items:
-            eager_b_jobs = build_edge_jobs(
-                work_dir=batch_dir,
-                stage_name="edges_b",
-                planned_items=eager_b_items,
-                docs_by_key=docs_by_key,
-                questions_by_key=ws_state["questions_by_key"],
-                drafts_by_key=ws_state["drafts_by_key"],
-                profiles_by_key=live_profiles,
-                model=model,
-                tmp_dir=tmp_dir,
-                edge_individual_drive_urls=edge_individual_drive_urls,
-            )
-            eager_b_pair_set = {(x["source_key"], x["target_key"]) for x in eager_b_items}
-
-    combined_jobs = [*jobs_a, *eager_b_jobs]
-    combined_outputs = _execute_jobs(
-        jobs=combined_jobs,
-        batch_dir=batch_dir,
-        provider=provider,
-        replay_dir=replay_dir,
-        allowed_roots=[batch_dir / "public", w / "assets"],
-        forbidden_substrings=["private", "reference_answers_sealed", "course_preview"],
-        validate_parsed=_val_edge_factory(),
-        tool_caller=tool_caller,
-        gemini_lock_path=gemini_lock_path,
-        web_workers=web_workers,
-        shared_web=shared_web,
-    )
-
-    edges_a: list[dict[str, Any]] = []
-    for job in jobs_a:
-        edges_a.extend(
-            hydrate_and_validate_edge_output(
-                job=job,
-                parsed=combined_outputs[job.job_id],
-                docs_by_key=docs_by_key,
-                profiles_by_key=live_profiles,
-                judged_at=judged_at,
-                provenance=provenance_str,
-            )
-        )
-    write(private_dir / "edges_a_finalized.json", payload(edges_a, edges=True))
-    manifest["stages"]["judge_new"] = {
-        "status": "done",
-        "count": len(edges_a),
-        "bidirectional": bool(bidirectional_edges),
-        "pipelined_b_jobs": len(eager_b_jobs),
-    }
-    _save_manifest(batch_dir, manifest)
-
-    if until_stage == "JUDGE_NEW":
-        return
-
-    # --- MIRROR (Conservative reuse + bidirectional recognition for Plan B: O -> N) ---
-    mirror_res = apply_mirrors_for_plan_b(
-        plan_b=edge_plan["plan_B"],
-        finalized_a_edges=edges_a,
-        existing_edges=pre_edges_list,
-        docs_by_key=docs_by_key,
-        profiles_by_key=live_profiles,
-    )
-    write(private_dir / "mirror_audit.json", mirror_res)
-    manifest["stages"]["mirror"] = {
-        "status": "done",
-        "bidirectional_covered_count": mirror_res.get("bidirectional_covered_count", 0),
-        "mirrored_count": mirror_res["mirrored_count"],
-        "remaining_b_count": mirror_res["remaining_count"],
-    }
-    _save_manifest(batch_dir, manifest)
-
-    if until_stage == "MIRROR":
-        return
-
-    # --- JUDGE_REMAINING (Unmirrored Plan B: O -> N; reuses pipelined outputs when already judged) ---
-    remaining_b_items = mirror_res["remaining_plan_b"]
-    remaining_b_pair_set = {(x["source_key"], x["target_key"]) for x in remaining_b_items}
-    edges_b_judged: list[dict[str, Any]] = []
-    if eager_b_jobs and remaining_b_pair_set == eager_b_pair_set:
-        for job in eager_b_jobs:
-            edges_b_judged.extend(
-                hydrate_and_validate_edge_output(
-                    job=job,
-                    parsed=combined_outputs[job.job_id],
-                    docs_by_key=docs_by_key,
-                    profiles_by_key=live_profiles,
-                    judged_at=judged_at,
-                    provenance=provenance_str,
-                )
-            )
-    else:
-        jobs_b = build_edge_jobs(
+        # Stage 1 (V3): Judge ONLY cluster prototypes & unclustered singletons symmetrically (1 call/cluster).
+        proto_jobs = build_edge_jobs(
             work_dir=batch_dir,
-            stage_name="edges_b",
-            planned_items=remaining_b_items,
+            stage_name="edges_v3_proto",
+            planned_items=v3_plan["needs_llm_judge"],
             docs_by_key=docs_by_key,
             questions_by_key=ws_state["questions_by_key"],
             drafts_by_key=ws_state["drafts_by_key"],
@@ -1430,9 +1471,219 @@ def _run_edge_stages(
             model=model,
             tmp_dir=tmp_dir,
             edge_individual_drive_urls=edge_individual_drive_urls,
+            individual_drive_url_threshold=edge_individual_drive_url_threshold,
+            max_figs_per_img_job=max_figs_per_img_job,
+            symmetric_v3=True,
         )
-        outputs_b = _execute_jobs(
-            jobs=jobs_b,
+        proto_outputs = _execute_jobs(
+            jobs=proto_jobs,
+            batch_dir=batch_dir,
+            provider=provider,
+            replay_dir=replay_dir,
+            allowed_roots=[batch_dir / "public", w / "assets"],
+            forbidden_substrings=["private", "reference_answers_sealed", "course_preview"],
+            validate_parsed=_val_v3_edge,
+            tool_caller=tool_caller,
+            gemini_lock_path=gemini_lock_path,
+            web_workers=web_workers,
+            shared_web=shared_web,
+        )
+        proto_edges: list[dict[str, Any]] = []
+        for job in proto_jobs:
+            proto_edges.extend(
+                hydrate_and_validate_edge_output(
+                    job=job,
+                    parsed=proto_outputs[job.job_id],
+                    docs_by_key=docs_by_key,
+                    profiles_by_key=live_profiles,
+                    judged_at=judged_at,
+                    provenance=provenance_str,
+                    strict_v3=True,
+                )
+            )
+        write(private_dir / "edges_v3_proto_finalized.json", payload(proto_edges, edges=True, version=2))
+        manifest["stages"]["judge_new"] = {
+            "status": "done",
+            "v3_mode": True,
+            "proto_jobs": len(proto_jobs),
+            "count": len(proto_edges),
+        }
+        _save_manifest(batch_dir, manifest)
+        if until_stage == "JUDGE_NEW":
+            return
+
+        # Stage 2 (V3): Guarded cluster expansion (equiv join + reject prune w/ high-score rescue + variant spot-check).
+        exp_res = expand_v3_cluster_decisions(
+            v3_plan=v3_plan,
+            judged_prototype_edges=proto_edges,
+            docs_by_key=docs_by_key,
+            profiles_by_key=live_profiles,
+            existing_edges=pre_edges_list,
+            judged_at=judged_at,
+            provenance=provenance_str,
+        )
+        write(private_dir / "edges_v3_cluster_expansion.json", exp_res)
+        manifest["stages"]["mirror"] = {"status": "done", "v3_mode": True, **exp_res["counts"]}
+        _save_manifest(batch_dir, manifest)
+        if until_stage == "MIRROR":
+            return
+
+        # Stage 3 (V3): Rescue + divergent variant spot-check (compact single wave).
+        followup_items = [*exp_res["rescue_judge_items"], *exp_res["spot_check_items"]]
+        followup_jobs = build_edge_jobs(
+            work_dir=batch_dir,
+            stage_name="edges_v3_followup",
+            planned_items=followup_items,
+            docs_by_key=docs_by_key,
+            questions_by_key=ws_state["questions_by_key"],
+            drafts_by_key=ws_state["drafts_by_key"],
+            profiles_by_key=live_profiles,
+            model=model,
+            tmp_dir=tmp_dir,
+            edge_individual_drive_urls=edge_individual_drive_urls,
+            individual_drive_url_threshold=edge_individual_drive_url_threshold,
+            max_figs_per_img_job=max_figs_per_img_job,
+            symmetric_v3=True,
+        )
+        followup_outputs = _execute_jobs(
+            jobs=followup_jobs,
+            batch_dir=batch_dir,
+            provider=provider,
+            replay_dir=replay_dir,
+            allowed_roots=[batch_dir / "public", w / "assets"],
+            forbidden_substrings=["private", "reference_answers_sealed", "course_preview"],
+            validate_parsed=_val_v3_edge,
+            tool_caller=tool_caller,
+            gemini_lock_path=gemini_lock_path,
+            web_workers=web_workers,
+            shared_web=shared_web,
+        )
+        followup_edges: list[dict[str, Any]] = []
+        for job in followup_jobs:
+            followup_edges.extend(
+                hydrate_and_validate_edge_output(
+                    job=job,
+                    parsed=followup_outputs[job.job_id],
+                    docs_by_key=docs_by_key,
+                    profiles_by_key=live_profiles,
+                    judged_at=judged_at,
+                    provenance=provenance_str,
+                    strict_v3=True,
+                )
+            )
+        # Deduplicate by logical key while preserving prototype > followup > inherited precedence.
+        dedup_map: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+        for e in [*exp_res["inherited_edges"], *followup_edges, *proto_edges]:
+            # Strip V2-only fields cleanly if EXE does not yet support V2 edge schema.
+            if not v3_caps.get("cluster_aware_candidates"):
+                e = {k: v for k, v in e.items() if k not in ("directed", "origin", "inferred_from")}
+            dedup_map[edge_logical_key(e)] = e
+        all_delta_edges = list(dedup_map.values())
+        manifest["stages"]["judge_remaining"] = {
+            "status": "done",
+            "v3_mode": True,
+            "followup_jobs": len(followup_jobs),
+            "count": len(followup_edges),
+            "inherited_count": len(exp_res["inherited_edges"]),
+            "total_web_edge_jobs": len(proto_jobs) + len(followup_jobs),
+        }
+        if until_stage == "JUDGE_REMAINING":
+            _save_manifest(batch_dir, manifest)
+            return
+    else:
+        edge_plan = build_directed_edge_plan(
+            candidates_doc=candidates_doc,
+            selected_keys=selected_keys,
+            profiles_by_key=live_profiles,
+            existing_edges=pre_edges_list,
+            changed_evidence_keys=changed_keys,
+            baseline_candidates_doc=baseline_cand_doc,
+        )
+        write(private_dir / "edge_plan.json", edge_plan)
+        manifest["stages"]["recall"] = {"status": "done", "counts": edge_plan["counts"]}
+        manifest["state"] = "RECALLED"
+        _save_manifest(batch_dir, manifest)
+
+        if until_stage == "RECALL":
+            return
+
+        docs_by_key = {d["source_key"]: d for d in candidates_doc["documents"]}
+        provenance_str = f"package_v2:{model}:{EDGE_RULES_VERSION}"
+
+        def _val_edge_factory():
+            def _val(job: TransportJob, parsed: dict[str, Any]) -> None:
+                entries = hydrate_and_validate_edge_output(
+                    job=job,
+                    parsed=parsed,
+                    docs_by_key=docs_by_key,
+                    profiles_by_key=live_profiles,
+                    judged_at=judged_at,
+                    provenance=provenance_str,
+                )
+                lrep = lint_and_firewall_edges(
+                    entries=entries,
+                    docs_by_key=docs_by_key,
+                    profiles_by_key=live_profiles,
+                    prior_edges=pre_edges_list,
+                )
+                if not lrep["passed"]:
+                    raise ValueError(
+                        f"Edge firewall/lint violations in {job.job_id}: "
+                        f"errors={lrep['all_errors'][:5]} blocking_warnings={lrep['blocking_warnings'][:5]}"
+                    )
+            return _val
+
+        # --- JUDGE_NEW (Plan A: N -> All, with single-pass bidirectional mutual pairs) ---
+        # Plus eager pipelining of non-mutual Plan B jobs in the same worker pool (removes drain bubble!).
+        bidir_plan = prepare_bidirectional_plan(edge_plan) if bidirectional_edges else None
+        plan_a_for_jobs = bidir_plan["plan_a_items"] if bidir_plan is not None else edge_plan["plan_A"]
+
+        jobs_a = build_edge_jobs(
+            work_dir=batch_dir,
+            stage_name="edges_a",
+            planned_items=plan_a_for_jobs,
+            docs_by_key=docs_by_key,
+            questions_by_key=ws_state["questions_by_key"],
+            drafts_by_key=ws_state["drafts_by_key"],
+            profiles_by_key=live_profiles,
+            model=model,
+            tmp_dir=tmp_dir,
+            edge_individual_drive_urls=edge_individual_drive_urls,
+            individual_drive_url_threshold=edge_individual_drive_url_threshold,
+            max_figs_per_img_job=max_figs_per_img_job,
+        )
+
+        eager_b_jobs: list[TransportJob] = []
+        eager_b_pair_set: set[tuple[str, str]] = set()
+        if bidir_plan is not None and until_stage not in ("JUDGE_NEW", "MIRROR"):
+            pre_non_mutual_mirror = apply_mirrors_for_plan_b(
+                plan_b=bidir_plan["plan_b_non_mutual"],
+                finalized_a_edges=[],
+                existing_edges=pre_edges_list,
+                docs_by_key=docs_by_key,
+                profiles_by_key=live_profiles,
+            )
+            eager_b_items = pre_non_mutual_mirror["remaining_plan_b"]
+            if eager_b_items:
+                eager_b_jobs = build_edge_jobs(
+                    work_dir=batch_dir,
+                    stage_name="edges_b",
+                    planned_items=eager_b_items,
+                    docs_by_key=docs_by_key,
+                    questions_by_key=ws_state["questions_by_key"],
+                    drafts_by_key=ws_state["drafts_by_key"],
+                    profiles_by_key=live_profiles,
+                    model=model,
+                    tmp_dir=tmp_dir,
+                    edge_individual_drive_urls=edge_individual_drive_urls,
+                    individual_drive_url_threshold=edge_individual_drive_url_threshold,
+                    max_figs_per_img_job=max_figs_per_img_job,
+                )
+                eager_b_pair_set = {(x["source_key"], x["target_key"]) for x in eager_b_items}
+
+        combined_jobs = [*jobs_a, *eager_b_jobs]
+        combined_outputs = _execute_jobs(
+            jobs=combined_jobs,
             batch_dir=batch_dir,
             provider=provider,
             replay_dir=replay_dir,
@@ -1444,23 +1695,112 @@ def _run_edge_stages(
             web_workers=web_workers,
             shared_web=shared_web,
         )
-        for job in jobs_b:
-            edges_b_judged.extend(
+
+        edges_a: list[dict[str, Any]] = []
+        for job in jobs_a:
+            edges_a.extend(
                 hydrate_and_validate_edge_output(
                     job=job,
-                    parsed=outputs_b[job.job_id],
+                    parsed=combined_outputs[job.job_id],
                     docs_by_key=docs_by_key,
                     profiles_by_key=live_profiles,
                     judged_at=judged_at,
                     provenance=provenance_str,
                 )
             )
-    all_delta_edges = [*edges_a, *mirror_res["mirrored_edges"], *edges_b_judged]
-    manifest["stages"]["judge_remaining"] = {"status": "done", "count": len(edges_b_judged)}
-
-    if until_stage == "JUDGE_REMAINING":
+        write(private_dir / "edges_a_finalized.json", payload(edges_a, edges=True))
+        manifest["stages"]["judge_new"] = {
+            "status": "done",
+            "count": len(edges_a),
+            "bidirectional": bool(bidirectional_edges),
+            "pipelined_b_jobs": len(eager_b_jobs),
+        }
         _save_manifest(batch_dir, manifest)
-        return
+
+        if until_stage == "JUDGE_NEW":
+            return
+
+        # --- MIRROR (Conservative reuse + bidirectional recognition for Plan B: O -> N) ---
+        mirror_res = apply_mirrors_for_plan_b(
+            plan_b=edge_plan["plan_B"],
+            finalized_a_edges=edges_a,
+            existing_edges=pre_edges_list,
+            docs_by_key=docs_by_key,
+            profiles_by_key=live_profiles,
+        )
+        write(private_dir / "mirror_audit.json", mirror_res)
+        manifest["stages"]["mirror"] = {
+            "status": "done",
+            "bidirectional_covered_count": mirror_res.get("bidirectional_covered_count", 0),
+            "mirrored_count": mirror_res["mirrored_count"],
+            "remaining_b_count": mirror_res["remaining_count"],
+        }
+        _save_manifest(batch_dir, manifest)
+
+        if until_stage == "MIRROR":
+            return
+
+        # --- JUDGE_REMAINING (Unmirrored Plan B: O -> N; reuses pipelined outputs when already judged) ---
+        remaining_b_items = mirror_res["remaining_plan_b"]
+        remaining_b_pair_set = {(x["source_key"], x["target_key"]) for x in remaining_b_items}
+        edges_b_judged: list[dict[str, Any]] = []
+        if eager_b_jobs and remaining_b_pair_set == eager_b_pair_set:
+            for job in eager_b_jobs:
+                edges_b_judged.extend(
+                    hydrate_and_validate_edge_output(
+                        job=job,
+                        parsed=combined_outputs[job.job_id],
+                        docs_by_key=docs_by_key,
+                        profiles_by_key=live_profiles,
+                        judged_at=judged_at,
+                        provenance=provenance_str,
+                    )
+                )
+        else:
+            jobs_b = build_edge_jobs(
+                work_dir=batch_dir,
+                stage_name="edges_b",
+                planned_items=remaining_b_items,
+                docs_by_key=docs_by_key,
+                questions_by_key=ws_state["questions_by_key"],
+                drafts_by_key=ws_state["drafts_by_key"],
+                profiles_by_key=live_profiles,
+                model=model,
+                tmp_dir=tmp_dir,
+                edge_individual_drive_urls=edge_individual_drive_urls,
+                individual_drive_url_threshold=edge_individual_drive_url_threshold,
+                max_figs_per_img_job=max_figs_per_img_job,
+            )
+            outputs_b = _execute_jobs(
+                jobs=jobs_b,
+                batch_dir=batch_dir,
+                provider=provider,
+                replay_dir=replay_dir,
+                allowed_roots=[batch_dir / "public", w / "assets"],
+                forbidden_substrings=["private", "reference_answers_sealed", "course_preview"],
+                validate_parsed=_val_edge_factory(),
+                tool_caller=tool_caller,
+                gemini_lock_path=gemini_lock_path,
+                web_workers=web_workers,
+                shared_web=shared_web,
+            )
+            for job in jobs_b:
+                edges_b_judged.extend(
+                    hydrate_and_validate_edge_output(
+                        job=job,
+                        parsed=outputs_b[job.job_id],
+                        docs_by_key=docs_by_key,
+                        profiles_by_key=live_profiles,
+                        judged_at=judged_at,
+                        provenance=provenance_str,
+                    )
+                )
+        all_delta_edges = [*edges_a, *mirror_res["mirrored_edges"], *edges_b_judged]
+        manifest["stages"]["judge_remaining"] = {"status": "done", "count": len(edges_b_judged)}
+
+        if until_stage == "JUDGE_REMAINING":
+            _save_manifest(batch_dir, manifest)
+            return
 
     # --- VERIFY_EDGES (Unified firewall + lint + dual deliverables + double idempotent import + round-trip) ---
     lint_rep = lint_and_firewall_edges(
@@ -1468,6 +1808,7 @@ def _run_edge_stages(
         docs_by_key=docs_by_key,
         profiles_by_key=live_profiles,
         prior_edges=pre_edges_list,
+        strict_v3=use_v3_edges,
     )
     write(private_dir / "edges_lint_report.json", lint_rep)
     if not lint_rep["passed"]:
@@ -1722,7 +2063,7 @@ def build_parser() -> argparse.ArgumentParser:
             type=int,
             choices=tuple(range(1, MAX_WEB_WORKERS + 1)),
             default=default_web_workers(),
-            help="Concurrent Gemini Web worker slots inside one persistent MCP session (default 4 with Drive, else 3)",
+            help="Concurrent Gemini Web worker slots inside one persistent MCP session (default 3; 4 opt-in)",
         )
         p.add_argument("--web-scope", help="Comma-separated outbound authorization scopes (e.g. new,old,ref)")
         p.add_argument("--local-compare-only", action="store_true")
@@ -1732,9 +2073,34 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--judged-at")
         p.add_argument(
             "--edge-individual-drive-urls",
+            dest="edge_individual_drive_urls",
+            action="store_true",
+            default=None,
+            help="Send individual canonical <asset_sha256>.png Drive URLs per edge job up to threshold (default ON when GEMINI_MCP_DRIVE_MODE=always)",
+        )
+        p.add_argument(
+            "--no-edge-individual-drive-urls",
+            dest="edge_individual_drive_urls",
+            action="store_false",
+            help="Disable individual Drive URLs and fall back to 2x2 SHEET collages",
+        )
+        p.add_argument(
+            "--edge-individual-drive-url-threshold",
+            type=int,
+            default=None,
+            help="Max unique figures per edge job to send as individual Drive URLs before falling back to 2x2 SHEET collages (default 18)",
+        )
+        p.add_argument(
+            "--max-figs-per-img-job",
+            type=int,
+            default=None,
+            help="Max unique figures packed into one image edge judging job (defaults to 32; set <= threshold to avoid SHEET collages)",
+        )
+        p.add_argument(
+            "--v3-mode",
             action="store_true",
             default=False,
-            help="Opt-in canary mode: send <=12 individual canonical <asset_sha256>.png Drive URLs per edge job instead of 2x2 SHEET collages",
+            help="Enable Retrieval V3 mode (inline draft_attribution + Rust preclassify gating + prototype-first symmetric cluster edges)",
         )
         p.add_argument(
             "--no-bidirectional-edges",
@@ -1798,8 +2164,11 @@ def main(argv: list[str] | None = None) -> int:
                 ack_blocked=getattr(args, "ack_blocked", None),
                 manual_compare_path=getattr(args, "manual_compare", None),
                 judged_at=args.judged_at,
-                edge_individual_drive_urls=bool(getattr(args, "edge_individual_drive_urls", False)),
+                edge_individual_drive_urls=getattr(args, "edge_individual_drive_urls", None),
+                edge_individual_drive_url_threshold=getattr(args, "edge_individual_drive_url_threshold", None),
+                max_figs_per_img_job=getattr(args, "max_figs_per_img_job", None),
                 bidirectional_edges=not bool(getattr(args, "no_bidirectional_edges", False)),
+                v3_mode=bool(getattr(args, "v3_mode", False)),
             )
         elif args.command == "approve-figures":
             res = cmd_approve_figures(batch_dir=args.batch_dir, review_path=args.review)

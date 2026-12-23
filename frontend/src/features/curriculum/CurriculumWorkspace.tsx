@@ -40,7 +40,9 @@ export function CurriculumWorkspace({
   const [node, setNode] = useState("");
   const [queue, setQueue] = useState(true);
   const [filterNode, setFilterNode] = useState("");
+  const [treeInput, setTreeInput] = useState("");
   const [treeQuery, setTreeQuery] = useState("");
+  const treeComposingRef = useRef(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
   const [items, setItems] = useState<Question[]>([]);
@@ -404,6 +406,7 @@ export function CurriculumWorkspace({
           value={pageInput}
           onChange={(e) => setPageInput(e.target.value)}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === "Enter") jumpPage();
           }}
         />
@@ -473,15 +476,31 @@ export function CurriculumWorkspace({
             <input
               aria-label="搜索教材目录"
               placeholder="搜索章节、小节或页码…"
-              value={treeQuery}
-              onChange={(e) => setTreeQuery(e.target.value)}
+              value={treeInput}
+              onCompositionStart={() => {
+                treeComposingRef.current = true;
+              }}
+              onCompositionEnd={(e) => {
+                treeComposingRef.current = false;
+                const next = e.currentTarget.value;
+                setTreeInput(next);
+                setTreeQuery(next);
+              }}
+              onChange={(e) => {
+                const next = e.target.value;
+                setTreeInput(next);
+                if (!treeComposingRef.current) setTreeQuery(next);
+              }}
             />
-            {treeQuery && (
+            {treeInput && (
               <button
                 type="button"
                 className="curriculum-clear-btn"
                 aria-label="清空目录搜索"
-                onClick={() => setTreeQuery("")}
+                onClick={() => {
+                  setTreeInput("");
+                  setTreeQuery("");
+                }}
               >
                 <X size={14} />
               </button>
@@ -660,7 +679,7 @@ export function CurriculumWorkspace({
             {renderPageControls()}
           </div>
 
-          {loading ? (
+          {loading && !items.length ? (
             <p role="status" className="loading">
               正在读取归位状态…
             </p>

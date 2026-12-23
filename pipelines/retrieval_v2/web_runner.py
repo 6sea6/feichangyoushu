@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import random
 import re
 import threading
 import time
@@ -30,13 +31,17 @@ DRIVE_ENV_KEYS = (
     "GEMINI_MCP_DRIVE_PUBLIC_LINKS",
 )
 MAX_ATTACHMENTS = 10
-MAX_DRIVE_URL_ATTACHMENTS = 14  # 2 text docs + up to 12 individual canonical Drive URL PNGs
+MAX_DRIVE_URL_ATTACHMENTS = 26  # 2 text docs + up to 24 individual canonical Drive URL PNGs
 DEFAULT_MIN_PACE_SECONDS = 9.0
 CONCURRENT_MIN_INTERVAL = 20.0
 DRIVE_CONCURRENT_MIN_INTERVAL = 7.0
 CONCURRENT_UPLOAD_SPACING = 20.0
 CONCURRENT_POLL_SLEEP = 1.0
+DEFAULT_SUBMIT_JITTER_RANGE = (0.5, 2.5)
+DEFAULT_COOLDOWN_EVERY_N_CALLS = 40
+DEFAULT_COOLDOWN_SECONDS = 45.0
 DEFAULT_WAIT_SECONDS = 90
+DEFAULT_FORMAT_FIX_TIMEOUT_SECONDS = 300.0
 DEFAULT_MODEL = "gemini-neon-task"
 DEFAULT_PROXY = os.environ.get("GEMINI_MCP_PROXY", "http://127.0.0.1:7890")
 TRANSIENT_BACKOFF = (10.0, 20.0, 35.0)
@@ -47,7 +52,7 @@ UPLOAD_RATE_LIMIT_RE = re.compile(
 )
 TRANSIENT_UI_RE = re.compile(
     r"Could not find the ['\"].*mode toggle|Could not locate file upload input|"
-    r"MODEL_PICKER_UNAVAILABLE:|INCOMPLETE_JSON_RESPONSE:|"
+    r"MODEL_PICKER_UNAVAILABLE:|INCOMPLETE_JSON_RESPONSE:|TASK_NO_NEW_RESPONSE:|"
     r"UPLOAD_FAILED:|TASK_NOT_STARTED:|Timeout \d+ms exceeded|Target .* closed|Execution context was destroyed|"
     r"net::ERR_|Page\.goto|Navigation failed|Connection reset|temporarily unavailable",
     re.I,
@@ -492,6 +497,7 @@ class WebGeminiTransport:
         upload_spacing: float | None = None,
         poll_sleep: float = CONCURRENT_POLL_SLEEP,
         wait_seconds: int = DEFAULT_WAIT_SECONDS,
+        format_fix_timeout_seconds: float = DEFAULT_FORMAT_FIX_TIMEOUT_SECONDS,
         rate_limit_backoff: tuple[float, ...] = RATE_LIMIT_BACKOFF,
         transient_backoff: tuple[float, ...] = TRANSIENT_BACKOFF,
         tool_caller: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
@@ -499,6 +505,9 @@ class WebGeminiTransport:
         upload_mode: str | None = None,
         mcp_config_path: Path | None = None,
         max_files: int | None = None,
+        submit_jitter_range: tuple[float, float] | None = None,
+        cooldown_every_n_calls: int | None = None,
+        cooldown_seconds: float | None = None,
     ) -> None:
         self.lock_path = Path(lock_path)
         self.workers = max(1, int(workers))
@@ -518,14 +527,33 @@ class WebGeminiTransport:
             self._upload_spacing = CONCURRENT_UPLOAD_SPACING if self.workers > 1 else 0.0
         else:
             self._upload_spacing = max(0.0, float(upload_spacing))
+        if submit_jitter_range is None:
+            self._submit_jitter_range = (
+                (0.0, 0.0) if (tool_caller is not None or self.min_pace_seconds <= 0.0) else DEFAULT_SUBMIT_JITTER_RANGE
+            )
+        else:
+            lo = max(0.0, float(submit_jitter_range[0]))
+            hi = max(lo, float(submit_jitter_range[1]))
+            self._submit_jitter_range = (lo, hi)
+        if cooldown_every_n_calls is None:
+            self._cooldown_every_n_calls = 0 if tool_caller is not None else DEFAULT_COOLDOWN_EVERY_N_CALLS
+        else:
+            self._cooldown_every_n_calls = max(0, int(cooldown_every_n_calls))
+        if cooldown_seconds is None:
+            self._cooldown_seconds = 0.0 if tool_caller is not None else DEFAULT_COOLDOWN_SECONDS
+        else:
+            self._cooldown_seconds = max(0.0, float(cooldown_seconds))
         self.poll_sleep = max(0.0, float(poll_sleep))
         self.wait_seconds = wait_seconds
+        self.format_fix_timeout_seconds = max(0.01, float(format_fix_timeout_seconds))
         self.rate_limit_backoff = tuple(rate_limit_backoff)
         self.transient_backoff = tuple(transient_backoff)
         self._tool_caller = tool_caller
+        self._format_fix_settle_seconds = 0.0 if tool_caller is not None else 2.5
         self._last_submit_ts = 0.0
         self._next_upload_at = 0.0
         self._rate_limit_until = 0.0
+        self._completed_remote_calls = 0
         self._state_lock = threading.Lock()
         self._tool_lock = threading.Lock()
         self._session_rpc: _PersistentMcpRpc | None = None
@@ -577,7 +605,9 @@ class WebGeminiTransport:
             now = time.monotonic()
             target = max(now, self._rate_limit_until)
             if self._last_submit_ts > 0 and self.min_pace_seconds > 0:
-                target = max(target, self._last_submit_ts + self.min_pace_seconds)
+                j_lo, j_hi = self._submit_jitter_range
+                jitter = random.uniform(j_lo, j_hi) if j_hi > 0 else 0.0
+                target = max(target, self._last_submit_ts + self.min_pace_seconds + jitter)
             # Bypass 20s local upload stagger for 0-file jobs AND Drive-linked jobs.
             if has_files and (not is_drive_upload) and self.workers > 1 and self._upload_spacing > 0:
                 target = max(target, self._next_upload_at)
@@ -593,6 +623,20 @@ class WebGeminiTransport:
             if rem <= 0:
                 return
             time.sleep(min(rem, 0.5))
+
+    def _record_remote_call_completed(self) -> None:
+        """Optionally schedule a brief breather every N completed remote calls during bulk runs."""
+        if self._cooldown_every_n_calls <= 0 or self._cooldown_seconds <= 0.0:
+            return
+        with self._state_lock:
+            self._completed_remote_calls += 1
+            count = self._completed_remote_calls
+            if count % self._cooldown_every_n_calls == 0:
+                self._rate_limit_until = max(self._rate_limit_until, time.monotonic() + self._cooldown_seconds)
+                print(
+                    f"  [web-runner] completed {count} remote calls; inserting {self._cooldown_seconds:.0f}s breather",
+                    flush=True,
+                )
 
     def _call_tool_sync(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         self._check_shared_blocked()
@@ -894,8 +938,8 @@ class WebGeminiTransport:
                     retry_target = "完整独立 .tex 代码块" if job.output_contract_version == "raw_text" else "完整严格 JSON"
                     submit_prompt = (
                         f"{job.prompt}\n\n"
-                        f"【上次输出校验失败，请修正以下具体问题后重新输出{retry_target}】\n"
-                        f"{last_err[:800]}"
+                        f"【上次输出校验失败，请修正以下全部问题后重新输出{retry_target}】\n"
+                        f"{last_err[:2600]}"
                     )
                 submit_wait = 0 if self.workers > 1 else self.wait_seconds
                 args: dict[str, Any] = {
@@ -1007,6 +1051,7 @@ class WebGeminiTransport:
                 "stage": job.stage,
                 "attempt": attempt,
                 "task_id": tid,
+                "conversation_id": data.get("conversation_id"),
                 "status": data.get("status"),
                 "model": data.get("model") or job.model,
                 "ui_model_label": data.get("ui_model_label"),
@@ -1018,6 +1063,7 @@ class WebGeminiTransport:
                 "error": data.get("error"),
             }
             write(jdir / f"raw_attempt_{attempt}.json", safe_raw)
+            self._record_remote_call_completed()
 
             # Non-blocked upload rate limit: shared cooldown + adaptive upload stagger, do not burn validation attempts.
             if _is_upload_rate_limited(data):
@@ -1068,20 +1114,53 @@ class WebGeminiTransport:
                 attempt += 1
                 continue
 
+            raw_attempt_text = str(data.get("text") or "")
+            parsed_candidate: dict[str, Any] | None = None
             try:
                 if job.output_contract_version == "raw_text":
-                    raw_txt = str(data.get("text") or "")
-                    if not raw_txt.strip():
+                    if not raw_attempt_text.strip():
                         raise ValueError("Empty text response from model")
-                    parsed = {"text": raw_txt}
+                    parsed = {"text": raw_attempt_text}
                 else:
-                    parsed = extract_json_payload(data.get("text") or "")
+                    parsed = extract_json_payload(raw_attempt_text)
+                    parsed_candidate = parsed
                 if validate_parsed is not None:
                     validate_parsed(job, parsed)
             except Exception as exc:
                 last_err = f"validation_error: {exc}"
                 print(f"  [{job.job_id} a{attempt}] VALIDATION_FAIL: {str(exc)[:220]}", flush=True)
                 write(jdir / f"invalid_attempt_{attempt}.json", {"attempt": attempt, "error": str(exc)})
+                conv_id = str(data.get("conversation_id") or "").strip()
+                can_self_contain = isinstance(parsed_candidate, dict) or ("{" in raw_attempt_text and len(raw_attempt_text) <= 16000)
+                if (conv_id or can_self_contain) and job.output_contract_version != "raw_text":
+                    repaired = self._try_same_session_format_fix(
+                        job=job,
+                        jdir=jdir,
+                        attempt=attempt,
+                        conversation_id=conv_id or None,
+                        validation_error=str(exc),
+                        validate_parsed=validate_parsed,
+                        previous_text=raw_attempt_text,
+                        previous_parsed=parsed_candidate,
+                    )
+                    if repaired is not None:
+                        parsed, fix_tid = repaired
+                        tid = fix_tid or tid
+                        print(f"  [{job.job_id} a{attempt}] FORMAT_FIX_OK task_id={tid}", flush=True)
+                        write(
+                            done_path,
+                            {
+                                "job_id": job.job_id,
+                                "stage": job.stage,
+                                "attempt": attempt,
+                                "format_fixed": True,
+                                "input_sha256": job.input_sha256,
+                                "task_id": tid,
+                                "model": safe_raw["model"],
+                                "parsed": parsed,
+                            },
+                        )
+                        return parsed
                 attempt += 1
                 continue
 
@@ -1107,6 +1186,176 @@ class WebGeminiTransport:
             return parsed
 
         raise ValueError(f"Job {job.stage}/{job.job_id} failed after {max_attempts} attempt(s): {last_err}")
+
+    def _try_same_session_format_fix(
+        self,
+        *,
+        job: TransportJob,
+        jdir: Path,
+        attempt: int,
+        conversation_id: str | None,
+        validation_error: str,
+        validate_parsed: Callable[[TransportJob, dict[str, Any]], None] | None,
+        previous_text: str = "",
+        previous_parsed: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], str | None] | None:
+        """Attempt ONE 0-attachment JSON repair with hard client-side timeout cap (default 300s).
+
+        When the failed JSON is compact enough to inline (`<= 32 KB` parsed / `<= 16 KB` raw), run as a
+        100% self-contained fresh Task chat (omitting `conversation_id`) so we completely bypass
+        `gemini-web-mcp`'s `/app/<id>` reload race (`resp_cnt=0` 1200s hang & blank-chat drift).
+        Only pass `conversation_id` when prior text had no extractable JSON (e.g. bare widget text).
+        """
+        self._check_shared_blocked()
+
+        prev_block = ""
+        if isinstance(previous_parsed, dict):
+            prev_json = json.dumps(previous_parsed, ensure_ascii=False, separators=(",", ":"))
+            if len(prev_json) <= 32000:
+                prev_block = (
+                    "\n\n【待修复的原始 JSON（请直接基于下方完整 JSON 修复全部问题，严禁遗漏任何有效条目）】\n"
+                    f"```json\n{prev_json}\n```"
+                )
+        elif previous_text and "{" in previous_text and len(previous_text) <= 16000:
+            prev_block = (
+                "\n\n【待修复的原始输出（请直接基于下方内容修复格式与校验问题并输出完整严格 ```json 代码块）】\n"
+                f"{previous_text}"
+            )
+
+        # Self-contained repair uses a clean fresh chat (`conversation_id=None`) to avoid Task-thread reload hangs.
+        use_conv_id = None if prev_block else conversation_id
+        if not use_conv_id and not prev_block:
+            return None
+
+        if use_conv_id and self._format_fix_settle_seconds > 0:
+            self._sleep_interruptible(self._format_fix_settle_seconds)
+        self._wait_submit_window(has_files=False, is_drive_upload=False)
+        self._check_shared_blocked()
+
+        if prev_block:
+            fix_prompt = (
+                "下面是一段未通过字段校验的 JSON 输出，请在不遗漏任何有效条目的前提下，"
+                "直接基于下方原始 JSON 一次性修复全部校验问题，并重新输出单个完整、严格的 ```json 代码块"
+                "（不要任何多余说明或树视图）：\n"
+                f"{validation_error[:2600]}"
+                f"{prev_block}"
+            )
+        else:
+            fix_prompt = (
+                "你上一条回复的 JSON 解析或字段校验失败，请在不遗漏任何有效条目的前提下，"
+                "一次性修复以下全部问题并重新输出单个完整、严格的 ```json 代码块（不要任何多余说明或树视图）：\n"
+                f"{validation_error[:2600]}"
+            )
+
+        fix_started = time.monotonic()
+        fix_deadline = fix_started + self.format_fix_timeout_seconds
+        submit_wait = 0 if self.workers > 1 else min(self.wait_seconds, max(1, int(self.format_fix_timeout_seconds)))
+        args: dict[str, Any] = {
+            "prompt": fix_prompt,
+            "model": job.model,
+            "wait_seconds": submit_wait,
+        }
+        if use_conv_id:
+            args["conversation_id"] = use_conv_id
+        try:
+            data = self._call_tool_sync("gemini_run_task", args)
+        except TransportBlockedError:
+            raise
+        except Exception as exc:
+            if "blocked" in str(exc).lower():
+                ev = sanitize_blocked_event(
+                    stage=job.stage,
+                    job_id=job.job_id,
+                    tool_name="gemini_run_task",
+                    raw_payload={"error": str(exc)},
+                )
+                write(jdir / "blocked_event.json", ev)
+                raise self._record_blocked(
+                    TransportBlockedError(f"HARD STOP: blocked during format_fix submit: {exc}", event=ev)
+                ) from exc
+            write(jdir / f"format_fix_failed_{attempt}.json", {"attempt": attempt, "error": str(exc)})
+            return None
+
+        self._check_blocked(data, stage=job.stage, job_id=job.job_id, tool_name="gemini_run_task", event_dir=jdir)
+        tid = data.get("task_id")
+        while data.get("status") in ("queued", "running"):
+            self._check_shared_blocked()
+            if not tid:
+                return None
+            rem = fix_deadline - time.monotonic()
+            if rem <= 0:
+                msg = (
+                    f"format_fix timed out locally after {self.format_fix_timeout_seconds:.0f}s "
+                    f"(task_id={tid}, used_conv={use_conv_id or 'new'}); rolling over to clean retry"
+                )
+                print(f"  [{job.job_id} a{attempt}] FORMAT_FIX_TIMEOUT: {msg}", flush=True)
+                write(
+                    jdir / f"format_fix_failed_{attempt}.json",
+                    {"attempt": attempt, "task_id": tid, "error": msg, "timeout": True},
+                )
+                return None
+            poll_wait = 0 if self.workers > 1 else min(self.wait_seconds, max(1, int(rem)))
+            try:
+                data = self._call_tool_sync("gemini_task_result", {"task_id": tid, "wait_seconds": poll_wait})
+            except TransportBlockedError:
+                raise
+            except Exception as exc:
+                if "blocked" in str(exc).lower():
+                    ev = sanitize_blocked_event(
+                        stage=job.stage,
+                        job_id=job.job_id,
+                        tool_name="gemini_task_result",
+                        raw_payload={"error": str(exc), "task_id": tid},
+                    )
+                    write(jdir / "blocked_event.json", ev)
+                    raise self._record_blocked(
+                        TransportBlockedError(f"HARD STOP: blocked during format_fix poll: {exc}", event=ev)
+                    ) from exc
+                write(jdir / f"format_fix_failed_{attempt}.json", {"attempt": attempt, "error": str(exc)})
+                return None
+            self._check_blocked(data, stage=job.stage, job_id=job.job_id, tool_name="gemini_task_result", event_dir=jdir)
+            if data.get("status") in ("queued", "running"):
+                if time.monotonic() >= fix_deadline:
+                    msg = (
+                        f"format_fix timed out locally after {self.format_fix_timeout_seconds:.0f}s "
+                        f"(task_id={tid}, used_conv={use_conv_id or 'new'}); rolling over to clean retry"
+                    )
+                    print(f"  [{job.job_id} a{attempt}] FORMAT_FIX_TIMEOUT: {msg}", flush=True)
+                    write(
+                        jdir / f"format_fix_failed_{attempt}.json",
+                        {"attempt": attempt, "task_id": tid, "error": msg, "timeout": True},
+                    )
+                    return None
+                if self.workers > 1 and self.poll_sleep > 0:
+                    self._sleep_interruptible(min(self.poll_sleep, max(0.0, fix_deadline - time.monotonic())))
+
+        returned_conv = str(data.get("conversation_id") or "").strip() or None
+        write(
+            jdir / f"raw_format_fix_{attempt}.json",
+            {
+                "job_id": job.job_id,
+                "stage": job.stage,
+                "attempt": attempt,
+                "task_id": tid,
+                "requested_conversation_id": use_conv_id,
+                "conversation_id": returned_conv or use_conv_id,
+                "conversation_drift": bool(returned_conv and use_conv_id and returned_conv != use_conv_id),
+                "inlined_previous_context": bool(prev_block),
+                "status": data.get("status"),
+                "text": data.get("text") or "",
+                "error": data.get("error"),
+            },
+        )
+        if data.get("status") != "succeeded":
+            return None
+        try:
+            parsed = extract_json_payload(data.get("text") or "")
+            if validate_parsed is not None:
+                validate_parsed(job, parsed)
+            return parsed, tid
+        except Exception as exc:
+            write(jdir / f"format_fix_failed_{attempt}.json", {"attempt": attempt, "error": str(exc)})
+            return None
 
 
 class _PersistentMcpRpc:
@@ -1243,6 +1492,8 @@ def build_mcp_server_env(
     if max_files is not None and int(max_files) > MAX_ATTACHMENTS:
         existing_max = int(env.get("GEMINI_MCP_MAX_FILES") or MAX_ATTACHMENTS)
         env["GEMINI_MCP_MAX_FILES"] = str(max(existing_max, int(max_files)))
+        existing_drive_max = int(env.get("GEMINI_MCP_DRIVE_MAX_FILES") or max(existing_max, int(max_files)))
+        env["GEMINI_MCP_DRIVE_MAX_FILES"] = str(max(existing_drive_max, int(max_files)))
     env["PYTHONUTF8"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env

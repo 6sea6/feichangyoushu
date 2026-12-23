@@ -36,7 +36,7 @@ impl Workspace {
                 "recommendation_reason",
                 "recommendation_score",
                 "evidence",
-                "match_kind", "original_scope", "candidate_scope", "step",
+                "match_kind", "edge_tier", "original_scope", "candidate_scope", "step",
             ] {
                 card[field] = row[field].clone();
             }

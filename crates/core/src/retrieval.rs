@@ -19,10 +19,15 @@ use std::{
 
 mod vocabulary;
 pub(crate) mod cache;
+pub(crate) mod scopes;
+pub(crate) mod features;
+pub(crate) mod clusters;
+pub(crate) mod preclassify;
 mod quality;
 pub mod models;
 pub mod edges;
 mod candidates;
+pub use candidates::CandidateOptions;
 pub use quality::semantic_text;
 
 pub const NOTE: &str = "【AI参考解析（待教师审核）】";
@@ -102,11 +107,19 @@ pub struct Part {
     pub solution_summary: String,
     #[serde(default, skip_serializing_if="Vec::is_empty")]
     pub anchors: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if="Vec::is_empty")]
+    pub technique_tags: Vec<String>,
+    #[serde(default, skip_serializing_if="Vec::is_empty")]
+    pub part_curriculum_nodes: Vec<String>,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub attribution_source: Option<String>,
+    #[serde(default, skip_serializing_if="Vec::is_empty")]
     pub variants: Vec<String>,
     pub scope: String,
     pub goal: String,
+    #[serde(default)]
     pub conditions: Vec<String>,
+    #[serde(default)]
     pub routes: Vec<Route>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -140,13 +153,19 @@ pub struct Profile {
     pub asset_hashes: BTreeMap<String, String>,
     pub answer_digest: String,
     pub status: String,
+    #[serde(default)]
     pub curriculum_nodes: Vec<String>,
+    #[serde(default)]
     pub entities: Vec<Entity>,
+    #[serde(default)]
     pub facts: Vec<Fact>,
     pub parts: Vec<Part>,
+    #[serde(default)]
     pub anchors: Vec<AnchorLink>,
+    #[serde(default)]
     pub reasons: Vec<String>,
     pub provenance: String,
+    #[serde(default)]
     pub solution_draft: Option<Draft>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -223,7 +242,7 @@ fn unknown_domain() -> String { "unknown".into() }
 fn is_zero(n:&u32)->bool{*n==0}
 pub fn validate(s: &Sidecar) -> Result<(), CoreError> {
     if s.format != "math-bank-retrieval"
-        || !matches!(s.version,1|2)
+        || !matches!(s.version, 1 | 2 | 3)
         || s.entries.is_empty()
         || s.entries.len() > 10000
     {
@@ -231,8 +250,12 @@ pub fn validate(s: &Sidecar) -> Result<(), CoreError> {
     }
     let mut seen = BTreeSet::new();
     for p in &s.entries {
-        if s.version==2 { models::validate(p)?; } else {
-            if p.semantic_version==2 || p.parts.iter().any(|x|x.model_id.is_some()){return Err(invalid("V2模型须使用version 2"));}
+        if s.version >= 2 {
+            models::validate(p, s.version)?;
+        } else {
+            if p.semantic_version >= 2 || p.parts.iter().any(|x| x.model_id.is_some()) {
+                return Err(invalid("V2/V3模型须使用version 2或3"));
+            }
             vocabulary::validate(p)?;
         }
         quality::profile(p)?;
@@ -257,11 +280,15 @@ pub fn validate(s: &Sidecar) -> Result<(), CoreError> {
         }) {
             return Err(invalid("素材哈希无效"));
         }
-        if p.curriculum_nodes
-            .iter()
-            .any(|id| !crate::curriculum::seed().iter().any(|n| &n.id == id))
+        let unique_nodes: BTreeSet<_> = p.curriculum_nodes.iter().collect();
+        if unique_nodes.len() != p.curriculum_nodes.len()
+            || p.curriculum_nodes.iter().any(|id| {
+                !crate::curriculum::seed()
+                    .iter()
+                    .any(|n| &n.id == id && !matches!(n.kind.as_str(), "edition" | "volume"))
+            })
         {
-            return Err(invalid("教材节点不存在"));
+            return Err(invalid("教材节点不存在、重复或层级过宽"));
         }
         let entities: BTreeSet<_> = p.entities.iter().map(|e| e.id.as_str()).collect();
         let facts: BTreeSet<_> = p.facts.iter().map(|f| f.id.as_str()).collect();
@@ -330,7 +357,7 @@ pub fn validate(s: &Sidecar) -> Result<(), CoreError> {
         }
         for part in &p.parts {
             if !text(&part.scope)
-                || !(p.semantic_version==2 && models::valid_goal(&part.goal)) && !matches!(
+                || !(p.semantic_version >= 2 && models::valid_goal(&part.goal)) && !matches!(
                     part.goal.as_str(),
                     "min_path"
                         | "min_perimeter"
@@ -381,7 +408,7 @@ pub fn validate(s: &Sidecar) -> Result<(), CoreError> {
             }
         }
         if p.status == "usable"
-            && p.semantic_version!=2 && !p
+            && p.semantic_version < 2 && !p
                 .parts
                 .iter()
                 .any(|part| part.routes.iter().any(|r| r.status == "checked"))
@@ -654,47 +681,7 @@ fn assets_for(db: &Connection) -> Result<PathBuf, CoreError> {
 
 /// Preserve nested task labels without treating formula operands as task labels.
 fn scopes(q: &Value) -> Vec<String> {
-    let mut out = crate::practice_matching::original_scopes(q);
-    fn prose(n: &Node) -> String {
-        if n.tag == "math" || export_tree::SKIP_TAGS.contains(&n.tag.as_str()) {
-            return String::new();
-        }
-        n.children
-            .iter()
-            .map(|t| match t {
-                Tree::Text(s) => s.clone(),
-                Tree::Element(n) => prose(n),
-            })
-            .collect()
-    }
-    let body = q["pages"]
-        .as_array()
-        .map(|p| {
-            p.iter()
-                .filter_map(|p| p["html"].as_str())
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .unwrap_or_else(|| q["stem_html"].as_str().unwrap_or("").to_owned());
-    let plain = prose(&export_tree::parse(&body));
-    let pattern = regex::Regex::new(r"[（(]([0-9]{1,2})[）)]|[①②③④⑤⑥⑦⑧⑨⑩]").unwrap();
-    let mut parent = String::new();
-    for c in pattern.captures_iter(&plain) {
-        if let Some(n) = c.get(1) {
-            let p = format!("第（{}）问", n.as_str());
-            if out.contains(&p) {
-                parent = p;
-            } else {
-                parent.clear();
-            }
-        } else if !parent.is_empty() {
-            let s = format!("{parent}·{}", &c[0]);
-            if !out.contains(&s) {
-                out.push(s);
-            }
-        }
-    }
-    out
+    scopes::all_scopes(q)
 }
 fn read<T: serde::de::DeserializeOwned>(
     db: &Connection,
@@ -960,7 +947,7 @@ impl Workspace {
         for p in &s.entries {
             let q=question_by_source(&db,&p.source_key)?;quality::bound(&q,p)?;
             report.entry(p,Some(&q));
-            if s.version==2 {
+            if s.version >= 2 {
                 edges::bound(&q,&p.content_digest,&p.asset_hashes,&self.config().assets_path())?;
                 if answer_digest(&q)!=p.answer_digest {return Err(invalid("原答案摘要不一致"));}
             }
@@ -1037,6 +1024,7 @@ impl Workspace {
             count += 1;
         }
         if count > 0 {
+            clusters::rebuild(&tx)?;
             crate::workspace::bump_workspace_revision(&tx)?;
         }
         tx.commit()?;
@@ -1215,7 +1203,7 @@ pub(crate) fn validate_persisted(db: &Connection, max_payload: usize) -> Result<
                     }
                     validate(&Sidecar {
                         format: "math-bank-retrieval".into(),
-                        version: if p.profile.semantic_version==2 {2}else{1},
+                        version: if p.profile.semantic_version >= 2 { p.profile.semantic_version } else { 1 },
                         entries: vec![p.profile],
                     })?;
                 }
@@ -1270,8 +1258,8 @@ pub(crate) fn track_read_cache(db:&Connection)->Result<(),CoreError>{cache::trac
 pub(crate) fn clear_read_cache(db:&Connection)->Result<(),CoreError>{cache::clear(db)}
 
 pub(crate) fn compare(a: &Profile, b: &Profile) -> Option<crate::geometry_evidence::Decision> {
-    if domain(a) != domain(b) { return None; }
-    if a.semantic_version==2 || b.semantic_version==2 {return models::compare(a,b,true);}
+    if !features::domains_compatible(domain(a), domain(b)) { return None; }
+    if a.semantic_version >= 2 || b.semantic_version >= 2 { return models::compare(a, b, true); }
     let mut best = None;
     for x in &a.parts {
         for y in &b.parts {
@@ -1340,7 +1328,7 @@ pub(crate) fn compare(a: &Profile, b: &Profile) -> Option<crate::geometry_eviden
     best.map(|(_,d)|d)
 }
 pub(crate) fn term_compatible(p:&Profile,term:&str)->bool{
-    if p.semantic_version==2 {
+    if p.semantic_version >= 2 {
         if let Some(scopes)=models::term_support(p,term){return !scopes.is_empty();}
         return true;
     }
@@ -1355,7 +1343,7 @@ pub(crate) fn term_compatible(p:&Profile,term:&str)->bool{
 /// Read-time inverted capability evidence from controlled, checked routes. Background
 /// conditions alone cannot claim use of a theorem, nor its converse.
 pub(crate) fn term_support(p:&Profile,term:&str)->Vec<String>{
-    if p.semantic_version==2 {return models::term_support(p,term).unwrap_or_default();}
+    if p.semantic_version >= 2 {return models::term_support(p,term).unwrap_or_default();}
     use crate::geometry_evidence::TermIntent::*;
     let Some(intent)=crate::geometry_evidence::term_intent(term) else{return vec![];};
     p.parts.iter().filter(|part|part.routes.iter().any(|r|{
@@ -1377,7 +1365,7 @@ pub(crate) fn term_support(p:&Profile,term:&str)->Vec<String>{
         }
     })).map(|part|part.scope.clone()).collect()
 }
-pub(crate) fn domain(p: &Profile) -> &str { if p.semantic_version==2 {&p.domain}else{vocabulary::domain(p)} }
+pub(crate) fn domain(p: &Profile) -> &str { if p.semantic_version >= 2 {&p.domain}else{vocabulary::domain(p)} }
 pub(crate) fn supported_decision(
     a: Option<&Profile>, b: Option<&Profile>, local: crate::geometry_evidence::Decision,
     local_a: &crate::geometry_evidence::Profile, local_b: &crate::geometry_evidence::Profile,
@@ -1405,11 +1393,11 @@ fn supported_with_semantic(
                 d.conflict=domain(a)!=domain(b);
                 return d;
             }
-            if a.semantic_version == 2 && b.semantic_version == 2 {
+            if a.semantic_version >= 2 && b.semantic_version >= 2 {
                 if models::is_concept_only(a) != models::is_concept_only(b)
-                    || !models::shares_primary_model(a, b)
+                    || !models::shares_compatible_primary_model_and_goal(a, b)
                 {
-                    let mut d = deny("V2代数模型或任务类型不一致，暂不经文本回退默认配练");
+                    let mut d = deny("V2代数模型或任务目标不一致，暂不经文本回退默认配练");
                     d.conflict = false;
                     return d;
                 }
@@ -1425,7 +1413,7 @@ fn supported_with_semantic(
                 d.conflict = !other.geometry;
                 return d;
             }
-            if p.semantic_version == 2 && models::is_concept_only(p) {
+            if p.semantic_version >= 2 && models::is_concept_only(p) {
                 let mut d = deny("概念定义题暂不经文本回退直接配练");
                 d.conflict = other.geometry;
                 return d;
@@ -1447,14 +1435,49 @@ pub(crate) struct ReadContext {
     pub feedback: HashMap<i64, crate::geometry_evidence::Decision>,
     pub edges: HashMap<i64, crate::geometry_evidence::Decision>,
     pub equivalent_edges: BTreeSet<i64>,
+    pub inferred_edges: HashMap<i64, crate::geometry_evidence::Decision>,
+    pub inferred_equivalent: BTreeSet<i64>,
     pub edge_rejections: edges::ScopeRejections,
     pub reverse_text_veto: BTreeSet<i64>,
 }
 impl ReadContext {
     pub fn load(db: &Connection, id: i64) -> Result<Self, CoreError> {
-        let (profiles,quarantined)=read_profiles(db)?;
-        let edges::Judgements {selected:edges,equivalent:equivalent_edges,rejected:edge_rejections,reverse_text_veto}=edges::decisions(db,id,&profiles)?;
-        Ok(Self { semantic:Default::default(),edges, equivalent_edges, edge_rejections, reverse_text_veto, profiles, quarantined, feedback: feedback_decisions(db,id)? })
+        let (profiles, quarantined) = read_profiles(db)?;
+        let feedback = feedback_decisions(db, id)?;
+        let edges::Judgements {
+            selected: edges,
+            equivalent: equivalent_edges,
+            mut rejected,
+            reverse_text_veto,
+        } = edges::decisions(db, id, &profiles)?;
+        let clusters::InferredJudgements {
+            selected: inferred_edges,
+            equivalent: inferred_equivalent,
+            rejected: inferred_rejected,
+        } = clusters::inferred_decisions(
+            db,
+            id,
+            &profiles,
+            &quarantined,
+            &edges,
+            &rejected,
+            &feedback,
+        )?;
+        for (other, scopes) in inferred_rejected {
+            rejected.entry(other).or_default().extend(scopes);
+        }
+        Ok(Self {
+            semantic: Default::default(),
+            edges,
+            equivalent_edges,
+            inferred_edges,
+            inferred_equivalent,
+            edge_rejections: rejected,
+            reverse_text_veto,
+            profiles,
+            quarantined,
+            feedback,
+        })
     }
     pub fn semantic_pair(&self,id:i64,other:i64,filtered:bool,automatic:bool)->Option<crate::geometry_evidence::Decision>{
         let rejected=self.edge_rejections.get(&other).filter(|set|filtered && !set.is_empty());
@@ -1492,16 +1515,51 @@ pub(crate) fn related(db: &Connection, id: i64, limit: usize, context: &ReadCont
     if context.quarantined.contains(&id){return Ok(result);}
     let original=profiles.get(&id);
     let mut unjudged_references=0;
-    let mut ids: Vec<_> = profiles.keys().chain(context.edges.keys()).chain(feedback.keys()).copied().collect();
+    let v2_source = original.is_some_and(|p| p.semantic_version >= 2);
+    let mut ids: Vec<i64> = if v2_source {
+        let orig = original.unwrap();
+        let browse_models: BTreeSet<&str> = orig
+            .parts
+            .iter()
+            .filter_map(|pt| pt.model_id.as_deref().and_then(models::get))
+            .filter(|m| m.allow_unjudged_reference && m.id != "composite_unassigned")
+            .map(|m| m.id.as_str())
+            .collect();
+        let mut pool: Vec<i64> = context
+            .edges
+            .keys()
+            .chain(feedback.keys())
+            .chain(context.inferred_edges.keys())
+            .copied()
+            .collect();
+        if !browse_models.is_empty() {
+            for (&other, cand) in profiles {
+                if other != id
+                    && cand.semantic_version >= 2
+                    && cand.parts.iter().any(|pt| {
+                        pt.model_id
+                            .as_deref()
+                            .and_then(models::get)
+                            .is_some_and(|m| browse_models.contains(m.id.as_str()))
+                    })
+                {
+                    pool.push(other);
+                }
+            }
+        }
+        pool
+    } else {
+        profiles.keys().chain(context.edges.keys()).chain(feedback.keys()).copied().collect()
+    };
     ids.sort_unstable();ids.dedup();
     // Reviewed references precede unjudged model browsing, just as default items do.
-    ids.sort_by_key(|id| (if feedback.contains_key(id) {0} else if context.edges.contains_key(id) {1} else {2},*id));
+    ids.sort_by_key(|id| (if feedback.contains_key(id) {0} else if context.edges.contains_key(id) {1} else if context.inferred_edges.contains_key(id) {2} else {3},*id));
     for other in ids {
         if other == id || selected.contains(&other) || feedback.get(&other).is_some_and(|d| d.conflict) {
             continue;
         }
         if context.quarantined.contains(&other) {continue;}
-        let override_decision=feedback.get(&other).or_else(||context.edges.get(&other));
+        let override_decision=feedback.get(&other).or_else(||context.edges.get(&other)).or_else(||context.inferred_edges.get(&other));
         if let Some(d)=override_decision {
             if d.conflict || d.eligible {continue;}
             let mut q=question_record(db,other)?;
@@ -1511,7 +1569,7 @@ pub(crate) fn related(db: &Connection, id: i64, limit: usize, context: &ReadCont
             result.push(q);if result.len()>=limit{break;}continue;
         }
         let Some((original,candidate))=original.zip(profiles.get(&other)) else {continue;};
-        if original.semantic_version==2 || candidate.semantic_version==2 {
+        if original.semantic_version >= 2 || candidate.semantic_version >= 2 {
             if context.semantic_pair(id,other,true,true).is_none() && unjudged_references<models::UNJUDGED_REFERENCE_LIMIT {
                 if let Some(d)=context.semantic_pair(id,other,true,false) {
                     let mut q=question_record(db,other)?;crate::projection::strip_to_card_record(&mut q);

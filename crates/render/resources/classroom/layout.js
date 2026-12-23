@@ -214,6 +214,39 @@
   }
   const head=slide.querySelector('.slide-head');if(head&&obstacles.some(r=>overlaps(r,rect(head))))record('heading_overlap');
   if(obstacles.some(r=>r.left<-.75||r.right>W+.75||r.top<0||r.bottom>H+.75||controls.some(c=>overlaps(r,c))))record('body_outside_safe_area');
+  const cardGrid=slide.querySelector('.card-grid');
+  if(cardGrid){
+   const gridBox=rect(cardGrid),dirHead=slide.querySelector('.dir-head');
+   if(dirHead&&overlaps(gridBox,rect(dirHead)))record('directory_heading_overlap',{box:gridBox});
+   if(gridBox.left<-EPS||gridBox.right>W+EPS||gridBox.top<0||gridBox.bottom>713+EPS)record('directory_out_of_bounds',{box:gridBox});
+   if(controls.some(c=>overlaps(gridBox,c)))record('directory_control_overlap',{box:gridBox});
+   const origin=slide.getBoundingClientRect(),unit=origin.width/W;
+   for(const card of cardGrid.querySelectorAll('.card')){
+    const cBox=rect(card),raw=card.getBoundingClientRect(),label=card.textContent?.trim()||'';
+    if(raw.width<43.9||raw.height<43.9)record('card_touch_target_too_small',{card:label,width:raw.width,height:raw.height});
+    if(card.scrollHeight>card.clientHeight+2||card.scrollWidth>card.clientWidth+2)record('card_item_overflow',{card:label});
+    const inner={left:cBox.left+1.5,right:cBox.right-1.5,top:cBox.top+1.5,bottom:cBox.bottom-1.5};
+    const noEl=card.querySelector('.card-no'),titleEl=card.querySelector('.card-title');
+    let noBox=null;
+    for(const [part,el] of [['card-no',noEl],['card-title',titleEl]]){
+     if(!el)continue;
+     if(el.scrollWidth>el.clientWidth+2)record('card_text_outside_button',{card:label,part});
+     const range=document.createRange();range.selectNodeContents(el);
+     const lineTops=[];let outside=false,overlapNo=false;
+     for(const r of range.getClientRects()){
+      if(!r.width||!r.height)continue;
+      const edge={left:(r.left-origin.left)/unit,right:(r.right-origin.left)/unit,top:(r.top-origin.top)/unit,bottom:(r.bottom-origin.top)/unit};
+      if(edge.left<inner.left-EPS||edge.right>inner.right+EPS||edge.top<inner.top-EPS||edge.bottom>inner.bottom+EPS)outside=true;
+      if(!lineTops.some(t=>Math.abs(t-edge.top)<=2))lineTops.push(edge.top);
+      if(part==='card-no')noBox=noBox?{left:Math.min(noBox.left,edge.left),right:Math.max(noBox.right,edge.right),top:Math.min(noBox.top,edge.top),bottom:Math.max(noBox.bottom,edge.bottom)}:edge;
+      else if(noBox&&overlaps(edge,noBox))overlapNo=true;
+     }
+     if(outside)record('card_text_outside_button',{card:label,part});
+     if(part==='card-no'&&lineTops.length>1)record('card_number_wrapped',{card:label,lines:lineTops.length});
+     if(overlapNo)record('card_number_title_overlap',{card:label});
+    }
+   }
+  }
   const boxes=figures.map(g=>({figure:g.dataset.figureId||'',...rect(g),image:g.querySelector('img')?rect(g.querySelector('img')):null}));
   figures.forEach((g,index)=>{const box=boxes[index],gap=Number(g.dataset.textGap??18),im=g.querySelector('img');
    if(im&&(!im.complete||!im.naturalWidth))record('missing_image',{figure:box.figure});

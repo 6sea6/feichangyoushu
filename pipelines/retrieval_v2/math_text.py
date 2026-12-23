@@ -72,10 +72,59 @@ def _render_node(el: ET.Element) -> str:
                 pieces.append(f"{separator} ")
             pieces.append(_render_node(child))
         return el.get("open", "(") + "".join(pieces) + el.get("close", ")")
+    if tag == "mphantom":
+        return ""
+    if tag == "mover" and len(children) >= 2:
+        base, over = _render_node(children[0]), _render_node(children[1])
+        if over in ("‾", "¯", "―", "—", "-", "_"):
+            return f"overline({base})"
+        if over in ("→", "⃗", "⟶"):
+            return f"vec({base})"
+        if over in ("⌒", "⌢", "︵"):
+            return f"arc({base})"
+        if over in ("·", "˙", "."):
+            return f"dot({base})"
+        return f"over({base},{over})"
+    if tag == "munder" and len(children) >= 2:
+        base, under = _render_node(children[0]), _render_node(children[1])
+        return f"{base}_{_group_script(under)}"
+    if tag == "munderover" and len(children) >= 3:
+        base, under, over = map(_render_node, children[:3])
+        return f"{base}_{_group_script(under)}^{_group_script(over)}"
+    if tag == "menclose":
+        inner = "".join(_render_node(c) for c in children)
+        notation = (el.get("notation") or "").lower()
+        if "radical" in notation:
+            return f"√({inner})"
+        if "top" in notation:
+            return f"overline({inner})"
+        return inner
+    if tag == "mmultiscripts" and children:
+        base = _render_node(children[0])
+        post_parts: list[str] = []
+        pre_parts: list[str] = []
+        in_pre = False
+        idx = 1
+        while idx < len(children):
+            if _local(children[idx].tag) == "mprescripts":
+                in_pre = True
+                idx += 1
+                continue
+            sub_txt = _render_node(children[idx]) if _local(children[idx].tag) != "none" else ""
+            sup_txt = (
+                _render_node(children[idx + 1])
+                if (idx + 1 < len(children) and _local(children[idx + 1].tag) != "none")
+                else ""
+            )
+            seg = (f"_{_group_script(sub_txt)}" if sub_txt else "") + (f"^{_group_script(sup_txt)}" if sup_txt else "")
+            if seg:
+                (pre_parts if in_pre else post_parts).append(seg)
+            idx += 2
+        return "".join(pre_parts) + base + "".join(post_parts)
     if tag == "mtable":
         rows = [" ".join(_render_node(td) for td in tr) for tr in children]
         return " { " + " ; ".join(r for r in rows if r.strip()) + " } "
-    if tag in ("mrow", "math", "mstyle", "mpadded", "mphantom", "mtd", "mtr", "menclose"):
+    if tag in ("mrow", "math", "mstyle", "mpadded", "mtd", "mtr"):
         return "".join(_render_node(c) for c in children)
     parts = [el.text or ""]
     for c in children:
@@ -175,10 +224,30 @@ class _TextExtractor(HTMLParser):
             self._emit(data)
 
 
+_SVG_TITLE_RE = re.compile(r"<title\b[^>]*>(.*?)</title\s*>", re.I | re.S)
+_SVG_ARIA_RE = re.compile(r'\baria-label\s*=\s*["\']([^"\']+)["\']', re.I)
+_PART_HEADING_RE = re.compile(r"(?m)^(?:[（(]([1-9][0-9]?)[）)]|第[（(]([1-9][0-9]?)[）)]问)")
+
+
+def _replace_svg_with_hint(m: re.Match) -> str:
+    raw = m.group(0)
+    m_title = _SVG_TITLE_RE.search(raw)
+    if m_title:
+        title = re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", "", m_title.group(1)))).strip()
+        if title:
+            return f" [配图:{title[:48]}] "
+    m_aria = _SVG_ARIA_RE.search(raw)
+    if m_aria:
+        aria = re.sub(r"\s+", " ", unescape(m_aria.group(1))).strip()
+        if aria:
+            return f" [配图:{aria[:48]}] "
+    return " [配图] "
+
+
 def html_to_readable(html: str) -> str:
     if not html:
         return ""
-    s = SVG_RE.sub(" [配图] ", html)
+    s = SVG_RE.sub(_replace_svg_with_hint, html)
     slots: list[str] = []
 
     def _stash(m: re.Match) -> str:
@@ -196,3 +265,53 @@ def html_to_readable(html: str) -> str:
         text = text.replace(f"@@MATHSLOT{idx}@@", expr)
     lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in text.splitlines()]
     return "\n".join(ln for ln in lines if ln)
+
+
+def _trim_preserving_tail(text: str, limit: int) -> str:
+    s = text.strip()
+    if len(s) <= limit:
+        return s
+    if limit < 80:
+        return s[: max(1, limit - 1)] + "…"
+    tail_len = min(110, max(48, limit // 4))
+    head_len = max(20, limit - tail_len - 3)
+    return s[:head_len].rstrip() + " … " + s[-tail_len:].lstrip()
+
+
+def format_solution_for_edge_card(
+    sol_html_or_text: str,
+    *,
+    is_html: bool = True,
+    max_total_chars: int = 1200,
+    min_per_part: int = 260,
+) -> str:
+    """Format solution text with per-part budget allocation so multi-part 第(2)/(3)问 are never amputated."""
+    txt = html_to_readable(sol_html_or_text) if is_html else (sol_html_or_text or "").strip()
+    if not txt or len(txt) <= max_total_chars:
+        return txt
+
+    # Locate subquestion starts (only first occurrence of each sequential part number).
+    matches: list[tuple[int, int]] = []
+    seen_nums: set[int] = set()
+    for m in _PART_HEADING_RE.finditer(txt):
+        num = int(m.group(1) or m.group(2))
+        if num not in seen_nums and num == len(seen_nums) + 1:
+            seen_nums.add(num)
+            matches.append((num, m.start()))
+
+    if len(matches) < 2:
+        return _trim_preserving_tail(txt, max_total_chars)
+
+    segments: list[str] = []
+    preamble = txt[: matches[0][1]].strip()
+    if preamble:
+        segments.append(_trim_preserving_tail(preamble, min(180, max_total_chars // 6)))
+    used = sum(len(s) for s in segments)
+    rem_budget = max(min_per_part * len(matches), max_total_chars - used)
+    per_part_budget = max(min_per_part, rem_budget // len(matches))
+
+    for idx, (_num, pos) in enumerate(matches):
+        end = matches[idx + 1][1] if idx + 1 < len(matches) else len(txt)
+        part_txt = txt[pos:end].strip()
+        segments.append(_trim_preserving_tail(part_txt, per_part_budget))
+    return "\n".join(segments)

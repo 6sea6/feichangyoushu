@@ -65,6 +65,7 @@ export function QuestionEditor({
     creating ? "edit" : "preview",
   );
   const [recommendations, setRecommendations] = useState<Question[]>([]);
+  const [recommendationRefs, setRecommendationRefs] = useState<Question[] | undefined>(undefined);
   const [mistakeState, setMistakeState] = useState<"idle" | "adding" | "added">("idle");
   const [recommendationRefresh, refreshRecommendations] = useState(0);
   const [recommendationStatus, setRecommendationStatus] = useState("");
@@ -97,10 +98,12 @@ export function QuestionEditor({
     if (tab !== "notes" || question.id < 1) return;
     const controller = new AbortController();
     setRecommendations([]);
+    setRecommendationRefs(undefined);
     setRecommendationStatus("正在查找整题参考…");
     commands.recommendations_list({questionId: question.id, limit: 12}, controller.signal).then(result => {
       if (!controller.signal.aborted) {
         setRecommendations(result.items);
+        setRecommendationRefs(result.references || []);
         setRecommendationStatus("当前没有达到推荐条件的题目。");
       }
     }, e => {
@@ -390,7 +393,7 @@ export function QuestionEditor({
       )}
       {tab === "notes" && !creating && (
         <>
-          <RelatedPractice id={question.id} onOpen={onOpen} />
+          <RelatedPractice id={question.id} onOpen={onOpen} references={recommendationRefs} />
           <CurriculumBrowse id={question.id} onOpen={onOpen} onAdd={onAdd} selected={selected} />
         </>
       )}

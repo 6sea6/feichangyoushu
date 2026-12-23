@@ -191,6 +191,7 @@ fn retrieval_v2_curriculum_nodes_fallback_assigns_weekend_questions_and_yields_t
     let wid = w["id"].as_i64().unwrap();
     assert_eq!(ws.curriculum_question(wid).unwrap()["unassigned"], true);
 
+    let rq = ws.retrieval_question(wid).unwrap();
     let db = Connection::open(ws.config().database_path()).unwrap();
     let rp = json!({
         "state": "usable",
@@ -199,9 +200,9 @@ fn retrieval_v2_curriculum_nodes_fallback_assigns_weekend_questions_and_yields_t
             "expected_revision": 1,
             "binding_mode": "revision",
             "profile_revision": 1,
-            "content_digest": "0".repeat(64),
-            "asset_hashes": {},
-            "answer_digest": "",
+            "content_digest": rq["content_digest"],
+            "asset_hashes": rq["asset_hashes"],
+            "answer_digest": rq["answer_digest"],
             "semantic_version": 2,
             "quality_version": 1,
             "status": "usable",

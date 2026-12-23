@@ -1,6 +1,11 @@
-# V2 极简模型归属（Classification）作业规范
+# V2/V3 极简模型归属（Classification）作业规范
 
-> **新课程包动态词表说明**：通用制包流水线 [run_package_v2.py](run_package_v2.py)（`package_content.py`）会直接从克隆工作库动态导出全六册全部 333 个 `curriculum_nodes`、63 个核心模型（`content/retrieval.models.seed.json`）和 14 个教材锚点（`content/retrieval.anchors.seed.json`）生成 `classify_catalog_dynamic.md`，支持 `domain` 取 `geometry | algebra | mixed` 与 `status` 取 `usable | needs_review | abstained`，且严格禁止静默过滤非法节点、截断摘要或折叠多小问。下方八上/八下子表与 `ro_ws` 路径仅作历史 2,160 题分波留档。
+> **Retrieval V3 动态词表与精审说明**：通用制包流水线 [run_package_v2.py](run_package_v2.py)（`package_content.py`）支持从克隆工作库动态导出全六册全部 333 个 `curriculum_nodes`（过滤掉不可教学的 `edition`/`volume` 节点）、**120 个原子核心模型**（`content/retrieval.models.seed.json` v2）、**34 个受控 `taxonomy_intents`**、**60 个微观技法标签 `technique_tags`** 与 **14 个教材锚点**，并支持按课程包册次裁剪微词表（~6–10 KB，含紧邻前置册次）。
+> - 支持 4 大领域：`geometry | algebra | statistics | mixed`（仅 `status != "usable"` 时允许 `unknown`）。
+> - 支持 20 个规范化 `goal`（`find_*` 归并为裸名 `length/angle/area/perimeter/coordinate`，`max/min*` 归并为 `extremum`，`factor_identity` 归并为 `factor`），V3 `usable` 题目的规范化 `goal` 必须命中对应模型的 `allowed_goals`。
+> - 支持 `parts[].technique_tags`（0–6 个）、`parts[].part_curriculum_nodes`（多问按分问隔离学段/章节）与 `parts[].attribution_source`（`local_rule | llm_inline | llm_audit | manual`）。
+> - **预检告警强制门禁（`preflight_audit`）**：凡卡片附带 `预检告警（preflight_audit）` 的题目，必须逐条核实硬/软告警；若确认存在题干残缺、图题矛盾、条件漏印或解答硬错，**严禁**标 `usable`，必须降级为 `needs_review` 并写明具体 `reasons`！
+> - 下方历史八上/八下子表与 `ro_ws` 路径仅作历史 2,160 题分波留档；实际作业以本批附带的动态词表 `classify_catalog_scoped.md` / `classify_catalog_dynamic.md` 为唯一真理源。
 
 本规范用于将已通过原生校验的题库答案归属为 **V2 极简检索描述（`version: 2`, `semantic_version: 2`, `quality_version: 1`）**，输出将直接合并进 累积题库并经 `feichang-math.exe retrieval validate --data-dir D:\Lab\1\qa\v2_full_2160\work\ro_ws` 全量校验。
 
@@ -62,10 +67,14 @@
 - 严格对照分片中的 `required_scopes_hint` 及原题 `pages` HTML 中的显式分问（如 `"整题"`，或 `"第（1）问"`、`"第（2）问"`，或 `"第（1）问·①"` 等）。
 - 每一个显式分问都必须在 `parts` 中有唯一对应的条目（不可重复、不可遗漏）。
 
-### 3.2 `parts[].goal`（允许值）
-- 几何/通用：`"find_length"`, `"find_angle"`, `"find_area"`, `"find_coordinate"`, `"find_perimeter"`, `"prove"`, `"construct"`, `"min_path"`, `"min_perimeter"`, `"min_area"`, `"max"`, `"recognize"`, `"judge_true_false"`, `"definition"`, `"recall_properties"`
-- 代数：`"factor"`, `"factor_identity"`, `"calculate"`, `"parameter"`, `"domain"`, `"model"`, `"recognize"`, `"judge_true_false"`, `"prove"`, `"definition"`
-（说明：`status == "usable"` 时禁止 `"unknown"`。）
+### 3.2 `parts[].goal`（V3 20 个规范化取值；V2 兼容别名会自动规范化）
+- 量化/运算（10）：`"calculate"`, `"solve"`, `"factor"`, `"parameter"`, `"domain"`, `"length"`, `"angle"`, `"area"`, `"perimeter"`, `"coordinate"`
+- 最值优化（2）：`"min_path"`, `"extremum"`
+- 证明与作图（2）：`"prove"`, `"construct"`
+- 建模应用（1）：`"model"`
+- 概念与辨析防火墙（4）：`"definition"`, `"recall_properties"`, `"recognize"`, `"judge_true_false"`
+- 非可用兜底（1）：`"unknown"`（`status == "usable"` 时严格禁止）
+（别名归并：`find_length/angle/area/perimeter/coordinate` → 裸名；`max/maximize/min/minimize/min_area/min_perimeter` → `extremum`；`factor_identity` → `factor`。）
 
 ### 3.3 `parts[].model_id` 与 `secondary_models`（见 `D:\Lab\1\content\retrieval.models.seed.json`）
 | 模型 ID | 领域 | 名称 | 建议章节 |

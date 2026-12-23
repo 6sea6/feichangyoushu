@@ -382,15 +382,63 @@ class TestAnswersCompareAndClassifyStrict(unittest.TestCase):
         )
         self.assertEqual(u_unc["scope_verdicts"]["整题"]["verdict"], "uncertain")
 
-        # 5. Radical/algebraic expression -> ALWAYS uncertain (never eval/fuzzy)
-        rad_unc = compare_question_reference(
+        # 5. Zero-eval exact SymPy symbolic comparison (radicals, factorization, coordinates, equations, fail-closed guards)
+        rad_ok = compare_question_reference(
             question_type="填空题",
             stem_text="结果为____",
             scopes=["整题"],
             blind_answer_html='<div class="answer-key"><p>2√3</p></div>',
             reference_answer_html="<p>2√3</p>",
         )
-        self.assertEqual(rad_unc["scope_verdicts"]["整题"]["verdict"], "uncertain")
+        self.assertEqual(rad_ok["scope_verdicts"]["整题"]["verdict"], "agree")
+
+        rad_conflict = compare_question_reference(
+            question_type="填空题",
+            stem_text="结果为____",
+            scopes=["整题"],
+            blind_answer_html='<div class="answer-key"><p>2√3</p></div>',
+            reference_answer_html="<p>3√2</p>",
+        )
+        self.assertEqual(rad_conflict["scope_verdicts"]["整题"]["verdict"], "conflict")
+
+        # Unsimplified radical on simplify stem -> fail-closed uncertain
+        rad_unsimp = compare_question_reference(
+            question_type="填空题",
+            stem_text="化简结果为____",
+            scopes=["整题"],
+            blind_answer_html='<div class="answer-key"><p>√12</p></div>',
+            reference_answer_html="<p>2√3</p>",
+        )
+        self.assertEqual(rad_unsimp["scope_verdicts"]["整题"]["verdict"], "uncertain")
+
+        # Factorization form guard: factored agrees with reordered factors, unfactored fails closed to uncertain
+        fac_ok = compare_question_reference(
+            question_type="填空题",
+            stem_text="因式分解：x²-1=____",
+            scopes=["整题"],
+            blind_answer_html='<div class="answer-key"><p>(x+1)(x-1)</p></div>',
+            reference_answer_html="<p>(x-1)(x+1)</p>",
+        )
+        self.assertEqual(fac_ok["scope_verdicts"]["整题"]["verdict"], "agree")
+
+        fac_unfactored = compare_question_reference(
+            question_type="填空题",
+            stem_text="因式分解：x²-1=____",
+            scopes=["整题"],
+            blind_answer_html='<div class="answer-key"><p>x²-1</p></div>',
+            reference_answer_html="<p>(x-1)(x+1)</p>",
+        )
+        self.assertEqual(fac_unfactored["scope_verdicts"]["整题"]["verdict"], "uncertain")
+
+        # Prose / conditional -> ALWAYS fail-closed uncertain
+        prose_unc = compare_question_reference(
+            question_type="填空题",
+            stem_text="结果为____",
+            scopes=["整题"],
+            blind_answer_html='<div class="answer-key"><p>当 x>0 时为 2√3</p></div>',
+            reference_answer_html="<p>当 x>0 时为 2√3</p>",
+        )
+        self.assertEqual(prose_unc["scope_verdicts"]["整题"]["verdict"], "uncertain")
 
     def test_verdict_reduction_and_strict_classification_hydration(self) -> None:
         from package_content import hydrate_and_validate_classification, reduce_question_verdict
@@ -1176,7 +1224,7 @@ class TestManualCompareAndBlockedStateMachine(unittest.TestCase):
         self.assertEqual(default_web_workers(env={"GEMINI_MCP_DRIVE_MODE": "off"}), 3)
         self.assertEqual(
             default_web_workers(env={"GEMINI_MCP_DRIVE_REMOTE": "gdrive:cache", "GEMINI_MCP_DRIVE_MODE": "always"}),
-            4,
+            3,
         )
         args_res = ap.parse_args(["resume", "--batch-dir", "F:/tmp/x", "--workers", "4"])
         self.assertEqual(args_res.workers, 4)

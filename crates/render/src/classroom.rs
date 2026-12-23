@@ -444,6 +444,89 @@ mod tests{
         assert!(page_html.contains("<mo form=\"prefix\">−</mo><msup>"), "{page_html}");
         assert!(page_html.contains("<mi>a</mi><mo>−</mo><mn>1</mn>"), "binary minus must remain infix: {page_html}");
     }
+
+    #[test]
+    fn classroom_card_directory_adapts_layout_and_keeps_parent_links_and_identity_invariance() {
+        let build_doc = |prefix: &str, lesson_count: usize, title_tpl: &str, direct_qs: usize| -> ClassroomDocument {
+            let mut questions = Vec::new();
+            for i in 1..=lesson_count {
+                questions.push(serde_json::json!({
+                    "id": format!("{prefix}-q{i}"),
+                    "label": "1",
+                    "path": [
+                        {"id": format!("{prefix}-root"), "title": format!("{prefix}总目录"), "kind": "course"},
+                        {"id": format!("{prefix}-l{i}"), "title": title_tpl.replace("{i}", &i.to_string()), "kind": "lesson"}
+                    ],
+                    "source": {"id": "src", "title": "原资料"},
+                    "pages": [{"id": format!("{prefix}-p{i}"), "mode": "semantic", "html": "<p>测试题干.</p>"}]
+                }));
+            }
+            for j in 1..=direct_qs {
+                questions.push(serde_json::json!({
+                    "id": format!("{prefix}-dq{j}"),
+                    "label": format!("附{j}"),
+                    "path": [
+                        {"id": format!("{prefix}-root"), "title": format!("{prefix}总目录"), "kind": "course"}
+                    ],
+                    "source": {"id": "src", "title": "原资料"},
+                    "pages": [{"id": format!("{prefix}-dp{j}"), "mode": "semantic", "html": "<p>直属题干.</p>"}]
+                }));
+            }
+            serde_json::from_value(serde_json::json!({
+                "title": format!("{prefix}总目录"),
+                "filename": "dir-test.html",
+                "generator_revision": "test",
+                "course_id": format!("{prefix}-course"),
+                "teacher": false,
+                "questions": questions
+            }))
+            .unwrap()
+        };
+        let mut assets = |_src: &str| Err(RenderError::Invalid("unexpected".into()));
+
+        // 17 lessons -> single page, 4 cols, no pager, every lesson returns to root-catalog-1
+        let doc17 = build_doc("alpha", 17, "第{i}周练习", 0);
+        let html17 = classroom_html(&doc17, &ExportFonts::default(), &mut assets).unwrap();
+        let dom17 = kuchikiki::parse_html().one(html17).document_node;
+        let data17: Value = serde_json::from_str(&dom17.select_first("#course-data").unwrap().text_contents()).unwrap();
+        assert_eq!(data17["root"], "root-catalog-1");
+        assert!(data17["pages"].get("root-catalog-2").is_none());
+        assert_eq!(data17["counts"]["pages"], 17);
+        let root17: String = serde_json::from_str(&dom17.select_first("#packed-page-root-catalog-1").unwrap().text_contents()).unwrap();
+        assert!(root17.contains("--card-cols:4;--card-height:98px"), "{root17}");
+        assert!(!root17.contains("page-links"));
+        assert_eq!(root17.matches("class=\"card\"").count(), 17);
+        for (id, meta) in data17["pages"].as_object().unwrap() {
+            if meta["kind"] == "lesson" {
+                assert_eq!(meta["parent"], "root-catalog-1", "lesson {id} parent mismatch");
+            }
+        }
+
+        // Renaming IDs/prefixes with identical character lengths preserves identical layout attributes
+        let doc17_b = build_doc("gamma", 17, "第{i}周训练", 0);
+        let html17_b = classroom_html(&doc17_b, &ExportFonts::default(), &mut assets).unwrap();
+        let dom17_b = kuchikiki::parse_html().one(html17_b).document_node;
+        let root17_b: String = serde_json::from_str(&dom17_b.select_first("#packed-page-root-catalog-1").unwrap().text_contents()).unwrap();
+        assert!(root17_b.contains("--card-cols:4;--card-height:98px"), "{root17_b}");
+
+        // 36 items (34 lessons + 2 direct questions) -> balanced 2 pages (18 + 18) with accurate parents & prev/next
+        let doc36 = build_doc("mix", 34, "第{i}周练习", 2);
+        let html36 = classroom_html(&doc36, &ExportFonts::default(), &mut assets).unwrap();
+        let dom36 = kuchikiki::parse_html().one(html36).document_node;
+        let data36: Value = serde_json::from_str(&dom36.select_first("#course-data").unwrap().text_contents()).unwrap();
+        assert_eq!(data36["pages"]["root-catalog-1"]["next"], "root-catalog-2");
+        assert_eq!(data36["pages"]["root-catalog-2"]["prev"], "root-catalog-1");
+        assert!(data36["pages"].get("root-catalog-3").is_none());
+        assert_eq!(data36["counts"]["pages"], 36);
+        let p1: String = serde_json::from_str(&dom36.select_first("#packed-page-root-catalog-1").unwrap().text_contents()).unwrap();
+        let p2: String = serde_json::from_str(&dom36.select_first("#packed-page-root-catalog-2").unwrap().text_contents()).unwrap();
+        assert_eq!(p1.matches("class=\"card\"").count(), 18);
+        assert_eq!(p2.matches("class=\"card\"").count(), 18);
+        assert!(p2.contains(">19</div>") && p2.contains(">36</div>"));
+        // Direct questions #35 and #36 live on page 2 and must return to root-catalog-2
+        assert_eq!(data36["pages"]["mix-dp1"]["parent"], "root-catalog-2");
+        assert_eq!(data36["pages"]["mix-dp2"]["parent"], "root-catalog-2");
+    }
 }
 
 /// Fingerprint only the classroom layout engine, fonts/styles and runtime contract.

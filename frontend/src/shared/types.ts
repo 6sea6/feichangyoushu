@@ -2,6 +2,7 @@ import type {Basket, PaperSettings} from '../basketDraft';
 import type {CatalogNode} from '../CatalogTree';
 import type {PreviewQuestion} from '../continuousPreview';
 import type {ImportStructure} from '../ImportStructurePreview';
+import type {EdgeTier} from './retrievalTypes';
 
 export type {Basket} from '../basketDraft';
 
@@ -13,7 +14,7 @@ export type RecommendationEvidence = {
   subtopics: string[]; topics: string[]; strong_methods: string[]; weak_methods: string[];
   shared_terms: number; bm25: number; shared_shapes: number; repeated_formulas: number; whole_reprint: boolean;
 };
-type RankedQuestion = {match_kind?:string; original_scope?:string; candidate_scope?:string; step?:string; recommendation_tier?: RecommendationTier; recommendation_reason?: string; evidence?: RecommendationEvidence};
+type RankedQuestion = {match_kind?:string; edge_tier?:EdgeTier; original_scope?:string; candidate_scope?:string; step?:string; recommendation_tier?: RecommendationTier; recommendation_reason?: string; evidence?: RecommendationEvidence};
 
 export type Question = RankedQuestion & Omit<PreviewQuestion, 'pages'> & {
   id: number;

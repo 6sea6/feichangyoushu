@@ -1,928 +1,4057 @@
 {
   "format": "math-bank-models",
-  "version": 1,
+  "version": 2,
+  "domains": [
+    "geometry",
+    "algebra",
+    "statistics",
+    "mixed"
+  ],
+  "task_kinds": [
+    "procedural",
+    "proof",
+    "concept",
+    "construction",
+    "application",
+    "mixed"
+  ],
+  "auto_pair_policies": [
+    "never",
+    "same_cluster_only",
+    "same_signature"
+  ],
+  "canonical_goals": [
+    "calculate",
+    "solve",
+    "factor",
+    "parameter",
+    "domain",
+    "prove",
+    "construct",
+    "length",
+    "angle",
+    "area",
+    "perimeter",
+    "coordinate",
+    "min_path",
+    "extremum",
+    "model",
+    "definition",
+    "recall_properties",
+    "recognize",
+    "judge_true_false",
+    "unknown"
+  ],
+  "concept_goals": [
+    "definition",
+    "recall_properties",
+    "recognize",
+    "judge_true_false"
+  ],
+  "goal_aliases": {
+    "find_length": "length",
+    "find_angle": "angle",
+    "find_area": "area",
+    "find_perimeter": "perimeter",
+    "find_coordinate": "coordinate",
+    "max": "extremum",
+    "maximize": "extremum",
+    "min": "extremum",
+    "minimize": "extremum",
+    "min_area": "extremum",
+    "min_perimeter": "extremum",
+    "factor_identity": "factor"
+  },
+  "taxonomy_intents": [
+    "perpendicular_property",
+    "angle_property",
+    "angle_test",
+    "hl",
+    "congruence_test",
+    "isosceles_property",
+    "parallelogram_property",
+    "parallelogram_test",
+    "perpendicular_test",
+    "isosceles_test",
+    "equilateral_property",
+    "symmetry_transform",
+    "shortest_path",
+    "pythagoras_theorem",
+    "pythagoras_converse",
+    "special_quad_property",
+    "special_quad_test",
+    "line_angle_relation",
+    "area_method",
+    "compass_draw",
+    "circle_similarity_trig",
+    "number_arithmetic",
+    "exponent_notation",
+    "polynomial_manipulation",
+    "algebraic_identity",
+    "factorization_method",
+    "fraction_manipulation",
+    "radical_manipulation",
+    "equation_inequality_solve",
+    "function_analysis",
+    "algebraic_modeling",
+    "data_chart_survey",
+    "statistical_measures",
+    "probability_reasoning"
+  ],
+  "technique_tags": [
+    "abs_value_cases",
+    "same_base_power",
+    "power_of_power",
+    "zero_neg_exponent",
+    "sci_notation_shift",
+    "poly_expand_div",
+    "bracketing_sign",
+    "coeff_comparison",
+    "diff_of_squares",
+    "perfect_square_expand",
+    "complete_the_square",
+    "symmetric_sum_prod",
+    "whole_substitution",
+    "common_factor_extract",
+    "cross_factoring",
+    "grouping_factoring",
+    "denom_nonzero_domain",
+    "fraction_cancel",
+    "common_denominator",
+    "clear_denom_check",
+    "radical_nonneg_domain",
+    "sqrt_square_abs",
+    "rationalize_denom",
+    "combine_like_radicals",
+    "elimination_inequality",
+    "discriminant_vieta",
+    "sas_congruence",
+    "asa_aas_congruence",
+    "sss_congruence",
+    "hl_congruence",
+    "hand_in_hand_rotation",
+    "one_line_three_perp",
+    "extend_median_double",
+    "cut_extend_segment",
+    "aux_altitude",
+    "parallel_angle_transfer",
+    "axis_reflection_coord",
+    "coord_translation_shift",
+    "single_reflect_min",
+    "double_reflect_min",
+    "bridge_translate_min",
+    "surface_unfold_min",
+    "fold_isometry",
+    "angle_30_60_90",
+    "isosceles_three_in_one",
+    "parallel_bisector_iso",
+    "exterior_angle_eq",
+    "case_split_geom",
+    "equal_area_altitude",
+    "grid_bbox_area",
+    "pythagoras_equation",
+    "midline_half_parallel",
+    "diagonal_bisect_perp",
+    "circle_chord_angle",
+    "circle_tangent_radius",
+    "similarity_trig_ratio",
+    "sample_chart_read",
+    "mean_median_variance",
+    "quartile_grouping",
+    "tree_table_prob"
+  ],
   "models": [
     {
-      "id": "coordinate_reflection",
-      "domain": "geometry",
-      "label_zh": "坐标轴对称求坐标",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": true
-    },
-    {
-      "id": "reflection_shortest",
-      "domain": "geometry",
-      "label_zh": "单直线反射最短路径",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": true,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": true
-    },
-    {
-      "id": "double_reflection_shortest",
-      "domain": "geometry",
-      "label_zh": "两边界反射最短路径",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": true
-    },
-    {
-      "id": "translation_bridge",
-      "domain": "geometry",
-      "label_zh": "平移消去定长段求最短路径",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": true,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": true
-    },
-    {
-      "id": "surface_unfolding",
-      "domain": "geometry",
-      "label_zh": "立体侧面展开最短路",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "folding_pythagoras",
-      "domain": "geometry",
-      "label_zh": "折叠保距与勾股方程",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": true
-    },
-    {
-      "id": "distance_pythagoras",
-      "domain": "geometry",
-      "label_zh": "坐标或网格距离",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": true,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": true
-    },
-    {
-      "id": "pythagoras_converse",
-      "domain": "geometry",
-      "label_zh": "勾股逆定理判直角",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "pythagoras_cases",
-      "domain": "geometry",
-      "label_zh": "未指斜边的勾股分类",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "pythagoras_application",
-      "domain": "geometry",
-      "label_zh": "梯子旗杆等勾股应用",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "altitude_pythagoras",
-      "domain": "geometry",
-      "label_zh": "作高分解直角三角形",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "hl_congruence",
-      "domain": "geometry",
-      "label_zh": "斜边直角边全等",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [
-        "hl"
-      ],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "congruence_criteria",
-      "domain": "geometry",
-      "label_zh": "三角形全等判定辨析",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "congruence_correspondence",
-      "domain": "geometry",
-      "label_zh": "全等三角形对应元素",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "aas_perpendiculars",
-      "domain": "geometry",
-      "label_zh": "一线三垂直全等转化",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [
-        "congruence_test"
-      ],
-      "allow_unjudged_reference": true
-    },
-    {
-      "id": "median_extension",
-      "domain": "geometry",
-      "label_zh": "倍长中线构造全等",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [
-        "congruence_test"
-      ],
-      "allow_unjudged_reference": true
-    },
-    {
-      "id": "rotation_congruence",
-      "domain": "geometry",
-      "label_zh": "旋转拼接全等",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": true
-    },
-    {
-      "id": "cut_extend_congruence",
-      "domain": "geometry",
-      "label_zh": "截长补短构造全等",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": true
-    },
-    {
-      "id": "midpoint_aas",
-      "domain": "geometry",
-      "label_zh": "中点两侧平行或垂线全等",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [
-        "congruence_test"
-      ],
-      "allow_unjudged_reference": true
-    },
-    {
-      "id": "perpendicular_bisector",
-      "domain": "geometry",
-      "label_zh": "垂直平分线保距转化",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "angle_bisector_distance",
-      "domain": "geometry",
-      "label_zh": "角平分线到边等距",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "angle_bisector_test",
-      "domain": "geometry",
-      "label_zh": "等距判定角平分线",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [
-        "angle_test"
-      ],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "isosceles_angles",
-      "domain": "geometry",
-      "label_zh": "等腰三角形角度关系",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "isosceles_cases",
-      "domain": "geometry",
-      "label_zh": "腰底或顶底角分类讨论",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "isosceles_axis",
-      "domain": "geometry",
-      "label_zh": "等腰三线合一",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "equilateral_properties",
-      "domain": "geometry",
-      "label_zh": "等边三角形性质",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "isosceles_parallel",
-      "domain": "geometry",
-      "label_zh": "角平分线与平行推出等腰",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": true
-    },
-    {
-      "id": "parallelogram_diagonals",
-      "domain": "geometry",
-      "label_zh": "平行四边形对角线平分",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "parallelogram_properties",
-      "domain": "geometry",
-      "label_zh": "平行四边形边角性质",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "parallelogram_test",
-      "domain": "geometry",
-      "label_zh": "平行四边形判定",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "parallelogram_coordinates",
-      "domain": "geometry",
-      "label_zh": "平行四边形顶点坐标",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "triangle_midline",
-      "domain": "geometry",
-      "label_zh": "三角形中位线转化",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "midpoint_quadrilateral",
-      "domain": "geometry",
-      "label_zh": "中点四边形",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "rectangle_properties",
-      "domain": "geometry",
-      "label_zh": "矩形性质与判定",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "rhombus_properties",
-      "domain": "geometry",
-      "label_zh": "菱形性质与判定",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "square_properties",
-      "domain": "geometry",
-      "label_zh": "正方形性质与判定",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "symmetry_concepts",
-      "domain": "geometry",
-      "label_zh": "轴对称定义与性质辨析",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "symmetry_construction",
-      "domain": "geometry",
-      "label_zh": "轴对称作图",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "paper_folding_holes",
-      "domain": "geometry",
-      "label_zh": "折纸穿孔与展开",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "triangle_inequality",
-      "domain": "geometry",
-      "label_zh": "三角形三边关系",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "angle_chasing",
-      "domain": "geometry",
-      "label_zh": "三角形内外角计算",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "area_transformation",
-      "domain": "geometry",
-      "label_zh": "等底等高与面积转化",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "geometry_statements",
-      "domain": "geometry",
-      "label_zh": "几何命题真假辨析",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "polynomial_operations",
+      "id": "rational_number_concepts",
+      "label": "有理数概念、数轴与绝对值",
+      "label_zh": "有理数概念、数轴与绝对值",
       "domain": "algebra",
-      "label_zh": "整式运算",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
+      "family_id": "numbers",
+      "task_kind": "concept",
+      "curriculum_node_hints": [
+        "pep:7a:1.1",
+        "pep:7a:1.2"
       ],
+      "default_taxonomy_intents": [
+        "number_arithmetic"
+      ],
+      "allowed_goals": [
+        "definition",
+        "recall_properties",
+        "recognize",
+        "judge_true_false",
+        "calculate",
+        "parameter"
+      ],
+      "auto_pair_policy": "same_cluster_only",
       "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "有理数概念",
+        "数轴绝对值"
+      ],
+      "legacy_aliases": []
     },
     {
-      "id": "multiplication_identity",
+      "id": "rational_number_ops",
+      "label": "有理数四则与乘方混合运算",
+      "label_zh": "有理数四则与乘方混合运算",
       "domain": "algebra",
-      "label_zh": "乘法公式计算",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
+      "family_id": "numbers",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:7a:2.1",
+        "pep:7a:2.2",
+        "pep:7a:2.3"
       ],
+      "default_taxonomy_intents": [
+        "number_arithmetic"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "judge_true_false",
+        "model",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
       "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "有理数运算",
+        "有理数乘方"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "algebraic_expression_model",
+      "label": "列代数式与代数式求值",
+      "label_zh": "列代数式与代数式求值",
+      "domain": "algebra",
+      "family_id": "polynomials",
+      "task_kind": "application",
+      "curriculum_node_hints": [
+        "pep:7a:3.1",
+        "pep:7a:3.2"
+      ],
+      "default_taxonomy_intents": [
+        "polynomial_manipulation",
+        "algebraic_modeling"
+      ],
+      "allowed_goals": [
+        "model",
+        "calculate",
+        "recognize"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "列代数式",
+        "代数式的值"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "linear_equation_solve",
+      "label": "一元一次方程解法与含参",
+      "label_zh": "一元一次方程解法与含参",
+      "domain": "algebra",
+      "family_id": "equations",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:7a:5.1",
+        "pep:7a:5.2"
+      ],
+      "default_taxonomy_intents": [
+        "equation_inequality_solve"
+      ],
+      "allowed_goals": [
+        "solve",
+        "calculate",
+        "parameter",
+        "recognize",
+        "judge_true_false",
+        "definition",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "一元一次方程",
+        "解一元一次方程"
+      ],
+      "legacy_aliases": [
+        "linear_equations"
+      ]
+    },
+    {
+      "id": "linear_equation_application",
+      "label": "一元一次方程实际应用",
+      "label_zh": "一元一次方程实际应用",
+      "domain": "algebra",
+      "family_id": "equations",
+      "task_kind": "application",
+      "curriculum_node_hints": [
+        "pep:7a:5.3"
+      ],
+      "default_taxonomy_intents": [
+        "equation_inequality_solve",
+        "algebraic_modeling"
+      ],
+      "allowed_goals": [
+        "model",
+        "solve",
+        "calculate",
+        "extremum"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "一元一次方程应用题"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "real_numbers_roots",
+      "label": "平方根、立方根与实数运算",
+      "label_zh": "平方根、立方根与实数运算",
+      "domain": "algebra",
+      "family_id": "numbers",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:7b:8.1",
+        "pep:7b:8.2",
+        "pep:7b:8.3"
+      ],
+      "default_taxonomy_intents": [
+        "number_arithmetic"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "solve",
+        "recognize",
+        "judge_true_false",
+        "parameter",
+        "definition",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "平方根立方根",
+        "实数估算"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "linear_system_solve",
+      "label": "二元与三元一次方程组求解",
+      "label_zh": "二元与三元一次方程组求解",
+      "domain": "algebra",
+      "family_id": "equations",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:7b:10.1",
+        "pep:7b:10.2.1",
+        "pep:7b:10.2.2",
+        "pep:7b:10.4"
+      ],
+      "default_taxonomy_intents": [
+        "equation_inequality_solve"
+      ],
+      "allowed_goals": [
+        "solve",
+        "calculate",
+        "parameter",
+        "recognize",
+        "judge_true_false",
+        "definition"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "二元一次方程组",
+        "消元法"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "linear_system_application",
+      "label": "二元一次方程组实际应用",
+      "label_zh": "二元一次方程组实际应用",
+      "domain": "algebra",
+      "family_id": "equations",
+      "task_kind": "application",
+      "curriculum_node_hints": [
+        "pep:7b:10.3"
+      ],
+      "default_taxonomy_intents": [
+        "equation_inequality_solve",
+        "algebraic_modeling"
+      ],
+      "allowed_goals": [
+        "model",
+        "solve",
+        "calculate"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "方程组应用题"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "linear_inequality_solve",
+      "label": "一元一次不等式（组）解法与含参",
+      "label_zh": "一元一次不等式（组）解法与含参",
+      "domain": "algebra",
+      "family_id": "inequalities",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:7b:11.1.1",
+        "pep:7b:11.1.2",
+        "pep:7b:11.2",
+        "pep:7b:11.3"
+      ],
+      "default_taxonomy_intents": [
+        "equation_inequality_solve"
+      ],
+      "allowed_goals": [
+        "solve",
+        "parameter",
+        "domain",
+        "recognize",
+        "judge_true_false",
+        "calculate",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "一元一次不等式",
+        "不等式组含参"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "linear_inequality_application",
+      "label": "一元一次不等式（组）方案优化",
+      "label_zh": "一元一次不等式（组）方案优化",
+      "domain": "algebra",
+      "family_id": "inequalities",
+      "task_kind": "application",
+      "curriculum_node_hints": [
+        "pep:7b:11.2",
+        "pep:7b:11.3"
+      ],
+      "default_taxonomy_intents": [
+        "equation_inequality_solve",
+        "algebraic_modeling"
+      ],
+      "allowed_goals": [
+        "model",
+        "solve",
+        "extremum",
+        "calculate"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "不等式方案设计",
+        "最值购买方案"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "exponent_laws",
+      "label": "幂的运算与整数指数幂",
+      "label_zh": "幂的运算与整数指数幂",
+      "domain": "algebra",
+      "family_id": "exponents",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:16.1",
+        "pep:8a:18.4"
+      ],
+      "default_taxonomy_intents": [
+        "exponent_notation"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "parameter",
+        "domain",
+        "recognize",
+        "judge_true_false",
+        "definition",
+        "recall_properties",
+        "prove",
+        "solve"
+      ],
+      "auto_pair_policy": "same_signature",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "同底数幂",
+        "幂的乘方",
+        "积的乘方",
+        "负整数指数幂",
+        "零指数幂"
+      ],
+      "legacy_aliases": [
+        "polynomial_operations"
+      ]
+    },
+    {
+      "id": "scientific_notation",
+      "label": "科学记数法表示与还原",
+      "label_zh": "科学记数法表示与还原",
+      "domain": "algebra",
+      "family_id": "exponents",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:18.4",
+        "pep:7a:2.3"
+      ],
+      "default_taxonomy_intents": [
+        "exponent_notation"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "definition",
+        "recognize",
+        "judge_true_false"
+      ],
+      "auto_pair_policy": "same_signature",
+      "auto_pair_default": true,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "科学记数法",
+        "小数科学记数法"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "polynomial_concepts",
+      "label": "整式与幂运算法则概念辨析",
+      "label_zh": "整式与幂运算法则概念辨析",
+      "domain": "algebra",
+      "family_id": "polynomials",
+      "task_kind": "concept",
+      "curriculum_node_hints": [
+        "pep:7a:4.1",
+        "pep:8a:16.1",
+        "pep:8a:16.2",
+        "pep:8a:18.4"
+      ],
+      "default_taxonomy_intents": [
+        "polynomial_manipulation"
+      ],
+      "allowed_goals": [
+        "definition",
+        "recall_properties",
+        "recognize",
+        "judge_true_false"
+      ],
+      "auto_pair_policy": "never",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "整式概念",
+        "幂法则默写",
+        "整式乘法法则辨析"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "polynomial_add_sub",
+      "label": "整式的加减与合并同类项",
+      "label_zh": "整式的加减与合并同类项",
+      "domain": "algebra",
+      "family_id": "polynomials",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:7a:4.1",
+        "pep:7a:4.2"
+      ],
+      "default_taxonomy_intents": [
+        "polynomial_manipulation"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "parameter",
+        "judge_true_false",
+        "recognize"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "合并同类项",
+        "去括号整式加减"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "polynomial_mul_div",
+      "label": "整式乘除基本运算",
+      "label_zh": "整式乘除基本运算",
+      "domain": "algebra",
+      "family_id": "polynomials",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:16.2"
+      ],
+      "default_taxonomy_intents": [
+        "polynomial_manipulation"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "judge_true_false",
+        "recognize",
+        "prove",
+        "solve",
+        "area",
+        "perimeter",
+        "model",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "单项式乘多项式",
+        "多项式乘多项式",
+        "整式除法"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "polynomial_eval_sub",
+      "label": "整式化简求值与整体代入",
+      "label_zh": "整式化简求值与整体代入",
+      "domain": "algebra",
+      "family_id": "polynomials",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:16.2",
+        "pep:7a:4.2",
+        "pep:7a:3.2"
+      ],
+      "default_taxonomy_intents": [
+        "polynomial_manipulation"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "area",
+        "perimeter",
+        "model",
+        "prove",
+        "parameter",
+        "judge_true_false",
+        "recognize"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "先化简再求值",
+        "整体代入求值"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "diff_of_squares_formula",
+      "label": "平方差公式运算与简算",
+      "label_zh": "平方差公式运算与简算",
+      "domain": "algebra",
+      "family_id": "identities",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:16.3"
+      ],
+      "default_taxonomy_intents": [
+        "algebraic_identity"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "recognize",
+        "judge_true_false",
+        "recall_properties",
+        "definition",
+        "model",
+        "prove",
+        "extremum",
+        "area"
+      ],
+      "auto_pair_policy": "same_signature",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "平方差公式",
+        "平方差简算"
+      ],
+      "legacy_aliases": [
+        "multiplication_identity"
+      ]
+    },
+    {
+      "id": "perfect_square_formula",
+      "label": "完全平方公式、配系数与配方",
+      "label_zh": "完全平方公式、配系数与配方",
+      "domain": "algebra",
+      "family_id": "identities",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:16.3",
+        "pep:8a:17.2"
+      ],
+      "default_taxonomy_intents": [
+        "algebraic_identity"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "parameter",
+        "extremum",
+        "recognize",
+        "judge_true_false",
+        "recall_properties",
+        "definition",
+        "prove",
+        "area",
+        "model",
+        "perimeter"
+      ],
+      "auto_pair_policy": "same_signature",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "完全平方公式",
+        "完全平方式定参",
+        "配方法求最值"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "formula_identity_transform",
+      "label": "乘法公式恒等变形与整体求值",
+      "label_zh": "乘法公式恒等变形与整体求值",
+      "domain": "algebra",
+      "family_id": "identities",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:16.3"
+      ],
+      "default_taxonomy_intents": [
+        "algebraic_identity"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "area",
+        "parameter",
+        "prove",
+        "extremum",
+        "recognize",
+        "judge_true_false",
+        "recall_properties",
+        "length"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "知二求二",
+        "和差平方变形",
+        "倒数对求值"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "formula_mixed_simplify",
+      "label": "乘法公式混合化简求值",
+      "label_zh": "乘法公式混合化简求值",
+      "domain": "algebra",
+      "family_id": "identities",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:16.3",
+        "pep:8a:16.2"
+      ],
+      "default_taxonomy_intents": [
+        "algebraic_identity",
+        "polynomial_manipulation"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "area",
+        "prove",
+        "judge_true_false",
+        "recognize",
+        "model",
+        "definition",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "平方差完全平方混合化简"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "bracketing_grouping",
+      "label": "添括号法则与三项式分组变形",
+      "label_zh": "添括号法则与三项式分组变形",
+      "domain": "algebra",
+      "family_id": "identities",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:16.3",
+        "pep:7a:4.2"
+      ],
+      "default_taxonomy_intents": [
+        "algebraic_identity",
+        "polynomial_manipulation"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "recognize",
+        "judge_true_false",
+        "recall_properties",
+        "definition"
+      ],
+      "auto_pair_policy": "same_signature",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "添括号法则",
+        "三项式分组平方差"
+      ],
+      "legacy_aliases": []
     },
     {
       "id": "area_identity",
-      "domain": "algebra",
+      "label": "面积拼图验证恒等式",
       "label_zh": "面积拼图验证恒等式",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "factorization",
       "domain": "algebra",
-      "label_zh": "因式分解综合与应用",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
+      "family_id": "identities",
+      "task_kind": "application",
+      "curriculum_node_hints": [
+        "pep:8a:16.3",
+        "pep:8b:20.1"
       ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "factorization_concepts",
-      "domain": "algebra",
-      "label_zh": "因式分解概念与公因式辨析",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
+      "default_taxonomy_intents": [
+        "algebraic_identity",
+        "area_method"
       ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "factorization_common_factor",
-      "domain": "algebra",
-      "label_zh": "提公因式法分解因式",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
+      "allowed_goals": [
+        "area",
+        "length",
+        "prove",
+        "calculate",
+        "construct",
+        "recognize",
+        "judge_true_false",
+        "model",
+        "factor",
+        "extremum"
       ],
+      "auto_pair_policy": "same_cluster_only",
       "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "factorization_diff_squares",
-      "domain": "algebra",
-      "label_zh": "平方差公式分解因式",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "数形结合拼图",
+        "弦图面积恒等式"
       ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "factorization_perfect_square",
-      "domain": "algebra",
-      "label_zh": "完全平方公式分解因式",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "factorization_multi_step",
-      "domain": "algebra",
-      "label_zh": "综合多步与分组十字分解",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "fraction_operations",
-      "domain": "algebra",
-      "label_zh": "分式运算与化简求值",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "radical_operations",
-      "domain": "algebra",
-      "label_zh": "二次根式运算",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "linear_equations",
-      "domain": "algebra",
-      "label_zh": "一次方程或方程组",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "rational_equations",
-      "domain": "algebra",
-      "label_zh": "分式方程与应用",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
-    },
-    {
-      "id": "function_graph",
-      "domain": "algebra",
-      "label_zh": "函数图象与坐标关系",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
-      ],
-      "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
+      "legacy_aliases": []
     },
     {
       "id": "algebra_parameters",
+      "label": "多项式恒等系数与指数定参",
+      "label_zh": "多项式恒等系数与指数定参",
       "domain": "algebra",
-      "label_zh": "代数恒等与参数求值",
-      "chapter_hints": [
-        16,
-        17,
-        18,
-        19,
-        22,
-        23
+      "family_id": "polynomials",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:16.1",
+        "pep:8a:16.2",
+        "pep:8a:17.2"
       ],
+      "default_taxonomy_intents": [
+        "polynomial_manipulation"
+      ],
+      "allowed_goals": [
+        "parameter",
+        "calculate",
+        "area",
+        "length",
+        "solve",
+        "prove",
+        "extremum",
+        "recognize",
+        "judge_true_false"
+      ],
+      "auto_pair_policy": "same_cluster_only",
       "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "不含某项求参",
+        "待定系数",
+        "同底数幂定参"
+      ],
+      "legacy_aliases": []
     },
     {
-      "id": "folding_angle",
-      "domain": "geometry",
-      "label_zh": "折叠保角与角度关系",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
+      "id": "factorization_concepts",
+      "label": "因式分解概念与公因式辨析",
+      "label_zh": "因式分解概念与公因式辨析",
+      "domain": "algebra",
+      "family_id": "factorization",
+      "task_kind": "concept",
+      "curriculum_node_hints": [
+        "pep:8a:17.1"
       ],
+      "default_taxonomy_intents": [
+        "factorization_method"
+      ],
+      "allowed_goals": [
+        "definition",
+        "recall_properties",
+        "recognize",
+        "judge_true_false"
+      ],
+      "auto_pair_policy": "never",
       "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "因式分解定义",
+        "找公因式"
+      ],
+      "legacy_aliases": []
     },
     {
-      "id": "perpendicular_bisector_test",
-      "domain": "geometry",
-      "label_zh": "等距判定垂直平分线",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
+      "id": "factorization_common_factor",
+      "label": "提公因式法分解因式",
+      "label_zh": "提公因式法分解因式",
+      "domain": "algebra",
+      "family_id": "factorization",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:17.1"
       ],
+      "default_taxonomy_intents": [
+        "factorization_method"
+      ],
+      "allowed_goals": [
+        "factor",
+        "calculate",
+        "recognize",
+        "judge_true_false",
+        "prove",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_signature",
       "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "提公因式"
+      ],
+      "legacy_aliases": []
     },
     {
-      "id": "triangle_congruence",
-      "domain": "geometry",
-      "label_zh": "三角形全等证明与对应量",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
+      "id": "factorization_diff_squares",
+      "label": "平方差公式分解因式",
+      "label_zh": "平方差公式分解因式",
+      "domain": "algebra",
+      "family_id": "factorization",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:17.2"
       ],
+      "default_taxonomy_intents": [
+        "factorization_method",
+        "algebraic_identity"
+      ],
+      "allowed_goals": [
+        "factor",
+        "calculate",
+        "recognize",
+        "judge_true_false",
+        "prove",
+        "model",
+        "area"
+      ],
+      "auto_pair_policy": "same_signature",
       "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "平方差分解因式"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "factorization_perfect_square",
+      "label": "完全平方公式分解因式",
+      "label_zh": "完全平方公式分解因式",
+      "domain": "algebra",
+      "family_id": "factorization",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:17.2"
+      ],
+      "default_taxonomy_intents": [
+        "factorization_method",
+        "algebraic_identity"
+      ],
+      "allowed_goals": [
+        "factor",
+        "calculate",
+        "parameter",
+        "length",
+        "perimeter",
+        "recognize",
+        "judge_true_false",
+        "prove",
+        "extremum",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_signature",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "完全平方分解因式"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "factorization_multi_step",
+      "label": "综合多步、分组与十字相乘分解",
+      "label_zh": "综合多步、分组与十字相乘分解",
+      "domain": "algebra",
+      "family_id": "factorization",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:17.2",
+        "pep:8a:ch17:reading0"
+      ],
+      "default_taxonomy_intents": [
+        "factorization_method"
+      ],
+      "allowed_goals": [
+        "factor",
+        "calculate",
+        "parameter",
+        "prove",
+        "recognize",
+        "judge_true_false",
+        "area"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "先提后套",
+        "分组分解",
+        "十字相乘"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "factorization",
+      "label": "因式分解应用、简算与整除证明",
+      "label_zh": "因式分解应用、简算与整除证明",
+      "domain": "algebra",
+      "family_id": "factorization",
+      "task_kind": "application",
+      "curriculum_node_hints": [
+        "pep:8a:17.1",
+        "pep:8a:17.2",
+        "pep:8a:ch17:activity1"
+      ],
+      "default_taxonomy_intents": [
+        "factorization_method"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "prove",
+        "model",
+        "factor",
+        "parameter",
+        "area",
+        "length",
+        "perimeter",
+        "recognize",
+        "judge_true_false"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "因式分解简算",
+        "因式分解整除性"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "fraction_concept_domain",
+      "label": "分式概念、有意义与值为零条件",
+      "label_zh": "分式概念、有意义与值为零条件",
+      "domain": "algebra",
+      "family_id": "fractions",
+      "task_kind": "concept",
+      "curriculum_node_hints": [
+        "pep:8a:18.1.1",
+        "pep:8a:18.1.2"
+      ],
+      "default_taxonomy_intents": [
+        "fraction_manipulation"
+      ],
+      "allowed_goals": [
+        "definition",
+        "recall_properties",
+        "recognize",
+        "judge_true_false",
+        "domain",
+        "calculate",
+        "model",
+        "parameter",
+        "solve"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "分式定义",
+        "分式有意义",
+        "分式值为0"
+      ],
+      "legacy_aliases": [
+        "fraction_operations"
+      ]
+    },
+    {
+      "id": "fraction_reduce_common",
+      "label": "分式基本性质、约分与通分",
+      "label_zh": "分式基本性质、约分与通分",
+      "domain": "algebra",
+      "family_id": "fractions",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:18.1.2"
+      ],
+      "default_taxonomy_intents": [
+        "fraction_manipulation"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "recognize",
+        "judge_true_false",
+        "definition",
+        "recall_properties",
+        "domain",
+        "model",
+        "parameter"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "分式约分",
+        "最简分式",
+        "通分",
+        "分式系数化整"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "fraction_mul_div",
+      "label": "分式乘除与乘方运算",
+      "label_zh": "分式乘除与乘方运算",
+      "domain": "algebra",
+      "family_id": "fractions",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:18.2"
+      ],
+      "default_taxonomy_intents": [
+        "fraction_manipulation"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "judge_true_false",
+        "recall_properties",
+        "domain",
+        "model",
+        "recognize",
+        "parameter"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "分式乘除",
+        "分式乘方"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "fraction_add_sub_eval",
+      "label": "分式加减混合运算与化简求值",
+      "label_zh": "分式加减混合运算与化简求值",
+      "domain": "algebra",
+      "family_id": "fractions",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:18.3",
+        "pep:8a:18.2"
+      ],
+      "default_taxonomy_intents": [
+        "fraction_manipulation"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "parameter",
+        "prove",
+        "model",
+        "recall_properties",
+        "judge_true_false",
+        "recognize",
+        "domain"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "分式加减",
+        "分式化简求值"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "rational_equation_solve",
+      "label": "分式方程求解、增根与含参",
+      "label_zh": "分式方程求解、增根与含参",
+      "domain": "algebra",
+      "family_id": "equations",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:18.5"
+      ],
+      "default_taxonomy_intents": [
+        "equation_inequality_solve",
+        "fraction_manipulation"
+      ],
+      "allowed_goals": [
+        "solve",
+        "calculate",
+        "parameter",
+        "recognize",
+        "judge_true_false",
+        "definition",
+        "recall_properties",
+        "prove"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "解分式方程",
+        "分式方程增根",
+        "分式方程无解含参"
+      ],
+      "legacy_aliases": [
+        "rational_equations"
+      ]
+    },
+    {
+      "id": "rational_equation_application",
+      "label": "分式方程实际应用建模",
+      "label_zh": "分式方程实际应用建模",
+      "domain": "algebra",
+      "family_id": "equations",
+      "task_kind": "application",
+      "curriculum_node_hints": [
+        "pep:8a:18.5"
+      ],
+      "default_taxonomy_intents": [
+        "equation_inequality_solve",
+        "algebraic_modeling"
+      ],
+      "allowed_goals": [
+        "model",
+        "solve",
+        "calculate",
+        "extremum",
+        "parameter",
+        "judge_true_false",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "分式方程工程行程采购应用"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "radical_concept_domain",
+      "label": "二次根式概念与有意义条件",
+      "label_zh": "二次根式概念与有意义条件",
+      "domain": "algebra",
+      "family_id": "radicals",
+      "task_kind": "concept",
+      "curriculum_node_hints": [
+        "pep:8b:19.1"
+      ],
+      "default_taxonomy_intents": [
+        "radical_manipulation"
+      ],
+      "allowed_goals": [
+        "definition",
+        "recall_properties",
+        "recognize",
+        "judge_true_false",
+        "domain",
+        "calculate"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "二次根式定义",
+        "被开方数非负"
+      ],
+      "legacy_aliases": [
+        "radical_operations"
+      ]
+    },
+    {
+      "id": "radical_properties_abs",
+      "label": "二次根式性质与绝对值化简",
+      "label_zh": "二次根式性质与绝对值化简",
+      "domain": "algebra",
+      "family_id": "radicals",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:19.1"
+      ],
+      "default_taxonomy_intents": [
+        "radical_manipulation"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "judge_true_false",
+        "parameter",
+        "domain",
+        "recall_properties",
+        "definition",
+        "recognize"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "二次根式双重非负性",
+        "根号平方去绝对值"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "radical_simplify_rationalize",
+      "label": "最简二次根式化简与分母有理化",
+      "label_zh": "最简二次根式化简与分母有理化",
+      "domain": "algebra",
+      "family_id": "radicals",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:19.2",
+        "pep:8b:19.1"
+      ],
+      "default_taxonomy_intents": [
+        "radical_manipulation"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "recognize",
+        "parameter",
+        "definition",
+        "judge_true_false",
+        "perimeter",
+        "area",
+        "length",
+        "extremum"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "最简二次根式",
+        "分母有理化",
+        "化简配平方因数定参"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "radical_mul_div",
+      "label": "二次根式乘除运算",
+      "label_zh": "二次根式乘除运算",
+      "domain": "algebra",
+      "family_id": "radicals",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:19.2"
+      ],
+      "default_taxonomy_intents": [
+        "radical_manipulation"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "judge_true_false",
+        "recall_properties",
+        "domain",
+        "area",
+        "model",
+        "parameter",
+        "recognize"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "二次根式乘法",
+        "二次根式除法"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "radical_add_sub_mixed",
+      "label": "二次根式加减、混合运算与求值",
+      "label_zh": "二次根式加减、混合运算与求值",
+      "domain": "algebra",
+      "family_id": "radicals",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:19.3",
+        "pep:8b:19.2"
+      ],
+      "default_taxonomy_intents": [
+        "radical_manipulation"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "parameter",
+        "recognize",
+        "judge_true_false",
+        "area",
+        "perimeter",
+        "length",
+        "prove",
+        "recall_properties",
+        "definition",
+        "model"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "同类二次根式合并",
+        "二次根式混合计算",
+        "二次根式代入求值"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "function_graph",
+      "label": "函数概念、定义域与图象读取",
+      "label_zh": "函数概念、定义域与图象读取",
+      "domain": "algebra",
+      "family_id": "functions",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:22.1",
+        "pep:8b:22.2"
+      ],
+      "default_taxonomy_intents": [
+        "function_analysis"
+      ],
+      "allowed_goals": [
+        "recognize",
+        "domain",
+        "calculate",
+        "coordinate",
+        "model",
+        "definition",
+        "judge_true_false"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "函数概念",
+        "函数图象读图"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "linear_function_properties",
+      "label": "一次函数图象性质与方程不等式",
+      "label_zh": "一次函数图象性质与方程不等式",
+      "domain": "algebra",
+      "family_id": "functions",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:23.1",
+        "pep:8b:23.2",
+        "pep:8b:23.3"
+      ],
+      "default_taxonomy_intents": [
+        "function_analysis",
+        "equation_inequality_solve"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "solve",
+        "parameter",
+        "coordinate",
+        "domain",
+        "construct",
+        "recognize",
+        "judge_true_false",
+        "area"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "正比例函数",
+        "一次函数待定系数",
+        "一次函数交点不等式"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "linear_function_application",
+      "label": "一次函数实际建模与方案最值",
+      "label_zh": "一次函数实际建模与方案最值",
+      "domain": "algebra",
+      "family_id": "functions",
+      "task_kind": "application",
+      "curriculum_node_hints": [
+        "pep:8b:23.4"
+      ],
+      "default_taxonomy_intents": [
+        "function_analysis",
+        "algebraic_modeling"
+      ],
+      "allowed_goals": [
+        "model",
+        "calculate",
+        "extremum",
+        "solve"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "一次函数分段计费",
+        "行程图象应用"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "quadratic_equation_solve",
+      "label": "一元二次方程解法、判别式与韦达定理",
+      "label_zh": "一元二次方程解法、判别式与韦达定理",
+      "domain": "algebra",
+      "family_id": "equations",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:9a:25.1",
+        "pep:9a:25.2"
+      ],
+      "default_taxonomy_intents": [
+        "equation_inequality_solve"
+      ],
+      "allowed_goals": [
+        "solve",
+        "parameter",
+        "calculate",
+        "recognize",
+        "judge_true_false",
+        "prove"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "配方法解方程",
+        "公式法",
+        "因式分解法",
+        "根的判别式",
+        "根与系数关系"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "quadratic_equation_application",
+      "label": "一元二次方程实际应用",
+      "label_zh": "一元二次方程实际应用",
+      "domain": "algebra",
+      "family_id": "equations",
+      "task_kind": "application",
+      "curriculum_node_hints": [
+        "pep:9a:25.3"
+      ],
+      "default_taxonomy_intents": [
+        "equation_inequality_solve",
+        "algebraic_modeling"
+      ],
+      "allowed_goals": [
+        "model",
+        "solve",
+        "calculate",
+        "area"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "增长率问题",
+        "传播握手问题",
+        "销售利润方程"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "quadratic_function_properties",
+      "label": "二次函数解析式、图象性质与抛物线方程",
+      "label_zh": "二次函数解析式、图象性质与抛物线方程",
+      "domain": "algebra",
+      "family_id": "functions",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:9a:26.1",
+        "pep:9a:26.2",
+        "pep:9a:26.3"
+      ],
+      "default_taxonomy_intents": [
+        "function_analysis"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "parameter",
+        "coordinate",
+        "extremum",
+        "solve",
+        "recognize",
+        "judge_true_false",
+        "construct"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "抛物线顶点对称轴",
+        "抛物线平移",
+        "二次函数与一元二次方程"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "quadratic_function_application",
+      "label": "二次函数最值与实际抛物线应用",
+      "label_zh": "二次函数最值与实际抛物线应用",
+      "domain": "algebra",
+      "family_id": "functions",
+      "task_kind": "application",
+      "curriculum_node_hints": [
+        "pep:9a:26.4"
+      ],
+      "default_taxonomy_intents": [
+        "function_analysis",
+        "algebraic_modeling"
+      ],
+      "allowed_goals": [
+        "model",
+        "extremum",
+        "calculate",
+        "area",
+        "length"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "最大利润问题",
+        "拱桥喷泉抛物线"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "quadratic_geometry_comprehensive",
+      "label": "二次函数与几何动点存在性综合",
+      "label_zh": "二次函数与几何动点存在性综合",
+      "domain": "mixed",
+      "family_id": "functions",
+      "task_kind": "mixed",
+      "curriculum_node_hints": [
+        "pep:9a:26.2",
+        "pep:9a:26.3",
+        "pep:9a:26.4"
+      ],
+      "default_taxonomy_intents": [
+        "function_analysis",
+        "area_method"
+      ],
+      "allowed_goals": [
+        "coordinate",
+        "area",
+        "extremum",
+        "length",
+        "prove",
+        "parameter"
+      ],
+      "auto_pair_policy": "never",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "二次函数压轴综合",
+        "动点存在性"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "inverse_proportion_function",
+      "label": "反比例函数图象性质、k几何意义与应用",
+      "label_zh": "反比例函数图象性质、k几何意义与应用",
+      "domain": "algebra",
+      "family_id": "functions",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:9a:27.1",
+        "pep:9a:27.2",
+        "pep:9a:27.3"
+      ],
+      "default_taxonomy_intents": [
+        "function_analysis"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "parameter",
+        "coordinate",
+        "area",
+        "solve",
+        "model",
+        "recognize",
+        "judge_true_false"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "反比例函数",
+        "双曲线k的面积意义"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "basic_figures_segments",
+      "label": "立体展开、直线射线与线段中点和差",
+      "label_zh": "立体展开、直线射线与线段中点和差",
+      "domain": "geometry",
+      "family_id": "basic_geometry",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:7a:6.1.1",
+        "pep:7a:6.1.2",
+        "pep:7a:6.2.1",
+        "pep:7a:6.2.2"
+      ],
+      "default_taxonomy_intents": [
+        "line_angle_relation"
+      ],
+      "allowed_goals": [
+        "length",
+        "recognize",
+        "calculate",
+        "construct",
+        "judge_true_false",
+        "definition",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "线段中点计算",
+        "正方体展开图"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "basic_angles_complement",
+      "label": "角的度量、角平分线与余角补角",
+      "label_zh": "角的度量、角平分线与余角补角",
+      "domain": "geometry",
+      "family_id": "basic_geometry",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:7a:6.3.1",
+        "pep:7a:6.3.2",
+        "pep:7a:6.3.3"
+      ],
+      "default_taxonomy_intents": [
+        "line_angle_relation"
+      ],
+      "allowed_goals": [
+        "angle",
+        "calculate",
+        "prove",
+        "recognize",
+        "judge_true_false",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "余角补角",
+        "角平分线求角",
+        "方位角"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "intersecting_parallel_lines",
+      "label": "相交线与平行线的判定和性质",
+      "label_zh": "相交线与平行线的判定和性质",
+      "domain": "geometry",
+      "family_id": "parallel_lines",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:7b:7.1.1",
+        "pep:7b:7.1.2",
+        "pep:7b:7.1.3",
+        "pep:7b:7.2.1",
+        "pep:7b:7.2.2",
+        "pep:7b:7.2.3"
+      ],
+      "default_taxonomy_intents": [
+        "line_angle_relation"
+      ],
+      "allowed_goals": [
+        "angle",
+        "prove",
+        "recognize",
+        "judge_true_false",
+        "length",
+        "definition",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "对顶角垂线",
+        "三线八角",
+        "平行线拐点求角"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "coordinate_plane_basics",
+      "label": "平面直角坐标系象限与坐标距离",
+      "label_zh": "平面直角坐标系象限与坐标距离",
+      "domain": "geometry",
+      "family_id": "coordinates",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:7b:9.1.1",
+        "pep:7b:9.1.2",
+        "pep:7b:9.2.1"
+      ],
+      "default_taxonomy_intents": [
+        "symmetry_transform"
+      ],
+      "allowed_goals": [
+        "coordinate",
+        "parameter",
+        "length",
+        "area",
+        "recognize",
+        "judge_true_false",
+        "definition"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "象限符号",
+        "点到坐标轴距离",
+        "坐标系位置"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "coordinate_translation",
+      "label": "图形平移性质与坐标平移变换",
+      "label_zh": "图形平移性质与坐标平移变换",
+      "domain": "geometry",
+      "family_id": "coordinates",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:7b:7.4",
+        "pep:7b:9.2.2",
+        "pep:8a:15.2"
+      ],
+      "default_taxonomy_intents": [
+        "symmetry_transform"
+      ],
+      "allowed_goals": [
+        "coordinate",
+        "construct",
+        "recognize",
+        "parameter",
+        "length",
+        "angle",
+        "area",
+        "perimeter",
+        "judge_true_false"
+      ],
+      "auto_pair_policy": "same_signature",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "点的平移坐标",
+        "图形平移作图"
+      ],
+      "legacy_aliases": []
     },
     {
       "id": "geometry_concepts",
-      "domain": "geometry",
+      "label": "几何概念与定义填空",
       "label_zh": "几何概念与定义填空",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
+      "domain": "geometry",
+      "family_id": "geom_concepts",
+      "task_kind": "concept",
+      "curriculum_node_hints": [
+        "pep:7b:7.3",
+        "pep:8a:13.1",
+        "pep:8a:14.1",
+        "pep:8a:15.1.1",
+        "pep:8b:21.1"
       ],
+      "default_taxonomy_intents": [
+        "line_angle_relation"
+      ],
+      "allowed_goals": [
+        "definition",
+        "recall_properties",
+        "recognize",
+        "judge_true_false"
+      ],
+      "auto_pair_policy": "never",
       "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "几何定义填空"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "geometry_statements",
+      "label": "几何命题、逆命题与真假辨析",
+      "label_zh": "几何命题、逆命题与真假辨析",
+      "domain": "geometry",
+      "family_id": "geom_concepts",
+      "task_kind": "concept",
+      "curriculum_node_hints": [
+        "pep:7b:7.3",
+        "pep:8a:14.2",
+        "pep:8a:15.1.2",
+        "pep:8b:20.2"
+      ],
+      "default_taxonomy_intents": [
+        "line_angle_relation"
+      ],
+      "allowed_goals": [
+        "judge_true_false",
+        "recognize",
+        "recall_properties",
+        "definition"
+      ],
+      "auto_pair_policy": "never",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "真假命题",
+        "逆命题判断"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "triangle_inequality",
+      "label": "三角形三边关系与取值范围",
+      "label_zh": "三角形三边关系与取值范围",
+      "domain": "geometry",
+      "family_id": "triangles",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:13.2.1"
+      ],
+      "default_taxonomy_intents": [
+        "line_angle_relation"
+      ],
+      "allowed_goals": [
+        "length",
+        "domain",
+        "perimeter",
+        "extremum",
+        "recognize",
+        "judge_true_false",
+        "prove",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "三边不等关系"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "angle_chasing",
+      "label": "三角形内外角计算与倒角",
+      "label_zh": "三角形内外角计算与倒角",
+      "domain": "geometry",
+      "family_id": "triangles",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:13.3.1",
+        "pep:8a:13.3.2",
+        "pep:8a:13.2.2"
+      ],
+      "default_taxonomy_intents": [
+        "line_angle_relation"
+      ],
+      "allowed_goals": [
+        "angle",
+        "prove",
+        "calculate",
+        "parameter",
+        "judge_true_false",
+        "recognize",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "三角形内角和",
+        "外角定理",
+        "倒角模型"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "area_transformation",
+      "label": "等底等高、面积割补与等面积转化",
+      "label_zh": "等底等高、面积割补与等面积转化",
+      "domain": "geometry",
+      "family_id": "area",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:13.2.2",
+        "pep:8b:20.1",
+        "pep:8b:21.2.1"
+      ],
+      "default_taxonomy_intents": [
+        "area_method"
+      ],
+      "allowed_goals": [
+        "area",
+        "length",
+        "coordinate",
+        "prove",
+        "calculate",
+        "extremum",
+        "recognize",
+        "judge_true_false"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "等面积法求高",
+        "格点割补求面积",
+        "中线平分面积"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "compass_construction",
+      "label": "基本尺规作图（等角、平行、垂线与角平分线）",
+      "label_zh": "基本尺规作图（等角、平行、垂线与角平分线）",
+      "domain": "geometry",
+      "family_id": "construction",
+      "task_kind": "construction",
+      "curriculum_node_hints": [
+        "pep:8a:14.2",
+        "pep:8a:14.3",
+        "pep:8a:15.1.2",
+        "pep:7a:6.2.2",
+        "pep:7a:6.3.2"
+      ],
+      "default_taxonomy_intents": [
+        "compass_draw",
+        "congruence_test"
+      ],
+      "allowed_goals": [
+        "construct",
+        "recognize",
+        "judge_true_false",
+        "prove",
+        "recall_properties",
+        "angle",
+        "length"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "尺规作等角",
+        "尺规作平行线",
+        "尺规作垂线",
+        "尺规作角平分线"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "congruence_correspondence",
+      "label": "全等三角形对应边角元素",
+      "label_zh": "全等三角形对应边角元素",
+      "domain": "geometry",
+      "family_id": "congruence",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:14.1"
+      ],
+      "default_taxonomy_intents": [
+        "congruence_test"
+      ],
+      "allowed_goals": [
+        "length",
+        "angle",
+        "perimeter",
+        "area",
+        "coordinate",
+        "parameter",
+        "calculate",
+        "recognize",
+        "judge_true_false",
+        "prove",
+        "recall_properties",
+        "definition"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "全等对应边角"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "congruence_criteria",
+      "label": "三角形全等判定条件辨析",
+      "label_zh": "三角形全等判定条件辨析",
+      "domain": "geometry",
+      "family_id": "congruence",
+      "task_kind": "concept",
+      "curriculum_node_hints": [
+        "pep:8a:14.2"
+      ],
+      "default_taxonomy_intents": [
+        "congruence_test"
+      ],
+      "allowed_goals": [
+        "recognize",
+        "judge_true_false",
+        "recall_properties",
+        "definition",
+        "prove"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "补充条件证全等",
+        "SSA反例辨析"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "triangle_congruence",
+      "label": "一般三角形全等证明与对应量求解",
+      "label_zh": "一般三角形全等证明与对应量求解",
+      "domain": "geometry",
+      "family_id": "congruence",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8a:14.2",
+        "pep:8a:14.1"
+      ],
+      "default_taxonomy_intents": [
+        "congruence_test"
+      ],
+      "allowed_goals": [
+        "prove",
+        "length",
+        "angle",
+        "area",
+        "perimeter",
+        "coordinate",
+        "calculate",
+        "parameter",
+        "extremum",
+        "recognize",
+        "judge_true_false",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "SAS/ASA/AAS/SSS证明全等"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "hl_congruence",
+      "label": "斜边直角边（HL）全等证明与应用",
+      "label_zh": "斜边直角边（HL）全等证明与应用",
+      "domain": "geometry",
+      "family_id": "congruence",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8a:14.2"
+      ],
+      "default_taxonomy_intents": [
+        "hl",
+        "congruence_test"
+      ],
+      "allowed_goals": [
+        "prove",
+        "length",
+        "angle",
+        "area",
+        "perimeter",
+        "recognize",
+        "judge_true_false",
+        "recall_properties",
+        "calculate"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "HL全等"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "aas_perpendiculars",
+      "label": "一线三垂直（一线三等角）全等转化",
+      "label_zh": "一线三垂直（一线三等角）全等转化",
+      "domain": "geometry",
+      "family_id": "congruence",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8a:14.2"
+      ],
+      "default_taxonomy_intents": [
+        "congruence_test"
+      ],
+      "allowed_goals": [
+        "prove",
+        "length",
+        "angle",
+        "area",
+        "coordinate",
+        "calculate",
+        "parameter",
+        "min_path",
+        "recognize",
+        "judge_true_false"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "一线三垂直",
+        "K字模型"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "median_extension",
+      "label": "倍长中线构造全等",
+      "label_zh": "倍长中线构造全等",
+      "domain": "geometry",
+      "family_id": "congruence",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8a:14.2",
+        "pep:8a:13.2.2"
+      ],
+      "default_taxonomy_intents": [
+        "congruence_test"
+      ],
+      "allowed_goals": [
+        "prove",
+        "length",
+        "area",
+        "domain",
+        "recognize",
+        "angle"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "倍长中线"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "rotation_congruence",
+      "label": "手拉手与旋转拼接全等",
+      "label_zh": "手拉手与旋转拼接全等",
+      "domain": "geometry",
+      "family_id": "congruence",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8a:14.2",
+        "pep:8a:15.3.2",
+        "pep:9a:28.1"
+      ],
+      "default_taxonomy_intents": [
+        "congruence_test",
+        "symmetry_transform"
+      ],
+      "allowed_goals": [
+        "prove",
+        "length",
+        "angle",
+        "area",
+        "coordinate",
+        "calculate",
+        "construct",
+        "judge_true_false",
+        "recognize"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "手拉手模型",
+        "旋转全等"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "cut_extend_congruence",
+      "label": "截长补短构造全等",
+      "label_zh": "截长补短构造全等",
+      "domain": "geometry",
+      "family_id": "congruence",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8a:14.2",
+        "pep:8a:14.3"
+      ],
+      "default_taxonomy_intents": [
+        "congruence_test"
+      ],
+      "allowed_goals": [
+        "prove",
+        "length",
+        "angle",
+        "perimeter",
+        "construct",
+        "area"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "截长补短",
+        "半角模型"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "midpoint_aas",
+      "label": "中点两侧平行或垂线构造全等",
+      "label_zh": "中点两侧平行或垂线构造全等",
+      "domain": "geometry",
+      "family_id": "congruence",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8a:14.2",
+        "pep:8b:21.2.1"
+      ],
+      "default_taxonomy_intents": [
+        "congruence_test"
+      ],
+      "allowed_goals": [
+        "prove",
+        "length",
+        "angle",
+        "area",
+        "construct"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "八字形全等",
+        "平行中点全等"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "angle_bisector_distance",
+      "label": "角平分线性质（到两边等距）",
+      "label_zh": "角平分线性质（到两边等距）",
+      "domain": "geometry",
+      "family_id": "bisectors",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:14.3"
+      ],
+      "default_taxonomy_intents": [
+        "angle_property"
+      ],
+      "allowed_goals": [
+        "length",
+        "area",
+        "perimeter",
+        "prove",
+        "angle",
+        "calculate",
+        "min_path",
+        "extremum",
+        "recognize",
+        "judge_true_false",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "角平分线性质",
+        "角平分线等距面积"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "angle_bisector_test",
+      "label": "到角两边等距判定角平分线",
+      "label_zh": "到角两边等距判定角平分线",
+      "domain": "geometry",
+      "family_id": "bisectors",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8a:14.3"
+      ],
+      "default_taxonomy_intents": [
+        "angle_test"
+      ],
+      "allowed_goals": [
+        "prove",
+        "angle",
+        "recognize",
+        "construct",
+        "judge_true_false",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "角平分线判定",
+        "内心等距"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "symmetry_concepts",
+      "label": "轴对称图形定义、对称轴与性质辨析",
+      "label_zh": "轴对称图形定义、对称轴与性质辨析",
+      "domain": "geometry",
+      "family_id": "symmetry",
+      "task_kind": "concept",
+      "curriculum_node_hints": [
+        "pep:8a:15.1.1"
+      ],
+      "default_taxonomy_intents": [
+        "symmetry_transform"
+      ],
+      "allowed_goals": [
+        "recognize",
+        "judge_true_false",
+        "definition",
+        "recall_properties",
+        "calculate",
+        "angle",
+        "length",
+        "perimeter",
+        "area",
+        "prove"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "轴对称图形识别",
+        "对称轴条数"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "symmetry_construction",
+      "label": "轴对称图形与对称轴作图",
+      "label_zh": "轴对称图形与对称轴作图",
+      "domain": "geometry",
+      "family_id": "symmetry",
+      "task_kind": "construction",
+      "curriculum_node_hints": [
+        "pep:8a:15.2",
+        "pep:8a:15.1.1"
+      ],
+      "default_taxonomy_intents": [
+        "symmetry_transform",
+        "compass_draw"
+      ],
+      "allowed_goals": [
+        "construct",
+        "recognize",
+        "coordinate",
+        "recall_properties",
+        "judge_true_false"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "画轴对称图形",
+        "网格补全对称"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "paper_folding_holes",
+      "label": "折纸穿孔与展开还原",
+      "label_zh": "折纸穿孔与展开还原",
+      "domain": "geometry",
+      "family_id": "symmetry",
+      "task_kind": "concept",
+      "curriculum_node_hints": [
+        "pep:8a:15.1.1",
+        "pep:8a:15.2"
+      ],
+      "default_taxonomy_intents": [
+        "symmetry_transform"
+      ],
+      "allowed_goals": [
+        "recognize",
+        "judge_true_false"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "折纸剪孔"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "folding_angle",
+      "label": "折叠保角与角度计算",
+      "label_zh": "折叠保角与角度计算",
+      "domain": "geometry",
+      "family_id": "symmetry",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:15.1.1",
+        "pep:8a:13.3.1"
+      ],
+      "default_taxonomy_intents": [
+        "symmetry_transform",
+        "line_angle_relation"
+      ],
+      "allowed_goals": [
+        "angle",
+        "prove",
+        "length",
+        "recognize"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "翻折求角"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "coordinate_reflection",
+      "label": "坐标轴对称求坐标与作图",
+      "label_zh": "坐标轴对称求坐标与作图",
+      "domain": "geometry",
+      "family_id": "coordinates",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:15.2"
+      ],
+      "default_taxonomy_intents": [
+        "symmetry_transform"
+      ],
+      "allowed_goals": [
+        "coordinate",
+        "construct",
+        "parameter",
+        "calculate",
+        "recognize",
+        "judge_true_false",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_signature",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "关于x/y轴对称坐标",
+        "关于直线对称坐标"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "perpendicular_bisector",
+      "label": "垂直平分线性质（保距转化周长与角）",
+      "label_zh": "垂直平分线性质（保距转化周长与角）",
+      "domain": "geometry",
+      "family_id": "bisectors",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:15.1.2"
+      ],
+      "default_taxonomy_intents": [
+        "perpendicular_property"
+      ],
+      "allowed_goals": [
+        "length",
+        "perimeter",
+        "angle",
+        "area",
+        "prove",
+        "calculate",
+        "recognize",
+        "judge_true_false",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "中垂线保距",
+        "中垂线转周长"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "perpendicular_bisector_test",
+      "label": "到端点等距判定垂直平分线",
+      "label_zh": "到端点等距判定垂直平分线",
+      "domain": "geometry",
+      "family_id": "bisectors",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8a:15.1.2"
+      ],
+      "default_taxonomy_intents": [
+        "perpendicular_test"
+      ],
+      "allowed_goals": [
+        "prove",
+        "recognize",
+        "construct",
+        "judge_true_false",
+        "recall_properties",
+        "definition"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "垂直平分线判定"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "isosceles_angles",
+      "label": "等腰三角形等边对等角与角度方程",
+      "label_zh": "等腰三角形等边对等角与角度方程",
+      "domain": "geometry",
+      "family_id": "isosceles",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:15.3.1"
+      ],
+      "default_taxonomy_intents": [
+        "isosceles_property",
+        "line_angle_relation"
+      ],
+      "allowed_goals": [
+        "angle",
+        "prove",
+        "length",
+        "perimeter",
+        "recognize",
+        "judge_true_false",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "等边对等角",
+        "等腰角度方程"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "isosceles_cases",
+      "label": "等腰三角形腰底与顶底角分类讨论",
+      "label_zh": "等腰三角形腰底与顶底角分类讨论",
+      "domain": "geometry",
+      "family_id": "isosceles",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:15.3.1"
+      ],
+      "default_taxonomy_intents": [
+        "isosceles_property"
+      ],
+      "allowed_goals": [
+        "angle",
+        "length",
+        "perimeter",
+        "coordinate",
+        "construct",
+        "calculate",
+        "recognize",
+        "parameter"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "等腰分类讨论",
+        "两圆一中垂"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "isosceles_axis",
+      "label": "等腰三角形三线合一",
+      "label_zh": "等腰三角形三线合一",
+      "domain": "geometry",
+      "family_id": "isosceles",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8a:15.3.1"
+      ],
+      "default_taxonomy_intents": [
+        "isosceles_property"
+      ],
+      "allowed_goals": [
+        "prove",
+        "angle",
+        "length",
+        "area",
+        "perimeter",
+        "judge_true_false",
+        "recognize",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "三线合一"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "isosceles_parallel",
+      "label": "角平分线与平行线推出等腰",
+      "label_zh": "角平分线与平行线推出等腰",
+      "domain": "geometry",
+      "family_id": "isosceles",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:15.3.1",
+        "pep:8b:21.2.1"
+      ],
+      "default_taxonomy_intents": [
+        "isosceles_test",
+        "isosceles_property"
+      ],
+      "allowed_goals": [
+        "length",
+        "perimeter",
+        "prove",
+        "angle",
+        "area",
+        "recognize"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "角平分线+平行出等腰"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "equilateral_properties",
+      "label": "等边三角形性质判定与30°直角三角形",
+      "label_zh": "等边三角形性质判定与30°直角三角形",
+      "domain": "geometry",
+      "family_id": "isosceles",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:15.3.2"
+      ],
+      "default_taxonomy_intents": [
+        "equilateral_property",
+        "isosceles_property"
+      ],
+      "allowed_goals": [
+        "length",
+        "angle",
+        "prove",
+        "perimeter",
+        "area",
+        "recognize",
+        "judge_true_false",
+        "extremum",
+        "recall_properties",
+        "definition"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "等边三角形",
+        "含30度直角三角形"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "reflection_shortest",
+      "label": "单直线反射最短路径（将军饮马）",
+      "label_zh": "单直线反射最短路径（将军饮马）",
+      "domain": "geometry",
+      "family_id": "shortest_path",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:practice94",
+        "pep:8a:15.2"
+      ],
+      "default_taxonomy_intents": [
+        "shortest_path",
+        "symmetry_transform"
+      ],
+      "allowed_goals": [
+        "min_path",
+        "extremum",
+        "construct",
+        "coordinate",
+        "length",
+        "perimeter",
+        "recognize"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": true,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "将军饮马",
+        "单边界反射最短路"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "double_reflection_shortest",
+      "label": "两边界反射最短路径",
+      "label_zh": "两边界反射最短路径",
+      "domain": "geometry",
+      "family_id": "shortest_path",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:practice94"
+      ],
+      "default_taxonomy_intents": [
+        "shortest_path",
+        "symmetry_transform"
+      ],
+      "allowed_goals": [
+        "min_path",
+        "extremum",
+        "construct",
+        "length",
+        "perimeter",
+        "angle"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "双边界两次反射",
+        "三角形周长最小"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "translation_bridge",
+      "label": "平移消去定长段求最短路径（造桥选址）",
+      "label_zh": "平移消去定长段求最短路径（造桥选址）",
+      "domain": "geometry",
+      "family_id": "shortest_path",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8a:practice94",
+        "pep:7b:7.4"
+      ],
+      "default_taxonomy_intents": [
+        "shortest_path",
+        "symmetry_transform"
+      ],
+      "allowed_goals": [
+        "min_path",
+        "extremum",
+        "construct",
+        "coordinate",
+        "length",
+        "parameter"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": true,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "造桥选址",
+        "定长平移最短路"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "pythagoras_application",
+      "label": "勾股定理直接求边与梯子旗杆应用",
+      "label_zh": "勾股定理直接求边与梯子旗杆应用",
+      "domain": "geometry",
+      "family_id": "pythagoras",
+      "task_kind": "application",
+      "curriculum_node_hints": [
+        "pep:8b:20.1"
+      ],
+      "default_taxonomy_intents": [
+        "pythagoras_theorem"
+      ],
+      "allowed_goals": [
+        "length",
+        "calculate",
+        "area",
+        "perimeter",
+        "model",
+        "extremum",
+        "construct",
+        "judge_true_false",
+        "recall_properties",
+        "prove",
+        "recognize"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "勾股求边",
+        "梯子下滑",
+        "折竹抵地",
+        "勾股方程"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "pythagoras_converse",
+      "label": "勾股定理逆定理判直角与求面积",
+      "label_zh": "勾股定理逆定理判直角与求面积",
+      "domain": "geometry",
+      "family_id": "pythagoras",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:20.2"
+      ],
+      "default_taxonomy_intents": [
+        "pythagoras_converse"
+      ],
+      "allowed_goals": [
+        "prove",
+        "recognize",
+        "judge_true_false",
+        "area",
+        "angle",
+        "length",
+        "extremum",
+        "calculate",
+        "definition",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "勾股逆定理",
+        "三边判直角"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "pythagoras_cases",
+      "label": "未指定斜边的勾股分类讨论",
+      "label_zh": "未指定斜边的勾股分类讨论",
+      "domain": "geometry",
+      "family_id": "pythagoras",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:20.1"
+      ],
+      "default_taxonomy_intents": [
+        "pythagoras_theorem"
+      ],
+      "allowed_goals": [
+        "length",
+        "area",
+        "perimeter"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "勾股斜边分类"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "altitude_pythagoras",
+      "label": "作高分解直角三角形与双勾股方程",
+      "label_zh": "作高分解直角三角形与双勾股方程",
+      "domain": "geometry",
+      "family_id": "pythagoras",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:20.1"
+      ],
+      "default_taxonomy_intents": [
+        "pythagoras_theorem"
+      ],
+      "allowed_goals": [
+        "length",
+        "area",
+        "perimeter",
+        "prove",
+        "angle",
+        "calculate",
+        "recognize"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "作高双勾股",
+        "三边求高"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "distance_pythagoras",
+      "label": "坐标、网格距离与数轴表示无理数",
+      "label_zh": "坐标、网格距离与数轴表示无理数",
+      "domain": "geometry",
+      "family_id": "pythagoras",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:20.1",
+        "pep:7b:9.1.2"
+      ],
+      "default_taxonomy_intents": [
+        "pythagoras_theorem"
+      ],
+      "allowed_goals": [
+        "length",
+        "coordinate",
+        "construct",
+        "calculate",
+        "judge_true_false",
+        "recognize",
+        "perimeter",
+        "area"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": true,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "网格格点距离",
+        "数轴作无理数",
+        "两点间距离"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "folding_pythagoras",
+      "label": "折叠保距与勾股方程求边",
+      "label_zh": "折叠保距与勾股方程求边",
+      "domain": "geometry",
+      "family_id": "pythagoras",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:20.1",
+        "pep:8a:15.1.1"
+      ],
+      "default_taxonomy_intents": [
+        "pythagoras_theorem",
+        "symmetry_transform"
+      ],
+      "allowed_goals": [
+        "length",
+        "area",
+        "coordinate",
+        "prove",
+        "perimeter"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": true,
+      "aliases": [
+        "翻折勾股列方程"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "surface_unfolding",
+      "label": "立体侧面展开最短路径",
+      "label_zh": "立体侧面展开最短路径",
+      "domain": "geometry",
+      "family_id": "shortest_path",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:20.1",
+        "pep:7a:6.1.1"
+      ],
+      "default_taxonomy_intents": [
+        "shortest_path",
+        "pythagoras_theorem"
+      ],
+      "allowed_goals": [
+        "min_path",
+        "length",
+        "extremum",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "长方体展开最短路",
+        "圆柱侧面展开最短路"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "pythagorean_triples_formula",
+      "label": "勾股数通解与海伦秦九韶面积公式",
+      "label_zh": "勾股数通解与海伦秦九韶面积公式",
+      "domain": "geometry",
+      "family_id": "pythagoras",
+      "task_kind": "application",
+      "curriculum_node_hints": [
+        "pep:8b:20.1",
+        "pep:8b:20.2",
+        "pep:8b:ch20:reading0",
+        "pep:8b:ch19:reading0"
+      ],
+      "default_taxonomy_intents": [
+        "pythagoras_theorem",
+        "area_method"
+      ],
+      "allowed_goals": [
+        "length",
+        "area",
+        "calculate",
+        "prove",
+        "recognize"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "勾股数公式",
+        "海伦秦九韶公式"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "polygon_angles",
+      "label": "多边形内角和、外角和与对角线",
+      "label_zh": "多边形内角和、外角和与对角线",
+      "domain": "geometry",
+      "family_id": "quadrilaterals",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:21.1"
+      ],
+      "default_taxonomy_intents": [
+        "line_angle_relation"
+      ],
+      "allowed_goals": [
+        "angle",
+        "calculate",
+        "parameter",
+        "recognize",
+        "judge_true_false",
+        "definition",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "多边形内角和",
+        "正多边形外角"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "parallelogram_properties",
+      "label": "平行四边形边角性质计算与证明",
+      "label_zh": "平行四边形边角性质计算与证明",
+      "domain": "geometry",
+      "family_id": "quadrilaterals",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:21.2.1"
+      ],
+      "default_taxonomy_intents": [
+        "parallelogram_property"
+      ],
+      "allowed_goals": [
+        "length",
+        "angle",
+        "perimeter",
+        "area",
+        "prove",
+        "judge_true_false",
+        "recall_properties",
+        "recognize",
+        "definition"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "平行四边形边角性质"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "parallelogram_diagonals",
+      "label": "平行四边形对角线互相平分",
+      "label_zh": "平行四边形对角线互相平分",
+      "domain": "geometry",
+      "family_id": "quadrilaterals",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:21.2.1"
+      ],
+      "default_taxonomy_intents": [
+        "parallelogram_property"
+      ],
+      "allowed_goals": [
+        "length",
+        "perimeter",
+        "area",
+        "min_path",
+        "extremum",
+        "prove",
+        "domain",
+        "judge_true_false",
+        "recognize",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "对角线互相平分"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "parallelogram_test",
+      "label": "平行四边形判定证明与条件辨析",
+      "label_zh": "平行四边形判定证明与条件辨析",
+      "domain": "geometry",
+      "family_id": "quadrilaterals",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8b:21.2.2"
+      ],
+      "default_taxonomy_intents": [
+        "parallelogram_test"
+      ],
+      "allowed_goals": [
+        "prove",
+        "recognize",
+        "judge_true_false",
+        "recall_properties",
+        "definition",
+        "construct",
+        "parameter",
+        "length",
+        "angle"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "平行四边形判定"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "parallelogram_coordinates",
+      "label": "坐标系平行四边形顶点坐标",
+      "label_zh": "坐标系平行四边形顶点坐标",
+      "domain": "geometry",
+      "family_id": "coordinates",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:21.2.1",
+        "pep:7b:9.1.2"
+      ],
+      "default_taxonomy_intents": [
+        "parallelogram_property"
+      ],
+      "allowed_goals": [
+        "coordinate",
+        "parameter"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "平行四边形第四顶点坐标"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "triangle_midline",
+      "label": "三角形中位线性质与转化",
+      "label_zh": "三角形中位线性质与转化",
+      "domain": "geometry",
+      "family_id": "quadrilaterals",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:21.2.3"
+      ],
+      "default_taxonomy_intents": [
+        "special_quad_property"
+      ],
+      "allowed_goals": [
+        "length",
+        "perimeter",
+        "angle",
+        "area",
+        "prove",
+        "min_path",
+        "extremum",
+        "recognize",
+        "recall_properties",
+        "definition"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "三角形中位线"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "midpoint_quadrilateral",
+      "label": "中点四边形形状判定与计算",
+      "label_zh": "中点四边形形状判定与计算",
+      "domain": "geometry",
+      "family_id": "quadrilaterals",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8b:21.2.3",
+        "pep:8b:21.3.1",
+        "pep:8b:21.3.2",
+        "pep:8b:21.3.3"
+      ],
+      "default_taxonomy_intents": [
+        "special_quad_property",
+        "special_quad_test"
+      ],
+      "allowed_goals": [
+        "prove",
+        "recognize",
+        "perimeter",
+        "area",
+        "length"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "中点四边形"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "rectangle_properties",
+      "label": "矩形性质与直角三角形斜边中线",
+      "label_zh": "矩形性质与直角三角形斜边中线",
+      "domain": "geometry",
+      "family_id": "quadrilaterals",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:21.3.1"
+      ],
+      "default_taxonomy_intents": [
+        "special_quad_property"
+      ],
+      "allowed_goals": [
+        "length",
+        "angle",
+        "perimeter",
+        "area",
+        "prove",
+        "judge_true_false",
+        "coordinate",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "矩形性质",
+        "直角三角形斜边中线"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "rectangle_test",
+      "label": "矩形判定证明与辨析",
+      "label_zh": "矩形判定证明与辨析",
+      "domain": "geometry",
+      "family_id": "quadrilaterals",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8b:21.3.1"
+      ],
+      "default_taxonomy_intents": [
+        "special_quad_test"
+      ],
+      "allowed_goals": [
+        "prove",
+        "recognize",
+        "judge_true_false",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "矩形判定"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "rhombus_properties",
+      "label": "菱形边角对角线与面积性质",
+      "label_zh": "菱形边角对角线与面积性质",
+      "domain": "geometry",
+      "family_id": "quadrilaterals",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:21.3.2"
+      ],
+      "default_taxonomy_intents": [
+        "special_quad_property"
+      ],
+      "allowed_goals": [
+        "length",
+        "angle",
+        "perimeter",
+        "area",
+        "prove",
+        "judge_true_false",
+        "coordinate",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "菱形性质",
+        "菱形面积"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "rhombus_test",
+      "label": "菱形判定证明与辨析",
+      "label_zh": "菱形判定证明与辨析",
+      "domain": "geometry",
+      "family_id": "quadrilaterals",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8b:21.3.2"
+      ],
+      "default_taxonomy_intents": [
+        "special_quad_test"
+      ],
+      "allowed_goals": [
+        "prove",
+        "recognize",
+        "judge_true_false",
+        "recall_properties",
+        "construct"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "菱形判定"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "square_properties",
+      "label": "正方形性质综合计算与证明",
+      "label_zh": "正方形性质综合计算与证明",
+      "domain": "geometry",
+      "family_id": "quadrilaterals",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:21.3.3"
+      ],
+      "default_taxonomy_intents": [
+        "special_quad_property"
+      ],
+      "allowed_goals": [
+        "length",
+        "angle",
+        "perimeter",
+        "area",
+        "prove",
+        "judge_true_false",
+        "coordinate",
+        "extremum",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "正方形性质"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "square_test",
+      "label": "正方形判定证明与辨析",
+      "label_zh": "正方形判定证明与辨析",
+      "domain": "geometry",
+      "family_id": "quadrilaterals",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:8b:21.3.3"
+      ],
+      "default_taxonomy_intents": [
+        "special_quad_test"
+      ],
+      "allowed_goals": [
+        "prove",
+        "recognize",
+        "judge_true_false",
+        "recall_properties"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "正方形判定"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "central_symmetry_rotation",
+      "label": "图形旋转、中心对称与原点对称坐标",
+      "label_zh": "图形旋转、中心对称与原点对称坐标",
+      "domain": "geometry",
+      "family_id": "transforms",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:9a:28.1",
+        "pep:9a:28.2.1",
+        "pep:9a:28.2.2",
+        "pep:9a:28.2.3"
+      ],
+      "default_taxonomy_intents": [
+        "symmetry_transform"
+      ],
+      "allowed_goals": [
+        "coordinate",
+        "angle",
+        "length",
+        "construct",
+        "recognize",
+        "judge_true_false",
+        "prove"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "中心对称图形",
+        "关于原点对称",
+        "旋转作图"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "circle_chords_angles",
+      "label": "垂径定理、圆心角与圆周角",
+      "label_zh": "垂径定理、圆心角与圆周角",
+      "domain": "geometry",
+      "family_id": "circles",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:9a:29.1.1",
+        "pep:9a:29.1.2",
+        "pep:9a:29.2.1",
+        "pep:9a:29.2.2",
+        "pep:9a:29.2.3"
+      ],
+      "default_taxonomy_intents": [
+        "circle_similarity_trig"
+      ],
+      "allowed_goals": [
+        "length",
+        "angle",
+        "prove",
+        "recognize",
+        "judge_true_false",
+        "coordinate",
+        "extremum"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "垂径定理",
+        "圆周角定理",
+        "圆内接四边形"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "circle_arc_sector_polygon",
+      "label": "弧长、扇形面积与正多边形圆计算",
+      "label_zh": "弧长、扇形面积与正多边形圆计算",
+      "domain": "geometry",
+      "family_id": "circles",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:9a:29.3",
+        "pep:9a:30.3"
+      ],
+      "default_taxonomy_intents": [
+        "circle_similarity_trig",
+        "area_method"
+      ],
+      "allowed_goals": [
+        "length",
+        "area",
+        "angle",
+        "perimeter",
+        "calculate"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "弧长公式",
+        "扇形阴影面积",
+        "圆锥侧面展开",
+        "正多边形与圆"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "circle_tangent_relations",
+      "label": "直线与圆位置关系、切线与内切圆",
+      "label_zh": "直线与圆位置关系、切线与内切圆",
+      "domain": "geometry",
+      "family_id": "circles",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:9a:30.1.1",
+        "pep:9a:30.1.2",
+        "pep:9a:30.2"
+      ],
+      "default_taxonomy_intents": [
+        "circle_similarity_trig"
+      ],
+      "allowed_goals": [
+        "prove",
+        "length",
+        "angle",
+        "area",
+        "recognize",
+        "judge_true_false",
+        "domain"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "切线判定",
+        "切线长定理",
+        "三角形内切圆"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "similar_triangles_criteria",
+      "label": "平行线分线段成比例与相似判定",
+      "label_zh": "平行线分线段成比例与相似判定",
+      "domain": "geometry",
+      "family_id": "similarity",
+      "task_kind": "proof",
+      "curriculum_node_hints": [
+        "pep:9b:31.1",
+        "pep:9b:31.2.1",
+        "pep:9b:31.2.2"
+      ],
+      "default_taxonomy_intents": [
+        "circle_similarity_trig"
+      ],
+      "allowed_goals": [
+        "prove",
+        "recognize",
+        "judge_true_false",
+        "length",
+        "parameter"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "A字形八字形相似",
+        "相似三角形判定"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "similar_triangles_properties",
+      "label": "相似性质计算、位似与相似应用",
+      "label_zh": "相似性质计算、位似与相似应用",
+      "domain": "geometry",
+      "family_id": "similarity",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:9b:31.2.3",
+        "pep:9b:31.3",
+        "pep:9b:31.4"
+      ],
+      "default_taxonomy_intents": [
+        "circle_similarity_trig"
+      ],
+      "allowed_goals": [
+        "length",
+        "area",
+        "perimeter",
+        "coordinate",
+        "construct",
+        "model",
+        "calculate"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "相似比面积比",
+        "位似变换",
+        "相似测高测距"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "trig_ratios_right_triangle",
+      "label": "锐角三角函数计算与解直角三角形",
+      "label_zh": "锐角三角函数计算与解直角三角形",
+      "domain": "geometry",
+      "family_id": "trigonometry",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:9b:32.1",
+        "pep:9b:32.2.1"
+      ],
+      "default_taxonomy_intents": [
+        "circle_similarity_trig"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "length",
+        "angle",
+        "area",
+        "prove",
+        "recognize"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "特殊角三角函数",
+        "解直角三角形"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "trig_application_survey",
+      "label": "解直角三角形实际测量应用",
+      "label_zh": "解直角三角形实际测量应用",
+      "domain": "geometry",
+      "family_id": "trigonometry",
+      "task_kind": "application",
+      "curriculum_node_hints": [
+        "pep:9b:32.2.2"
+      ],
+      "default_taxonomy_intents": [
+        "circle_similarity_trig",
+        "algebraic_modeling"
+      ],
+      "allowed_goals": [
+        "model",
+        "length",
+        "angle",
+        "calculate"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "仰角俯角",
+        "方位角航海",
+        "坡度坡角"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "projection_three_views",
+      "label": "投影与几何体三视图",
+      "label_zh": "投影与几何体三视图",
+      "domain": "geometry",
+      "family_id": "projection",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:9b:33.1",
+        "pep:9b:33.2.1",
+        "pep:9b:33.2.2"
+      ],
+      "default_taxonomy_intents": [
+        "circle_similarity_trig"
+      ],
+      "allowed_goals": [
+        "recognize",
+        "construct",
+        "calculate",
+        "area",
+        "length",
+        "judge_true_false"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "中心平行投影",
+        "三视图还原体积表面积"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "statistical_survey_charts",
+      "label": "统计调查方式与统计图读图分析",
+      "label_zh": "统计调查方式与统计图读图分析",
+      "domain": "statistics",
+      "family_id": "statistics_charts",
+      "task_kind": "application",
+      "curriculum_node_hints": [
+        "pep:7b:12.1.1",
+        "pep:7b:12.1.2",
+        "pep:7b:12.2.1",
+        "pep:7b:12.2.2",
+        "pep:7b:12.2.3"
+      ],
+      "default_taxonomy_intents": [
+        "data_chart_survey"
+      ],
+      "allowed_goals": [
+        "recognize",
+        "calculate",
+        "construct",
+        "model",
+        "judge_true_false",
+        "definition"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "抽样调查总体样本",
+        "条形扇形折线直方图"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "data_central_dispersion",
+      "label": "平均数、中位数、众数、方差与四分位数",
+      "label_zh": "平均数、中位数、众数、方差与四分位数",
+      "domain": "statistics",
+      "family_id": "statistics_measures",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:8b:24.1",
+        "pep:8b:24.2",
+        "pep:8b:24.3",
+        "pep:8b:24.4"
+      ],
+      "default_taxonomy_intents": [
+        "statistical_measures"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "model",
+        "recognize",
+        "judge_true_false",
+        "parameter",
+        "definition"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "加权平均数",
+        "中位数众数",
+        "方差稳定性",
+        "四分位数箱线"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "probability_events_calc",
+      "label": "随机事件、列表树状图求概率与频率估计",
+      "label_zh": "随机事件、列表树状图求概率与频率估计",
+      "domain": "statistics",
+      "family_id": "probability",
+      "task_kind": "procedural",
+      "curriculum_node_hints": [
+        "pep:9b:34.1",
+        "pep:9b:34.2",
+        "pep:9b:34.3"
+      ],
+      "default_taxonomy_intents": [
+        "probability_reasoning"
+      ],
+      "allowed_goals": [
+        "calculate",
+        "model",
+        "recognize",
+        "judge_true_false",
+        "definition"
+      ],
+      "auto_pair_policy": "same_cluster_only",
+      "auto_pair_default": false,
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "随机事件必然事件",
+        "画树状图列表求概率",
+        "频率估计概率"
+      ],
+      "legacy_aliases": []
     },
     {
       "id": "composite_unassigned",
-      "domain": "mixed",
+      "label": "综合或独立题型（待归属）",
       "label_zh": "综合或独立题型（待归属）",
-      "chapter_hints": [
-        14,
-        15,
-        20,
-        21
+      "domain": "mixed",
+      "family_id": "unassigned",
+      "task_kind": "mixed",
+      "curriculum_node_hints": [],
+      "default_taxonomy_intents": [],
+      "allowed_goals": [
+        "calculate",
+        "solve",
+        "factor",
+        "parameter",
+        "domain",
+        "prove",
+        "construct",
+        "length",
+        "angle",
+        "area",
+        "perimeter",
+        "coordinate",
+        "min_path",
+        "extremum",
+        "model",
+        "definition",
+        "recall_properties",
+        "recognize",
+        "judge_true_false",
+        "unknown"
       ],
+      "auto_pair_policy": "never",
       "auto_pair_default": false,
-      "taxonomy_intents": [],
-      "allow_unjudged_reference": false
+      "allow_unjudged_reference": false,
+      "aliases": [
+        "综合待归属"
+      ],
+      "legacy_aliases": []
     }
   ]
 }

@@ -56,7 +56,15 @@ def _write_synthetic_edge_replays(
     profiles_by_key: dict[str, dict],
 ) -> None:
     """Write deterministic schema-valid synthetic replay judgments for protocol/pipeline smoke testing."""
-    from lint_edges import ch_bucket, concept_scope, has_8b_theorem_node, is_8a_only, valid_scopes
+    from lint_edges import (
+        ch_bucket,
+        concept_scope,
+        has_8b_theorem_node,
+        is_8a_only,
+        is_forward_cross_grade,
+        task_kind_class,
+        valid_scopes,
+    )
     from package_edges import build_edge_jobs
 
     jobs = build_edge_jobs(
@@ -82,12 +90,15 @@ def _write_synthetic_edge_replays(
             if ts not in valid_scopes(tp):
                 ts = "整题"
 
-            # Respect concept firewall, domain, cross-grade, ch16/17, and asymmetric multipart rules.
+            # Respect concept/task_kind firewall, domain, 6-vol cross-grade, ch16/17, and asymmetric multipart rules.
             sb, tb = ch_bucket(sp), ch_bucket(tp)
+            fwd_cg, _ = is_forward_cross_grade(sp, tp, ss, ts)
             bad_default = (
                 sp["domain"] != tp["domain"]
                 or concept_scope(sp, ss) != concept_scope(tp, ts)
+                or task_kind_class(sp, ss) != task_kind_class(tp, ts)
                 or (is_8a_only(sp) and has_8b_theorem_node(tp))
+                or fwd_cg
                 or ("16" in sb and "17" not in sb and "17" in tb and "16" not in tb)
                 or ("17" in sb and "16" not in sb and "16" in tb and "17" not in tb)
                 or (len(sp["parts"]) > 1 and ss == "整题" and len(tp["parts"]) == 1)

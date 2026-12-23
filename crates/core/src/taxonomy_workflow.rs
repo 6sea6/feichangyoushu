@@ -207,7 +207,7 @@ impl Workspace {
             // A positive pairing of another part is not evidence for this term.
             // Preserve V1's existing ranking; V2 carries explicit scoped intent.
             let supports_scope=|d:&&crate::geometry_evidence::Decision| {
-                d.eligible && (enrichments.get(&id).is_none_or(|p|p.semantic_version!=2)
+                d.eligible && (enrichments.get(&id).is_none_or(|p|p.semantic_version<2)
                     || d.candidate_scope=="整题"
                     || hit.profile_scopes.iter().any(|s|s==&d.candidate_scope
                         || s.strip_prefix(&d.candidate_scope).is_some_and(|tail|tail.starts_with('·'))))

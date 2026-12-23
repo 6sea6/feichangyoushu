@@ -265,7 +265,12 @@ pub(crate) fn immutable_uri(path: &Path) -> Result<String> {
 }
 
 fn validate_schema(connection: &Connection, edges_version: u8) -> Result<(bool, Vec<String>)> {
-    use crate::retrieval::edges::COMPACT_SCHEMA;
+    use crate::retrieval::edges::{COMPACT_SCHEMA, COMPACT_SCHEMA_V2};
+    let expected_compact = if edges_version == 2 {
+        &COMPACT_SCHEMA_V2
+    } else {
+        &COMPACT_SCHEMA
+    };
     let mut compact_objects = HashSet::new();
     let mut tables = HashSet::new();
     let unsupported_constraints =
@@ -278,8 +283,8 @@ fn validate_schema(connection: &Connection, edges_version: u8) -> Result<(bool, 
         let name: String = row.get(1)?;
         let table: String = row.get(2)?;
         let sql: Option<String> = row.get(3)?;
-        if edges_version == 2 {
-            if let Some((_, expected_sql)) = COMPACT_SCHEMA.iter().find(|(key, _)| *key == name) {
+        if edges_version >= 2 {
+            if let Some((_, expected_sql)) = expected_compact.iter().find(|(key, _)| *key == name) {
                 let expected_type = if expected_sql.starts_with("CREATE TABLE") { "table" } else { "index" };
                 if kind != expected_type || !sql.as_deref().is_some_and(|actual| {
                     actual.split_whitespace().eq(expected_sql.split_whitespace())
@@ -291,7 +296,7 @@ fn validate_schema(connection: &Connection, edges_version: u8) -> Result<(bool, 
             }
             if kind == "index" && sql.is_none() && table.starts_with("recommendation_edge")
                 && name == format!("sqlite_autoindex_{table}_1")
-                && COMPACT_SCHEMA[..3].iter().any(|(expected, _)| *expected == table)
+                && expected_compact[..3].iter().any(|(expected, _)| *expected == table)
             {
                 continue;
             }
@@ -321,7 +326,7 @@ fn validate_schema(connection: &Connection, edges_version: u8) -> Result<(bool, 
             _ => return Err(BackupValidationError::Schema(format!("{kind}:{name}"))),
         }
     }
-    if edges_version == 2 && compact_objects.len() != COMPACT_SCHEMA.len() {
+    if edges_version >= 2 && compact_objects.len() != expected_compact.len() {
         return Err(BackupValidationError::Schema("紧凑静态边数据库对象缺失".into()));
     }
     if TABLES[..6].iter().any(|name| !tables.contains(*name)) {
@@ -726,8 +731,8 @@ pub fn validate_staged_v1(
     let edge_schema = crate::retrieval::edges::schema_version(&connection)
         .map_err(|e| BackupValidationError::Schema(e.to_string()))?;
     if manifest.get("edges_version").is_some_and(|version| {
-        !matches!(version.as_u64(), Some(1 | 2)) || version.as_u64() != Some(u64::from(edge_schema))
-    }) || edge_schema == 2 && manifest.get("edges_version").is_none() {
+        !matches!(version.as_u64(), Some(1 | 2 | 3)) || version.as_u64() != Some(u64::from(edge_schema))
+    }) || edge_schema >= 2 && manifest.get("edges_version").is_none() {
         return Err(BackupValidationError::Schema("静态边业务表缺失或版本无效".into()));
     }
     let (legacy_without_datasets, ordinary_indexes) = validate_schema(&connection, edge_schema)?;
@@ -750,7 +755,7 @@ pub fn validate_staged_v1(
     let mut counts = BTreeMap::new();
     let mut total_records = 0u64;
     let dictionaries = ["recommendation_edge_bindings", "recommendation_edge_provenances"];
-    for table in TABLES.into_iter().chain(dictionaries.into_iter().filter(|_| edge_schema == 2)) {
+    for table in TABLES.into_iter().chain(dictionaries.into_iter().filter(|_| edge_schema >= 2)) {
         let count = if (table == "datasets" && legacy_without_datasets) || (table == "taxonomy_terms" && !has_taxonomy) || (table.starts_with("curriculum_") && !has_curriculum) || (crate::retrieval::TABLES.contains(&table) && !has_retrieval) || (table=="recommendation_edges" && !crate::curriculum::exists(&connection,table).map_err(|e|BackupValidationError::Record(e.to_string()))?) {
             0
         } else {

@@ -245,7 +245,7 @@ mod tests {
     #[test]
     fn controlled_schema_and_runtime_share_every_registered_alias() {
         let schema:serde_json::Value=serde_json::from_str(include_str!("../../../../content/retrieval.schema.json")).unwrap();
-        let p=&schema["properties"]["entries"]["items"]["allOf"][0]["then"]["properties"]["parts"]["items"]["properties"];
+        let p=&schema["oneOf"][0]["properties"]["entries"]["items"]["allOf"][0]["then"]["properties"]["parts"]["items"]["properties"];
         for (kind,items) in [("conditions",&p["conditions"]["items"]["enum"]),("variants",&p["variants"]["items"]["enum"]),("actions",&p["routes"]["items"]["properties"]["core_actions"]["items"]["enum"]),("theorems",&p["routes"]["items"]["properties"]["theorems"]["items"]["enum"])] {
             let expected: BTreeSet<_> = TERMS[kind].iter().flat_map(|t|std::iter::once(t.code.as_str()).chain(std::iter::once(t.label.as_str())).chain(t.aliases.iter().map(String::as_str))).collect();
             let actual:BTreeSet<_>=items.as_array().unwrap().iter().map(|v|v.as_str().unwrap()).collect();assert_eq!(expected,actual,"{kind}");
